@@ -11,7 +11,7 @@ struct JournalLink: View {
             .sheet(isPresented: $presented) {
                 NavigationStack {
                     Group {
-                        if let day { DailyJournal(day: day) }
+                        if let day { DailyJournal(day: day).id(day.date) }
                         else {
                             ContentUnavailableView("今天的日记还是空白", systemImage: "book",
                                                    description: Text("有了第一段轨迹，就会在这里生成今天的日记。"))
@@ -41,14 +41,79 @@ private struct DailyJournal: View {
         let key: RouteMemoryKey
     }
 
+    @Environment(\.calendar) private var calendar
+    @Environment(\.journalDirectory) private var directory
+    @State private var edition: JournalEdition?
+    @State private var loadError: Error?
+    @State private var editing = false
+    @State private var sharing = false
+    private var file: JournalEditionFile { JournalEditionFile(directory: directory, day: day.date, calendar: calendar) }
+
+    private func load() {
+        do { edition = try file.read(); loadError = nil }
+        catch { edition = nil; loadError = error }
+    }
+
+    private func name(_ entry: RouteReviewEntry) -> String {
+        day.title(for: entry) { resolver.label(near: $0, names: names) }
+    }
+
     var body: some View {
-        let dates = day.journalAttachmentDays(in: review?.days ?? [day])
-        ScrollView {
+        Group {
+            if let edition {
+                let picked = edition.project(day)
+                let dates = day.journalAttachmentDays(in: review?.days ?? [day])
+                Group {
+                    if picked.entries.isEmpty {
+                        ContentUnavailableView {
+                            Label("日记里还没有行程", systemImage: "book")
+                        } actions: { Button("选择行程") { editing = true } }
+                    } else { pages(picked, title: edition.title, dates: dates) }
+                }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
+                        Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
+                            .disabled(picked.entries.isEmpty)
+                    }
+                }
+                .sheet(isPresented: $sharing) {
+                    JournalShare(day: day, picked: picked, title: edition.title, dates: dates, name: name)
+                }
+            } else if let loadError {
+                ContentUnavailableView {
+                    Label("日记选择暂时无法读取", systemImage: "book.closed")
+                } description: {
+                    if loadError is DecodingError { Text("可以重新选取行程。保存时会保留原来的选择文件。") }
+                } actions: {
+                    if loadError is DecodingError { Button("重新选择行程") { editing = true } }
+                    Button("重新读取", action: load)
+                }
+            } else { ProgressView() }
+        }
+        .task(id: file.url) { load() }
+        .modifier(DayPhotoSource(day: day, library: library, enabled: matchPhotos))
+        .modifier(MemoPlaybackLifecycle(playback: playback))
+        .sheet(isPresented: $editing) {
+            JournalEditor(day: day, edition: edition ?? JournalEdition(selected: []), name: name) { value in
+                if loadError is DecodingError { try file.recover(with: value) }
+                else { try file.save(value) }
+                edition = value
+                loadError = nil
+                mapFocus = UUID()
+            }
+        }
+        .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
+    }
+
+    private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]]) -> some View {
+        let placement = JournalMediaPlacement(day: self.day, picked: day)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(day.date.formatted(.dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
+                    Text(day.date.formatted(title.isEmpty ? .dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN")) : .dateTime.year().month().day().weekday().locale(Locale(identifier: "zh_CN"))))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    Text(day.date.formatted(.dateTime.month(.wide).day().locale(Locale(identifier: "zh_CN"))))
+                    Text(title.isEmpty ? day.date.formatted(.dateTime.month(.wide).day().locale(Locale(identifier: "zh_CN"))) : title)
                         .font(.system(.largeTitle, design: .serif, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     Text(day.journalSummary { resolver.label(near: $0, names: names) })
@@ -69,9 +134,11 @@ private struct DailyJournal: View {
                             Text(day.title(for: entry) { resolver.label(near: $0, names: names) })
                                 .font(.system(.title3, design: .serif, weight: .semibold))
                                 .accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("journal-entry-title")
                         }
                         if let key = entry.memoryKey {
-                            JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback) { photo in
+                            JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback,
+                                            placement: placement, entry: entry) { photo in
                                 playback.stop()
                                 voiceTarget = VoiceTarget(photo: photo, key: key)
                             }
@@ -84,9 +151,6 @@ private struct DailyJournal: View {
             .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemBackground))
-        .modifier(DayPhotoSource(day: day, library: library, enabled: matchPhotos))
-        .modifier(MemoPlaybackLifecycle(playback: playback))
-        .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
     }
 }
 
@@ -100,9 +164,14 @@ private struct JournalMemories: View {
     @Environment(\.dayLibrary) private var library
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var scheme
+    let placement: JournalMediaPlacement
+    let entry: RouteReviewEntry
     let openPhoto: (GalleryPhoto) -> Void
 
-    init(key: RouteMemoryKey, day: Date, dates: [Date], playback: MemoPlayback, openPhoto: @escaping (GalleryPhoto) -> Void) {
+    init(key: RouteMemoryKey, day: Date, dates: [Date], playback: MemoPlayback,
+         placement: JournalMediaPlacement, entry: RouteReviewEntry, openPhoto: @escaping (GalleryPhoto) -> Void) {
+        self.placement = placement
+        self.entry = entry
         self.openPhoto = openPhoto
         self.key = key
         self.day = day
@@ -114,11 +183,12 @@ private struct JournalMemories: View {
     }
 
     var body: some View {
-        if let text = memories.first?.text, !text.isEmpty {
+        if placement.includes(key, entry: entry), let text = memories.first?.text, !text.isEmpty {
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled).padding(.top, 8)
         }
-        let photos = GalleryPhoto.visible(attachments: attachments, key: key, libraryContext: library)
-        ForEach(photos.filter { RouteReviewDay.journalDay(for: $0.taken, on: dates, calendar: calendar) == day }, id: \.journalID) { photo in
+        let photos = GalleryPhoto.forJournal(attachments: attachments, key: key, library: library, date: day, dates: dates, calendar: calendar,
+                                             placement: placement, entry: entry)
+        ForEach(photos, id: \.journalID) { photo in
             VStack(alignment: .leading, spacing: 4) {
                 Button { openPhoto(photo) } label: {
                     photo.journalImage
@@ -155,6 +225,17 @@ private extension GalleryPhoto {
                 .font(.subheadline).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 100)
                 .background(Color(uiColor: .secondarySystemBackground))
+        }
+    }
+}
+
+extension GalleryPhoto {
+    @MainActor static func forJournal(attachments: [MemoryPhoto], key: RouteMemoryKey, library: DayLibraryContext,
+                                      date: Date, dates: [Date], calendar: Calendar,
+                                      placement: JournalMediaPlacement, entry: RouteReviewEntry) -> [GalleryPhoto] {
+        visible(attachments: attachments, key: key, libraryContext: library).filter {
+            RouteReviewDay.journalDay(for: $0.taken, on: dates, calendar: calendar) == date &&
+                placement.includes(key, entry: entry, taken: $0.taken)
         }
     }
 }
