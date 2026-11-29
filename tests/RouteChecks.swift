@@ -892,6 +892,14 @@ struct RouteChecks {
         try Data([0xff]).write(to: file.url)
         do { _ = try file.read(); preconditionFailure("Damaged selections must not expose all entries") }
         catch is DecodingError {}
+        try file.recover(with: JournalEdition(selected: []))
+        let recovered = try file.read()
+        precondition(recovered.project(rebuiltDay).entries.isEmpty)
+        let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "damaged" }
+        precondition(backups.count == 1)
+        let damagedData = try Data(contentsOf: backups[0])
+        precondition(damagedData == Data([0xff]))
         let memory = try keys[0].memory(in: context)
         memory.text = "Synthetic overnight trip"
         try context.save()

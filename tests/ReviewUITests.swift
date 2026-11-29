@@ -305,6 +305,20 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    func testDamagedJournalCanBeRebuiltFromEmptySelection() {
+        let app = launch(fixture: "damaged-journal")
+        app.buttons["open-journal"].tap()
+        let repair = app.buttons["重新选择行程"]
+        XCTAssertTrue(repair.waitForExistence(timeout: 5))
+        repair.tap()
+        XCTAssertTrue(app.buttons["全选"].exists)
+        app.buttons["取消"].tap()
+        repair.tap()
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["分享日记"].isEnabled)
+    }
+
     func testJournalSharesSingleCard() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()

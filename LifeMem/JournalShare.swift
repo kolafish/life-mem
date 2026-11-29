@@ -59,6 +59,7 @@ struct JournalShare: View {
     @State private var pages: [JournalCard] = []
     @State private var movie: URL?
     @State private var player: AVPlayer?
+    @State private var previewAudioUnavailable = false
     @State private var wantsMovie = false
     @State private var retry = 0
     @State private var failed = false
@@ -106,6 +107,9 @@ struct JournalShare: View {
                 } else {
                     Spacer(); ProgressView(status); Spacer()
                 }
+                if wantsMovie && previewAudioUnavailable {
+                    Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
+                }
                 Text(wantsMovie ? "视频包含所选行程、照片、转写和对应原声。" : "卡片包含所选行程的时间、地点、照片和文字。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !wantsMovie, pages.count > 1 {
@@ -129,6 +133,8 @@ struct JournalShare: View {
         .task(id: ShareRequest(movie: wantsMovie, retry: retry)) {
             failed = false
             player?.pause()
+            player = nil
+            previewAudioUnavailable = false
             do {
                 if pages.isEmpty {
                     status = "正在排版…"
@@ -145,7 +151,12 @@ struct JournalShare: View {
                         try Task.checkCancellation()
                         movie = url
                     }
-                    if let movie { player = AVPlayer(url: movie) }
+                    if let movie {
+                        // A just-finished recording can leave the shared session in record-only mode.
+                        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+                        catch { previewAudioUnavailable = true }
+                        player = AVPlayer(url: movie)
+                    }
                 }
             } catch {
                 if !Task.isCancelled {
@@ -178,7 +189,7 @@ struct JournalShare: View {
         let source = DayLibraryContext(library: library, excluded: Set(decisions.compactMap(\.assetID)))
         let cards = JournalCards(directory: directory, day: day.date)
         try Task.checkCancellation()
-        try cards.introduction(title, summary: picked.journalSummary { resolver.label(near: $0, names: names) }, day: picked)
+        try await cards.introduction(title, summary: picked.journalSummary { resolver.label(near: $0, names: names) }, day: picked)
         let placement = JournalMediaPlacement(day: day, picked: picked)
         for entry in picked.entries {
             try Task.checkCancellation()
@@ -186,7 +197,7 @@ struct JournalShare: View {
             let value = entry.memoryKey?.value ?? ""
             let memory = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value })).first
             let includeNote = entry.memoryKey.map { placement.includes($0, entry: entry) } ?? false
-            try cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: includeNote ? memory?.text ?? "" : "")
+            try await cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: includeNote ? memory?.text ?? "" : "")
             if let key = entry.memoryKey {
                 let photos = GalleryPhoto.forJournal(attachments: memory?.photos ?? [], key: key, library: source,
                                                      date: day.date, dates: dates[key] ?? [day.date], calendar: calendar,
@@ -196,13 +207,13 @@ struct JournalShare: View {
                     let image: UIImage?
                     if let asset = photo.asset { image = await localImage(asset) }
                     else { image = photo.saved?.image.flatMap { UIImage(data: $0) } }
-                    try cards.photo(image, transcript: photo.saved?.voiceTranscript, audio: photo.saved?.voiceAudio, entryName: entryName)
+                    try await cards.photo(image, transcript: photo.saved?.voiceTranscript, audio: photo.saved?.voiceAudio, entryName: entryName)
                 }
             }
             await Task.yield()
         }
-        try cards.finishPage()
-        return cards.pages
+        try await cards.finishPage()
+        return await cards.pages
     }
 
     private func localImage(_ asset: PHAsset) async -> UIImage? {

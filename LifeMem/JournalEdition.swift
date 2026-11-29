@@ -71,6 +71,18 @@ struct JournalEditionFile {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return JournalEdition() }
     }
 
+    func recover(with edition: JournalEdition) throws {
+        do {
+            _ = try read()
+            throw CocoaError(.fileWriteFileExists)
+        } catch is DecodingError {
+            let backup = url.deletingPathExtension().appendingPathExtension(UUID().uuidString + ".damaged")
+            try FileManager.default.copyItem(at: url, to: backup)
+            do { try save(edition) }
+            catch { try? FileManager.default.removeItem(at: backup); throw error }
+        }
+    }
+
     func save(_ edition: JournalEdition) throws {
         try JSONEncoder().encode(edition).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }

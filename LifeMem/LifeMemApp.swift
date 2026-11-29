@@ -292,13 +292,17 @@ private enum ReviewTestFixture {
             try context.save()
             return
         }
-        guard scenario == "photo-day" || scenario == "voice-day" || scenario == "day" || scenario == "mainland-day" || scenario == "damaged-names" else { return }
+        guard scenario == "photo-day" || scenario == "voice-day" || scenario == "day" || scenario == "mainland-day" || scenario == "damaged-names" || scenario == "damaged-journal" else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
         let officeOffset = 0.0105
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
+        if scenario == "damaged-journal" {
+            let journal = JournalEditionFile(directory: directory, day: today, calendar: calendar)
+            try Data([0xff]).write(to: journal.url)
+        }
         for daysAgo in 0...1 {
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
             let start = day.addingTimeInterval(Double(8 * 3_600 + daysAgo * 3_600))

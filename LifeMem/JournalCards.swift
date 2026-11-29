@@ -9,7 +9,7 @@ struct JournalCard: Identifiable {
 }
 
 // Render and release one page at a time. Only flattened pixels leave the app.
-final class JournalCards {
+actor JournalCards {
     static let size = CGSize(width: 360, height: 480)
     private let directory: URL
     private let date: String
@@ -94,6 +94,7 @@ final class JournalCards {
         let setter = CTFramesetterCreateWithAttributedString(text)
         var offset = 0
         while offset < text.length {
+            try Task.checkCancellation()
             try ensure(font.lineHeight + 6)
             let remaining = CFRange(location: offset, length: text.length - offset)
             let available = bottom - y
@@ -120,6 +121,7 @@ final class JournalCards {
     }
 
     func finishPage() throws {
+        try Task.checkCancellation()
         guard !drawings.isEmpty else { return }
         let index = pages.count + 1
         let format = UIGraphicsImageRendererFormat()

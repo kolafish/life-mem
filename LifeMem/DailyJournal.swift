@@ -44,14 +44,14 @@ private struct DailyJournal: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.journalDirectory) private var directory
     @State private var edition: JournalEdition?
-    @State private var loadFailed = false
+    @State private var loadError: Error?
     @State private var editing = false
     @State private var sharing = false
     private var file: JournalEditionFile { JournalEditionFile(directory: directory, day: day.date, calendar: calendar) }
 
     private func load() {
-        do { edition = try file.read(); loadFailed = false }
-        catch { edition = nil; loadFailed = true }
+        do { edition = try file.read(); loadError = nil }
+        catch { edition = nil; loadError = error }
     }
 
     private func name(_ entry: RouteReviewEntry) -> String {
@@ -77,25 +77,32 @@ private struct DailyJournal: View {
                             .disabled(picked.entries.isEmpty)
                     }
                 }
-                .sheet(isPresented: $editing) {
-                    JournalEditor(day: day, edition: edition, name: name) { value in
-                        try file.save(value)
-                        self.edition = value
-                        mapFocus = UUID()
-                    }
-                }
                 .sheet(isPresented: $sharing) {
                     JournalShare(day: day, picked: picked, title: edition.title, dates: dates, name: name)
                 }
-            } else if loadFailed {
+            } else if let loadError {
                 ContentUnavailableView {
                     Label("日记选择暂时无法读取", systemImage: "book.closed")
-                } actions: { Button("重新读取", action: load) }
+                } description: {
+                    if loadError is DecodingError { Text("可以重新选取行程。保存时会保留原来的选择文件。") }
+                } actions: {
+                    if loadError is DecodingError { Button("重新选择行程") { editing = true } }
+                    Button("重新读取", action: load)
+                }
             } else { ProgressView() }
         }
         .task(id: file.url) { load() }
         .modifier(DayPhotoSource(day: day, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
+        .sheet(isPresented: $editing) {
+            JournalEditor(day: day, edition: edition ?? JournalEdition(selected: []), name: name) { value in
+                if loadError is DecodingError { try file.recover(with: value) }
+                else { try file.save(value) }
+                edition = value
+                loadError = nil
+                mapFocus = UUID()
+            }
+        }
         .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
     }
 
