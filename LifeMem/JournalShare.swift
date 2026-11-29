@@ -185,12 +185,12 @@ struct JournalShare: View {
             let entryName = name(entry)
             let value = entry.memoryKey?.value ?? ""
             let memory = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value })).first
-            let includeNote = entry.memoryKey.map { placement.includes($0, entry: entry.journalKey) } ?? false
+            let includeNote = entry.memoryKey.map { placement.includes($0, entry: entry) } ?? false
             try cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: includeNote ? memory?.text ?? "" : "")
             if let key = entry.memoryKey {
                 let photos = GalleryPhoto.forJournal(attachments: memory?.photos ?? [], key: key, library: source,
                                                      date: day.date, dates: dates[key] ?? [day.date], calendar: calendar,
-                                                     placement: placement, entry: entry.journalKey)
+                                                     placement: placement, entry: entry)
                 for photo in photos {
                     try Task.checkCancellation()
                     let image: UIImage?

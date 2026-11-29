@@ -131,7 +131,7 @@ private struct DailyJournal: View {
                         }
                         if let key = entry.memoryKey {
                             JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback,
-                                            placement: placement, entry: entry.journalKey) { photo in
+                                            placement: placement, entry: entry) { photo in
                                 playback.stop()
                                 voiceTarget = VoiceTarget(photo: photo, key: key)
                             }
@@ -158,11 +158,11 @@ private struct JournalMemories: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var scheme
     let placement: JournalMediaPlacement
-    let entry: String
+    let entry: RouteReviewEntry
     let openPhoto: (GalleryPhoto) -> Void
 
     init(key: RouteMemoryKey, day: Date, dates: [Date], playback: MemoPlayback,
-         placement: JournalMediaPlacement, entry: String, openPhoto: @escaping (GalleryPhoto) -> Void) {
+         placement: JournalMediaPlacement, entry: RouteReviewEntry, openPhoto: @escaping (GalleryPhoto) -> Void) {
         self.placement = placement
         self.entry = entry
         self.openPhoto = openPhoto
@@ -225,7 +225,7 @@ private extension GalleryPhoto {
 extension GalleryPhoto {
     @MainActor static func forJournal(attachments: [MemoryPhoto], key: RouteMemoryKey, library: DayLibraryContext,
                                       date: Date, dates: [Date], calendar: Calendar,
-                                      placement: JournalMediaPlacement, entry: String) -> [GalleryPhoto] {
+                                      placement: JournalMediaPlacement, entry: RouteReviewEntry) -> [GalleryPhoto] {
         visible(attachments: attachments, key: key, libraryContext: library).filter {
             RouteReviewDay.journalDay(for: $0.taken, on: dates, calendar: calendar) == date &&
                 placement.includes(key, entry: entry, taken: $0.taken)

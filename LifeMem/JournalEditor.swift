@@ -28,20 +28,22 @@ struct JournalEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let choices = day.entries.flatMap(\.journalParts)
+        let selectedCount = choices.filter { draft.selected?.contains($0.journalKey) ?? true }.count
+        return NavigationStack {
             Form {
                 Section("日记标题") {
                     TextField("默认使用日期", text: $draft.title, axis: .vertical)
                 }
                 Section {
                     Toggle("跟随全天行程", isOn: Binding(get: { draft.selected == nil }, set: { follow in
-                        draft.selected = follow ? nil : Set(day.entries.map(\.journalKey))
+                        draft.selected = follow ? nil : day.journalKeys
                     }))
                 } footer: {
                     Text(draft.selected == nil ? "今天新增的行程也会进入日记。" : "只收录勾选的行程，以及其中的照片和留言。")
                 }
                 Section {
-                    ForEach(day.entries) { entry in
+                    ForEach(choices, id: \.journalKey) { entry in
                         let picked = draft.selected?.contains(entry.journalKey) ?? true
                         Button {
                             draft.toggle(entry, in: day)
@@ -62,10 +64,10 @@ struct JournalEditor: View {
                     }
                 } header: {
                     HStack {
-                        Text("已选 \(draft.project(day).entries.count) / \(day.entries.count) 段")
+                        Text("已选 \(selectedCount) / \(choices.count) 段")
                         Spacer()
                         Button(draft.selected?.isEmpty == true ? "全选" : "清空选择") {
-                            draft.selected = draft.selected?.isEmpty == true ? Set(day.entries.map(\.journalKey)) : []
+                            draft.selected = draft.selected?.isEmpty == true ? day.journalKeys : []
                         }.frame(minHeight: 44)
                     }
                 }

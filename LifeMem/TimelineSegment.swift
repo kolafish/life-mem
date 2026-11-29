@@ -35,6 +35,8 @@ struct RouteReviewEntry: Identifiable {
 
     // Uses original observations, even when the photo owner is shared across drive legs.
     let journalKey: String
+    var journalLegs: [RouteReviewEntry] = []
+    var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var observedVisits: [RouteVisit] = []
     let kind: Kind

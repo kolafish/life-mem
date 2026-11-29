@@ -35,6 +35,13 @@ enum JournalMovie {
         let url = destination.appending(path: "有声日记.mp4")
         guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
         else { throw CocoaError(.fileWriteUnknown) }
+        // Flatten empty intervals to silence. Some chat players replay adjacent clips
+        // across gaps when the MP4 represents those gaps with an audio edit list.
+        let mix = AVMutableAudioMix()
+        let trackMix = AVMutableAudioMixInputParameters(track: voices)
+        trackMix.setVolume(1, at: .zero)
+        mix.inputParameters = [trackMix]
+        export.audioMix = mix
         export.outputURL = url
         export.outputFileType = .mp4
         do {

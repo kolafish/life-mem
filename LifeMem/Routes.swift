@@ -250,7 +250,8 @@ struct RouteReview {
                 date: date,
                 entries: resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
                     guard let from = first.endpoints, let to = next.endpoints else { return nil }
-                    return .init(journalKey: first.journalKey + "|" + next.journalKey, memoryKey: first.memoryKey,
+                    return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
+                                 memoryKey: first.memoryKey,
                                  kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
                                  endpoints: from.continuing(to: to), stay: nil)
                 }
