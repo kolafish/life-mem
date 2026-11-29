@@ -867,6 +867,31 @@ struct RouteChecks {
         precondition(RouteReviewDay.journalDay(for: midnight, on: journalDates, calendar: calendar) == journalDates.last)
         precondition(RouteReviewDay.journalDay(for: midnight.addingTimeInterval(-1), on: journalDates, calendar: calendar) == journalDates.first)
         precondition(RouteReviewDay.journalDay(for: nil, on: journalDates, calendar: calendar) == journalDates.first)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = JournalEditionFile(directory: directory, day: departureDays[0].date, calendar: calendar)
+        var edition = try file.read()
+        precondition(edition.selected == nil && edition.project(departureDays[0]).entries.count == departureDays[0].entries.count)
+        let chosen = departureDays[0].entries[0]
+        edition.selected = []
+        edition.toggle(chosen, in: departureDays[0])
+        edition.title = "Synthetic selection"
+        try file.save(edition)
+        let restoredEdition = try file.read()
+        let rebuiltDay = RouteReview(routes: [midnightDeparture], calendar: calendar).days[0]
+        precondition(restoredEdition.title == edition.title && restoredEdition.project(rebuiltDay).entries.map(\.id) == [chosen.id])
+        let extended = overnightReview.days.first { $0.date == rebuiltDay.date }!
+        precondition(extended.entries.count > rebuiltDay.entries.count)
+        precondition(restoredEdition.project(extended).entries.map(\.journalKey) == [chosen.journalKey])
+        precondition(JournalEdition().project(extended).entries.count == extended.entries.count)
+        let otherDay = try JournalEditionFile(directory: directory, day: departureDays[1].date, calendar: calendar).read()
+        precondition(otherDay.selected == nil)
+        edition.toggle(chosen, in: rebuiltDay)
+        precondition(edition.project(rebuiltDay).entries.isEmpty)
+        try Data([0xff]).write(to: file.url)
+        do { _ = try file.read(); preconditionFailure("Damaged selections must not expose all entries") }
+        catch is DecodingError {}
         let memory = try keys[0].memory(in: context)
         memory.text = "Synthetic overnight trip"
         try context.save()
@@ -2000,6 +2025,21 @@ struct RouteChecks {
         let joined = RouteReview(routes: [a, b], calendar: .current)
         let joinedKeys = joined.days.flatMap(\.entries).filter { $0.kind == .trip }.compactMap(\.memoryKey)
         precondition(joined.journeys.count == 1 && joinedKeys.count == 2 && Set(joinedKeys).count == 1)
+
+        let interleaved = insertRoute(context: context, start: start.addingTimeInterval(beforeMidnight - 240),
+                                      samples: [(0, 0, .walking, true), (10, 0.0002, .walking, false)])
+        let splitDay = RouteReview(routes: [a, interleaved, b], calendar: .current).days.last!
+        let shared = joinedKeys[0]
+        let parts = splitDay.entries.filter { $0.memoryKey == shared }
+        precondition(parts.count == 2 && parts[0].journalKey != parts[1].journalKey)
+        let picked = RouteReviewDay(date: splitDay.date, entries: [parts[1]])
+        let media = JournalMediaPlacement(day: splitDay, picked: picked)
+        precondition(media.includes(shared, entry: parts[1].journalKey, taken: parts[1].startedAt))
+        precondition(!media.includes(shared, entry: parts[1].journalKey, taken: parts[0].startedAt))
+        precondition(!media.includes(shared, entry: parts[1].journalKey))
+        let whole = JournalMediaPlacement(day: splitDay, picked: splitDay)
+        precondition(whole.includes(shared, entry: parts[0].journalKey))
+        precondition(!whole.includes(shared, entry: parts[1].journalKey))
 
         let todayOnly = RouteReviewCache().day(routes: [b, a], containing: Calendar.current.startOfDay(for: start), calendar: .current)
         precondition(todayOnly.days.first?.entries.first?.memoryKey == joinedKeys.first)

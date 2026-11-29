@@ -20,6 +20,11 @@
 		AA0000000000000000000081 /* ReviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000080 /* ReviewUITests.swift */; };
 		AA0000000000000000000400 /* DailySummaryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000300 /* DailySummaryCard.swift */; };
 		AA0000000000000000000401 /* RouteMapContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000301 /* RouteMapContainer.swift */; };
+		AA0000000000000000000458 /* JournalEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000358 /* JournalEdition.swift */; };
+		AA0000000000000000000459 /* JournalEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000359 /* JournalEditor.swift */; };
+		AA0000000000000000000460 /* JournalShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000360 /* JournalShare.swift */; };
+		AA0000000000000000000461 /* JournalCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000361 /* JournalCards.swift */; };
+		AA0000000000000000000462 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA0000000000000000000456 /* DailyJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000356 /* DailyJournal.swift */; };
 		AA0000000000000000000457 /* PhotoVoiceMemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000357 /* PhotoVoiceMemo.swift */; };
 		AA0000000000000000000454 /* NoteDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000354 /* NoteDictation.swift */; };
@@ -73,6 +78,11 @@
 		AA0000000000000000000082 /* LifeMemUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = LifeMemUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000300 /* DailySummaryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySummaryCard.swift; sourceTree = "<group>"; };
 		AA0000000000000000000301 /* RouteMapContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapContainer.swift; sourceTree = "<group>"; };
+		AA0000000000000000000358 /* JournalEdition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalEdition.swift; sourceTree = "<group>"; };
+		AA0000000000000000000359 /* JournalEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalEditor.swift; sourceTree = "<group>"; };
+		AA0000000000000000000360 /* JournalShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalShare.swift; sourceTree = "<group>"; };
+		AA0000000000000000000361 /* JournalCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalCards.swift; sourceTree = "<group>"; };
+		AA0000000000000000000362 /* JournalMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalMovie.swift; sourceTree = "<group>"; };
 		AA0000000000000000000356 /* DailyJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyJournal.swift; sourceTree = "<group>"; };
 		AA0000000000000000000357 /* PhotoVoiceMemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoVoiceMemo.swift; sourceTree = "<group>"; };
 		AA0000000000000000000354 /* NoteDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDictation.swift; sourceTree = "<group>"; };
@@ -147,6 +157,11 @@
 				AA0000000000000000000303 /* DayPickerHeader.swift */,
 				AA0000000000000000000302 /* TimelineSegmentRow.swift */,
 				AA0000000000000000000301 /* RouteMapContainer.swift */,
+				AA0000000000000000000358 /* JournalEdition.swift */,
+				AA0000000000000000000359 /* JournalEditor.swift */,
+				AA0000000000000000000360 /* JournalShare.swift */,
+				AA0000000000000000000361 /* JournalCards.swift */,
+				AA0000000000000000000362 /* JournalMovie.swift */,
 				AA0000000000000000000356 /* DailyJournal.swift */,
 				AA0000000000000000000357 /* PhotoVoiceMemo.swift */,
 				AA0000000000000000000354 /* NoteDictation.swift */,
@@ -259,6 +274,11 @@
 				AA0000000000000000000403 /* DayPickerHeader.swift in Sources */,
 				AA0000000000000000000402 /* TimelineSegmentRow.swift in Sources */,
 				AA0000000000000000000401 /* RouteMapContainer.swift in Sources */,
+				AA0000000000000000000458 /* JournalEdition.swift in Sources */,
+				AA0000000000000000000459 /* JournalEditor.swift in Sources */,
+				AA0000000000000000000460 /* JournalShare.swift in Sources */,
+				AA0000000000000000000461 /* JournalCards.swift in Sources */,
+				AA0000000000000000000462 /* JournalMovie.swift in Sources */,
 				AA0000000000000000000456 /* DailyJournal.swift in Sources */,
 				AA0000000000000000000457 /* PhotoVoiceMemo.swift in Sources */,
 				AA0000000000000000000454 /* NoteDictation.swift in Sources */,
@@ -322,7 +342,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
+				CURRENT_PROJECT_VERSION = 46;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -341,7 +361,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
+				CURRENT_PROJECT_VERSION = 46;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";

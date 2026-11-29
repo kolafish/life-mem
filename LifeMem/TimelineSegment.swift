@@ -33,6 +33,8 @@ struct RouteReviewEntry: Identifiable {
     var startedAt: Date { stay?.startedAt ?? segments[0].movementStartedAt }
     var endedAt: Date { stay?.endedAt ?? segments[segments.count - 1].endedAt }
 
+    // Uses original observations, even when the photo owner is shared across drive legs.
+    let journalKey: String
     var memoryKey: RouteMemoryKey? = nil
     var observedVisits: [RouteVisit] = []
     let kind: Kind

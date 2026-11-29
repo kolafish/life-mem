@@ -79,6 +79,7 @@ struct LifeMemApp: App {
                 RootView(recorder: store.recorder, index: store.index)
                     .modelContainer(store.container)
                     .defaultAppStorage(preferences)
+                    .environment(\.journalDirectory, Self.storageDirectory)
                     .environment(placeNames)
                     .environment(placeResolver)
             case .failure:
@@ -207,11 +208,33 @@ private struct RootView: View {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+import AVFoundation
+
 private enum ReviewTestFixture {
     static let scenario = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FIXTURE"]
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 
     static let staySession = Date.now.addingTimeInterval(-12 * 3600)
+
+    private static func sampleRecording(in directory: URL) throws -> Data {
+        let url = directory.appending(path: "test-tone.m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Use the same AAC container as an iPhone microphone recording.
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1
+            ])
+            let frames: AVAudioFrameCount = 4 * 44_100
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
+                  let samples = buffer.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
+            buffer.frameLength = frames
+            for i in 0..<Int(frames) {
+                samples[i] = 0.08 * sin(2 * .pi * 440 * Float(i) / 44_100)
+            }
+            try file.write(from: buffer)
+        }
+        return try Data(contentsOf: url)
+    }
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
@@ -326,14 +349,12 @@ private enum ReviewTestFixture {
         if scenario == "photo-day" || scenario == "voice-day" {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []
-            // Four seconds of synthetic, silent 8-bit PCM for playback UI checks.
-            var wave = Data(base64Encoded: "UklGRiR9AABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQB9AAA=")!
-            wave.append(Data(repeating: 128, count: 32_000))
+            let audio = try sampleRecording(in: directory)
             if scenario == "voice-day" {
                 for key in entries.compactMap(\.memoryKey).prefix(2) {
                     let memory = try key.memory(in: context)
                     let photo = try memory.attachment(for: "unavailable-test-asset", in: context)
-                    photo.setVoice(audio: wave, duration: 4, transcript: "相册不可见时的留言")
+                    photo.setVoice(audio: audio, duration: 4, transcript: "相册不可见时的留言")
                 }
                 try context.save()
                 return
@@ -352,7 +373,7 @@ private enum ReviewTestFixture {
                     photo.thumbnail = sample
                     photo.taken = entry.startedAt.addingTimeInterval(offset)
                     if offset == 0 {
-                        photo.setVoice(audio: wave, duration: 4, transcript: "转过街角的时候，风停了。")
+                        photo.setVoice(audio: audio, duration: 4, transcript: "转过街角的时候，风停了。")
                         photo.latitude = entry.segments.first?.firstCoordinate.latitude
                         photo.longitude = entry.segments.first?.firstCoordinate.longitude
                     }
