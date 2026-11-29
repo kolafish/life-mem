@@ -23,8 +23,11 @@ final class JournalMovieTests: XCTestCase {
         let range = try await audio.load(.timeRange)
         XCTAssertEqual(range.start.seconds, 0, accuracy: 0.03)
         XCTAssertEqual(range.end.seconds, 20, accuracy: 0.03)
-        let duration = try await asset.load(.duration)
-        XCTAssertEqual(duration.seconds, 20, accuracy: 0.05)
+        let pictures = try await asset.loadTracks(withMediaType: .video)
+        let video = try XCTUnwrap(pictures.first)
+        let pictureRange = try await video.load(.timeRange)
+        XCTAssertEqual(pictureRange.start.seconds, 0, accuracy: 0.05)
+        XCTAssertEqual(pictureRange.end.seconds, 20, accuracy: 0.05)
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: audio, outputSettings: [
