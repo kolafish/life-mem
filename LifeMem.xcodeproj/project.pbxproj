@@ -6,6 +6,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AA0000000000000000000463 /* JournalMovieTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000363 /* JournalMovieTests.swift */; };
+		AA0000000000000000000464 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA0000000000000000000011 /* LifeMemApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* LifeMemApp.swift */; };
 		AA0000000000000000000012 /* Routes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* Routes.swift */; };
 		AA0000000000000000000013 /* RouteRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* RouteRecorder.swift */; };
@@ -61,6 +63,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AA0000000000000000000363 /* JournalMovieTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/JournalMovieTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000001 /* LifeMemApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeMemApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000002 /* Routes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Routes.swift; sourceTree = "<group>"; };
 		AA0000000000000000000003 /* RouteRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRecorder.swift; sourceTree = "<group>"; };
@@ -130,6 +133,7 @@
 			children = (
 				AA0000000000000000000022 /* LifeMem */,
 				AA0000000000000000000080 /* ReviewUITests.swift */,
+				AA0000000000000000000363 /* JournalMovieTests.swift */,
 				AA0000000000000000000023 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -299,7 +303,11 @@
 		AA0000000000000000000084 /* Test Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AA0000000000000000000081 /* ReviewUITests.swift in Sources */);
+			files = (
+				AA0000000000000000000081 /* ReviewUITests.swift in Sources */,
+				AA0000000000000000000463 /* JournalMovieTests.swift in Sources */,
+				AA0000000000000000000464 /* JournalMovie.swift in Sources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */

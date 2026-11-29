@@ -1,16 +1,27 @@
 import AVFoundation
 import UIKit
 
+struct JournalCard: Identifiable {
+    let image: URL
+    let voice: URL?
+    var id: URL { image }
+}
+
 enum JournalMovie {
     static func render(_ pages: [JournalCard], in directory: URL) async throws -> URL {
         let silent = directory.appending(path: UUID().uuidString + ".mp4")
-        defer { try? FileManager.default.removeItem(at: silent) }
+        let silence = directory.appending(path: UUID().uuidString + ".caf")
+        defer {
+            try? FileManager.default.removeItem(at: silent)
+            try? FileManager.default.removeItem(at: silence)
+        }
         let composition = AVMutableComposition()
         guard let voices = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
               let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw CocoaError(.fileWriteUnknown) }
         var cursor = CMTime.zero
         var times: [CMTime] = []
+        var voiceEnd = CMTime.zero
         for page in pages {
             try Task.checkCancellation()
             times.append(cursor)
@@ -21,9 +32,13 @@ enum JournalMovie {
                 let range = try await track.load(.timeRange)
                 guard range.duration.isNumeric, range.duration > .zero else { throw CocoaError(.fileReadCorruptFile) }
                 try voices.insertTimeRange(range, of: track, at: cursor)
+                voiceEnd = cursor + range.duration
                 duration = max(duration, range.duration)
             }
             cursor = cursor + duration
+        }
+        if voiceEnd < cursor {
+            try await padAudio(voices, from: voiceEnd, to: cursor, file: silence)
         }
         try await writePictures(pages, times: times, end: cursor, url: silent)
         let asset = AVURLAsset(url: silent)
@@ -53,6 +68,26 @@ enum JournalMovie {
             guard export.status == .completed else { throw export.error ?? CocoaError(.fileWriteUnknown) }
             return url
         } catch { try? FileManager.default.removeItem(at: url); throw error }
+    }
+
+    // The exporter trims trailing empty edits. Place real silence at the end so a
+    // receiver that transcodes to the shorter track also includes the final pages.
+    private static func padAudio(_ track: AVMutableCompositionTrack, from start: CMTime, to end: CMTime, file: URL) async throws {
+        let frames: AVAudioFrameCount = 2_048
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
+        samples.update(repeating: 0, count: Int(frames))
+        buffer.frameLength = frames
+        do {
+            let output = try AVAudioFile(forWriting: file, settings: format.settings)
+            try output.write(from: buffer)
+        }
+        let asset = AVURLAsset(url: file)
+        guard let silence = try await asset.loadTracks(withMediaType: .audio).first else { throw CocoaError(.fileReadCorruptFile) }
+        let range = try await silence.load(.timeRange)
+        let length = min(end - start, range.duration)
+        try track.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: silence, at: end - length)
     }
 
     private static func writePictures(_ pages: [JournalCard], times: [CMTime], end: CMTime, url: URL) async throws {

@@ -2,12 +2,6 @@ import CoreLocation
 import CoreText
 import UIKit
 
-struct JournalCard: Identifiable {
-    let image: URL
-    let voice: URL?
-    var id: URL { image }
-}
-
 // Render and release one page at a time. Only flattened pixels leave the app.
 actor JournalCards {
     static let size = CGSize(width: 360, height: 480)
