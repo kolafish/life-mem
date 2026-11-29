@@ -40,6 +40,23 @@ final class ReviewUITests: XCTestCase {
         #endif
     }
 
+    func testConfirmPossibleStopFromReview() {
+        let app = launch(fixture: "paused-visit")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let stop = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "可能在测试花园附近停留")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        stop.tap()
+        let confirm = app.buttons["确认到访"]
+        XCTAssertTrue(revealTimelineControl(confirm, in: app), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
+        XCTAssertFalse(stop.exists)
+    }
+
     func testTodayGroupsNearbyRunsAtHome() {
         let app = launch(fixture: "home-stay")
         let groups = app.buttons.matching(identifier: "today-place-stay")

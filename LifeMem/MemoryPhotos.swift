@@ -270,7 +270,7 @@ private struct MemoryPhotoViewer: View {
                     let photo = photos[i]
                     Text("\(i + 1) / \(photos.count)").font(.caption.monospacedDigit())
                     if let taken = photo.taken { Text(taken.formatted()).font(.caption).foregroundStyle(.secondary) }
-                    if entry.memoryKey != nil {
+                    if entry.editableMemoryKey != nil {
                         Button {
                             voicePhoto = photo
                         } label: {
@@ -303,7 +303,7 @@ private struct MemoryPhotoViewer: View {
             }
             .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
                 NavigationStack {
-                    List(actions.entries.filter { $0.memoryKey != nil && $0.memoryKey != entry.memoryKey }) { other in
+                    List(actions.entries.filter { $0.editableMemoryKey != nil && $0.memoryKey != entry.memoryKey }) { other in
                         Button {
                             if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
                         } label: {
@@ -311,7 +311,7 @@ private struct MemoryPhotoViewer: View {
                         }
                     }
                     .overlay {
-                        if !actions.entries.contains(where: { $0.memoryKey != nil && $0.memoryKey != entry.memoryKey }) {
+                        if !actions.entries.contains(where: { $0.editableMemoryKey != nil && $0.memoryKey != entry.memoryKey }) {
                             ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
                         }
                     }

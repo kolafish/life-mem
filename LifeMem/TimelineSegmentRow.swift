@@ -30,7 +30,7 @@ struct TimelineSegmentRow: View {
                         .accessibilityHidden(true)
                     ReviewTextRow(
                         title: title(for: entry),
-                        detail: entry.stay.map { $0.isCandidate == true ? "由相邻行程端点推测" : routeDuration($0.duration) } ?? moveDetail(moves),
+                        detail: entry.stay.map { $0.isCandidate == true ? "由停留前后的定位推测" : routeDuration($0.duration) } ?? moveDetail(moves),
                         time: clockRange(entry.startedAt, entry.endedAt)
                     )
                     Spacer(minLength: 4)
@@ -47,8 +47,10 @@ struct TimelineSegmentRow: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("timeline-entry")
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if let key = entry.memoryKey {
+            if let key = entry.editableMemoryKey {
                 EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), selected: selected || showMemoryActions)
+            } else if let key = entry.memoryKey {
+                EntryPhotosView(entry: entry, key: key, selected: false)
             }
             if selected {
                 if moves.count > 1 {
