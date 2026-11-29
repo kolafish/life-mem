@@ -46,6 +46,7 @@ struct RouteReviewEntry: Identifiable {
     let stay: StayEvent?
 
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
+    var editableMemoryKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
 
     var timeline: [TimelineSegment] {
         if let stay { return [.stay(stay)] }
@@ -92,9 +93,9 @@ struct RouteReviewDay: Identifiable {
             guard let key = entry.memoryKey else { continue }
             let position: CLLocationCoordinate2D?
             if let stay = entry.stay {
-                guard stay.isCandidate != true else { continue }
                 if stay.isInferred == true {
-                    position = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }?.coordinate
+                    let observed = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }
+                    position = observed?.coordinate ?? (coordinate == nil ? nil : stay.coordinate)
                 } else { position = stay.coordinate }
             } else {
                 position = entry.segments.lazy.compactMap { $0.coordinate(at: time) }.first
@@ -104,7 +105,10 @@ struct RouteReviewDay: Identifiable {
             candidate = (key, position)
         }
         guard let candidate else { return nil }
-        if let coordinate, coordinate.location.distance(from: candidate.position.location) > 150 { return nil }
+        if let coordinate {
+            guard CLLocationCoordinate2DIsValid(coordinate),
+                  coordinate.location.distance(from: candidate.position.location) <= 150 else { return nil }
+        }
         return candidate.key
     }
 

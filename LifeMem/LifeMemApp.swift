@@ -238,6 +238,30 @@ private enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        if scenario == "paused-visit" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
+            let route = RecordedRoute(startedAt: start)
+            route.isAutomatic = true
+            route.automaticSessionStart = start
+            route.isFinished = true
+            context.insert(route)
+            let samples: [(Int, Double, TravelMode)] = [
+                (0, 0, .automotive), (60, 0.02, .automotive), (90, 0.02, .stationary),
+                (3600, 0.0201, .unknown), (3660, 0.01, .automotive), (3720, 0, .automotive)
+            ]
+            for (seconds, x, mode) in samples {
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
+                                     horizontalAccuracy: 5, verticalAccuracy: 5,
+                                     timestamp: start.addingTimeInterval(Double(seconds)))
+                let restart = seconds == 0 || seconds == 3600
+                context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: restart,
+                                          startsRecordingRun: restart, route: route))
+            }
+            route.pointCount = samples.count
+            try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
+            try context.save()
+            return
+        }
         if scenario == "home-stay" {
             let start = Date.now.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)

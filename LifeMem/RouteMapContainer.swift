@@ -150,9 +150,12 @@ struct RouteMapContainer: View {
     }
 
     private var stayMarkers: [StayMarkers] {
-        entries.compactMap(\.stay).filter { $0.isCandidate != true }.reduce(into: []) { groups, stay in
+        entries.compactMap(\.stay).reduce(into: []) { groups, stay in
             let location = MKMapPoint(stay.coordinate)
-            if let index = groups.firstIndex(where: { $0.stays.first?.visitName == stay.visitName && MKMapPoint($0.coordinate).distance(to: location) < 25 }) {
+            if let index = groups.firstIndex(where: {
+                ($0.stays[0].isCandidate == true) == (stay.isCandidate == true) &&
+                    $0.stays[0].visitName == stay.visitName && MKMapPoint($0.coordinate).distance(to: location) < 25
+            }) {
                 groups[index].stays.append(stay)
             } else {
                 groups.append(StayMarkers(stays: [stay]))
@@ -163,7 +166,8 @@ struct RouteMapContainer: View {
     private func stayMarker(_ group: StayMarkers, name: String?) -> some View {
         let category = group.stays.first?.visitName == nil ? placeNames.category(for: group.coordinate) : nil
         let isSelected = group.stays.contains { $0.id == selected?.id }
-        let detail = group.stays.count == 1 ? routeDuration(group.stays[0].duration) : "\(group.stays.count) 次停留"
+        let detail = group.stays[0].isCandidate == true ? "可能停留" :
+            (group.stays.count == 1 ? routeDuration(group.stays[0].duration) : "\(group.stays.count) 次停留")
         return Group {
             if group.stays.count == 1 || openMap != nil {
                 Button {

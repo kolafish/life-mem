@@ -70,6 +70,8 @@ final class RoutePoint {
     var longitude: Double
     var accuracy: Double
     var visitName: String?
+    var pauseVisitDecision: String?
+    var pauseVisitName: String?
     var travelMode: String
     var startsNewSegment: Bool
     var startsRecordingRun: Bool?
@@ -113,7 +115,7 @@ enum VisitCorrection {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
         let route: RecordedRoute
-        if stay.isInferred == true {
+        if stay.isInferred == true, stay.sourceArrivalID != nil {
             let id = stay.visitID
             guard let owner = try context.fetch(FetchDescriptor<RecordedRoute>(
                 predicate: #Predicate { $0.persistentModelID == id })).first, owner.isAutomatic == true,
@@ -126,10 +128,16 @@ enum VisitCorrection {
             route = owner
         } else {
             let id = stay.visitID
-            guard !ignore, let point = try context.fetch(FetchDescriptor<RoutePoint>(
+            guard let point = try context.fetch(FetchDescriptor<RoutePoint>(
                 predicate: #Predicate { $0.persistentModelID == id })).first, let owner = point.route
             else { throw Failure.sourceUnavailable }
-            point.visitName = savedName
+            if stay.isInferred == true {
+                point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
+                point.pauseVisitName = ignore ? nil : savedName
+            } else {
+                guard !ignore else { throw Failure.sourceUnavailable }
+                point.visitName = savedName
+            }
             route = owner
         }
         route.visitRevision = UUID()
@@ -152,6 +160,11 @@ struct RouteMemoryKey: Hashable {
         owner = departure
         previous = arrival
         value = "\(arrival.uuidString)/arrival/\(departure.uuidString)"
+    }
+
+    init(owner: UUID, pauseAt: Date) {
+        self.owner = owner
+        value = "\(owner.uuidString)/pause/\(pauseAt.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
     @MainActor func update(in container: ModelContainer, _ edit: (RouteMemory, ModelContext) throws -> Void) throws {

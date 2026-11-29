@@ -195,7 +195,9 @@ private struct JournalMemories: View {
                         .clipShape(.rect(cornerRadius: 10))
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder((scheme == .dark ? Color.white : .black).opacity(0.10)) }
                 }
-                .buttonStyle(.plain).accessibilityLabel("查看照片和语音留言")
+                .buttonStyle(.plain)
+                .disabled(entry.editableMemoryKey == nil)
+                .accessibilityLabel(entry.editableMemoryKey == nil ? "停留照片" : "查看照片和语音留言")
                 if let saved = photo.saved, let duration = saved.voiceDuration {
                     MemoPlayButton(playback: playback, id: saved.id.uuidString, duration: duration) { saved.voiceAudio }
                     if let words = saved.voiceTranscript, !words.isEmpty {

@@ -186,7 +186,7 @@ struct DayPhotoControls: View {
                     LazyVGrid(columns: [.init(.adaptive(minimum: 92))], spacing: 8) {
                         ForEach(pending, id: \.localIdentifier) { asset in
                             Menu {
-                                ForEach(actions.entries.filter { $0.memoryKey != nil }) { entry in
+                                ForEach(actions.entries.filter { $0.editableMemoryKey != nil }) { entry in
                                     Button(actions.name(entry) + " · " + clockRange(entry.startedAt, entry.endedAt)) {
                                         assign(asset, to: entry)
                                     }

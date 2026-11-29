@@ -56,21 +56,26 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
 
 enum SegmentBuilder {
     private static let minimumVisitDuration: TimeInterval = 8 * 60
+    private static let minimumPausedVisitDuration: TimeInterval = 30 * 60
     private static let stayRadius: CLLocationDistance = 60
 
     enum Slice<ID: Hashable> {
         case stay(ArraySlice<LocationPoint<ID>>, center: CLLocationCoordinate2D)
+        case pausedStay(ArraySlice<LocationPoint<ID>>)
         case move(ArraySlice<LocationPoint<ID>>)
 
         var points: ArraySlice<LocationPoint<ID>> {
             switch self {
-            case let .stay(points, _), let .move(points): points
+            case let .stay(points, _), let .pausedStay(points), let .move(points): points
             }
         }
 
         var visitCoordinate: CLLocationCoordinate2D? {
-            if case let .stay(_, center) = self { return center }
-            return nil
+            switch self {
+            case let .stay(_, center): center
+            case let .pausedStay(points): points.first?.coordinate
+            case .move: nil
+            }
         }
     }
 
@@ -78,8 +83,47 @@ enum SegmentBuilder {
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = []
     ) -> [[Slice<ID>]] {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
-            timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
+            let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
+            guard automatic else { return slices }
+            return slices.flatMap { slice -> [Slice<ID>] in
+                guard case let .move(points) = slice else { return [slice] }
+                return splitAtPausedStays(points)
+            }
         }
+    }
+
+    // An explicit stationary suspension and a nearby restart support a possible stop,
+    // even without the walking evidence needed to establish an observed visit.
+    private static func splitAtPausedStays<ID>(_ points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+        var slices: [Slice<ID>] = []
+        var start = points.startIndex
+        var resume = start + 1
+        while resume < points.endIndex {
+            let anchor = points[resume - 1]
+            let next = points[resume]
+            guard isPausedVisit(from: anchor, to: next) else {
+                resume += 1
+                continue
+            }
+            if start < resume - 1 { slices.append(.move(points[start..<(resume - 1)])) }
+            var end = resume + 1
+            while end < points.endIndex, points[end].fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius,
+                  points[end].continuesObservation(after: points[end - 1]) || isPausedVisit(from: points[end - 1], to: points[end]) {
+                end += 1
+            }
+            slices.append(.pausedStay(points[(resume - 1)..<end]))
+            start = end
+            resume = end + 1
+        }
+        if start < points.endIndex { slices.append(.move(points[start...])) }
+        return slices
+    }
+
+    private static func isPausedVisit<ID>(from anchor: LocationPoint<ID>, to next: LocationPoint<ID>) -> Bool {
+        let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
+        return next.startsRecordingRun == true && anchor.mode == .stationary &&
+            (minimumPausedVisitDuration...ArrivalMotion.maximumResumption).contains(gap) &&
+            next.fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius
     }
 
     static func group<ID: Hashable>(

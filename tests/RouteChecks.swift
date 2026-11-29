@@ -9,6 +9,7 @@ struct RouteChecks {
         checkNoteTranscripts()
         checkWeeklyVisits()
         try checkVisitCandidates()
+        try checkInternalPauseVisits()
         try checkTodayPlaceStays()
         try checkAutomaticTrips()
         try checkDrivingStops()
@@ -1634,6 +1635,63 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkInternalPauseVisits() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: .now)
+        let start = midnight.addingTimeInterval(-900)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .automotive, true), (60, 0.02, .automotive, false), (90, 0.02, .stationary, false),
+            (3690, 0.0201, .unknown, true), (3720, 0.0203, .walking, false),
+            (3780, 0.04, .automotive, false), (3810, 0.04, .stationary, false),
+            (12000, 0.04, .unknown, true), (12060, 0.02, .automotive, false), (12120, 0, .automotive, false)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = start
+        for p in route.points { p.startsRecordingRun = p.startsNewSegment }
+        try context.save()
+        func review() -> RouteReview { RouteReview(routes: [route], calendar: calendar) }
+        let initial = review()
+        precondition(initial.journeys.count == 3 && initial.places.isEmpty)
+        let today = initial.days[0], yesterday = initial.days[1]
+        precondition(yesterday.entries.map(\.kind) == [.trip, .visit])
+        precondition(today.entries.map(\.kind) == [.visit, .trip, .visit, .trip])
+        let first = today.entries[0], second = today.entries[2]
+        precondition(first.memoryKey != nil && second.memoryKey != nil && first.memoryKey != second.memoryKey)
+        precondition(yesterday.entries.last?.memoryKey == first.memoryKey && first.startedAt == midnight)
+        precondition(first.endedAt == start.addingTimeInterval(3720) && second.endedAt == start.addingTimeInterval(12000))
+        for entry in [first, second] {
+            let time = entry.startedAt.addingTimeInterval(500)
+            precondition(entry.stay?.isCandidate == true && entry.editableMemoryKey == nil)
+            precondition(today.placement(forPhotoAt: time, coordinate: entry.visitCoordinate, in: nil) == .record(entry.memoryKey!))
+            precondition(today.placement(forPhotoAt: time, coordinate: .init(latitude: 0, longitude: 0), in: nil) == .pending)
+            precondition(today.placement(forPhotoAt: time, coordinate: nil, in: nil) == .pending)
+        }
+        precondition(today.movingDuration + yesterday.movingDuration < 400)
+        try VisitCorrection.save(first.stay!, name: "测试花园", in: context)
+        try VisitCorrection.save(second.stay!, name: nil, ignore: true, in: context)
+        let edited = review()
+        let stop = edited.days[0].entries[0]
+        precondition(stop.editableMemoryKey == first.memoryKey && stop.stay?.visitName == "测试花园")
+        precondition(edited.days[0].entries.map(\.kind) == [.visit, .trip, .trip])
+        precondition(edited.days[0].entries[1].endpoints?.startName == "测试花园")
+        precondition(edited.days[0].entries.last?.memoryKey == today.entries.last?.memoryKey)
+        precondition(edited.days[0].memoryKey(forPhotoAt: second.startedAt.addingTimeInterval(500), coordinate: second.visitCoordinate) == nil)
+        let indexed = RouteSummary(records: [RouteReview.summaryRecord(for: route, calendar: calendar)], calendar: calendar)
+        precondition(edited.places.count == 1 && indexed.places.count == 1 && indexed.journeys.count == 3)
+
+        // Ordinary signal loss and a restart far from the anchor do not establish a visit.
+        for p in route.points where p.startsRecordingRun == true {
+            if p.timestamp == start.addingTimeInterval(3690) { p.startsRecordingRun = false }
+            if p.timestamp == start.addingTimeInterval(12000) { p.longitude = 0.10 }
+        }
+        try context.save()
+        precondition(review().days.flatMap(\.entries).allSatisfy { $0.kind != .visit })
+    }
+
+    @MainActor
     private static func checkVisitCandidates() throws {
         let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -1663,9 +1721,14 @@ struct RouteChecks {
         }
         let projected = candidates()
         precondition(projected.count == 2 && Set(projected.map(\.visitID)).count == 1)
-        precondition(RouteReview(routes: [b, a], calendar: calendar).places.isEmpty)
+        let possible = RouteReview(routes: [b, a], calendar: calendar)
+        let nearMidnight = midnight.addingTimeInterval(300)
+        let possibleKey = possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate)
+        precondition(possible.places.isEmpty && possibleKey != nil)
+        precondition(possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: nil) == nil)
         try VisitCorrection.save(projected[0], name: "测试书店", in: context)
         let confirmed = RouteReview(routes: [b, a], calendar: calendar)
+        precondition(confirmed.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate) == possibleKey)
         precondition(confirmed.places.count == 1 && confirmed.places[0].visitName == "测试书店")
         precondition(confirmed.days.flatMap(\.stays).count == 2)
         let revision = RouteReviewRevision(calendar: calendar, routes: [a, b])
