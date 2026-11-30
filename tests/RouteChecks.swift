@@ -1753,6 +1753,27 @@ struct RouteChecks {
         let separate = day(chain).entries
         precondition(separate.map(\.memoryKey) == [ab, bc] && separate[0].endedAt == separate[1].startedAt)
 
+        // Confirm the linked venue before the ongoing recording has enough fixes to detect a stay.
+        let tail = record(2400, [(0, 0, .unknown, true), (30, 0.00029, .unknown, false)])
+        tail.isFinished = false
+        tail.previousAutomaticRouteID = a.id
+        try context.save()
+        let linked = [tail, a]
+        let candidate = day(linked).entries.first { $0.stay?.isCandidate == true }!
+        try VisitCorrection.save(candidate.stay!, name: "测试大厅", in: context)
+        for i in 2..<24 {
+            let fix = location(longitude: 0.00029, at: tail.startedAt.addingTimeInterval(Double(i * 30)))
+            context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: false, route: tail))
+            tail.pointCount += 1
+        }
+        try context.save()
+        let ongoingVenue = RouteReviewCache().today(routes: linked, now: tail.startedAt.addingTimeInterval(700),
+                                                    calendar: calendar, places: unnamed.snapshot, activeSession: start)
+        let rows = ongoingVenue.review.days[0].entries
+        precondition(rows.count == 1 && rows[0].stay?.visitName == "测试大厅" && rows[0].observedVisits.count == 1)
+        precondition(ongoingVenue.stays.count == 1 && ongoingVenue.stays[0].end == nil)
+        precondition(ongoingVenue.stays[0].startedAt == rows[0].startedAt && rows[0].startedAt == a.startedAt)
+
         let walkOut: [Sample] = [(2910, 0.0011, .walking, false), (2950, 0.0016, .walking, false)]
         let nearby = record(2400, [(0, 0, .stationary, true), (1870, 0, .unknown, true),
                                    (1890, 0.00025, .walking, false), (1920, 0.00053, .walking, false),

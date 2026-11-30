@@ -100,7 +100,7 @@ final class RouteReviewCache {
             return earlier
         }
         if let last = stays.indices.last, stays[last].end == nil, let id = stays[last].visitID,
-           let disposition = review.pauseDecisions[id] {
+           let disposition = review.visitDecisions[id] {
             switch disposition {
             case .ignored: stays.removeLast()
             case let .visit(start): stays[last].startedAt = start
@@ -192,7 +192,7 @@ struct RouteReview {
     let places: [RoutePlace]
     let journeys: [RouteJourney]
 
-    fileprivate let pauseDecisions: [PersistentIdentifier: ResolvedVisitGaps.PauseDecision]
+    fileprivate let visitDecisions: [PersistentIdentifier: ResolvedVisitGaps.VisitDecision]
 
     fileprivate struct Contribution {
         var legacyContentKeys: Set<RouteMemoryKey> = []
@@ -220,7 +220,7 @@ struct RouteReview {
         let resolved = ResolvedVisitGaps(contributions.compactMap { item in
             item.boundary.map { ($0, item.visits) }
         }, calendar: calendar)
-        pauseDecisions = resolved.pauseDecisions
+        visitDecisions = resolved.visitDecisions
         // Link the source trip keys before projecting joined drives into individual days.
         let keyResolver = keyContext.map { sources in
             ResolvedVisitGaps(sources.compactMap { item in item.boundary.map { ($0, item.visits) } }, calendar: calendar)
@@ -551,8 +551,8 @@ struct AutomaticVisitBoundary: Codable, Sendable {
 
 /// A confirmed gap remains editable after a new detector recognizes additional dwell on either edge.
 struct ResolvedVisitGaps {
-    enum PauseDecision { case ignored, visit(Date) }
-    private(set) var pauseDecisions: [PersistentIdentifier: PauseDecision] = [:]
+    enum VisitDecision { case ignored, visit(Date) }
+    private(set) var visitDecisions: [PersistentIdentifier: VisitDecision] = [:]
     private let continuing: [UUID: UUID]
     private(set) var incorporated = Set<PersistentIdentifier>()
     private(set) var foldedPauses: [PersistentIdentifier: Set<PersistentIdentifier>] = [:]
@@ -587,21 +587,21 @@ struct ResolvedVisitGaps {
             let ignored = first.sourceDepartureID.flatMap { sources[$0]?.decision } == "ignored"
             var start = first.startedAt
             var end = last.endedAt
-            var pauseIDs: [PersistentIdentifier] = []
+            var componentIDs: [PersistentIdentifier] = []
             for link in chain {
                 let left = link.sourceArrivalID.flatMap { sources[$0]?.finalPause }
                 let right = link.sourceDepartureID.flatMap { sources[$0]?.initialPause }
                 for pause in [left, right].compactMap({ $0 }) where
                     pause.coordinate.location.distance(from: link.coordinate.location) <= SegmentBuilder.stayRadius {
                     guard incorporated.insert(pause.id).inserted else { continue }
-                    pauseIDs.append(pause.id)
+                    componentIDs.append(pause.id)
                     if !ignored { foldedPauses[first.id, default: []].insert(pause.id) }
                     start = min(start, pause.startedAt)
                     end = max(end, pause.endedAt)
                 }
             }
             if ignored {
-                for id in pauseIDs { pauseDecisions[id] = .ignored }
+                for id in componentIDs { visitDecisions[id] = .ignored }
                 continue
             }
             if first.isConfirmed {
@@ -611,6 +611,7 @@ struct ResolvedVisitGaps {
                     guard edge.coordinate.location.distance(from: first.coordinate.location) <= RouteReview.placeRadius,
                           edge.endedAt == first.startedAt || edge.startedAt == last.endedAt,
                           incorporated.insert(edge.id).inserted else { continue }
+                    componentIDs.append(edge.id)
                     observedEdges[first.id, default: []].append(edge)
                     start = min(start, edge.startedAt)
                     end = max(end, edge.endedAt)
@@ -623,7 +624,7 @@ struct ResolvedVisitGaps {
             visit.sourceArrivalID = first.sourceArrivalID
             visit.sourceDepartureID = first.sourceDepartureID
             visit.lastDepartureID = last.sourceDepartureID
-            for id in pauseIDs { pauseDecisions[id] = .visit(start) }
+            for id in componentIDs { visitDecisions[id] = .visit(start) }
             gaps.append(visit)
         }
     }
