@@ -40,6 +40,17 @@ final class ReviewUITests: XCTestCase {
         #endif
     }
 
+    func testRevokingAutomaticLocationStopsRecordingAndKeepsHistory() {
+        let app = launch(fixture: "automatic-revocation")
+        let alert = app.alerts["Life Mem"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts["自动记录已关闭。允许使用定位后，可以重新开启。"].exists)
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 8))
+    }
+
     func testMoveTripPhotoToPossibleStopAndBack() {
         let app = launch(fixture: "paused-photo")
         app.tabBars.buttons["回顾"].tap()
