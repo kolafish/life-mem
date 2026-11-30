@@ -81,7 +81,7 @@ struct RouteReviewDay: Identifiable {
         guard let rawID = detail.entries.first(where: { $0.memoryKey == visible })?.stay?.visitID,
               entries.contains(where: { entry in
                   entry.memoryKey == canonical && entry.observedVisits.contains { visit in
-                      visit.id == rawID && visit.startedAt <= time && time <= visit.endedAt
+                      visit.id == rawID && visit.observed(at: time)
                   }
               }) else { return .outsideDetail }
         return .record(visible)
@@ -95,7 +95,7 @@ struct RouteReviewDay: Identifiable {
         var needsLocation = false
         for entry in timed {
             guard let stay = entry.stay, let key = entry.memoryKey else { continue }
-            let observed = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }
+            let observed = entry.observedVisits.first { $0.observed(at: time) }
             if let coordinate {
                 let position = observed?.coordinate ?? stay.coordinate
                 if coordinate.location.distance(from: position.location) <= 150 { stops.insert(key) }
@@ -286,6 +286,12 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var sourceArrivalID: UUID? = nil
     var sourceDepartureID: UUID?
+    var lastDepartureID: UUID?
+    var observedSpans: [DateInterval]?
+
+    func observed(at time: Date) -> Bool {
+        observedSpans?.contains { $0.contains(time) } ?? (startedAt <= time && time <= endedAt)
+    }
     var isConfirmed = false
     var hasMemory: Bool?
     let id: PersistentIdentifier

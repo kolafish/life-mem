@@ -91,28 +91,32 @@ enum SegmentBuilder {
             return slices.flatMap { slice -> [Slice<ID>] in
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
-                let expanded = repeatedPauses(in: points).flatMap { part -> [Slice<ID>] in
-                    guard case let .move(rest) = part else { return [part] }
-                    return splitAtPausedStays(rest)
-                }
-                // Retain edited pause anchors and memory owners from the original timeline.
-                let pauseIDs = Set(expanded.compactMap { part -> ID? in
-                    if case let .pausedStay(p) = part { return p.first?.id }
-                    return nil
-                })
-                let moveIDs = Set(expanded.compactMap { part -> ID? in
-                    if case let .move(p) = part { return p.first?.id }
-                    return nil
-                })
-                let losesOwner = original.contains { part in
-                    guard let id = part.points.first?.id else { return false }
-                    let retained = part.visitCoordinate == nil ? moveIDs.contains(id) : pauseIDs.contains(id)
-                    return !retained && protects(part)
-                }
-                return (losesOwner ? original : expanded).flatMap { part -> [Slice<ID>] in
+                let indoor = repeatedPauses(in: points).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
                     return indoorStays(in: rest)
                 }
+                let expanded = indoor.enumerated().flatMap { index, part -> [Slice<ID>] in
+                    guard case let .move(rest) = part else { return [part] }
+                    let destination = index + 1 < indoor.count ? indoor[index + 1].visitCoordinate : nil
+                    return splitAtPausedStays(rest, approaching: destination)
+                }
+                // A trip's original anchor must still open an editable row. An isolated
+                // zero-distance prefix with that ID cannot own a note or a photo.
+                let byAnchor = Dictionary(uniqueKeysWithValues: expanded.map { ($0.points.first!.id, $0) })
+                for old in original {
+                    let replacement = byAnchor[old.points.first!.id]
+                    if let replacement, old.points.count == replacement.points.count,
+                       (old.visitCoordinate == nil) == (replacement.visitCoordinate == nil) { continue }
+                    guard protects(old) else { continue }
+                    switch (old, replacement) {
+                    case (.pausedStay, .pausedStay), (.move, .stay): continue
+                    case let (.move, .move(rest)):
+                        if group(sortedPoints: Array(rest)).contains(where: { $0.distanceMeters > 0 }) { continue }
+                    default: break
+                    }
+                    return original
+                }
+                return expanded
             }
         }
     }
@@ -163,7 +167,7 @@ enum SegmentBuilder {
     }
 
     // A pedestrian can move around inside one venue. Require repeated stationary
-    // fixes around a fixed anchor, enough sampled time and evidence of an approach
+    // fixes in a compact cluster, enough sampled time and evidence of an approach
     // or departure. Walking alone, a drifting centre or a silent interval cannot qualify.
     private static func indoorStays<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
@@ -208,7 +212,9 @@ enum SegmentBuilder {
 
     // An explicit stationary suspension and a nearby restart support a possible stop,
     // even without the walking evidence needed to establish an observed visit.
-    private static func splitAtPausedStays<ID>(_ points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+    private static func splitAtPausedStays<ID>(
+        _ points: ArraySlice<LocationPoint<ID>>, approaching destination: CLLocationCoordinate2D? = nil
+    ) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var resume = start + 1
@@ -224,6 +230,13 @@ enum SegmentBuilder {
             while end < points.endIndex, points[end].fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius,
                   points[end].continuesObservation(after: points[end - 1]) || isPausedVisit(from: points[end - 1], to: points[end]) {
                 end += 1
+            }
+            if end == points.endIndex, let destination, anchor.fix.distance(from: destination.location) > indoorRadius {
+                // A second established venue inside the wider restart radius proves a departure.
+                // Keep the walk from the last nearby rest or restart to the next venue.
+                end = (points[resume..<end].lastIndex {
+                    ($0.mode == .stationary || $0.startsRecordingRun == true) && $0.fix.distance(from: anchor.fix) <= indoorRadius
+                } ?? resume) + 1
             }
             slices.append(.pausedStay(points[(resume - 1)..<end]))
             start = end

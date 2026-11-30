@@ -130,8 +130,9 @@ final class RouteReviewCache {
             let next = included[index]
             index += 1
             guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
-                  next.arrivalDecision != "confirmed", previous.endedAtRest == true,
-                  let head = boundary(next), let tail = boundary(previous), head.continuesDrive(from: tail) else { continue }
+                  previous.endedAtRest == true, let head = boundary(next), let tail = boundary(previous),
+                  head.continuesDrive(from: tail) || (head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
+            else { continue }
             ids.insert(id)
             included.append(previous)
         }
@@ -297,6 +298,9 @@ struct RouteReview {
                 startsWithVisit: first.visitCoordinate != nil, endsWithVisit: last.visitCoordinate != nil,
                 endedAtRest: route.endedAtRest == true,
                 decision: route.arrivalDecision, name: route.arrivalName)
+            if let previous = route.previousAutomaticRouteID {
+                contribution.boundary?.hasArrivalMemory = annotated.contains(RouteMemoryKey(arrival: previous, departure: route.id).value)
+            }
         }
         for (index, slices) in runs.enumerated() {
             for (sliceIndex, slice) in slices.enumerated() {
@@ -329,7 +333,6 @@ struct RouteReview {
                     var observation = RouteVisit(id: first.id, date: firstDay, startedAt: first.timestamp, endedAt: last.timestamp, coordinate: visit)
                     observation.visitName = edits[first.id]
                     observation.hasMemory = annotated.contains(key.value)
-                    contribution.visits.append(observation)
                     // A compact indoor visit can span a short gap. Preserve its timeline row
                     // while keeping the unsampled time out of coverage, including across midnight.
                     var spans: [DateInterval] = []
@@ -339,6 +342,8 @@ struct RouteReview {
                         spanStart = b.timestamp
                     }
                     if !spans.isEmpty { spans.append(DateInterval(start: spanStart, end: last.timestamp)) }
+                    observation.observedSpans = spans.isEmpty ? nil : spans
+                    contribution.visits.append(observation)
                     let pointsByDay = Dictionary(grouping: slice.points) { calendar.startOfDay(for: $0.timestamp) }
                     for (day, points) in pointsByDay {
                         let segments = SegmentBuilder.group(sortedPoints: points)
@@ -472,6 +477,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
     let endsWithVisit: Bool
     let endedAtRest: Bool
 
+    var hasArrivalMemory: Bool?
     var initialPause: RouteVisit?
     var finalPause: RouteVisit?
     var startsDriving = false
@@ -483,7 +489,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
     func continuesDrive(from previous: Self) -> Bool {
         self.previous == previous.routeID && session == previous.session && previous.endedAtRest &&
             previous.endsDriving && startsDriving && !previous.endsWithVisit && !startsWithVisit &&
-            decision != "confirmed" && (0...ArrivalMotion.maximumResumption).contains(start.timeIntervalSince(previous.end)) &&
+            decision != "confirmed" && hasArrivalMemory != true && (0...ArrivalMotion.maximumResumption).contains(start.timeIntervalSince(previous.end)) &&
             previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
     }
 
@@ -492,7 +498,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
             guard continuing[departure.routeID] == nil, let previous = departure.previous, let arrival = sources[previous],
                   arrival.endedAtRest, arrival.session == departure.session,
                   departure.decision != "ignored" || arrival.finalPause != nil || departure.initialPause != nil,
-                  departure.decision == "confirmed" || ((!arrival.endsWithVisit || arrival.finalPause != nil) &&
+                  departure.decision == "confirmed" || departure.hasArrivalMemory == true || ((!arrival.endsWithVisit || arrival.finalPause != nil) &&
                       (!departure.startsWithVisit || departure.initialPause != nil)),
                   departure.start.timeIntervalSince(arrival.end) >= 8 * 60,
                   departure.start.timeIntervalSince(arrival.end) <= 24 * 3600,
@@ -501,7 +507,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
             if arrival.finalPause != nil || departure.initialPause != nil {
                 let from = arrival.finalPause?.coordinate ?? arrival.destination.coordinate
                 let to = departure.initialPause?.coordinate ?? departure.origin.coordinate
-                guard from.location.distance(from: to.location) <= SegmentBuilder.stayRadius || departure.decision == "confirmed" else { return nil }
+                guard from.location.distance(from: to.location) <= SegmentBuilder.stayRadius || departure.decision == "confirmed" || departure.hasArrivalMemory == true else { return nil }
             }
             var visit = RouteVisit(id: departure.id, date: calendar.startOfDay(for: arrival.end), startedAt: arrival.end,
                                    endedAt: departure.start, coordinate: arrival.destination.coordinate)
@@ -529,32 +535,56 @@ struct ResolvedVisitGaps {
             return (next.routeID, id)
         })
         let candidates = AutomaticVisitBoundary.candidates(in: sources, continuing: continuing, calendar: calendar)
+        // One recording can be both the departure of one gap and the arrival of the
+        // next. Join through it only when the same compact pause covers the whole route.
+        // The first boundary owns the editable decision. A separately edited later
+        // boundary keeps its own row and attachments.
+        var chains: [[RouteVisit]] = []
         for candidate in candidates.sorted(by: { $0.startedAt < $1.startedAt }) {
-            let left = candidate.sourceArrivalID.flatMap { sources[$0]?.finalPause }
-            let right = candidate.sourceDepartureID.flatMap { sources[$0]?.initialPause }
-            if let departure = candidate.sourceDepartureID, sources[departure]?.decision == "ignored" {
-                for pause in [left, right].compactMap({ $0 }) { incorporated.insert(pause.id) }
-                continue
+            if let last = chains.indices.last, let previous = chains[last].last,
+               let middleID = candidate.sourceArrivalID, previous.sourceDepartureID == middleID,
+               let middle = sources[middleID], let pause = middle.initialPause, pause.id == middle.finalPause?.id,
+               let nextID = candidate.sourceDepartureID, let next = sources[nextID],
+               next.decision == nil, next.hasArrivalMemory != true,
+               chains[last][0].coordinate.location.distance(from: candidate.coordinate.location) <= SegmentBuilder.stayRadius {
+                chains[last].append(candidate)
+            } else { chains.append([candidate]) }
+        }
+        for chain in chains {
+            let first = chain[0], last = chain[chain.count - 1]
+            let ignored = first.sourceDepartureID.flatMap { sources[$0]?.decision } == "ignored"
+            var start = first.startedAt
+            var end = last.endedAt
+            for link in chain {
+                let left = link.sourceArrivalID.flatMap { sources[$0]?.finalPause }
+                let right = link.sourceDepartureID.flatMap { sources[$0]?.initialPause }
+                for pause in [left, right].compactMap({ $0 }) where
+                    pause.coordinate.location.distance(from: link.coordinate.location) <= SegmentBuilder.stayRadius {
+                    incorporated.insert(pause.id)
+                    start = min(start, pause.startedAt)
+                    end = max(end, pause.endedAt)
+                }
             }
-            let before = candidate.isConfirmed ? candidate.sourceArrivalID.flatMap { byRoute[$0]?.last } : nil
-            let after = candidate.isConfirmed ? candidate.sourceDepartureID.flatMap { byRoute[$0]?.first } : nil
-            var start = candidate.startedAt
-            var end = candidate.endedAt
-            // Independently named observations retain their own edit owner.
-            for edge in [left, right, before, after].compactMap({ $0 }) where !edge.isConfirmed && edge.visitName == nil && edge.hasMemory != true {
-                guard edge.coordinate.location.distance(from: candidate.coordinate.location) <= RouteReview.placeRadius,
-                      edge.endedAt == candidate.startedAt || edge.startedAt == candidate.endedAt,
-                      incorporated.insert(edge.id).inserted else { continue }
-                if edge.id != left?.id && edge.id != right?.id { observedEdges[candidate.id, default: []].append(edge) }
-                start = min(start, edge.startedAt)
-                end = max(end, edge.endedAt)
+            if ignored { continue }
+            if first.isConfirmed {
+                let before = first.sourceArrivalID.flatMap { byRoute[$0]?.last }
+                let after = last.sourceDepartureID.flatMap { byRoute[$0]?.first }
+                for edge in [before, after].compactMap({ $0 }) where !edge.isConfirmed && edge.visitName == nil && edge.hasMemory != true {
+                    guard edge.coordinate.location.distance(from: first.coordinate.location) <= RouteReview.placeRadius,
+                          edge.endedAt == first.startedAt || edge.startedAt == last.endedAt,
+                          incorporated.insert(edge.id).inserted else { continue }
+                    observedEdges[first.id, default: []].append(edge)
+                    start = min(start, edge.startedAt)
+                    end = max(end, edge.endedAt)
+                }
             }
-            var visit = RouteVisit(id: candidate.id, date: calendar.startOfDay(for: start), startedAt: start,
-                                   endedAt: end, coordinate: candidate.coordinate)
-            visit.isConfirmed = candidate.isConfirmed
-            visit.visitName = candidate.visitName
-            visit.sourceArrivalID = candidate.sourceArrivalID
-            visit.sourceDepartureID = candidate.sourceDepartureID
+            var visit = RouteVisit(id: first.id, date: calendar.startOfDay(for: start), startedAt: start,
+                                   endedAt: end, coordinate: first.coordinate)
+            visit.isConfirmed = first.isConfirmed
+            visit.visitName = first.visitName
+            visit.sourceArrivalID = first.sourceArrivalID
+            visit.sourceDepartureID = first.sourceDepartureID
+            visit.lastDepartureID = last.sourceDepartureID
             gaps.append(visit)
         }
     }
@@ -636,7 +666,7 @@ struct ConfirmedVisitEdges {
 
     init(visits: [RouteVisit]) {
         let confirmed = visits.filter(\.isConfirmed)
-        starts = Dictionary(confirmed.compactMap { v in v.sourceDepartureID.map { ($0, v) } }, uniquingKeysWith: { first, _ in first })
+        starts = Dictionary(confirmed.compactMap { v in (v.lastDepartureID ?? v.sourceDepartureID).map { ($0, v) } }, uniquingKeysWith: { first, _ in first })
         ends = Dictionary(confirmed.compactMap { v in v.sourceArrivalID.map { ($0, v) } }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -763,7 +793,8 @@ struct TodayPlaceStay: Identifiable {
                     finish()
                     // A completed visit has its own review row. At the live tail, Today
                     // can still extend the stay while the recorder is resting here.
-                    if route.id == relevant.first?.id, index == slices.count - 1, route.endedAtRest == true,
+                    let observed: Bool = if case .stay = slice { true } else { false }
+                    if route.id == relevant.first?.id, index == slices.count - 1, route.endedAtRest == true || (observed && !route.isFinished),
                        let activeSession, activeSession == route.automaticSessionStart, let anchor = points.first,
                        !route.points.contains(where: { $0.persistentModelID == anchor.id && $0.pauseVisitDecision == "ignored" }) {
                         pending = Self(run: points, places: places, session: activeSession, stopped: true, legacyEnd: false)
