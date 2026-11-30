@@ -23,6 +23,14 @@ struct MemorySearchView: View {
             }
         }
         .searchable(text: $query, prompt: "搜索一句话或照片语音")
+        .navigationDestination(for: MemorySearchResult.self) { result in
+            if let full = result.fullPhotoDay {
+                RouteDayReviewView(day: result.day, focus: result.entry.id, fullPhotoDay: full)
+                    .environment(\.currentRouteReview, nil)
+            } else {
+                RouteDayReviewView(day: result.day, focus: result.entry.id)
+            }
+        }
     }
 }
 
@@ -32,6 +40,8 @@ private struct MemoryResults: View {
     let filter: MemorySearchFilter
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var library = DayPhotoLibrary()
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var reader = MemorySearchReader()
@@ -48,7 +58,7 @@ private struct MemoryResults: View {
     private struct Response {
         let request: Request
         let content: MemorySearchContent
-        let dates: [String: Date]
+        let assets: [String: MemorySearchContent.LibraryAsset]
     }
 
     var body: some View {
@@ -56,7 +66,7 @@ private struct MemoryResults: View {
         Group {
             if let response, response.request == request {
                 resultList(MemorySearch.results(term: term, filter: filter, content: response.content, days: days,
-                                                calendar: calendar, assetDates: response.dates))
+                                                calendar: calendar, libraryAssets: response.assets))
             } else if failed == request {
                 ContentUnavailableView {
                     Label("暂时无法读取记忆", systemImage: "magnifyingglass")
@@ -68,10 +78,13 @@ private struct MemoryResults: View {
                 try await Task.sleep(for: .milliseconds(180))
                 let content = try await reader.read(term: term, filter: filter, container: context.container)
                 try Task.checkCancellation()
-                let ids = Set(content.photos.compactMap { $0.taken == nil ? $0.assetID : nil })
-                let dates = await Self.assetDates(for: ids)
+                let ids = Set(content.photos.compactMap { $0.requiresLibraryAsset || $0.taken == nil ? $0.assetID : nil })
+                let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+                let canRead = !ids.isEmpty && (access == .authorized || access == .limited)
+                library.observe(canRead && scenePhase == .active)
+                let assets = canRead ? await Self.libraryAssets(for: ids) : [:]
                 try Task.checkCancellation()
-                response = Response(request: request, content: content, dates: dates)
+                response = Response(request: request, content: content, assets: assets)
             } catch {
                 if !Task.isCancelled { failed = request }
             }
@@ -79,16 +92,21 @@ private struct MemoryResults: View {
         .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
             revision += 1
         }
+        .onChange(of: library.revision) { revision += 1 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { revision += 1 } else { library.observe(false) }
+        }
+        .onDisappear { library.observe(false) }
     }
 
-    private static func assetDates(for ids: Set<String>) async -> [String: Date] {
-        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard !ids.isEmpty, access == .authorized || access == .limited else { return [:] }
+    private static func libraryAssets(for ids: Set<String>) async -> [String: MemorySearchContent.LibraryAsset] {
         return await Task.detached {
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(ids), options: nil)
-            var dates = [String: Date]()
-            assets.enumerateObjects { asset, _, _ in dates[asset.localIdentifier] = asset.creationDate }
-            return dates
+            var visible = [String: MemorySearchContent.LibraryAsset]()
+            assets.enumerateObjects { asset, _, _ in
+                if !asset.isHidden { visible[asset.localIdentifier] = .init(taken: asset.creationDate) }
+            }
+            return visible
         }.value
     }
 
@@ -97,14 +115,7 @@ private struct MemoryResults: View {
             ContentUnavailableView("没有找到记忆", systemImage: "magnifyingglass", description: Text("可以换个词，或调整照片和语音筛选。"))
         } else {
             List(results) { result in
-                NavigationLink {
-                    if let full = result.fullPhotoDay {
-                        RouteDayReviewView(day: result.day, focus: result.entry.id, fullPhotoDay: full)
-                            .environment(\.currentRouteReview, nil)
-                    } else {
-                        RouteDayReviewView(day: result.day, focus: result.entry.id)
-                    }
-                } label: {
+                NavigationLink(value: result) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(result.day.date, format: .dateTime.year().month().day()).font(.caption).foregroundStyle(.secondary)
                         Text(result.day.title(for: result.entry) { resolver.label(near: $0, names: names) }).font(.headline)

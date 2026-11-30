@@ -182,10 +182,11 @@ struct RouteChecks {
         photo.taken = midnight.addingTimeInterval(15)
         photo.setVoice(audio: Data([1]), duration: 1, transcript: "After midnight")
         try writer.save()
-        func results(_ term: String, _ filter: MemorySearchFilter) throws -> [MemorySearchResult] {
+        func results(_ term: String, _ filter: MemorySearchFilter,
+                     assets: [String: MemorySearchContent.LibraryAsset] = [:]) throws -> [MemorySearchResult] {
             let reader = ModelContext(store)
             let content = try MemorySearch.read(term: term, filter: filter, in: reader)
-            return MemorySearch.results(term: term, filter: filter, content: content, days: days, calendar: calendar)
+            return MemorySearch.results(term: term, filter: filter, content: content, days: days, calendar: calendar, libraryAssets: assets)
         }
         let note = try results("river", .all)
         let audio = try results("midnight", .voice)
@@ -194,6 +195,17 @@ struct RouteChecks {
         precondition(note.count == 1 && note[0].snippet.contains("River") && note[0].day.date < midnight)
         precondition(audio.count == 1 && audio[0].day.date == midnight && filtered.first?.day.date == midnight)
         precondition(draft.isEmpty)
+        photo.setVoice(audio: nil, duration: nil, transcript: nil)
+        try writer.save()
+        for term in ["", "river"] {
+            let unavailable = try results(term, .photos)
+            let visible = try results(term, .photos, assets: ["synthetic": .init(taken: nil)])
+            precondition(unavailable.isEmpty && visible.count == 1)
+        }
+        photo.thumbnail = Data([1])
+        try writer.save()
+        let withCopy = try results("", .photos)
+        precondition(withCopy.count == 1)
         photo.hide(in: writer)
         memory.text = "edited"
         try writer.save()

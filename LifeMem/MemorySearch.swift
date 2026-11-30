@@ -7,7 +7,7 @@ enum MemorySearchFilter: String, CaseIterable {
     case voice = "有语音"
 }
 
-struct MemorySearchResult: Identifiable {
+struct MemorySearchResult: Identifiable, Hashable {
     struct ID: Hashable {
         let day: Date
         let entry: RouteReviewEntry.ID
@@ -20,15 +20,23 @@ struct MemorySearchResult: Identifiable {
     let snippet: String
 
     var id: ID { ID(day: day.date, entry: entry.id, legacy: fullPhotoDay != nil) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 struct MemorySearchContent: Sendable {
+    struct LibraryAsset: Sendable {
+        let taken: Date?
+    }
+
     struct Photo: Sendable {
         let key: String
         let assetID: String?
         let taken: Date?
         let transcript: String
         let hasVoice: Bool
+        let requiresLibraryAsset: Bool
     }
 
     let notes: [String: String]
@@ -62,10 +70,19 @@ enum MemorySearch {
         }
         var query = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\MemoryPhoto.added)])
         query.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
-        let photos = try context.fetch(query).compactMap { photo -> MemorySearchContent.Photo? in
+        let matches = try context.fetch(query)
+        let candidateIDs = matches.filter { $0.voiceDuration == nil }.map(\.id)
+        // Project only IDs to check availability without loading external thumbnail data.
+        var referenceQuery = FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
+            candidateIDs.contains($0.id) && $0.thumbnail == nil
+        })
+        referenceQuery.propertiesToFetch = [\.id]
+        let references = candidateIDs.isEmpty ? Set<UUID>() : try Set(context.fetch(referenceQuery).map(\.id))
+        let photos = matches.compactMap { photo -> MemorySearchContent.Photo? in
             guard let key = photo.memory?.key else { return nil }
             return .init(key: key, assetID: photo.assetID, taken: photo.taken,
-                         transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil)
+                         transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
+                         requiresLibraryAsset: references.contains(photo.id))
         }
         return MemorySearchContent(notes: noteText, photos: photos)
     }
@@ -77,7 +94,7 @@ enum MemorySearch {
     }
 
     static func results(term: String, filter: MemorySearchFilter, content: MemorySearchContent,
-                        days: [RouteReviewDay], calendar: Calendar, assetDates: [String: Date] = [:]) -> [MemorySearchResult] {
+                        days: [RouteReviewDay], calendar: Calendar, libraryAssets: [String: MemorySearchContent.LibraryAsset] = [:]) -> [MemorySearchResult] {
         let noteText = content.notes
         let assets = Dictionary(grouping: content.photos, by: \.key)
         let keys = Set(noteText.keys).union(assets.keys)
@@ -102,9 +119,11 @@ enum MemorySearch {
             var snippets: [Int: String] = [:]
             if let note, filter == .all { snippets[0] = note }
             for photo in assets[key, default: []] {
+                let asset = photo.assetID.flatMap { libraryAssets[$0] }
+                guard !photo.requiresLibraryAsset || asset != nil else { continue }
                 let words = photo.transcript
                 guard term.isEmpty || note != nil || words.localizedStandardContains(term) else { continue }
-                let taken = photo.taken ?? photo.assetID.flatMap { assetDates[$0] }
+                let taken = photo.taken ?? asset?.taken
                 let date = RouteReviewDay.journalDay(for: taken, on: dates, calendar: calendar)
                 let sameDay = rows.indices.filter { rows[$0].day.date == date }
                 let timed = taken.flatMap { time in sameDay.first {
