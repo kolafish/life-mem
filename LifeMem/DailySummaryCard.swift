@@ -7,18 +7,31 @@ struct DailySummaryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("当日概览").font(.headline).accessibilityAddTraits(.isHeader)
-                .padding(.vertical, 4)
-            if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
-                metric("记录跨度", clockRange(start, end), symbol: "clock")
+            VStack(alignment: .leading, spacing: 12) {
+                Text("当日概览").font(.headline).accessibilityAddTraits(.isHeader)
+                if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
+                    Label("记录跨度 · \(clockRange(start, end))", systemImage: "clock")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Divider()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        metrics.fixedSize(horizontal: true, vertical: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    VStack(alignment: .leading, spacing: 10) { metrics }
+                }
             }
-            HStack(spacing: 8) {
-                metric("移动里程", routeDistance(day.movingDistanceMeters), symbol: "point.topleft.down.to.point.bottomright.curvepath")
-                metric("移动耗时", routeDuration(day.movingDuration), symbol: "timer")
-            }
+            .routeCard()
             stayDistribution
         }
         .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var metrics: some View {
+        metric("移动里程", routeDistance(day.movingDistanceMeters), symbol: "point.topleft.down.to.point.bottomright.curvepath")
+        metric("移动耗时", routeDuration(day.movingDuration), symbol: "timer")
     }
 
     private func metric(_ title: String, _ value: String, symbol: String) -> some View {
@@ -30,8 +43,6 @@ struct DailySummaryCard: View {
                 .font(.title3.weight(.semibold).monospacedDigit())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 
@@ -47,21 +58,24 @@ struct DailySummaryCard: View {
                 Text("当天没有观测到持续停留").font(.footnote).foregroundStyle(.secondary)
             } else {
                 GeometryReader { geometry in
-                    HStack(spacing: 0) {
+                    let available = max(0, geometry.size.width - CGFloat(categories.count - 1) * 2)
+                    HStack(spacing: 2) {
                         ForEach(categories) { category in
-                            Rectangle()
+                            Capsule()
                                 .fill(category.mapColor)
-                                .frame(width: geometry.size.width * (durations[category, default: 0] / total))
+                                .frame(width: available * (durations[category, default: 0] / total))
                         }
                     }
                 }
                 .frame(height: 7)
-                .clipShape(.capsule)
                 .accessibilityHidden(true)
                 ForEach(categories) { category in
                     HStack(alignment: .firstTextBaseline) {
-                        Label(category == .other ? "其他停留" : category.title, systemImage: category.symbol)
-                            .foregroundStyle(category == .other ? Color.secondary : Color.primary)
+                        Label {
+                            Text(category == .other ? "其他停留" : category.title)
+                        } icon: {
+                            Image(systemName: category.symbol).foregroundStyle(category.mapColor)
+                        }
                         Spacer(minLength: 8)
                         Text(routeDuration(durations[category, default: 0])).monospacedDigit()
                     }
@@ -70,8 +84,6 @@ struct DailySummaryCard: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 14))
+        .routeCard()
     }
 }

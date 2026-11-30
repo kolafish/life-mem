@@ -46,9 +46,10 @@ struct TimelineSegmentRow: View {
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RouteRowButtonStyle())
             .accessibilityIdentifier("timeline-entry")
             .accessibilityAddTraits(selected ? .isSelected : [])
+            if selected { Divider().padding(.vertical, 4) }
             if let key = entry.editableNoteKey {
                 EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), selected: selected || showMemoryActions)
             } else if let key = entry.memoryKey {
@@ -102,8 +103,14 @@ struct TimelineSegmentRow: View {
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(selected ? Color.indigo.opacity(0.09) : Color(uiColor: .secondarySystemGroupedBackground),
-                    in: .rect(cornerRadius: 14))
+        .background(showMemoryActions ? Color.clear : RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: RouteStyle.cardRadius)
+                    .strokeBorder(.indigo.opacity(0.65), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {

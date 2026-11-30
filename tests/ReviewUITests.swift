@@ -192,6 +192,17 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
     }
 
+    func testTimelineDisplaysRecordingBreak() {
+        let app = launch(fixture: "interrupted-day")
+        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        let gap = app.staticTexts["记录中断"]
+        XCTAssertTrue(revealTimelineControl(gap, in: app))
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "Recording break in timeline"
+        screen.lifetime = .keepAlways
+        add(screen)
+    }
+
     func testDailyMapAndTimelineSelection() {
         let app = launch(fixture: "mainland-day")
         app.tabBars.buttons["回顾"].tap()
@@ -203,12 +214,12 @@ final class ReviewUITests: XCTestCase {
         let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(preview.frame.height, 160)
-        XCTAssertFalse(app.buttons["展开地图"].exists)
+        XCTAssertTrue(app.buttons["展开地图"].isHittable)
         let previewStop = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         XCTAssertTrue(previewStop.waitForExistence(timeout: 5), app.debugDescription)
         let blankMap = CGVector(dx: 0.78, dy: 0.22)
-        preview.coordinate(withNormalizedOffset: blankMap).tap()
+        app.buttons["展开地图"].tap()
         XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
         let marker = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch

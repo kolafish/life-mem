@@ -199,8 +199,13 @@ struct RouteMapContainer: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(selected ? Color.indigo : category?.mapColor ?? .teal, in: .capsule)
-            .foregroundStyle(.white)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(selected ? Color.indigo : RouteStyle.surface, in: .capsule)
+            .overlay {
+                if !selected {
+                    Capsule().strokeBorder(category?.mapColor ?? .teal, lineWidth: 1.5)
+                }
+            }
             .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
