@@ -49,6 +49,8 @@ private struct DailyJournal: View {
     @State private var sharing = false
     private var file: JournalEditionFile { JournalEditionFile(directory: directory, day: day.date, calendar: calendar) }
 
+    private var source: RouteReviewDay { edition?.source(for: day) ?? day }
+
     private func load() {
         do { edition = try file.read(); loadError = nil }
         catch { edition = nil; loadError = error }
@@ -62,7 +64,7 @@ private struct DailyJournal: View {
         Group {
             if let edition {
                 let picked = edition.project(day)
-                let dates = day.journalAttachmentDays(in: review?.days ?? [day])
+                let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
                 Group {
                     if picked.entries.isEmpty {
                         ContentUnavailableView {
@@ -79,7 +81,7 @@ private struct DailyJournal: View {
                     }
                 }
                 .sheet(isPresented: $sharing) {
-                    JournalShare(day: day, picked: picked, title: edition.title, dates: dates, name: name)
+                    JournalShare(day: source, picked: picked, title: edition.title, dates: dates, name: name)
                 }
             } else if let loadError {
                 ContentUnavailableView {
@@ -93,10 +95,10 @@ private struct DailyJournal: View {
             } else { ProgressView() }
         }
         .task(id: file.url) { load() }
-        .modifier(DayPhotoSource(day: day, library: library, enabled: matchPhotos))
+        .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
-            JournalEditor(day: day, edition: edition ?? JournalEdition(selected: []), name: name) { value in
+            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true), name: name) { value in
                 if loadError is DecodingError { try file.recover(with: value) }
                 else { try file.save(value) }
                 edition = value
@@ -108,7 +110,7 @@ private struct DailyJournal: View {
     }
 
     private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]]) -> some View {
-        let placement = JournalMediaPlacement(day: self.day, picked: day)
+        let placement = JournalMediaPlacement(day: source, picked: day)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {

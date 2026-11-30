@@ -83,39 +83,41 @@ enum SegmentBuilder {
 
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
+        legacyJournal: Bool = false, refinedObservation: (ID) -> Void = { _ in },
         protects: (Slice<ID>) -> Bool = { _ in false }
     ) -> [[Slice<ID>]] {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
             let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
             guard automatic else { return slices }
-            return slices.flatMap { slice -> [Slice<ID>] in
+            return slices.enumerated().flatMap { outerIndex, slice -> [Slice<ID>] in
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
+                if legacyJournal { return original }
                 let indoor = repeatedPauses(in: points).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
                     return indoorStays(in: rest)
                 }
                 let expanded = indoor.enumerated().flatMap { index, part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
-                    let destination = index + 1 < indoor.count ? indoor[index + 1].visitCoordinate : nil
+                    let following = index + 1 < indoor.count ? indoor[index + 1] :
+                        (outerIndex + 1 < slices.count ? slices[outerIndex + 1] : nil)
+                    let destination = following?.visitCoordinate
                     return splitAtPausedStays(rest, approaching: destination)
                 }
-                // A trip's original anchor must still open an editable row. An isolated
-                // zero-distance prefix with that ID cannot own a note or a photo.
+                // An older trip's note and manual photos describe the original journey.
+                // Give a newly shortened or reclassified observation a separate memory key.
                 let byAnchor = Dictionary(uniqueKeysWithValues: expanded.map { ($0.points.first!.id, $0) })
+                var changedObservations: [ID] = []
                 for old in original {
-                    let replacement = byAnchor[old.points.first!.id]
+                    let id = old.points.first!.id
+                    let replacement = byAnchor[id]
                     if let replacement, old.points.count == replacement.points.count,
                        (old.visitCoordinate == nil) == (replacement.visitCoordinate == nil) { continue }
-                    guard protects(old) else { continue }
-                    switch (old, replacement) {
-                    case (.pausedStay, .pausedStay), (.move, .stay): continue
-                    case let (.move, .move(rest)):
-                        if group(sortedPoints: Array(rest)).contains(where: { $0.distanceMeters > 0 }) { continue }
-                    default: break
-                    }
-                    return original
+                    if protects(old) { return original }
+                    if case .move = old, let replacement, case .pausedStay = replacement { continue }
+                    if case .move = old, replacement != nil { changedObservations.append(id) }
                 }
+                changedObservations.forEach(refinedObservation)
                 return expanded
             }
         }

@@ -167,9 +167,10 @@ struct RouteMemoryKey: Hashable {
     let value: String
     var previous: UUID?
 
-    init(owner: UUID, start: Date) {
+    init(owner: UUID, start: Date, refined: Bool = false) {
         self.owner = owner
-        value = "\(owner.uuidString)/observation/\(start.timeIntervalSinceReferenceDate.bitPattern)"
+        let kind = refined ? "venue-observation" : "observation"
+        value = "\(owner.uuidString)/\(kind)/\(start.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
     init(arrival: UUID, departure: UUID) {

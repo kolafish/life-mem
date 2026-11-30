@@ -39,6 +39,7 @@ struct RouteReviewEntry: Identifiable {
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var observedVisits: [RouteVisit] = []
+    var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
     let followsGap: Bool
     let segments: [RouteActivitySegment]
@@ -64,6 +65,8 @@ struct RouteReviewDay: Identifiable {
 
     let date: Date
     let entries: [RouteReviewEntry]
+    var legacyJournal: LegacyJournalTimeline?
+    var usesLegacyJournal = false
 
     enum PhotoPlacement: Equatable {
         case record(RouteMemoryKey), pending, outsideDetail
@@ -80,9 +83,7 @@ struct RouteReviewDay: Identifiable {
         if visible == canonical { return .record(visible) }
         guard let rawID = detail.entries.first(where: { $0.memoryKey == visible })?.stay?.visitID,
               entries.contains(where: { entry in
-                  entry.memoryKey == canonical && entry.observedVisits.contains { visit in
-                      visit.id == rawID && visit.observed(at: time)
-                  }
+                  entry.memoryKey == canonical && (entry.foldedPauses.contains(rawID) || entry.observedVisits.contains { $0.id == rawID })
               }) else { return .outsideDetail }
         return .record(visible)
     }

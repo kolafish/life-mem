@@ -1699,13 +1699,40 @@ struct RouteChecks {
         c.previousAutomaticRouteID = b.id
         try context.save()
         let chain = [c, b, a]
-        let entry = day(chain).entries[0]
+        let originalDay = day(chain)
+        let ab = RouteMemoryKey(arrival: a.id, departure: b.id)
+        let bc = RouteMemoryKey(arrival: b.id, departure: c.id)
+        let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        for (key, range) in [(ab, 1310.0...2400.0), (bc, 3710.0...4800.0)] {
+            let edition = JournalEdition(selected: [key.value])
+            let picked = edition.project(originalDay)
+            precondition(picked.entries.count == 1 && picked.entries[0].startedAt == start.addingTimeInterval(range.lowerBound))
+            precondition(picked.entries[0].endedAt == start.addingTimeInterval(range.upperBound))
+            let source = edition.source(for: originalDay)
+            let photo = source.memoryKey(forPhotoAt: start.addingTimeInterval(4000), coordinate: coordinate)!
+            let export = JournalMediaPlacement(day: source, picked: picked)
+            precondition(export.includes(photo, entry: picked.entries[0], taken: start.addingTimeInterval(4000)) == (key == bc))
+        }
+        let entry = originalDay.entries[0]
+        c.endedAtRest = true
+        let unnamed = RoutePlaceNames(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let active = RouteReviewCache().today(routes: chain, now: start.addingTimeInterval(6800), calendar: calendar,
+                                              places: unnamed.snapshot, activeSession: start)
+        precondition(active.stays.count == 1 && active.stays[0].startedAt == entry.startedAt && active.stays[0].end == nil)
+        precondition(originalDay.placement(forPhotoAt: start.addingTimeInterval(300), coordinate: coordinate, in: day([a])) ==
+                     .record(day([a]).entries[0].memoryKey!))
         precondition(day(chain).entries.count == 1 && entry.stay?.isCandidate == true)
         precondition(entry.startedAt == a.startedAt && entry.endedAt == c.startedAt.addingTimeInterval(1310))
         try VisitCorrection.save(entry.stay!, name: "测试大厅", in: context)
         precondition(day(chain).entries.count == 1 && day(chain).stays.map(\.visitName) == ["测试大厅"])
         try VisitCorrection.save(entry.stay!, name: nil, ignore: true, in: context)
         precondition(day(chain).entries.isEmpty)
+        b.arrivalDecision = "confirmed"
+        c.arrivalDecision = "confirmed"
+        c.arrivalName = "先前单独确认的地点"
+        try context.save()
+        let separate = day(chain).entries
+        precondition(separate.map(\.memoryKey) == [ab, bc] && separate[0].endedAt == separate[1].startedAt)
 
         let walkOut: [Sample] = [(2910, 0.0011, .walking, false), (2950, 0.0016, .walking, false)]
         let nearby = record(2400, [(0, 0, .stationary, true), (1870, 0, .unknown, true),
@@ -1714,6 +1741,30 @@ struct RouteChecks {
         nearby.previousAutomaticRouteID = a.id
         try context.save()
         precondition(day([nearby, a]).entries.map(\.kind) == [.visit, .trip, .visit, .trip])
+
+        for point in nearby.points where (1980...2880).contains(point.timestamp.timeIntervalSince(nearby.startedAt)) {
+            point.travelMode = TravelMode.stationary.rawValue
+        }
+        try context.save()
+        let stationary = day([nearby, a]).entries
+        precondition(stationary.map(\.kind) == [.visit, .trip, .visit, .trip])
+        precondition(stationary[1].startedAt == nearby.startedAt.addingTimeInterval(1870))
+
+        let outbound = record(0, indoor(0, x: 0) +
+                             [(930, 0.0004, .walking, false), (960, 0.0009, .walking, false), (990, 0.0016, .walking, false)])
+        try context.save()
+        let oldKey = RouteMemoryKey(owner: outbound.id, start: start)
+        let indoorKey = day([outbound]).entries.first!.memoryKey!
+        precondition(indoorKey != oldKey)
+        try indoorKey.update(in: store) { memory, _ in memory.text = "新停留的留言" }
+        precondition(day([outbound]).entries.first?.kind == .visit && day([outbound]).entries.first?.memoryKey == indoorKey)
+        try oldKey.update(in: store) { memory, writer in
+            memory.text = "旧行程的留言"
+            let photo = try memory.attachment(for: "outbound", in: writer)
+            photo.taken = start.addingTimeInterval(990)
+        }
+        let retainedTrip = day([outbound]).entries.first { $0.memoryKey == oldKey }
+        precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
 
         let old = record(0, [(0, 0, .unknown, true)] + indoor(180, x: 0) +
                          [(1110, 0.0004, .walking, false), (1150, 0.0008, .walking, false), (1190, 0.0012, .walking, false)])
@@ -1742,6 +1793,11 @@ struct RouteChecks {
             precondition(projected.memoryKey(forPhotoAt: start.addingTimeInterval(405), coordinate: nil) == nil)
             precondition(projected.memoryKey(forPhotoAt: start.addingTimeInterval(180), coordinate: nil) != nil)
         }
+
+        let raw = day([arriving]), full = day([leaving, arriving])
+        let gapTime = start.addingTimeInterval(405)
+        precondition(full.placement(forPhotoAt: gapTime, coordinate: coordinate, in: raw) ==
+                     .record(raw.memoryKey(forPhotoAt: gapTime, coordinate: coordinate)!))
 
         let labelsFile = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: labelsFile) }

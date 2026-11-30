@@ -1,18 +1,38 @@
 import Foundation
 
+// Saved selections from before indoor segmentation refer to the old row boundaries.
+// Rebuild those rows only when an existing custom journal is opened.
+final class LegacyJournalTimeline {
+    private let load: () -> [RouteReviewDay]
+    private lazy var days = Dictionary(uniqueKeysWithValues: load().map { ($0.date, $0) })
+
+    init(load: @escaping () -> [RouteReviewDay]) { self.load = load }
+
+    func day(_ date: Date) -> RouteReviewDay {
+        days[date] ?? RouteReviewDay(date: date, entries: [])
+    }
+}
+
 struct JournalEdition: Codable, Equatable {
     var title = ""
     // nil follows the whole day, including later recordings. An empty set is a deliberate empty page.
     var selected: Set<String>?
 
+    var usesIndoorLayout: Bool?
+
+    func source(for day: RouteReviewDay) -> RouteReviewDay {
+        guard selected != nil, usesIndoorLayout != true, let original = day.legacyJournal else { return day }
+        return original.day(day.date)
+    }
+
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
         guard let selected else { return day }
-        let entries = day.entries.flatMap { entry in
+        let entries = source(for: day).entries.flatMap { entry in
             let parts = entry.journalParts
             let included = parts.filter { selected.contains($0.journalKey) }
             return included.count == parts.count ? [entry] : included
         }
-        return RouteReviewDay(date: day.date, entries: entries)
+        return RouteReviewDay(date: day.date, entries: entries, usesLegacyJournal: usesIndoorLayout != true)
     }
 
     mutating func toggle(_ entry: RouteReviewEntry, in day: RouteReviewDay) {
@@ -34,6 +54,7 @@ struct JournalMediaPlacement {
     private let picked: Set<String>
 
     init(day: RouteReviewDay, picked: RouteReviewDay) {
+        let day = picked.usesLegacyJournal ? day.legacyJournal?.day(day.date) ?? day : day
         var groups: [RouteMemoryKey: [RouteReviewEntry]] = [:]
         for entry in day.entries.flatMap(\.journalParts) {
             if let key = entry.memoryKey { groups[key, default: []].append(entry) }
@@ -68,7 +89,7 @@ struct JournalEditionFile {
 
     func read() throws -> JournalEdition {
         do { return try JSONDecoder().decode(JournalEdition.self, from: Data(contentsOf: url)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return JournalEdition() }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return JournalEdition(usesIndoorLayout: true) }
     }
 
     func recover(with edition: JournalEdition) throws {
