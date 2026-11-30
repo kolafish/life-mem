@@ -360,6 +360,30 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("旧版行程留言"))
     }
 
+    func testEditingAfterDayReadFailurePreservesTheNoteAndDraft() {
+        let app = launch(fixture: "photo-day", failDayRead: true)
+        let entry = app.buttons.matching(identifier: "today-entry").firstMatch
+        entry.tap()
+        let readFailure = app.alerts["暂时无法读取这一天的文字和照片"]
+        XCTAssertTrue(readFailure.waitForExistence(timeout: 8))
+        readFailure.buttons["关闭"].tap()
+        let note = app.buttons.matching(identifier: "entry-note").firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        let editor = app.textViews["这次记录的一句话"]
+        XCTAssertEqual(editor.value as? String, "未发布的草稿")
+        app.buttons["关闭"].tap()
+
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "LIFEMEM_UI_TEST_FAIL_DAY_READ")
+        app.launch()
+        entry.tap()
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        XCTAssertTrue(note.label.contains("窗外的树影"))
+        note.tap()
+        XCTAssertEqual(editor.value as? String, "未发布的草稿")
+    }
+
     func testNoteDraftAndSave() {
         let app = launch(fixture: "day")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()
@@ -871,10 +895,11 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
-    private func launch(fixture: String) -> XCUIApplication {
+    private func launch(fixture: String, failDayRead: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
+        if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }
         app.launch()
         return app
     }
