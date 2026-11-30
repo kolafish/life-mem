@@ -82,13 +82,12 @@ private struct EntryNoteEditor: View {
     let title: String
     let time: String
     @State private var text: String
-    private enum Write { case draft, close, publish }
     @State private var saveError = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var dictation = NoteDictation()
     @State private var voiceStart: Task<Void, Never>?
     @FocusState private var typing: Bool
-    @State private var failedWrite: Write = .draft
+    @State private var drafts = NoteDraftSaver()
     @State private var storedDraft: String
 
     init(key: RouteMemoryKey, title: String, time: String, initial: String) {
@@ -111,7 +110,7 @@ private struct EntryNoteEditor: View {
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(.background, in: .rect(cornerRadius: 12))
-                    .onChange(of: text) { _, value in persist(value, operation: .draft) }
+                    .onChange(of: text) { scheduleDraft() }
                 if let message = dictation.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("note-dictation-message")
@@ -140,6 +139,7 @@ private struct EntryNoteEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") {
+                    drafts.cancel()
                     endInput()
                     if text == storedDraft { dismiss() } else { persist(text, operation: .close) }
                 } }
@@ -150,16 +150,17 @@ private struct EntryNoteEditor: View {
             }
             .interactiveDismissDisabled(text != storedDraft)
             .alert("未能保存文字", isPresented: $saveError) {
-                Button("重试") { persist(text, operation: failedWrite) }
-                Button("继续编辑", role: .cancel) {}
+                Button("重试") { if let operation = drafts.retry { persist(text, operation: operation) } }
+                Button("继续编辑", role: .cancel) { drafts.clearRetry() }
             } message: { Text("请检查可用空间，文字仍在编辑框中。") }
         }
         .onChange(of: dictation.phase) { _, phase in
             if phase == .listening { typing = false }
         }
-        .onDisappear { endInput() }
+        .onDisappear { drafts.cancel(); endInput() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || (phase == .inactive && dictation.phase == .listening) {
+                drafts.cancel()
                 endInput()
                 if text != storedDraft { persist(text, operation: .draft) }
             }
@@ -185,7 +186,20 @@ private struct EntryNoteEditor: View {
         }
     }
 
-    private func persist(_ value: String, operation: Write) {
+    private func scheduleDraft() {
+        guard text != storedDraft else { drafts.cancel(); return }
+        guard scenePhase == .active else {
+            persist(text, operation: .draft)
+            return
+        }
+        drafts.schedule {
+            guard text != storedDraft else { return }
+            persist(text, operation: .draft)
+        }
+    }
+
+    private func persist(_ value: String, operation: NoteDraftSaver.Write) {
+        drafts.cancel()
         do {
             try key.update(in: context.container) { memory, _ in
                 if operation != .publish {
@@ -195,10 +209,11 @@ private struct EntryNoteEditor: View {
                     memory.draft = nil
                 }
             }
+            if drafts.retry == operation { drafts.clearRetry() }
             storedDraft = value
             if operation != .draft { dismiss() }
         } catch {
-            failedWrite = operation
+            drafts.failed(operation)
             saveError = true
         }
     }

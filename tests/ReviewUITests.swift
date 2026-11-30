@@ -40,6 +40,17 @@ final class ReviewUITests: XCTestCase {
         #endif
     }
 
+    func testRevokingAutomaticLocationStopsRecordingAndKeepsHistory() {
+        let app = launch(fixture: "automatic-revocation")
+        let alert = app.alerts["Life Mem"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts["自动记录已关闭。允许使用定位后，可以重新开启。"].exists)
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 8))
+    }
+
     func testMoveTripPhotoToPossibleStopAndBack() {
         let app = launch(fixture: "paused-photo")
         app.tabBars.buttons["回顾"].tap()
@@ -377,6 +388,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(input.value as? String, "River walk")
         app.buttons["保存"].tap()
         XCTAssertTrue(note.label.contains("River walk"))
+    }
+
+    func testNoteDraftFlushesWhenEnteringBackground() {
+        let app = launch(fixture: "day")
+        let entry = app.buttons.matching(identifier: "today-entry").firstMatch
+        entry.tap()
+        let note = app.buttons.matching(identifier: "entry-note").firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        let field = app.textViews["这次记录的一句话"]
+        field.tap()
+        field.typeText("last word")
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        app.launch()
+        entry.tap()
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        XCTAssertEqual(field.value as? String, "last word")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(note.label.contains("last word"))
     }
 
     func testJournalSelectionPersistsAndRestrictsSharing() {

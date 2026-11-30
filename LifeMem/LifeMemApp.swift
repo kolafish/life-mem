@@ -76,6 +76,12 @@ struct LifeMemApp: App {
             }
             #endif
             let index = RouteSummaryIndex(file: Self.storageDirectory.appending(path: "daily-summary.json"))
+            #if DEBUG && targetEnvironment(simulator)
+            if ReviewTestFixture.scenario == "automatic-revocation" {
+                let recorder = ReviewTestFixture.replayRevocation(context: container.mainContext, index: index, preferences: preferences)
+                return AppStorage(container: container, recorder: recorder, index: index)
+            }
+            #endif
             let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences)
             return AppStorage(container: container, recorder: recorder, index: index)
         }
@@ -231,6 +237,29 @@ private enum ReviewTestFixture {
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 
     static let staySession = Date.now.addingTimeInterval(-12 * 3600)
+
+    private final class ReplayLocationManager: CLLocationManager {
+        var access = CLAuthorizationStatus.authorizedWhenInUse
+        override var authorizationStatus: CLAuthorizationStatus { access }
+    }
+
+    @MainActor static func replayRevocation(context: ModelContext, index: RouteSummaryIndex, preferences: UserDefaults) -> RouteRecorder {
+        let manager = ReplayLocationManager()
+        let start = Date.now.addingTimeInterval(-60)
+        preferences.set(start, forKey: "automaticRecordingSince")
+        preferences.set(true, forKey: "automaticRecordingEnabled")
+        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager) { receive in
+            for step in 0..<2 {
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(step) * 0.0004), altitude: 0,
+                                     horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(step * 30)))
+                try receive(fix, false)
+            }
+            manager.access = .denied
+            manager.delegate?.locationManagerDidChangeAuthorization?(manager)
+            // An already-enqueued callback must not alter the completed recording.
+            try receive(nil, true)
+        }
+    }
 
     private static func sampleRecording(in directory: URL) throws -> Data {
         let url = directory.appending(path: "test-tone.m4a")

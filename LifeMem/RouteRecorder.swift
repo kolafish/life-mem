@@ -30,15 +30,23 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     private let context: ModelContext
     private let summaryIndex: RouteSummaryIndex
-    private let locationManager = CLLocationManager()
-    private let motionManager = CMMotionActivityManager()
+    typealias LiveLocations = @MainActor (@MainActor (CLLocation?, Bool) throws -> Void) async throws -> Void
+    private let locationManager: CLLocationManager
+    private let motionManager: CMMotionActivityManager
+    private let liveLocations: LiveLocations
     private var recordingStartedAt: Date?
     private var lastPoint: (location: CLLocation, mode: TravelMode)?
     private var sensorMode: TravelMode = .unknown
     private var speedEstimate = SpeedModeEstimate()
     private var recordingID = UUID()
 
-    init(context: ModelContext, summaryIndex: RouteSummaryIndex, preferences: UserDefaults) {
+    init(context: ModelContext, summaryIndex: RouteSummaryIndex, preferences: UserDefaults,
+         locationManager: CLLocationManager = CLLocationManager(),
+         motionManager: CMMotionActivityManager = CMMotionActivityManager(),
+         liveLocations: LiveLocations? = nil) {
+        self.locationManager = locationManager
+        self.motionManager = motionManager
+        self.liveLocations = liveLocations ?? Self.systemLocations
         self.preferences = preferences
         automaticEnabled = preferences.bool(forKey: "automaticRecordingEnabled")
         automaticTrips = AutomaticTrips(context: context)
@@ -106,10 +114,9 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             motionManager.startActivityUpdates(to: .main) { [weak self] activity in
                 guard let activity else { return }
                 MainActor.assumeIsolated {
-                    guard let self, self.automaticEnabled, self.automaticStreamID == streamID,
-                          activity.startDate >= (self.automaticTrips.motionActivity?.since ?? .distantPast) else { return }
+                    guard let self, self.automaticEnabled, self.automaticStreamID == streamID else { return }
                     let mode = activity.confidence == .low ? TravelMode.unknown : Self.detectedMode(for: activity)
-                    self.automaticTrips.motionActivity = (mode, activity.startDate)
+                    self.automaticTrips.receiveMotion(mode, since: activity.startDate)
                 }
             }
         }
@@ -117,17 +124,14 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         backgroundSession = CLBackgroundActivitySession()
         automaticTask = Task {
             do {
-                for try await update in CLLocationUpdate.liveUpdates() {
-                    guard !Task.isCancelled else { return }
-                    guard !isDeletingRoute else { continue }
-                    if let fix = update.location, fix.timestamp < enabledAt { continue }
-                    let stationary: Bool
-                    if #available(iOS 18, *) { stationary = update.stationary }
-                    else { stationary = update.isStationary }
-                    locationUnavailable = update.location == nil && !stationary
-                    try automaticTrips.receive(update.location, stationary: stationary, receivedAt: .now)
+                try await liveLocations { location, stationary in
+                    guard !Task.isCancelled, automaticStreamID == streamID, !isDeletingRoute else { return }
+                    let now = Date.now
+                    guard automaticTrips.acceptsUpdate(at: location?.timestamp ?? now, receivedAt: now) else { return }
+                    locationUnavailable = location == nil && !stationary
+                    try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, automaticStreamID == streamID else { return }
                 stopAutomatic()
                 notice = "自动定位已结束，请重新开启自动记录。"
             } catch {
@@ -137,10 +141,19 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
     }
 
+    private static func systemLocations(_ receive: @MainActor (CLLocation?, Bool) throws -> Void) async throws {
+        for try await update in CLLocationUpdate.liveUpdates() {
+            try Task.checkCancellation()
+            let stationary: Bool
+            if #available(iOS 18, *) { stationary = update.stationary }
+            else { stationary = update.isStationary }
+            try receive(update.location, stationary)
+        }
+    }
+
     private func cancelAutomaticStream() {
         automaticStreamID = UUID()
         motionManager.stopActivityUpdates()
-        automaticTrips.motionActivity = nil
         automaticTask?.cancel()
         automaticTask = nil
         backgroundSession?.invalidate()
@@ -226,7 +239,13 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             throw error
         }
 
-        if wasAutomatic { automaticTrips.forget() }
+        if wasAutomatic {
+            // Start a fresh generation so queued fixes and an older paused route cannot
+            // recreate the deleted trip, including after a process restart.
+            let since = Date.now
+            preferences.set(since, forKey: "automaticRecordingSince")
+            automaticTrips.forget(deletedAt: since)
+        }
         if wasActive {
             activeRoute = nil
             recoveredUnfinishedRoute = false
