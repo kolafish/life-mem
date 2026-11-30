@@ -11,7 +11,7 @@ struct DailySummaryCard: View {
                 Text("当日概览").font(.headline).accessibilityAddTraits(.isHeader)
                 if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
                     Label("记录跨度 · \(clockRange(start, end))", systemImage: "clock")
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(.primary)
                 }
                 Divider()
                 ViewThatFits(in: .horizontal) {

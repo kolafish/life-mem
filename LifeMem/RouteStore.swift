@@ -4,7 +4,7 @@ import SwiftData
 @MainActor
 enum RouteStore {
     static func open(directory: URL) throws -> ModelContainer {
-        let schema = Schema([RecordedRoute.self, RoutePoint.self])
+        let schema = Schema([RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self])
         var directory = directory
         try FileManager.default.createDirectory(
             at: directory,

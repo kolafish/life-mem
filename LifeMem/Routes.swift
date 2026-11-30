@@ -6,9 +6,27 @@ struct RouteReviewRevision: Hashable, Sendable {
     struct RouteVersion: Hashable, Codable, Sendable {
         let id: UUID
         let pointCount: Int
-        var visitRevision: UUID?
-        var endedAtRest: Bool?
-        var isAutomatic: Bool?
+        let visitRevision: UUID?
+        let endedAtRest: Bool?
+        let isAutomatic: Bool?
+        let isFinished: Bool
+        let arrivalDecision: String?
+        let arrivalName: String?
+        let sessionStart: Date?
+        let previousRoute: UUID?
+
+        init(_ route: RecordedRoute) {
+            id = route.id
+            pointCount = route.pointCount
+            visitRevision = route.visitRevision
+            endedAtRest = route.endedAtRest
+            isAutomatic = route.isAutomatic
+            isFinished = route.isFinished
+            arrivalDecision = route.arrivalDecision
+            arrivalName = route.arrivalName
+            sessionStart = route.automaticSessionStart
+            previousRoute = route.previousAutomaticRouteID
+        }
     }
 
     let calendar: Calendar
@@ -22,7 +40,7 @@ struct RouteReviewRevision: Hashable, Sendable {
         resolved.firstWeekday = calendar.firstWeekday
         resolved.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
         self.calendar = resolved
-        self.routes = routes.map { RouteVersion(id: $0.id, pointCount: $0.pointCount, visitRevision: $0.visitRevision, endedAtRest: $0.endedAtRest, isAutomatic: $0.isAutomatic) }
+        self.routes = routes.map(RouteVersion.init)
     }
 }
 
@@ -125,8 +143,7 @@ final class RouteReviewCache {
         var ids = Set(included.map(\.id))
         selectCalendar(calendar)
         func boundary(_ route: RecordedRoute) -> AutomaticVisitBoundary? {
-            let version = RouteReviewRevision.RouteVersion(id: route.id, pointCount: route.pointCount, visitRevision: route.visitRevision,
-                                                         endedAtRest: route.endedAtRest, isAutomatic: route.isAutomatic)
+            let version = RouteReviewRevision.RouteVersion(route)
             if let existing = contributions[version] { return existing.boundary }
             let result = RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
             contributions[version] = result
@@ -232,7 +249,12 @@ struct RouteReview {
         let sharedKeys = keyResolver.sharedTripKeys(routes)
         let inferred = resolved.gaps
         let edges = ConfirmedVisitEdges(visits: inferred)
+        var independentStarts: [Date: Set<RouteReviewEntry.ID>] = [:]
         for contribution in contributions {
+            if contribution.boundary?.previous == nil, let date = contribution.entriesByDay.keys.min(),
+               let first = contribution.entriesByDay[date]?.min(by: { $0.startedAt < $1.startedAt }) {
+                independentStarts[date, default: []].insert(first.id)
+            }
             for (date, entries) in contribution.entriesByDay {
                 entriesByDay[date, default: []] += entries.compactMap { entry in
                     if let stay = entry.stay, resolved.incorporated.contains(stay.visitID) { return nil }
@@ -265,16 +287,17 @@ struct RouteReview {
         } : nil
         let legacyContentKeys = Set(contributions.flatMap(\.legacyContentKeys))
         days = entriesByDay.keys.sorted(by: >).map { date in
-            RouteReviewDay(
-                date: date,
-                entries: resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
-                    guard let from = first.endpoints, let to = next.endpoints else { return nil }
-                    return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
-                                 memoryKey: first.memoryKey,
-                                 kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
-                                 endpoints: from.continuing(to: to), stay: nil)
-                }, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys
-            )
+            var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
+                guard let from = first.endpoints, let to = next.endpoints else { return nil }
+                return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
+                             memoryKey: first.memoryKey,
+                             kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
+                             endpoints: from.continuing(to: to), stay: nil)
+            }
+            for index in entries.indices.dropFirst() where independentStarts[date]?.contains(entries[index].id) == true {
+                entries[index].followsGap = true
+            }
+            return RouteReviewDay(date: date, entries: entries, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
