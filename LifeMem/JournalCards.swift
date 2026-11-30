@@ -2,13 +2,24 @@ import CoreLocation
 import CoreText
 import UIKit
 
+enum JournalPalette {
+    static let paper = UIColor(red: 0.985, green: 0.98, blue: 0.966, alpha: 1)
+    static let ink = UIColor(red: 0.13, green: 0.16, blue: 0.15, alpha: 1)
+    static let accent = UIColor(red: 0.18, green: 0.34, blue: 0.30, alpha: 1)
+
+    static let readingPaper = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.09, green: 0.10, blue: 0.09, alpha: 1) : paper
+    }
+    static let readingAccent = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.65, green: 0.81, blue: 0.72, alpha: 1) : accent
+    }
+}
+
 // Render and release one page at a time. Only flattened pixels leave the app.
 actor JournalCards {
     static let size = CGSize(width: 360, height: 480)
     private let directory: URL
     private let date: String
-    private let ink = UIColor(red: 0.13, green: 0.16, blue: 0.15, alpha: 1)
-    private let accent = UIColor(red: 0.18, green: 0.34, blue: 0.30, alpha: 1)
     private let textWidth: CGFloat = 312
     private let bottom: CGFloat = 457
     private var y: CGFloat = 52
@@ -22,7 +33,7 @@ actor JournalCards {
     }
 
     func introduction(_ title: String, summary: String, day: RouteReviewDay) throws {
-        try write(title.isEmpty ? "当日日记" : title, font: .systemFont(ofSize: 29, weight: .semibold))
+        try write(title.isEmpty ? "当日日记" : title, font: Self.heading(size: 29))
         try write(summary, font: .systemFont(ofSize: 16))
         let paths = day.entries.flatMap { entry -> [[CLLocationCoordinate2D]] in
             if let stay = entry.stay { return [[stay.coordinate]] }
@@ -45,8 +56,8 @@ actor JournalCards {
             ctx.move(to: CGPoint(x: 24, y: top)); ctx.addLine(to: CGPoint(x: 336, y: top)); ctx.strokePath()
         }
         y += 9
-        try write(time, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), color: accent)
-        try write(title, font: .systemFont(ofSize: 21, weight: .semibold))
+        try write(time, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), color: JournalPalette.accent)
+        try write(title, font: Self.heading(size: 21))
         if !note.isEmpty { try write(note, font: .systemFont(ofSize: 17)) }
     }
 
@@ -55,7 +66,7 @@ actor JournalCards {
         let pageBefore = pages.count
         if voice != nil && audio != nil { try finishPage() }
         try ensure(height + 44)
-        if pages.count != pageBefore { try write(entryName, font: .systemFont(ofSize: 14, weight: .semibold), color: accent) }
+        if pages.count != pageBefore { try write(entryName, font: .systemFont(ofSize: 14, weight: .semibold), color: JournalPalette.accent) }
         try ensure(height + 20)
         if let image {
             let ratio = min(textWidth / image.size.width, height / image.size.height)
@@ -68,15 +79,21 @@ actor JournalCards {
                 ctx.restoreGState()
             }
             y += size.height + 9
-        } else { try write("照片当前不可用", font: .systemFont(ofSize: 14), color: accent) }
+        } else { try write("照片当前不可用", font: .systemFont(ofSize: 14), color: JournalPalette.accent) }
         if let audio {
             let url = directory.appending(path: UUID().uuidString + ".m4a")
             try audio.write(to: url, options: .completeFileProtection)
             voice = url
         }
         if let transcript, !transcript.isEmpty {
-            try write("留言 · " + transcript, font: .systemFont(ofSize: 16), color: accent)
+            try write("留言 · " + transcript, font: .systemFont(ofSize: 16), color: JournalPalette.accent)
         }
+    }
+
+    private static func heading(size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .semibold)
+        guard let serif = base.fontDescriptor.withDesign(.serif) else { return base }
+        return UIFont(descriptor: serif, size: size)
     }
 
     private func ensure(_ height: CGFloat) throws {
@@ -84,7 +101,7 @@ actor JournalCards {
     }
 
     private func write(_ string: String, font: UIFont, color: UIColor? = nil) throws {
-        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color ?? ink])
+        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color ?? JournalPalette.ink])
         let setter = CTFramesetterCreateWithAttributedString(text)
         var offset = 0
         while offset < text.length {
@@ -122,9 +139,9 @@ actor JournalCards {
         format.scale = 3
         format.opaque = true
         let data = UIGraphicsImageRenderer(size: Self.size, format: format).jpegData(withCompressionQuality: 0.91) { page in
-            UIColor(red: 0.985, green: 0.98, blue: 0.966, alpha: 1).setFill()
+            JournalPalette.paper.setFill()
             page.fill(CGRect(origin: .zero, size: Self.size))
-            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: accent]
+            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: JournalPalette.accent]
             (date as NSString).draw(at: CGPoint(x: 24, y: 20), withAttributes: style)
             let pageNumber = "\(index)" as NSString
             pageNumber.draw(at: CGPoint(x: 336 - pageNumber.size(withAttributes: style).width, y: 20), withAttributes: style)
