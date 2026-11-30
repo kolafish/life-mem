@@ -6,6 +6,7 @@ struct AnalyticsView: View {
     let summary: RouteSummary?
     let isSelected: Bool
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
     @Environment(RoutePlaceNames.self) private var names
@@ -75,9 +76,9 @@ struct AnalyticsView: View {
                     ProgressView().frame(maxWidth: .infinity)
                 }
             }
-            .padding(16)
+            .padding(RouteStyle.pageMargin)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(RouteStyle.page)
         .navigationTitle("分析")
         .task(id: request) {
             guard let request, let summary,
@@ -165,18 +166,33 @@ struct AnalyticsView: View {
     }
 
     private func timeAllocation(_ data: RouteAnalytics, range: ClosedRange<Date>) -> some View {
-        analyticsCard("时间分配与记录覆盖") {
-            Text("已记录 \(routeDuration(data.trackedDuration)) / \(routeDuration(data.elapsedDuration))")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
+        let elapsed = data.elapsedDuration
+        let tracked = data.trackedDuration
+        let coverage = (elapsed > 0 ? tracked / elapsed : 0).formatted(.percent.precision(.fractionLength(0...1)))
+        let centerFits = typeSize <= .xLarge
+        let metric = VStack(spacing: 2) {
+            Text("已记录").font(.caption)
+            Text(routeDuration(tracked)).font(.headline.monospacedDigit())
+            Text("覆盖 \(coverage)").font(.caption.monospacedDigit())
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("已记录 \(routeDuration(tracked))，覆盖 \(coverage)")
+        .accessibilityIdentifier("analytics-coverage")
+        return analyticsCard("时间分配与记录覆盖") {
+            if !centerFits { metric }
             Chart(data.time) { item in
                 SectorMark(angle: .value("记录时长", item.seconds),
-                           innerRadius: .ratio(0.64), angularInset: 1.5)
+                           innerRadius: .ratio(0.72), angularInset: 1.5)
                     .foregroundStyle(item.use.color)
                     .accessibilityLabel(item.use.title)
                     .accessibilityValue(routeDuration(item.seconds))
             }
-            .frame(height: 170)
+            .frame(height: 176)
+            .overlay {
+                if centerFits { metric.frame(maxWidth: 104).allowsHitTesting(false) }
+            }
+            Text("统计时段 · \(routeDuration(elapsed))")
+                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             ForEach(data.time) { item in
                 HStack(alignment: .firstTextBaseline) {
                     Circle().fill(item.use.color).frame(width: 9, height: 9).accessibilityHidden(true)
@@ -337,19 +353,39 @@ struct AnalyticsView: View {
                 ForEach(RouteAnalytics.PlaceRanking.allCases) { item in Text(item.rawValue).tag(item) }
             }
             .pickerStyle(.menu)
+            .accessibilityIdentifier("analytics-ranking")
             .frame(minHeight: 44)
             ForEach(top) { item in
                 let coordinate = item.place.coordinate
                 let title = item.place.visitName ?? resolver.label(near: coordinate, names: names) ?? "停留地点 \(report.placeNumbers[item.id, default: 1])"
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.subheadline.weight(.medium))
+                    let visits = "\(item.visits) 次到访"
+                    let duration = routeDuration(item.seconds)
+                    let value = rank == .visits ? Double(item.visits) : item.seconds
+                    let name = Text(title).font(.subheadline.weight(.medium))
+                    let metric = Text(rank == .visits ? visits : duration)
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) {
+                            name.fixedSize()
+                            Spacer(minLength: 8)
+                            metric.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            name
+                            metric
+                        }
+                    }
                     GeometryReader { geometry in
-                        Capsule().fill(names.category(for: coordinate)?.mapColor ?? .teal)
-                            .frame(width: geometry.size.width * (rank == .visits ? Double(item.visits) : item.seconds) / maximum)
+                        Capsule().fill(Color.primary.opacity(0.09))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(names.category(for: coordinate)?.mapColor ?? .teal)
+                                    .frame(width: maximum > 0 ? geometry.size.width * value / maximum : 0)
+                            }
                     }
                     .frame(height: 7)
                     .accessibilityHidden(true)
-                    Text("\(item.visits) 次到访 · \(routeDuration(item.seconds))")
+                    Text(rank == .visits ? "累计 \(duration)" : visits)
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -364,9 +400,7 @@ func analyticsCard<Content: View>(_ title: String, @ViewBuilder content: () -> C
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
         content()
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(16)
-    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+    .routeCard()
 }
 
 private extension RouteTimeUse {
