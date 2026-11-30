@@ -59,6 +59,8 @@ final class ReviewUITests: XCTestCase {
         let photo = app.buttons["查看照片"].firstMatch
         func movePhoto(to name: String) {
             XCTAssertTrue(revealTimelineControl(photo, in: app), app.debugDescription)
+            XCTAssertLessThanOrEqual(photo.frame.width, 85)
+            XCTAssertEqual(photo.frame.width, photo.frame.height, accuracy: 1)
             photo.tap()
             app.buttons["照片选项"].tap()
             app.buttons["移到其他记录"].tap()
