@@ -126,8 +126,10 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             do {
                 try await liveLocations { location, stationary in
                     guard !Task.isCancelled, automaticStreamID == streamID, !isDeletingRoute else { return }
+                    let now = Date.now
+                    guard automaticTrips.acceptsUpdate(at: location?.timestamp ?? now, receivedAt: now) else { return }
                     locationUnavailable = location == nil && !stationary
-                    try automaticTrips.receive(location, stationary: stationary, receivedAt: .now)
+                    try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
                 }
                 guard !Task.isCancelled, automaticStreamID == streamID else { return }
                 stopAutomatic()

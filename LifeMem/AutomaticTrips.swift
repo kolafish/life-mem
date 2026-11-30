@@ -9,6 +9,7 @@ import SwiftData
 final class AutomaticTrips {
     static let shortStop: TimeInterval = 8 * 60
 
+    private static let timestampTolerance: TimeInterval = 5
     private let context: ModelContext
     private(set) var route: RecordedRoute?
     var sessionStart: Date?
@@ -44,7 +45,7 @@ final class AutomaticTrips {
         }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         query.fetchLimit = 1
         guard let saved = try context.fetch(query).first,
-              !saved.isFinished || saved.automaticPauseAt.map({ (0...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0)) }) == true
+              !saved.isFinished || saved.automaticPauseAt.map({ (-Self.timestampTolerance...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0)) }) == true
         else { return }
         route = saved
         let ordered = saved.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)
@@ -71,10 +72,15 @@ final class AutomaticTrips {
         }
     }
 
+    func acceptsUpdate(at time: Date, receivedAt: Date) -> Bool {
+        time >= (sessionStart ?? .distantPast) && time <= receivedAt.addingTimeInterval(Self.timestampTolerance) &&
+            time >= (latestUpdate ?? .distantPast)
+    }
+
     func receive(_ location: CLLocation?, stationary: Bool, receivedAt: Date) throws {
         // A pause can close the trip even when its coordinate fails the sampling checks.
         let time = location?.timestamp ?? receivedAt
-        guard time >= (sessionStart ?? .distantPast), time <= receivedAt.addingTimeInterval(5), time >= (latestUpdate ?? .distantPast) else { return }
+        guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
         if stationary {
             departureAnchor = nil
             if let route, !route.isFinished {

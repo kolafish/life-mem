@@ -2342,10 +2342,21 @@ struct RouteChecks {
         trips.sessionStart = start
         try trips.restore(now: start.addingTimeInterval(40))
         precondition(trips.route?.id == route.id)
+        let earlyRestore = AutomaticTrips(context: context)
+        earlyRestore.sessionStart = start
+        let justBeforePause = start.addingTimeInterval(27)
+        try earlyRestore.restore(now: justBeforePause)
+        precondition(earlyRestore.route?.id == route.id)
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(-1), receivedAt: justBeforePause))
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(29), receivedAt: justBeforePause))
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(33), receivedAt: justBeforePause))
         let expired = AutomaticTrips(context: context)
         expired.sessionStart = start
         try expired.restore(now: start.addingTimeInterval(31 + ArrivalMotion.maximumResumption))
         precondition(expired.route == nil)
+        try event(earlyRestore, 31, 0.0004)
+        try event(earlyRestore, 61, 0.0008)
+        precondition(earlyRestore.route?.id == route.id && !route.isFinished)
 
         trips.receiveMotion(.cycling, since: start.addingTimeInterval(40))
         trips.forget(deletedAt: start.addingTimeInterval(60))
