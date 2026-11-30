@@ -212,6 +212,7 @@ struct RouteReview {
     fileprivate let visitDecisions: [PersistentIdentifier: ResolvedVisitGaps.VisitDecision]
 
     fileprivate struct Contribution {
+        let routeID: UUID
         var legacyContentKeys: Set<RouteMemoryKey> = []
         var legacyJournal: (() -> Contribution)?
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
@@ -249,14 +250,9 @@ struct RouteReview {
         let sharedKeys = keyResolver.sharedTripKeys(routes)
         let inferred = resolved.gaps
         let edges = ConfirmedVisitEdges(visits: inferred)
-        let connected = resolved.connectedDepartures
-        var independentStarts: [Date: Set<RouteReviewEntry.ID>] = [:]
+        // Resolve continuity using the displayed rows, including stays that replace several records.
+        var owners: [RouteReviewEntry.ID: (first: UUID, last: UUID)] = [:]
         for contribution in contributions {
-            if contribution.boundary.map({ !connected.contains($0.routeID) }) ?? true,
-               let date = contribution.entriesByDay.keys.min(),
-               let first = contribution.entriesByDay[date]?.min(by: { $0.startedAt < $1.startedAt }) {
-                independentStarts[date, default: []].insert(first.id)
-            }
             for (date, entries) in contribution.entriesByDay {
                 entriesByDay[date, default: []] += entries.compactMap { entry in
                     if let stay = entry.stay, resolved.incorporated.contains(stay.visitID) { return nil }
@@ -266,6 +262,7 @@ struct RouteReview {
                         entry.endpoints = edges.names(for: contribution.boundary, endpoints: ends,
                                                       start: entry.startedAt, end: entry.endedAt)
                     }
+                    owners[entry.id] = (contribution.routeID, contribution.routeID)
                     return (contribution.boundary?.routeID, entry)
                 }
             }
@@ -279,6 +276,7 @@ struct RouteReview {
                     observedVisits: resolved.observedEdges[visit.id] ?? [], foldedPauses: resolved.foldedPauses[visit.id] ?? [],
                     kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay
                 )
+                owners[entry.id] = (arrival, visit.lastDepartureID ?? departure)
                 entriesByDay[day, default: []].append((nil, entry))
             }
         }
@@ -296,8 +294,13 @@ struct RouteReview {
                              kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
                              endpoints: from.continuing(to: to), stay: nil)
             }
-            for index in entries.indices.dropFirst() where independentStarts[date]?.contains(entries[index].id) == true {
-                entries[index].followsGap = true
+            for index in entries.indices.dropFirst() {
+                let previous = entries[index - 1]
+                let previousID = previous.journalLegs.last?.id ?? previous.id
+                if let left = owners[previousID]?.last, let right = owners[entries[index].id]?.first,
+                   left != right && !resolved.continuesDrive(from: left, to: right) {
+                    entries[index].followsGap = true
+                }
             }
             return RouteReviewDay(date: date, entries: entries, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
         }
@@ -313,7 +316,7 @@ struct RouteReview {
 
     fileprivate static func contribution(for route: RecordedRoute, calendar: Calendar,
                                          keepsTodaySlices: Bool = false, legacyJournal: Bool = false) -> Contribution {
-        var contribution = Contribution()
+        var contribution = Contribution(routeID: route.id)
         if route.isAutomatic == true && !legacyJournal {
             contribution.legacyJournal = { Self.contribution(for: route, calendar: calendar, legacyJournal: true) }
         }
@@ -654,9 +657,8 @@ struct ResolvedVisitGaps {
         }
     }
 
-    // A predecessor ID alone also exists after a loss of signal at a different place.
-    var connectedDepartures: Set<UUID> {
-        Set(continuing.keys).union(gaps.compactMap { $0.lastDepartureID ?? $0.sourceDepartureID })
+    func continuesDrive(from previous: UUID, to next: UUID) -> Bool {
+        continuing[next] == previous
     }
 
     func sharedTripKeys(_ routes: [(UUID, [RouteReviewEntry])]) -> [RouteMemoryKey: RouteMemoryKey] {

@@ -1729,6 +1729,12 @@ struct RouteChecks {
         try context.save()
         let chain = [c, b, a]
         let originalDay = day(chain)
+        let earlier = record(-3_600, [(0, 0.02, .walking, true), (60, 0.021, .walking, false)])
+        try context.save()
+        for laterRecords in [[a], chain] {
+            let rows = day([earlier] + laterRecords).entries
+            precondition(rows.count == 2 && rows[1].startedAt == a.startedAt && rows[1].followsGap)
+        }
         let ab = RouteMemoryKey(arrival: a.id, departure: b.id)
         let bc = RouteMemoryKey(arrival: b.id, departure: c.id)
         let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
