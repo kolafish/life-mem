@@ -92,7 +92,11 @@ struct JournalShare: View {
                     TabView(selection: $pageIndex) {
                         ForEach(Array(pages.enumerated()), id: \.element.id) { i, page in
                             if abs(i - pageIndex) <= 1, let image = UIImage(contentsOfFile: page.image.path) {
-                                Image(uiImage: image).resizable().scaledToFit().tag(i)
+                                Image(uiImage: image).resizable().scaledToFit()
+                                    .photoFrame(radius: 10)
+                                    .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                                    .padding(8)
+                                    .tag(i)
                                     .accessibilityLabel("日记第 \(i + 1) 张")
                             } else { Color.clear.tag(i) }
                         }
