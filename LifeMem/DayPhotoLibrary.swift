@@ -240,7 +240,7 @@ struct PendingPhotoPicker: View {
     private func thumbnail(_ asset: PHAsset) -> some View {
         VStack(spacing: 3) {
             LibraryImage(asset: asset, fullSize: false)
-                .frame(height: 88).clipShape(.rect(cornerRadius: 8))
+                .frame(height: 88).photoFrame(radius: 8)
             if let time = asset.creationDate {
                 Text(time, style: .time).font(.caption.monospacedDigit())
             }
