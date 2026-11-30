@@ -230,6 +230,16 @@ struct RouteChecks {
             try memory.attachment(for: asset, in: writer).hide(in: writer)
             _ = try memory.attachment(for: nil, in: writer)
         }
+        let scopedReader = ModelContext(container)
+        let keys = [destination.value]
+        let scopedNotes = try scopedReader.fetch(DayMemories.notes(for: keys))
+        let scopedPhotos = try scopedReader.fetch(DayMemories.photos(for: keys))
+        let scoped = DayMemories(notes: scopedNotes, photos: scopedPhotos)
+        precondition(scoped.notes.count == 1 && scoped.photos[destination.value]?.count == 1)
+        let remoteDecisions = try scopedReader.fetch(DayMemories.decisions(for: [secondAsset, "unassigned"]))
+        precondition(remoteDecisions.count == 1 && remoteDecisions[0].hidden)
+        let empty = try scopedReader.fetch(DayMemories.photos(for: []))
+        precondition(empty.isEmpty)
         let prior = try destination.memory(in: ModelContext(container)).owner?.visitRevision
         try destination.update(in: container) { memory, writer in
             let photo = memory.photos!.first { $0.assetID == nil }!

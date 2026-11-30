@@ -34,32 +34,23 @@ struct EntryNotePresentation: ViewModifier {
 }
 
 struct EntryMemoryView: View {
-    let key: RouteMemoryKey
     let entry: RouteReviewEntry
+    let key: RouteMemoryKey
     let title: String
     let time: String
     let selected: Bool
-    @Query private var memories: [RouteMemory]
+    @Environment(\.dayMemories) private var memories
     @Environment(\.editEntryNote) private var editNote
 
-    init(entry: RouteReviewEntry, key: RouteMemoryKey, title: String, time: String, selected: Bool) {
-        self.entry = entry
-        self.key = key
-        self.title = title
-        self.time = time
-        self.selected = selected
-        let value = key.value
-        _memories = Query(filter: #Predicate<RouteMemory> { $0.key == value })
-    }
-
     var body: some View {
-        let note = memories.first?.text ?? ""
+        let memory = memories.notes[key.value]
+        let note = memory?.text ?? ""
         EntryPhotosView(entry: entry, key: key, selected: selected)
-        if selected || !note.isEmpty || memories.first?.draft != nil {
+        if selected || !note.isEmpty || memory?.draft != nil {
             Button {
-                editNote(EntryNoteTarget(key: key, title: title, time: time, initial: memories.first?.draft ?? note))
+                editNote(EntryNoteTarget(key: key, title: title, time: time, initial: memory?.draft ?? note))
             } label: {
-                Label(note.isEmpty ? (memories.first?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
+                Label(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
                       systemImage: note.isEmpty ? "square.and.pencil" : "quote.opening")
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
