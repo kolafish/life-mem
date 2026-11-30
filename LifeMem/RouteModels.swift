@@ -109,9 +109,10 @@ final class RoutePoint {
 
 @MainActor
 enum VisitCorrection {
-    enum Failure: Error { case sourceUnavailable }
+    enum Failure: Error { case sourceUnavailable, hasAttachedPhotos }
 
-    static func save(_ stay: StayEvent, name: String?, ignore: Bool = false, in context: ModelContext) throws {
+    static func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
+                     in context: ModelContext) throws {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
         let route: RecordedRoute
@@ -123,6 +124,9 @@ enum VisitCorrection {
                   let previous = stay.sourceArrivalID,
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
+            if ignore {
+                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), remove: removePhotos, in: context)
+            }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
             route = owner
@@ -132,6 +136,9 @@ enum VisitCorrection {
                 predicate: #Predicate { $0.persistentModelID == id })).first, let owner = point.route
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
+                if ignore {
+                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp), remove: removePhotos, in: context)
+                }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
                 point.pauseVisitName = ignore ? nil : savedName
             } else {
@@ -142,6 +149,15 @@ enum VisitCorrection {
         }
         route.visitRevision = UUID()
         do { try context.save() } catch { context.rollback(); throw error }
+    }
+
+    private static func releasePhotos(for key: RouteMemoryKey, remove: Bool, in context: ModelContext) throws {
+        let value = key.value
+        let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
+            !$0.hidden && $0.memory?.key == value
+        }))
+        guard photos.isEmpty || remove else { throw Failure.hasAttachedPhotos }
+        for photo in photos { context.delete(photo) }
     }
 }
 

@@ -122,6 +122,15 @@ private struct LibraryContextKey: EnvironmentKey {
 struct DayLibraryContext {
     var library: DayPhotoLibrary?
     var excluded: Set<String> = []
+
+    @MainActor func pending(during entry: RouteReviewEntry? = nil) -> [PHAsset] {
+        (library?.pending ?? []).filter { asset in
+            guard !excluded.contains(asset.localIdentifier) else { return false }
+            guard let entry else { return true }
+            guard let time = asset.creationDate else { return false }
+            return entry.startedAt <= time && time <= entry.endedAt
+        }
+    }
 }
 
 extension EnvironmentValues {
@@ -133,21 +142,15 @@ extension EnvironmentValues {
 
 struct DayPhotoControls: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.modelContext) private var context
-    @Environment(\.dayPhotoActions) private var actions
     @Environment(\.dayLibrary) private var libraryContext
     @Binding var enabled: Bool
     let library: DayPhotoLibrary
     @State private var choose = false
     @State private var permission = false
     @State private var denied = false
-    @State private var failed = false
-
-    private var pending: [PHAsset] {
-        library.pending.filter { !libraryContext.excluded.contains($0.localIdentifier) }
-    }
 
     var body: some View {
+        let pending = libraryContext.pending()
         HStack {
             if enabled && (library.authorization == .authorized || library.authorization == .limited) {
                 Menu {
@@ -181,33 +184,68 @@ struct DayPhotoControls: View {
             Button("打开设置") { settings() }
         } message: { Text("仍可在停留或行程中手选照片。") }
         .sheet(isPresented: $choose) {
-            NavigationStack {
-                ScrollView {
-                    LazyVGrid(columns: [.init(.adaptive(minimum: 92))], spacing: 8) {
-                        ForEach(pending, id: \.localIdentifier) { asset in
-                            Menu {
-                                ForEach(actions.entries.filter { $0.editableMemoryKey != nil }) { entry in
-                                    Button(actions.name(entry) + " · " + clockRange(entry.startedAt, entry.endedAt)) {
-                                        assign(asset, to: entry)
-                                    }
-                                }
-                            } label: {
-                                LibraryImage(asset: asset, fullSize: false)
-                                    .frame(height: 88).clipShape(.rect(cornerRadius: 8))
-                            }.accessibilityLabel("为照片选择记录")
-                        }
-                    }.padding()
-                }
-                .overlay { if pending.isEmpty { ContentUnavailableView("没有待选照片", systemImage: "photo") } }
-                .navigationTitle("待选照片")
-                .toolbar { Button("完成") { choose = false } }
-                .alert("未能保存关联", isPresented: $failed) { Button("好") {} }
-            }
+            PendingPhotoPicker(destination: nil)
         }
     }
 
     private func settings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+    }
+}
+
+struct PendingPhotoPicker: View {
+    let destination: RouteReviewEntry?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(\.dayPhotoActions) private var actions
+    @Environment(\.dayLibrary) private var libraryContext
+    @State private var failed = false
+
+    var body: some View {
+        let pending = libraryContext.pending(during: destination)
+        NavigationStack {
+            ScrollView {
+                if destination != nil && !pending.isEmpty {
+                    Text("点选照片即可关联到这次停留")
+                        .font(.subheadline).foregroundStyle(.secondary).padding(.top)
+                }
+                LazyVGrid(columns: [.init(.adaptive(minimum: 92))], spacing: 8) {
+                    ForEach(pending, id: \.localIdentifier) { asset in
+                        if let destination {
+                            Button { assign(asset, to: destination) } label: { thumbnail(asset) }
+                                .accessibilityLabel("关联到这次停留")
+                                .accessibilityValue(asset.creationDate?.formatted(date: .omitted, time: .shortened) ?? "")
+                        } else {
+                            Menu {
+                                ForEach(actions.destinations(asset.creationDate)) { entry in
+                                    Button(actions.name(entry) + " · " + clockRange(entry.startedAt, entry.endedAt)) {
+                                        assign(asset, to: entry)
+                                    }
+                                }
+                            } label: { thumbnail(asset) }
+                            .accessibilityLabel("为照片选择记录")
+                            .accessibilityValue(asset.creationDate?.formatted(date: .omitted, time: .shortened) ?? "")
+                        }
+                    }
+                }.padding()
+            }
+            .overlay { if pending.isEmpty { ContentUnavailableView("没有待选照片", systemImage: "photo") } }
+            .navigationTitle(destination.map(actions.name) ?? "待选照片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+            .alert("未能保存关联", isPresented: $failed) { Button("好") {} }
+        }
+    }
+
+    private func thumbnail(_ asset: PHAsset) -> some View {
+        VStack(spacing: 3) {
+            LibraryImage(asset: asset, fullSize: false)
+                .frame(height: 88).clipShape(.rect(cornerRadius: 8))
+            if let time = asset.creationDate {
+                Text(time, style: .time).font(.caption.monospacedDigit())
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func assign(_ asset: PHAsset, to entry: RouteReviewEntry) {

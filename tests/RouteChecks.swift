@@ -254,6 +254,17 @@ struct RouteChecks {
         try context.save()
         let ambiguous = RouteReview(routes: [route, distant], calendar: .current).days[0]
         precondition(ambiguous.memoryKey(forPhotoAt: time, coordinate: near) == nil)
+        let dwell: [Sample] = stride(from: 0, through: 600, by: 30).map { (Double($0), 0, .stationary, $0 == 0) }
+        let visit = insertRoute(context: context, start: start, samples: dwell)
+        let neighbor = insertRoute(context: context, start: start, samples: dwell)
+        try context.save()
+        let atStop = RouteReview(routes: [route, visit], calendar: .current).days[0]
+        let stopKey = atStop.entries.first { $0.stay != nil }!.memoryKey!
+        precondition(atStop.memoryKey(forPhotoAt: time, coordinate: nil) == stopKey)
+        precondition(atStop.memoryKey(forPhotoAt: time, coordinate: near) == stopKey)
+        precondition(atStop.photoDestinations(at: time).first?.memoryKey == stopKey)
+        let twoStops = RouteReview(routes: [route, visit, neighbor], calendar: .current).days[0]
+        precondition(twoStops.placement(forPhotoAt: time, coordinate: near, in: nil) == .pending)
         let later = insertRoute(context: context, start: start.addingTimeInterval(3600), samples: samples)
         try context.save()
         let allDay = RouteReviewCache().review(routes: [route, later], calendar: .current).days[0]
@@ -1687,9 +1698,40 @@ struct RouteChecks {
             precondition(today.placement(forPhotoAt: time, coordinate: .init(latitude: 0, longitude: 0), in: nil) == .pending)
             precondition(today.placement(forPhotoAt: time, coordinate: nil, in: nil) == .pending)
         }
+        // Both candidate stops and moving legs remain selectable. Rank the stop at capture time first.
+        let captured = second.startedAt.addingTimeInterval(500)
+        let destinations = today.photoDestinations(at: captured)
+        precondition(destinations.map(\.id) == [second, first, today.entries[1], today.entries[3]].map(\.id))
+        let crossing = insertRoute(context: context, start: captured.addingTimeInterval(-10), samples: [
+            (0, 0.04, .walking, true), (30, 0.0403, .walking, false)
+        ])
+        try context.save()
+        let crossingTrip = RouteReview(routes: [crossing], calendar: calendar).days[0].entries[0]
+        let overlap = RouteReviewDay(date: today.date, entries: [crossingTrip, second])
+        precondition(overlap.placement(forPhotoAt: captured, coordinate: second.visitCoordinate, in: nil) == .record(second.memoryKey!))
+        precondition(overlap.placement(forPhotoAt: captured, coordinate: nil, in: nil) == .pending)
+        let distantRoute = insertRoute(context: context, start: captured.addingTimeInterval(-10), samples: [
+            (0, 0.08, .walking, true), (30, 0.0803, .walking, false)
+        ])
+        try context.save()
+        let distantTrip = RouteReview(routes: [distantRoute], calendar: calendar).days[0].entries[0]
+        let separate = RouteReviewDay(date: today.date, entries: [second, distantTrip])
+        precondition(separate.memoryKey(forPhotoAt: captured, coordinate: distantTrip.endpoints!.start) == distantTrip.memoryKey)
+        for entry in [first, second] {
+            try entry.memoryKey!.update(in: store) { memory, writer in
+                _ = try memory.attachment(for: "pending-\(entry.startedAt)", in: writer)
+            }
+        }
+        precondition(review().places.isEmpty)
+        do {
+            try VisitCorrection.save(second.stay!, name: nil, ignore: true, in: context)
+            preconditionFailure("Ignoring a stop with assigned photos needs an explicit decision")
+        } catch VisitCorrection.Failure.hasAttachedPhotos {}
         precondition(today.movingDuration + yesterday.movingDuration < 400)
         try VisitCorrection.save(first.stay!, name: "测试花园", in: context)
-        try VisitCorrection.save(second.stay!, name: nil, ignore: true, in: context)
+        try VisitCorrection.save(second.stay!, name: nil, ignore: true, removePhotos: true, in: context)
+        let remaining = try ModelContext(store).fetch(FetchDescriptor<MemoryPhoto>())
+        precondition(remaining.count == 1 && remaining[0].memory?.key == first.memoryKey?.value)
         let edited = review()
         let stop = edited.days[0].entries[0]
         precondition(stop.editableMemoryKey == first.memoryKey && stop.stay?.visitName == "测试花园")

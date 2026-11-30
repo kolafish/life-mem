@@ -254,7 +254,7 @@ private enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
-        if scenario == "paused-visit" || scenario == "mapped-visit" {
+        if ["paused-visit", "mapped-visit", "paused-photo"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -280,6 +280,16 @@ private enum ReviewTestFixture {
                 try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
             }
             try context.save()
+            if scenario == "paused-photo",
+               let trip = RouteReview(routes: [route], calendar: .current).days.first?.entries.first,
+               let key = trip.memoryKey {
+                let memory = try key.memory(in: context)
+                let photo = try memory.attachment(for: nil, in: context)
+                let sample = UIImage(systemName: "leaf.fill")?.pngData()
+                photo.image = sample
+                photo.thumbnail = sample
+                try context.save()
+            }
             return
         }
         if scenario == "home-stay" {
