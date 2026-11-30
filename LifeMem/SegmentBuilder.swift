@@ -57,7 +57,9 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
 enum SegmentBuilder {
     private static let minimumVisitDuration: TimeInterval = 8 * 60
     private static let minimumPausedVisitDuration: TimeInterval = 30 * 60
-    private static let stayRadius: CLLocationDistance = 60
+    static let stayRadius: CLLocationDistance = 60
+    private static let indoorRadius: CLLocationDistance = 45
+    private static let indoorSampleGap: TimeInterval = 120
 
     enum Slice<ID: Hashable> {
         case stay(ArraySlice<LocationPoint<ID>>, center: CLLocationCoordinate2D)
@@ -80,21 +82,160 @@ enum SegmentBuilder {
     }
 
     static func build<ID: Hashable>(
-        _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = []
+        _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
+        legacyJournal: Bool = false, refinedObservation: (ID) -> Void = { _ in },
+        keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
+        protects: (Slice<ID>, Bool) -> Bool = { _, _ in false }
     ) -> [[Slice<ID>]] {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
             let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
             guard automatic else { return slices }
-            return slices.flatMap { slice -> [Slice<ID>] in
+            return slices.enumerated().flatMap { outerIndex, slice -> [Slice<ID>] in
                 guard case let .move(points) = slice else { return [slice] }
-                return splitAtPausedStays(points)
+                let original = splitAtPausedStays(points)
+                if legacyJournal { return original }
+                let indoor = repeatedPauses(in: points).flatMap { part -> [Slice<ID>] in
+                    guard case let .move(rest) = part else { return [part] }
+                    return indoorStays(in: rest)
+                }
+                let expanded = indoor.enumerated().flatMap { index, part -> [Slice<ID>] in
+                    guard case let .move(rest) = part else { return [part] }
+                    let following = index + 1 < indoor.count ? indoor[index + 1] :
+                        (outerIndex + 1 < slices.count ? slices[outerIndex + 1] : nil)
+                    let destination = following?.visitCoordinate
+                    return splitAtPausedStays(rest, approaching: destination)
+                }
+                // An older trip's note and manual photos describe the original journey.
+                // Give a newly shortened or reclassified observation a separate memory key.
+                let byAnchor = Dictionary(uniqueKeysWithValues: expanded.map { ($0.points.first!.id, $0) })
+                var changedObservations = Set<ID>()
+                var legacyOwners: [Slice<ID>] = []
+                var unchanged = Set<ID>()
+                for old in original {
+                    let id = old.points.first!.id
+                    let replacement = byAnchor[id]
+                    if let replacement, old.points.count == replacement.points.count,
+                       (old.visitCoordinate == nil) == (replacement.visitCoordinate == nil) {
+                        unchanged.insert(id)
+                        continue
+                    }
+                    if protects(old, false) { legacyOwners.append(old) }
+                    if case .move = old, let replacement, case .pausedStay = replacement { continue }
+                    if case .move = old, replacement != nil { changedObservations.insert(id) }
+                }
+                if !legacyOwners.isEmpty {
+                    let hasNewOwner = expanded.contains { part in
+                        let id = part.points.first!.id
+                        if unchanged.contains(id) { return false }
+                        if case .pausedStay = part, legacyOwners.contains(where: { old in
+                            if case .pausedStay = old { return old.points.first?.id == id }
+                            return false
+                        }) { return false }
+                        return protects(part, changedObservations.contains(id))
+                    }
+                    guard hasNewOwner else { return original }
+                    legacyOwners.forEach(keepLegacyEntry)
+                }
+                changedObservations.forEach(refinedObservation)
+                return expanded
             }
         }
     }
 
+    // Repeated stationary suspensions inside one compact footprint indicate a single
+    // possible visit. Keep the unsampled intervals inferred and leave from the last
+    // stationary fix (or its nearby restart) when outward movement begins.
+    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+        var slices: [Slice<ID>] = []
+        var start = points.startIndex
+        var i = start + 1
+        func restarts(_ index: Int, minimumGap: TimeInterval = minimumVisitDuration) -> Bool {
+            let before = points[index - 1], after = points[index]
+            let gap = after.timestamp.timeIntervalSince(before.timestamp)
+            return before.mode == .stationary && after.startsRecordingRun == true &&
+                (minimumGap...ArrivalMotion.maximumResumption).contains(gap) &&
+                before.fix.distance(from: after.fix) <= indoorRadius
+        }
+        while i < points.endIndex {
+            guard restarts(i) else { i += 1; continue }
+            let center = points[i - 1].fix
+            func local(_ index: Int) -> Bool {
+                points[index].mode != .automotive && points[index].fix.distance(from: center) <= indoorRadius
+            }
+            func connected(_ index: Int) -> Bool {
+                restarts(index, minimumGap: 0) || (points[index].startsRecordingRun != true &&
+                    points[index].timestamp.timeIntervalSince(points[index - 1].timestamp) <= indoorSampleGap)
+            }
+            var end = i + 1
+            var pauses = 1
+            var lastRest = i
+            while end < points.endIndex, local(end), connected(end) {
+                if restarts(end) { pauses += 1 }
+                if points[end].mode == .stationary || points[end].startsRecordingRun == true { lastRest = end }
+                end += 1
+            }
+            guard pauses >= 2 else { i = end; continue }
+            var first = i - 1
+            while first > start, local(first - 1), connected(first) { first -= 1 }
+            while first < i - 1, points[first].mode != .stationary, points[first].startsRecordingRun != true { first += 1 }
+            if start < first { slices.append(.move(points[start..<first])) }
+            slices.append(.pausedStay(points[first...lastRest]))
+            start = lastRest + 1
+            i = end
+        }
+        if start < points.endIndex { slices.append(.move(points[start...])) }
+        return slices
+    }
+
+    // A pedestrian can move around inside one venue. Require repeated stationary
+    // fixes in a compact cluster, enough sampled time and evidence of an approach
+    // or departure. Walking alone, a drifting centre or a silent interval cannot qualify.
+    private static func indoorStays<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+        var slices: [Slice<ID>] = []
+        var start = points.startIndex
+        var next = start
+        while next < points.endIndex {
+            let blockStart = next
+            next += 1
+            guard points[blockStart].mode != .automotive, points[blockStart].mode != .cycling else { continue }
+            while next < points.endIndex, points[next].mode != .automotive, points[next].mode != .cycling,
+                  points[next].startsRecordingRun != true,
+                  points[next].timestamp.timeIntervalSince(points[next - 1].timestamp) <= indoorSampleGap {
+                next += 1
+            }
+            let block = points[blockStart..<next]
+            guard points[next - 1].timestamp.timeIntervalSince(points[blockStart].timestamp) >= minimumVisitDuration,
+                  block.contains(where: { $0.mode == .walking }), block.contains(where: { $0.mode == .stationary })
+            else { continue }
+            for (range, center) in observedStays(in: block, preserveNamedStart: false, radius: indoorRadius) {
+                let cluster = points[range]
+                guard let first = cluster.firstIndex(where: { $0.mode == .stationary }),
+                      let last = cluster.lastIndex(where: { $0.mode == .stationary }), first < last else { continue }
+                var covered: TimeInterval = 0, quiet: TimeInterval = 0
+                for i in (first + 1)...last where points[i].continuesObservation(after: points[i - 1]) {
+                    let gap = points[i].timestamp.timeIntervalSince(points[i - 1].timestamp)
+                    covered += gap
+                    if canBeAtPlace(points[i]) && canBeAtPlace(points[i - 1]) { quiet += gap }
+                }
+                guard covered >= minimumVisitDuration, quiet >= minimumVisitDuration / 2,
+                      points[first...last].contains(where: { $0.mode == .walking }) else { continue }
+                let arriving = ArrivalMotion.adjacent(in: points[start..<first].reversed(), from: points[first], acrossResumption: true)
+                let leaving = ArrivalMotion.adjacent(in: points[(last + 1)...], from: points[last], acrossResumption: true)
+                guard ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: points[first].fix) else { continue }
+                if start < first { slices.append(.move(points[start..<first])) }
+                slices.append(.stay(points[first...last], center: center))
+                start = last + 1
+            }
+        }
+        if start < points.endIndex { slices.append(.move(points[start...])) }
+        return slices
+    }
+
     // An explicit stationary suspension and a nearby restart support a possible stop,
     // even without the walking evidence needed to establish an observed visit.
-    private static func splitAtPausedStays<ID>(_ points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+    private static func splitAtPausedStays<ID>(
+        _ points: ArraySlice<LocationPoint<ID>>, approaching destination: CLLocationCoordinate2D? = nil
+    ) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var resume = start + 1
@@ -110,6 +251,13 @@ enum SegmentBuilder {
             while end < points.endIndex, points[end].fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius,
                   points[end].continuesObservation(after: points[end - 1]) || isPausedVisit(from: points[end - 1], to: points[end]) {
                 end += 1
+            }
+            if end == points.endIndex, let destination, anchor.fix.distance(from: destination.location) > indoorRadius {
+                // A second established venue inside the wider restart radius proves a departure.
+                // Keep the walk from the last nearby rest or restart to the next venue.
+                end = (points[resume..<end].lastIndex {
+                    ($0.mode == .stationary || $0.startsRecordingRun == true) && $0.fix.distance(from: anchor.fix) <= indoorRadius
+                } ?? resume) + 1
             }
             slices.append(.pausedStay(points[(resume - 1)..<end]))
             start = end
@@ -320,7 +468,7 @@ enum SegmentBuilder {
     }
 
     private static func observedStays<ID>(
-        in points: ArraySlice<LocationPoint<ID>>, preserveNamedStart: Bool
+        in points: ArraySlice<LocationPoint<ID>>, preserveNamedStart: Bool, radius: CLLocationDistance = stayRadius
     ) -> [(Range<Int>, CLLocationCoordinate2D)] {
         let first = points[points.startIndex]
         let last = points[points.endIndex - 1]
@@ -336,7 +484,7 @@ enum SegmentBuilder {
                      horizontalAccuracy: point.accuracy, timeZone: nil)
         }
         var config = InferenceConfig.default
-        config.stayRadius = stayRadius
+        config.stayRadius = radius
         config.minStayDuration = minimumVisitDuration
         config.maxHorizontalAccuracy = LocationSampling.accuracyLimit
         let detector = StayDetector(config: config)

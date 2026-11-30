@@ -232,7 +232,7 @@ struct RouteAnalytics: Sendable {
 
     static func observedIntervals(_ day: DailySummary?, during interval: DateInterval) -> [DateInterval] {
         guard let day else { return [] }
-        let intervals = day.movement + day.stays.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+        let intervals = day.movement + day.stays.flatMap(\.coverage)
         let clipped = intervals.compactMap { clip($0, to: interval) }.sorted { $0.start < $1.start }
         var merged: [DateInterval] = []
         for span in clipped {
@@ -251,10 +251,12 @@ struct RouteAnalytics: Sendable {
             clip(item, to: elapsed).map { Observation(use: .moving, interval: $0) }
         }
         for stay in summary.stays.sorted(by: { $0.startedAt < $1.startedAt }) where stay.duration > 0 {
-            let span = DateInterval(start: stay.startedAt, end: stay.endedAt)
-            guard let observed = clip(span, to: elapsed) else { continue }
-            observations.append(Observation(use: RouteTimeUse(category: stay.visitName == nil ? category(stay.coordinate) : nil), interval: observed))
-            onStay(stay, observed.duration)
+            let use = RouteTimeUse(category: stay.visitName == nil ? category(stay.coordinate) : nil)
+            for span in stay.coverage {
+                guard let observed = clip(span, to: elapsed) else { continue }
+                observations.append(Observation(use: use, interval: observed))
+                onStay(stay, observed.duration)
+            }
         }
         return observedTime(observations)
     }

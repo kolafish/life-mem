@@ -39,6 +39,7 @@ struct RouteReviewEntry: Identifiable {
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var observedVisits: [RouteVisit] = []
+    var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
     let followsGap: Bool
     let segments: [RouteActivitySegment]
@@ -64,6 +65,15 @@ struct RouteReviewDay: Identifiable {
 
     let date: Date
     let entries: [RouteReviewEntry]
+    var legacyJournal: LegacyJournalTimeline?
+    var legacyContentKeys: Set<RouteMemoryKey> = []
+    var usesLegacyJournal = false
+
+    var legacyContent: RouteReviewDay? {
+        guard !legacyContentKeys.isEmpty, let original = legacyJournal?.day(date) else { return nil }
+        let entries = original.entries.filter { $0.memoryKey.map(legacyContentKeys.contains) == true }
+        return entries.isEmpty ? nil : RouteReviewDay(date: date, entries: entries)
+    }
 
     enum PhotoPlacement: Equatable {
         case record(RouteMemoryKey), pending, outsideDetail
@@ -80,9 +90,7 @@ struct RouteReviewDay: Identifiable {
         if visible == canonical { return .record(visible) }
         guard let rawID = detail.entries.first(where: { $0.memoryKey == visible })?.stay?.visitID,
               entries.contains(where: { entry in
-                  entry.memoryKey == canonical && entry.observedVisits.contains { visit in
-                      visit.id == rawID && visit.startedAt <= time && time <= visit.endedAt
-                  }
+                  entry.memoryKey == canonical && (entry.foldedPauses.contains(rawID) || entry.observedVisits.contains { $0.id == rawID })
               }) else { return .outsideDetail }
         return .record(visible)
     }
@@ -95,11 +103,11 @@ struct RouteReviewDay: Identifiable {
         var needsLocation = false
         for entry in timed {
             guard let stay = entry.stay, let key = entry.memoryKey else { continue }
-            let observed = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }
+            let observed = entry.observedVisits.first { $0.observed(at: time) }
             if let coordinate {
                 let position = observed?.coordinate ?? stay.coordinate
                 if coordinate.location.distance(from: position.location) <= 150 { stops.insert(key) }
-            } else if stay.isInferred == true && observed == nil {
+            } else if (stay.isInferred == true && observed == nil) || stay.observedSpans?.contains(where: { $0.contains(time) }) == false {
                 needsLocation = true
             } else {
                 stops.insert(key)
@@ -229,7 +237,9 @@ struct StayEvent: Identifiable, Codable, Sendable {
     let endedAt: Date
 
     var coordinate: CLLocationCoordinate2D { position.coordinate }
-    var duration: TimeInterval { endedAt.timeIntervalSince(startedAt) }
+    var observedSpans: [DateInterval]?
+    var coverage: [DateInterval] { observedSpans ?? [DateInterval(start: startedAt, end: endedAt)] }
+    var duration: TimeInterval { observedSpans?.reduce(0) { $0 + $1.duration } ?? endedAt.timeIntervalSince(startedAt) }
 
     init(id: PersistentIdentifier, visitID: PersistentIdentifier, coordinate: CLLocationCoordinate2D, startedAt: Date, endedAt: Date) {
         self.id = id
@@ -284,6 +294,12 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var sourceArrivalID: UUID? = nil
     var sourceDepartureID: UUID?
+    var lastDepartureID: UUID?
+    var observedSpans: [DateInterval]?
+
+    func observed(at time: Date) -> Bool {
+        observedSpans?.contains { $0.contains(time) } ?? (startedAt <= time && time <= endedAt)
+    }
     var isConfirmed = false
     var hasMemory: Bool?
     let id: PersistentIdentifier

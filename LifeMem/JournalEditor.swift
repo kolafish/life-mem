@@ -24,7 +24,9 @@ struct JournalEditor: View {
         self.day = day
         self.name = name
         self.save = save
-        _draft = State(initialValue: edition)
+        var draft = edition
+        if draft.selected == nil { draft.usesIndoorLayout = true }
+        _draft = State(initialValue: draft)
     }
 
     var body: some View {

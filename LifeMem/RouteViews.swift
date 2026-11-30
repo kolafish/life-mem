@@ -413,6 +413,12 @@ struct RouteDayReviewView: View {
                 LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
                     VStack(alignment: .leading, spacing: 8) {
                         DailySummaryCard(day: day)
+                        if let original = day.legacyContent {
+                            NavigationLink("旧版行程的留言与照片") {
+                                RouteDayReviewView(day: original, fullPhotoDay: day.legacyJournal?.day(day.date))
+                                    .environment(\.currentRouteReview, nil)
+                            }
+                        }
                         DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)
                     }
                     Section {
