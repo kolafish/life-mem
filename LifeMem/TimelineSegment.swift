@@ -127,13 +127,28 @@ struct RouteReviewDay: Identifiable {
         return modes.isEmpty ? "记录片段" : "混合行程"
     }
 
+    func placeNameCoordinates(recordingSince: Date? = nil) -> [StoredCoordinate] {
+        var result: [StoredCoordinate] = []
+        for (index, entry) in entries.enumerated() {
+            if let stay = entry.stay, stay.visitName == nil {
+                result.append(StoredCoordinate(stay.coordinate))
+            } else if let ends = entry.endpoints {
+                if ends.startName == nil { result.append(StoredCoordinate(ends.start)) }
+                // The last position of a moving recorder is not yet a destination.
+                let movingEnd = index == entries.count - 1 && recordingSince.map { entry.endedAt >= $0 } == true
+                if ends.endName == nil && !movingEnd { result.append(StoredCoordinate(ends.end)) }
+            }
+        }
+        return result
+    }
+
     func placeSequence(named: (CLLocationCoordinate2D) -> String?) -> String? {
         var result: [String] = []
         func append(_ name: String?) {
             if let name, name != result.last { result.append(name) }
         }
         for entry in entries {
-            if let stay = entry.stay, stay.isCandidate != true {
+            if let stay = entry.stay {
                 append(stay.visitName ?? named(stay.coordinate))
             } else if let ends = entry.endpoints {
                 append(ends.startName ?? named(ends.start))

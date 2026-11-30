@@ -642,7 +642,7 @@ struct TodayPlaceStay: Identifiable {
     private(set) var startedAt: Date
     let name: String?
     var end: Date?
-    private let center: CLLocationCoordinate2D
+    let center: CLLocationCoordinate2D
     private var lastSeen: Date
     private let session: Date?
 

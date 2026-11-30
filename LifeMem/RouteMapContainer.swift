@@ -47,7 +47,7 @@ struct RouteMapContainer: View {
                         stayMarker(group, name: name)
                             .opacity(openMap == nil && !focused ? 0.7 : 1)
                     }
-                    .annotationTitles(openMap == nil && focused && name != nil ? .visible : .hidden)
+                    .annotationTitles(focused && name != nil ? .visible : .hidden)
                 }
                 ForEach(entries.filter { $0.stay == nil }) { entry in
                     ForEach(entry.segments) { segment in
@@ -70,7 +70,7 @@ struct RouteMapContainer: View {
                         tripMarkers(entry)
                     }
                 }
-                if openMap == nil, selected == nil, stops.isEmpty,
+                if selected == nil, stops.isEmpty,
                    let first = entries.first(where: { $0.kind == .trip }),
                    let last = entries.last(where: { $0.kind == .trip }) {
                     tripEndpoints(from: first, to: last)

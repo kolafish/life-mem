@@ -494,7 +494,9 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.staticTexts["还没有记录"].waitForExistence(timeout: 5))
         app.buttons["回顾选项"].tap()
-        XCTAssertTrue(app.buttons["开启自动地名"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["关闭自动地名"].waitForExistence(timeout: 5))
+        app.buttons["关闭自动地名"].tap()
+        app.buttons["回顾选项"].tap()
         app.buttons["开启自动地名"].tap()
         XCTAssertTrue(app.alerts["开启自动地名？"].waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
@@ -529,27 +531,54 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
-    func testAutomaticPlaceIntroductionAndPrefetch() {
+    func testAutomaticPlaceNamesAndOptionalPrefetch() {
         let app = launch(fixture: "prefetch")
         app.tabBars.buttons["回顾"].tap()
-        let intro = app.staticTexts["为停留显示地名"]
-        XCTAssertTrue(intro.waitForExistence(timeout: 8))
-        app.buttons["以后再说"].tap()
-        XCTAssertFalse(intro.exists)
+        let days = app.buttons.matching(identifier: "review-day")
+        let labeledDay = days.matching(NSPredicate(format: "label CONTAINS %@", "测试街道附近")).firstMatch
+        XCTAssertTrue(labeledDay.waitForExistence(timeout: 8))
+        app.buttons["回顾选项"].tap()
+        app.buttons["提前准备地名"].tap()
+        app.alerts.buttons["开启"].tap()
+        app.buttons["回顾选项"].tap()
+        app.buttons["关闭自动地名"].tap()
         app.terminate()
         app.launch()
         app.tabBars.buttons["回顾"].tap()
-        let days = app.descendants(matching: .any).matching(identifier: "review-day")
-        XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(intro.exists)
-
         app.buttons["回顾选项"].tap()
+        XCTAssertTrue(app.buttons["开启自动地名"].waitForExistence(timeout: 5))
         app.buttons["开启自动地名"].tap()
-        let consent = app.alerts["开启自动地名？"]
-        XCTAssertTrue(consent.waitForExistence(timeout: 5))
-        consent.buttons["开启"].tap()
-        let labeledDay = days.matching(NSPredicate(format: "label CONTAINS %@", "测试街道附近")).firstMatch
-        XCTAssertTrue(labeledDay.waitForExistence(timeout: 8))
+        app.alerts["开启自动地名？"].buttons["开启"].tap()
+        app.buttons["回顾选项"].tap()
+        XCTAssertTrue(app.buttons["提前准备地名"].exists)
+    }
+
+    func testMapsNamesTripsAndPossibleStopsByDefault() {
+        let app = launch(fixture: "mapped-visit")
+        let outbound = app.buttons.matching(identifier: "today-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "南门街附近 → 花园路附近")).firstMatch
+        XCTAssertTrue(outbound.waitForExistence(timeout: 12), app.debugDescription)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let marker = app.buttons.matching(identifier: "stay-marker")
+            .matching(NSPredicate(format: "label CONTAINS %@", "花园路附近")).firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        let stop = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "可能在花园路附近停留")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        stop.tap()
+        let edit = app.buttons["编辑地名"]
+        XCTAssertTrue(revealTimelineControl(edit, in: app))
+        edit.tap()
+        let name = app.textFields["地点名称"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "花园路附近")
+        name.tap()
+        name.typeText("东门")
+        app.buttons["保存"].tap()
+        let inbound = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "花园路附近东门 → 我的终点")).firstMatch
+        XCTAssertTrue(revealTimelineControl(inbound, in: app), app.debugDescription)
     }
 
     func testAnalyticsPeriodAndRanking() {

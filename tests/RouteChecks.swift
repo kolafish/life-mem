@@ -1169,14 +1169,18 @@ struct RouteChecks {
         let ambiguous = MapPlaceSuggestion.ranked(points: [competitor, cafe, mall], address: address)
         precondition(ambiguous.displayName == "合成路附近")
         precondition(ambiguous.candidates.contains("合成咖啡店") && ambiguous.candidates.contains("合成便利店"))
-        let manualOnly = MapPlaceSuggestion.ranked(points: [competitor, cafe], address: .init())
-        precondition(manualOnly.displayName == nil && manualOnly.candidates.count == 2)
+        let nearest = MapPlaceSuggestion.ranked(points: [competitor, cafe], address: .init())
+        precondition(nearest.displayName == "合成咖啡店附近")
+        let oldChoices = Data(#"{"pointOfInterestNames":[],"rankedNames":{"choices":["旧版候选"]}}"#.utf8)
+        precondition((try? JSONDecoder().decode(MapPlaceSuggestion.self, from: oldChoices))?.displayName == "旧版候选附近")
+        let detailed = MapPlaceSuggestion.ranked(points: [], address: .init(detailed: "测试路 8 号"))
+        precondition(detailed.displayName == "测试路 8 号附近")
 
         let landmark = MapPlaceSuggestion.ranked(points: [outside, fartherStore, mall], address: .init(city: "测试城市"))
         precondition(landmark.displayName == "城市购物中心附近" && !landmark.candidates.contains("范围外的公园附近"))
         let district = MapPlaceSuggestion.ranked(points: [mall], address: .init(street: " ", district: "测试街区"))
         precondition(district.displayName == "测试街区附近")
-        let empty = MapPlaceSuggestion.ranked(points: [outside, fartherStore], address: .init())
+        let empty = MapPlaceSuggestion.ranked(points: [outside], address: .init())
         precondition(empty.displayName == nil && empty.candidates.isEmpty)
 
         let cached = try JSONDecoder().decode(MapPlaceSuggestion.self, from: JSONEncoder().encode(ambiguous))
@@ -1201,9 +1205,7 @@ struct RouteChecks {
             requests += 1
             return .init(MapPlaceSuggestion(pointOfInterestNames: ["市图书馆"], streetOrArea: "书院路", district: nil, city: nil))
         }
-        await resolver.resolveAutomatically(near: place, names: names)
-        precondition(requests == 0)
-        resolver.setAutomaticEnabled(true)
+        precondition(resolver.isAutomaticEnabled && !resolver.isPrefetchEnabled)
         await resolver.resolveAutomatically(near: place, names: names)
         await resolver.resolveAutomatically(near: neighbor, names: names)
         precondition(requests == 1)
@@ -1256,6 +1258,16 @@ struct RouteChecks {
         _ = await failed.resolve(near: uncached, automatic: false)
         _ = await failed.resolve(near: anotherUncached, automatic: false)
         precondition(attempts == 3, "A completed lookup with no match must not trigger network backoff.")
+
+        var visibleAttempts = 0
+        let recovering = PlaceResolver(file: directory.appending(path: "retry-names.json"), defaults: defaults,
+                                      minimumInterval: .zero, initialBackoff: .milliseconds(30)) { _, _ in
+            visibleAttempts += 1
+            if visibleAttempts == 1 { throw LookupFailure.unavailable }
+            return .init(.ranked(points: [], address: .init(street: "合成街道")))
+        }
+        await recovering.resolveAutomatically(near: [uncached, anotherUncached], names: names)
+        precondition(visibleAttempts == 3 && recovering.cached(near: anotherUncached)?.displayName == "合成街道附近")
 
         var partialAttempts = 0
         let partial = PlaceResolver(file: directory.appending(path: "partial-suggestions.json"), defaults: defaults) { _, _ in
@@ -1333,6 +1345,7 @@ struct RouteChecks {
         precondition(resolver.cached(near: mainland) == nil && resolver.cached(near: named) == nil)
         precondition(resolver.label(near: named, names: names) == "手动保存的地名" && names.category(for: named) == .home)
         precondition(resolver.label(near: abroad, names: names) == "海外街道附近")
+        resolver.setAutomaticEnabled(false)
         await resolver.resolveAutomatically(near: mainland, names: names)
         precondition(queries.isEmpty)
 
@@ -1424,20 +1437,22 @@ struct RouteChecks {
             if pauses { await withCheckedContinuation { gate = $0 } }
             return .init(MapPlaceSuggestion(pointOfInterestNames: ["合成地名"], streetOrArea: nil, district: nil, city: nil))
         }
-        resolver.setAutomaticEnabled(true)
+        defaults.set(true, forKey: "dismissedAutomaticPlaceIntroduction")
+        let deferred = PlaceResolver(file: file, defaults: defaults)
+        precondition(!deferred.isAutomaticEnabled)
+        deferred.setAutomaticEnabled(true)
         let legacy = PlaceResolver(file: file, defaults: defaults)
         precondition(legacy.isAutomaticEnabled && !legacy.isPrefetchEnabled)
         await resolver.prefetch(visits, names: names)
-        precondition(starts == 0 && !resolver.hasSeenAutomaticIntroduction)
+        precondition(starts == 0)
 
-        resolver.dismissAutomaticIntroduction()
         resolver.setAutomaticEnabled(true, includesPrefetch: true)
         await resolver.prefetch(visits, names: names)
         precondition(starts == 4 && resolver.cached(near: visits[0].coordinate) == nil)
         await resolver.prefetch(visits, names: names)
         precondition(starts == 5 && resolver.cached(near: visits[5].coordinate) != nil)
         let reopened = PlaceResolver(file: file, defaults: defaults)
-        precondition(reopened.isPrefetchEnabled && reopened.hasSeenAutomaticIntroduction)
+        precondition(reopened.isPrefetchEnabled)
 
         try resolver.clearCache()
         pauses = true
@@ -1658,6 +1673,9 @@ struct RouteChecks {
         let today = initial.days[0], yesterday = initial.days[1]
         precondition(yesterday.entries.map(\.kind) == [.trip, .visit])
         precondition(today.entries.map(\.kind) == [.visit, .trip, .visit, .trip])
+        let targets = today.placeNameCoordinates()
+        precondition(targets.count == 6 && targets.contains(StoredCoordinate(today.entries[0].visitCoordinate!)))
+        precondition(today.placeNameCoordinates(recordingSince: start) == Array(targets.dropLast()))
         let first = today.entries[0], second = today.entries[2]
         precondition(first.memoryKey != nil && second.memoryKey != nil && first.memoryKey != second.memoryKey)
         precondition(yesterday.entries.last?.memoryKey == first.memoryKey && first.startedAt == midnight)

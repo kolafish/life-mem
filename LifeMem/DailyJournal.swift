@@ -70,6 +70,7 @@ private struct DailyJournal: View {
                         } actions: { Button("选择行程") { editing = true } }
                     } else { pages(picked, title: edition.title, dates: dates) }
                 }
+                .modifier(ItineraryPlaceNames(day: picked))
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
                         Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }

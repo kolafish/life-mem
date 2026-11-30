@@ -16,7 +16,7 @@ struct LocationPoint<ID: Hashable> {
     }
 }
 
-struct StoredCoordinate: Codable, Sendable {
+struct StoredCoordinate: Codable, Hashable, Sendable {
     let latitude: Double
     let longitude: Double
 
