@@ -249,9 +249,11 @@ struct RouteReview {
         let sharedKeys = keyResolver.sharedTripKeys(routes)
         let inferred = resolved.gaps
         let edges = ConfirmedVisitEdges(visits: inferred)
+        let connected = resolved.connectedDepartures
         var independentStarts: [Date: Set<RouteReviewEntry.ID>] = [:]
         for contribution in contributions {
-            if contribution.boundary?.previous == nil, let date = contribution.entriesByDay.keys.min(),
+            if contribution.boundary.map({ !connected.contains($0.routeID) }) ?? true,
+               let date = contribution.entriesByDay.keys.min(),
                let first = contribution.entriesByDay[date]?.min(by: { $0.startedAt < $1.startedAt }) {
                 independentStarts[date, default: []].insert(first.id)
             }
@@ -650,6 +652,11 @@ struct ResolvedVisitGaps {
             for id in componentIDs { visitDecisions[id] = .visit(start) }
             gaps.append(visit)
         }
+    }
+
+    // A predecessor ID alone also exists after a loss of signal at a different place.
+    var connectedDepartures: Set<UUID> {
+        Set(continuing.keys).union(gaps.compactMap { $0.lastDepartureID ?? $0.sourceDepartureID })
     }
 
     func sharedTripKeys(_ routes: [(UUID, [RouteReviewEntry])]) -> [RouteMemoryKey: RouteMemoryKey] {

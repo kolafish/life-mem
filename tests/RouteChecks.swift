@@ -2119,6 +2119,13 @@ struct RouteChecks {
             let sequence = RouteReviewDay(date: midnight, entries: [stay, separate]).placeSequence { _ in nil }
             precondition(sequence == "测试书店 → 学校 → 车站")
         } else { preconditionFailure("Missing synthetic movement or stop") }
+        let elsewhere = route(b.startedAt.addingTimeInterval(3_600), 0.05, 0.0508)
+        elsewhere.previousAutomaticRouteID = b.id
+        b.endedAtRest = true
+        try context.save()
+        let disconnected = RouteReview(routes: [b, elsewhere], calendar: calendar).days[0].entries
+        precondition(disconnected.count == 2 && disconnected[1].followsGap)
+
         // A previously confirmed gap touches a newly recognized observed stay in the arriving route.
         let arriving = route(midnight.addingTimeInterval(4_000), 0, 0.002)
         for offset in stride(from: 90, through: 810, by: 30) {
