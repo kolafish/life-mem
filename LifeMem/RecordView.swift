@@ -129,6 +129,7 @@ struct RecordView: View {
                     Text("结束这次记录").frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(.bordered)
+                .tint(.primary)
                 .disabled(recorder.isDeletingRoute)
                 Button(role: .destructive) { routeToDiscard = route } label: {
                     Text("丢弃这次记录").frame(maxWidth: .infinity, minHeight: 44)
