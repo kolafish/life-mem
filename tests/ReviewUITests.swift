@@ -472,6 +472,13 @@ final class ReviewUITests: XCTestCase {
     func testJournalSharesSingleCard() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
+        app.buttons["编辑日记"].tap()
+        let title = "A long walk from the river through the old town and home again"
+        let field = app.descendants(matching: .any).matching(identifier: "默认使用日期").firstMatch
+        field.tap()
+        field.typeText(title)
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
         app.buttons["分享日记"].tap()
         let next = app.buttons["下一张"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))

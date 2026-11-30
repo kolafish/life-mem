@@ -115,7 +115,7 @@ private struct DailyJournal: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(day.date.formatted(title.isEmpty ? .dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN")) : .dateTime.year().month().day().weekday().locale(Locale(identifier: "zh_CN"))))
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Color(uiColor: JournalPalette.readingAccent))
                     Text(title.isEmpty ? day.date.formatted(.dateTime.month(.wide).day().locale(Locale(identifier: "zh_CN"))) : title)
                         .font(.system(.largeTitle, design: .serif, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
@@ -132,7 +132,7 @@ private struct DailyJournal: View {
                         VStack(alignment: .leading, spacing: 7) {
                             Divider()
                             Text(clockRange(entry.startedAt, entry.endedAt))
-                                .font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Color(uiColor: JournalPalette.readingAccent))
                                 .padding(.top, 10)
                             Text(day.title(for: entry) { resolver.label(near: $0, names: names) })
                                 .font(.system(.title3, design: .serif, weight: .semibold))
@@ -153,7 +153,7 @@ private struct DailyJournal: View {
             .padding(.horizontal, 22).padding(.vertical, 20)
             .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(uiColor: JournalPalette.readingPaper))
     }
 }
 
