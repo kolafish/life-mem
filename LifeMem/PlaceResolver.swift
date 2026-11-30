@@ -51,7 +51,8 @@ struct MapPlaceSuggestion: Codable {
             trustedPoint = nil
         }
         let street = usableName(address.street) ?? usableName(address.district)
-        let label = (trustedPoint ?? street ?? landmarks.first?.name ?? usableName(address.city)).map(nearbyLabel)
+        let fallback = usableName(address.detailed) ?? ordered.first?.name ?? usableName(address.city)
+        let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
@@ -77,7 +78,10 @@ struct MapPlaceSuggestion: Codable {
     }
 
     var displayName: String? {
-        if let rankedNames { return rankedNames.label }
+        if let rankedNames {
+            // Older caches sometimes saved nearby choices without a default label.
+            return rankedNames.label ?? rankedNames.choices.first.map(Self.nearbyLabel)
+        }
         if let poi = pointOfInterestNames.first { return "\(poi)附近" }
         return candidates.first
     }
@@ -165,7 +169,6 @@ final class PlaceResolver {
     @ObservationIgnored private var backoff: Duration = .zero
     @ObservationIgnored private var prefetchedVisits: Set<RouteVisit.ID> = []
     private var automaticMode: AutomaticMode
-    private(set) var hasSeenAutomaticIntroduction: Bool
 
     var isAutomaticEnabled: Bool { automaticMode != .off }
     var isPrefetchEnabled: Bool { automaticMode == .prefetch }
@@ -184,22 +187,18 @@ final class PlaceResolver {
         self.initialBackoff = initialBackoff
         self.projection = projection
         self.lookup = lookup ?? Self.systemLookup
-        if defaults.bool(forKey: Self.automaticPreference) {
+        let enabled = defaults.object(forKey: Self.automaticPreference) as? Bool
+        let deferred = defaults.bool(forKey: Self.introductionPreference)
+        if enabled ?? !deferred {
             automaticMode = defaults.bool(forKey: Self.prefetchPreference) ? .prefetch : .review
         } else {
             automaticMode = .off
         }
-        hasSeenAutomaticIntroduction = defaults.bool(forKey: Self.introductionPreference)
         let data = try? Data(contentsOf: file)
         let stored = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
         entries = stored.filter { entry in
             entry.lookupVersion == Self.lookupVersion(for: entry.location.coordinate, projection: projection)
         }
-    }
-
-    func dismissAutomaticIntroduction() {
-        hasSeenAutomaticIntroduction = true
-        defaults.set(true, forKey: Self.introductionPreference)
     }
 
     func setAutomaticEnabled(_ enabled: Bool, includesPrefetch: Bool = false) {
@@ -250,7 +249,18 @@ final class PlaceResolver {
     func resolveAutomatically(near coordinates: [CLLocationCoordinate2D], names: RoutePlaceNames) async {
         let cache = cacheRevision
         let permission = automaticRevision
+        var deferred: [CLLocationCoordinate2D] = []
         for coordinate in coordinates {
+            guard !Task.isCancelled, cache == cacheRevision, permission == automaticRevision else { return }
+            let result = await resolve(near: coordinate, automatic: true, names: names)
+            if result == nil, let retryAfter, clock.now < retryAfter { deferred.append(coordinate) }
+        }
+        // A temporary Maps error should not leave the visible itinerary unnamed until it is reopened.
+        guard !deferred.isEmpty else { return }
+        if let retryAfter {
+            do { try await clock.sleep(until: retryAfter) } catch { return }
+        }
+        for coordinate in deferred {
             guard !Task.isCancelled, cache == cacheRevision, permission == automaticRevision else { return }
             await resolveAutomatically(near: coordinate, names: names)
         }
@@ -464,7 +474,7 @@ final class PlaceResolver {
             return .init(
                 street: item.address?.shortAddress,
                 city: item.addressRepresentations?.cityName,
-                detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress
+                detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
             )
         } else {
             guard let place = try await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
@@ -472,7 +482,7 @@ final class PlaceResolver {
                 street: place.thoroughfare,
                 district: place.subLocality,
                 city: place.locality,
-                detailed: place.postalAddress?.street
+                detailed: [place.postalAddress?.street, place.name].compactMap { $0 }.first { !$0.isEmpty }
             )
         }
     }

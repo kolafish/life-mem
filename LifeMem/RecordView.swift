@@ -155,6 +155,7 @@ struct RecordView: View {
             }
             .padding(20)
         }
+        .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .navigationTitle("今天")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day).disabled(loading) }
@@ -230,7 +231,8 @@ struct RecordView: View {
                 ? clockRange(start, end)
                 : (start..<end).formatted(.interval.month().day().hour().minute())
             let status = stay.end == nil ? "可能仍在停留" : "可能停留"
-            ReviewTextRow(title: stay.name.map { "\($0) · \(status)" } ?? status,
+            let name = stay.name ?? resolver.label(near: stay.center, names: names)
+            ReviewTextRow(title: name.map { "\($0) · \(status)" } ?? status,
                           detail: nil, time: time)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

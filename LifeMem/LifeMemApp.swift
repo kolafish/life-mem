@@ -38,12 +38,21 @@ struct LifeMemApp: App {
         _placeNames = State(initialValue: names)
         let lookup: PlaceResolver.Lookup?
         #if DEBUG && targetEnvironment(simulator)
-        lookup = ReviewTestFixture.scenario == "prefetch" ? { _, _ in
-            .init(.ranked(points: [
-                .init(name: "测试咖啡店", distance: 15, isLandmark: false),
-                .init(name: "测试便利店", distance: 22, isLandmark: false)
-            ], address: .init(street: "测试街道")))
-        } : nil
+        switch ReviewTestFixture.scenario {
+        case "prefetch":
+            lookup = { _, _ in
+                .init(.ranked(points: [
+                    .init(name: "测试咖啡店", distance: 15, isLandmark: false),
+                    .init(name: "测试便利店", distance: 22, isLandmark: false)
+                ], address: .init(street: "测试街道")))
+            }
+        case "mapped-visit":
+            lookup = { coordinate, _ in
+                .init(.ranked(points: [], address: .init(street: coordinate.longitude > 0.01 ? "花园路" : "南门街")))
+            }
+        case nil: lookup = nil
+        default: lookup = { _, _ in .init(nil) }
+        }
         #else
         lookup = nil
         #endif
@@ -154,6 +163,7 @@ private struct RootView: View {
             .tabItem { Label("分析", systemImage: "chart.bar.xaxis") }
             .tag(Tab.analytics)
         }
+        .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
@@ -200,6 +210,12 @@ private struct RootView: View {
         }
     }
 
+    private var liveRouteStart: Date? {
+        if recorder.state == .recording { return recorder.activeRoute?.startedAt }
+        guard let route = recorder.automaticTrips.route, !route.isFinished else { return nil }
+        return route.startedAt
+    }
+
     private var recentFinishedRoutesForPrefetch: [RecordedRoute] {
         guard placeResolver.isPrefetchEnabled, placeNames.loadIssue == nil, scenePhase == .active,
               !recorder.isDeletingRoute, recorder.state == .idle || recorder.state == .paused else { return [] }
@@ -238,7 +254,7 @@ private enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
-        if scenario == "paused-visit" {
+        if scenario == "paused-visit" || scenario == "mapped-visit" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -247,7 +263,7 @@ private enum ReviewTestFixture {
             context.insert(route)
             let samples: [(Int, Double, TravelMode)] = [
                 (0, 0, .automotive), (60, 0.02, .automotive), (90, 0.02, .stationary),
-                (3600, 0.0201, .unknown), (3660, 0.01, .automotive), (3720, 0, .automotive)
+                (3600, 0.0201, .unknown), (3660, 0.01, .automotive), (3720, scenario == "mapped-visit" ? -0.01 : 0, .automotive)
             ]
             for (seconds, x, mode) in samples {
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
@@ -258,7 +274,11 @@ private enum ReviewTestFixture {
                                           startsRecordingRun: restart, route: route))
             }
             route.pointCount = samples.count
-            try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
+            if scenario == "mapped-visit" {
+                try names.save("我的终点", for: .init(latitude: 0, longitude: -0.01))
+            } else {
+                try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
+            }
             try context.save()
             return
         }

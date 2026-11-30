@@ -1,6 +1,43 @@
 import CoreLocation
 import SwiftUI
 
+private struct LiveRouteStartKey: EnvironmentKey {
+    static let defaultValue: Date? = nil
+}
+
+extension EnvironmentValues {
+    var liveRouteStart: Date? {
+        get { self[LiveRouteStartKey.self] }
+        set { self[LiveRouteStartKey.self] = newValue }
+    }
+}
+
+struct ItineraryPlaceNames: ViewModifier {
+    var day: RouteReviewDay?
+    var additional: [StoredCoordinate] = []
+    var enabled = true
+    @Environment(\.calendar) private var calendar
+    @Environment(\.liveRouteStart) private var liveRouteStart
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
+    func body(content: Content) -> some View {
+        let targets = lookupTargets
+        content.task(id: targets) {
+            await resolver.resolveAutomatically(near: targets.map(\.coordinate), names: names)
+        }
+    }
+
+    private var lookupTargets: [StoredCoordinate] {
+        guard enabled, scenePhase == .active, resolver.isAutomaticEnabled, names.loadIssue == nil else { return [] }
+        let recordingSince = day.map { calendar.isDateInToday($0.date) } == true ? liveRouteStart : nil
+        let coordinates = (day?.placeNameCoordinates(recordingSince: recordingSince) ?? []) + additional
+        var seen = Set<StoredCoordinate>()
+        return coordinates.filter { seen.insert($0).inserted && names.name(for: $0.coordinate) == nil }
+    }
+}
+
 struct ReviewTextRow: View {
     let title: String
     let detail: String?

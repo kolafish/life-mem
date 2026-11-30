@@ -24,11 +24,6 @@ struct RouteHistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !placeResolver.hasSeenAutomaticIntroduction, !placeResolver.isAutomaticEnabled,
-               placeNames.loadIssue == nil, let review,
-               review.places.contains(where: {  $0.visitName == nil && placeResolver.label(near: $0.coordinate, names: placeNames) == nil }) {
-                automaticIntroduction
-            }
             if hasRoutes {
                 ReviewModePicker(selection: $mode)
             }
@@ -63,14 +58,15 @@ struct RouteHistoryView: View {
                 }
             }
         }
-        .alert("开启自动地名？", isPresented: $confirmsAutomaticLookup) {
+        .alert(placeResolver.isAutomaticEnabled ? "提前准备地名？" : "开启自动地名？", isPresented: $confirmsAutomaticLookup) {
             Button("开启") {
-                placeResolver.dismissAutomaticIntroduction()
-                placeResolver.setAutomaticEnabled(true, includesPrefetch: true)
+                placeResolver.setAutomaticEnabled(true, includesPrefetch: placeResolver.isAutomaticEnabled)
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("App 在前台时，Apple 地图会使用未命名停留的中心坐标查找地名，包括提前准备最近的停留地点。可以随时在回顾选项里关闭。")
+            Text(placeResolver.isAutomaticEnabled
+                 ? "App 在前台时，会使用最近停留的坐标提前向 Apple 地图查找地名。"
+                 : "查看行程时，会使用起点、终点和停留位置的坐标向 Apple 地图查找地名。可以随时在回顾选项里关闭。")
         }
         .alert("清除地名建议缓存？", isPresented: $confirmsCacheRemoval) {
             Button("清除", role: .destructive) {
@@ -92,33 +88,6 @@ struct RouteHistoryView: View {
         .sheet(isPresented: $showsArchive) {
             NavigationStack { RouteArchiveView(recorder: recorder) }
         }
-    }
-
-    private var automaticIntroduction: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("为停留显示地名").font(.headline)
-            Text("允许 Apple 地图查找附近地名，下次回顾时可以直接看到。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { introductionActions }
-                VStack(alignment: .leading, spacing: 0) { introductionActions }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    @ViewBuilder
-    private var introductionActions: some View {
-        Button { confirmsAutomaticLookup = true } label: {
-            Text("开启自动地名").frame(minHeight: 44)
-        }
-        Button { placeResolver.dismissAutomaticIntroduction() } label: {
-            Text("以后再说").frame(minHeight: 44)
-        }
-        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
@@ -176,6 +145,7 @@ struct RouteHistoryView: View {
                                 Image(systemName: "mappin.circle.fill").foregroundStyle(.indigo)
                             }
                         }
+                        .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
                     }
                 }
             }
@@ -198,6 +168,7 @@ struct RouteHistoryView: View {
                                 detail: daySummary(day)
                             )
                         }
+                        .modifier(ItineraryPlaceNames(day: day))
                         .accessibilityIdentifier("review-day")
                     }
                 } header: {
@@ -233,14 +204,13 @@ private struct RoutePlaceReviewView: View {
     let days: [RouteReviewDay]
     var suggestedCategory: PlaceCategory? = nil
 
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var namingTarget: PlaceNamingTarget?
     @State private var expandedMap = false
 
     var body: some View {
-        let canLookUp = place.visitName == nil && scenePhase == .active && suggestedCategory == nil && placeResolver.isAutomaticEnabled && namingTarget == nil
+        let canLookUp = place.visitName == nil && suggestedCategory == nil && namingTarget == nil
         let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
         let daysByDate = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
         List {
@@ -286,10 +256,7 @@ private struct RoutePlaceReviewView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(name ?? "停留地点")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: canLookUp) {
-            guard canLookUp else { return }
-            await placeResolver.resolveAutomatically(near: place.coordinate, names: placeNames)
-        }
+        .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: canLookUp))
         .fullScreenCover(isPresented: $expandedMap) {
             NavigationStack {
                 placeMap(name, interactive: true)
@@ -305,7 +272,7 @@ private struct RoutePlaceReviewView: View {
         .sheet(item: $namingTarget) { target in
             PlaceNamingView(
                 target: target,
-                initialName: placeNames.name(for: target.coordinate) ?? target.suggestedCategory?.defaultName,
+                initialName: placeNames.name(for: target.coordinate) ?? target.suggestedCategory?.defaultName ?? placeResolver.cached(near: target.coordinate)?.displayName,
                 category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory
             )
         }
@@ -345,7 +312,7 @@ struct RecordedVisitDestination: View {
         let date = calendar.startOfDay(for: visit.startedAt)
         Group {
             if let day, let entry = day.entries.first(where: { $0.stay?.visitID == visit.id }) {
-                RouteDayReviewView(day: day, focus: entry.id, allowsAutomaticLookup: false).environment(\.currentRouteReview, nil)
+                RouteDayReviewView(day: day, focus: entry.id).environment(\.currentRouteReview, nil)
                     .accessibilityIdentifier("memory-source-\(Int(date.timeIntervalSince1970))")
             } else if loaded {
                 ContentUnavailableView("这次到访已更新", systemImage: "calendar")
@@ -400,7 +367,6 @@ struct RouteDayReviewView: View {
         currentReview?.days.first { $0.date == initialDay.date } ?? initialDay
     }
 
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -434,7 +400,6 @@ struct RouteDayReviewView: View {
     }
 
     var body: some View {
-        let canLookUp = scenePhase == .active && allowsAutomaticLookup && placeResolver.isAutomaticEnabled && namingTarget == nil
         let selected = day.entries.first { $0.id == selection.id }
         let photoActions = DayPhotoActions(entries: day.entries, name: { entry in
             day.title(for: entry) { placeResolver.label(near: $0, names: placeNames) }
@@ -552,14 +517,11 @@ struct RouteDayReviewView: View {
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: canLookUp) {
-            guard canLookUp else { return }
-            await placeResolver.resolveAutomatically(near: day.stays.filter { $0.visitName == nil }.map(\.coordinate), names: placeNames)
-        }
+        .modifier(ItineraryPlaceNames(day: day, enabled: allowsAutomaticLookup && namingTarget == nil))
         .sheet(item: $namingTarget) { target in
             PlaceNamingView(
                 target: target,
-                initialName: placeNames.name(for: target.coordinate),
+                initialName: placeResolver.label(near: target.coordinate, names: placeNames),
                 category: placeNames.category(for: target.coordinate)
             )
         }
