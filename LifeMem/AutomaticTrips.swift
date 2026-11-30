@@ -39,10 +39,12 @@ final class AutomaticTrips {
     func restore(now: Date) throws {
         let session = sessionStart
         let earliest = session ?? .distantPast
-        var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { route in
+        let candidates = #Predicate<RecordedRoute> { route in
             route.isAutomatic == true && (route.automaticSessionStart == session ||
                 (route.automaticSessionStart == nil && route.startedAt >= earliest))
-        }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        }
+        let newestFirst = SortDescriptor(\RecordedRoute.startedAt, order: .reverse)
+        var query = FetchDescriptor(predicate: candidates, sortBy: [newestFirst])
         query.fetchLimit = 1
         guard let saved = try context.fetch(query).first,
               !saved.isFinished || saved.automaticPauseAt.map({ (-Self.timestampTolerance...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0)) }) == true
