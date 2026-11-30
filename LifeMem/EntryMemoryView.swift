@@ -111,6 +111,7 @@ private struct EntryNoteEditor: View {
                     .padding(8)
                     .background(.background, in: .rect(cornerRadius: 12))
                     .onChange(of: text) { scheduleDraft() }
+                if dictation.phase == .listening { CaptureStatus(text: "正在听写") }
                 if let message = dictation.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("note-dictation-message")

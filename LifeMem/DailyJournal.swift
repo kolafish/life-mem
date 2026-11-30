@@ -165,7 +165,6 @@ private struct JournalMemories: View {
     @Environment(\.dayMemories) private var memories
     @Environment(\.dayLibrary) private var library
     @Environment(\.calendar) private var calendar
-    @Environment(\.colorScheme) private var scheme
     let placement: JournalMediaPlacement
     let entry: RouteReviewEntry
     let openPhoto: (GalleryPhoto) -> Void
@@ -180,8 +179,7 @@ private struct JournalMemories: View {
             VStack(alignment: .leading, spacing: 4) {
                 Button { openPhoto(photo) } label: {
                     photo.journalImage
-                        .clipShape(.rect(cornerRadius: 10))
-                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder((scheme == .dark ? Color.white : .black).opacity(0.10)) }
+                        .photoFrame(radius: 10)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

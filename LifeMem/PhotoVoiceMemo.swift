@@ -294,8 +294,10 @@ struct PhotoVoiceEditor: View {
                             .frame(minHeight: 44)
                     }
                     .disabled(draft.requestingMic)
-                    if draft.recording || draft.audio == nil {
-                        Text(draft.recording ? "正在录音，最长一分钟。" : "最多录一分钟，结束后在本机转写普通话。")
+                    if draft.recording {
+                        CaptureStatus(text: "正在录音，最长一分钟")
+                    } else if draft.audio == nil {
+                        Text("最多录一分钟，结束后在本机转写普通话。")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         if draft.transcribing {

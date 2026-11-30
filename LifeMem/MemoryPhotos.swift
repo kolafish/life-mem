@@ -143,15 +143,16 @@ struct EntryPhotosView: View {
                 HStack(spacing: 5) {
                     ForEach(Array(photos.prefix(3))) { photo in
                         Button { viewing = photo } label: {
-                            photo.image(full: false)
-                            .frame(height: 78)
-                            .clipShape(.rect(cornerRadius: 9))
-                            .overlay(alignment: .bottomTrailing) {
-                                if photos.count > 3 && photo.id == photos[2].id {
-                                    Text("+\(photos.count - 3)").font(.caption.bold()).padding(4).foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .frame(maxWidth: 84)
+                                .overlay { photo.image(full: false) }
+                                .photoFrame(radius: 9)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if photos.count > 3 && photo.id == photos[2].id {
+                                        Text("+\(photos.count - 3)").font(.caption.bold()).padding(4).foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
+                                    }
                                 }
-                            }
-                            .contentShape(Rectangle())
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("查看照片")
@@ -179,7 +180,7 @@ struct EntryPhotosView: View {
         .sheet(isPresented: $choosingPending) {
             PendingPhotoPicker(destination: entry)
         }
-        .sheet(item: $viewing, onDismiss: {
+        .fullScreenCover(item: $viewing, onDismiss: {
             if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
         }) { photo in
             MemoryPhotoViewer(entry: entry, photos: photos, first: photo) { request in
@@ -265,80 +266,122 @@ private struct MemoryPhotoViewer: View {
 
     var body: some View {
         NavigationStack {
-            VStack {
-                TabView(selection: $selection) {
-                    ForEach(photos) { item in
-                        Group {
-                            item.image(full: item.id == selection, fitPreview: true).accessibilityLabel("照片")
-                        }.tag(item.id)
+            gallery
+                .onChange(of: photos.map(\.id)) { _, ids in
+                    guard !ids.contains(selection) else { return }
+                    if let first = ids.first { selection = first } else { dismiss() }
+                }
+                .navigationTitle(actions.name(entry)).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("移到其他记录") { moving = true }
+                            Button("从记录中隐藏") {
+                                guard let current = photos.first(where: { $0.id == selection }) else { return }
+                                if current.saved?.voiceDuration != nil { confirmHide = current }
+                                else { change(current, to: nil) }
+                            }
+                        } label: { Label("照片选项", systemImage: "ellipsis.circle") }
                     }
-                }.tabViewStyle(.page(indexDisplayMode: .never))
+                }
+                .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
+                    destinationPicker
+                }
+                .alert("隐藏照片并移除留言？", isPresented: Binding(get: { confirmHide != nil }, set: { if !$0 { confirmHide = nil } }),
+                       presenting: confirmHide) { photo in
+                    Button("取消", role: .cancel) {}
+                    Button("隐藏并移除留言", role: .destructive) { change(photo, to: nil) }
+                } message: { _ in Text("这张照片会从记录中隐藏，随照片保存的原声和转写将永久删除。") }
+                .sheet(item: $voicePhoto) { photo in
+                    if let key = entry.memoryKey { PhotoVoiceEditor(photo: photo, key: key) }
+                }
+                .alert("未能更新照片", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                    Button("好") {}
+                } message: { Text(failure ?? "") }
+        }
+    }
+
+    private var gallery: some View {
+        GeometryReader { area in
+            TabView(selection: $selection) {
+                ForEach(photos) { item in
+                    item.image(full: item.id == selection, fitPreview: true)
+                        .accessibilityLabel("照片").tag(item.id)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .safeAreaInset(edge: .bottom) {
                 if let i = photos.firstIndex(where: { $0.id == selection }) {
-                    let photo = photos[i]
-                    Text("\(i + 1) / \(photos.count)").font(.caption.monospacedDigit())
-                    if let taken = photo.taken { Text(taken.formatted()).font(.caption).foregroundStyle(.secondary) }
-                    if entry.memoryKey != nil {
-                        Button {
-                            voicePhoto = photo
-                        } label: {
-                            Label(photo.saved?.voiceDuration == nil ? "添加语音留言" : "查看语音留言", systemImage: "waveform")
-                                .frame(minHeight: 44)
-                        }
+                    ViewThatFits(in: .vertical) {
+                        photoControls(at: i).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { photoControls(at: i) }
                     }
-                    Button(photo.coordinate == nil ? "在地图上看这段记录" : "在地图上看拍摄位置") {
-                        onMap(.init(entryID: entry.id, coordinate: photo.coordinate))
-                    }.frame(minHeight: 44)
+                    .frame(maxHeight: area.size.height * 0.5, alignment: .bottom)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(.thinMaterial, in: .rect(cornerRadius: RouteStyle.cardRadius))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
                 }
             }
-            .onChange(of: photos.map(\.id)) { _, ids in
-                guard !ids.contains(selection) else { return }
-                if let first = ids.first { selection = first } else { dismiss() }
-            }
-            .navigationTitle(actions.name(entry)).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("移到其他记录") { moving = true }
-                        Button("从记录中隐藏") {
-                            guard let current = photos.first(where: { $0.id == selection }) else { return }
-                            if current.saved?.voiceDuration != nil { confirmHide = current }
-                            else { change(current, to: nil) }
-                        }
-                    } label: { Label("照片选项", systemImage: "ellipsis.circle") }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+
+    private var destinationPicker: some View {
+        NavigationStack {
+            let destinations = actions.destinations(photos.first { $0.id == selection }?.taken)
+                .filter { $0.memoryKey != entry.memoryKey }
+            List(destinations) { other in
+                Button {
+                    if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
+                } label: {
+                    ReviewTextRow(title: actions.name(other), detail: clockRange(other.startedAt, other.endedAt))
                 }
             }
-            .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
-                NavigationStack {
-                    let destinations = actions.destinations(photos.first { $0.id == selection }?.taken)
-                        .filter { $0.memoryKey != entry.memoryKey }
-                    List(destinations) { other in
-                        Button {
-                            if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
-                        } label: {
-                            ReviewTextRow(title: actions.name(other), detail: clockRange(other.startedAt, other.endedAt))
-                        }
-                    }
-                    .overlay {
-                        if destinations.isEmpty {
-                            ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
-                        }
-                    }
-                    .navigationTitle("移到哪段记录")
-                    .toolbar { Button("取消") { moving = false } }
+            .overlay {
+                if destinations.isEmpty {
+                    ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
                 }
             }
-            .alert("隐藏照片并移除留言？", isPresented: Binding(get: { confirmHide != nil }, set: { if !$0 { confirmHide = nil } }),
-                   presenting: confirmHide) { photo in
-                Button("取消", role: .cancel) {}
-                Button("隐藏并移除留言", role: .destructive) { change(photo, to: nil) }
-            } message: { _ in Text("这张照片会从记录中隐藏，随照片保存的原声和转写将永久删除。") }
-            .sheet(item: $voicePhoto) { photo in
-                if let key = entry.memoryKey { PhotoVoiceEditor(photo: photo, key: key) }
+            .navigationTitle("移到哪段记录")
+            .toolbar { Button("取消") { moving = false } }
+        }
+    }
+
+    private func photoControls(at index: Int) -> some View {
+        let photo = photos[index]
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(index + 1) / \(photos.count)").fontWeight(.semibold)
+                Spacer(minLength: 6)
+                if let taken = photo.taken { Text(taken.formatted()).foregroundStyle(.secondary) }
             }
-            .alert("未能更新照片", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("好") {}
-            } message: { Text(failure ?? "") }
+            .font(.caption.monospacedDigit())
+            ViewThatFits(in: .horizontal) {
+                HStack { photoActions(photo).fixedSize(horizontal: true, vertical: false) }
+                VStack(alignment: .leading, spacing: 0) { photoActions(photo) }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .tint(.white)
+    }
+
+    @ViewBuilder
+    private func photoActions(_ photo: GalleryPhoto) -> some View {
+        if entry.memoryKey != nil {
+            Button { voicePhoto = photo } label: {
+                Label(photo.saved?.voiceDuration == nil ? "添加语音留言" : "查看语音留言", systemImage: "waveform")
+                    .frame(minHeight: 44)
+            }
+        }
+        Button { onMap(.init(entryID: entry.id, coordinate: photo.coordinate)) } label: {
+            Label(photo.coordinate == nil ? "在地图上看这段记录" : "在地图上看拍摄位置", systemImage: "map")
+                .frame(minHeight: 44)
         }
     }
 
