@@ -336,6 +336,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 4))
         XCTAssertEqual(input.value as? String, "River")
         input.tap()
+        input.typeKey(.rightArrow, modifierFlags: .command)
         input.typeText(" walk")
         XCTAssertEqual(input.value as? String, "River walk")
         app.buttons["保存"].tap()
