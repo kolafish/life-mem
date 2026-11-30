@@ -712,6 +712,14 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(inbound, in: app), app.debugDescription)
     }
 
+    func testEmptyAnalyticsReportsZeroCoverage() {
+        let app = launch(fixture: "empty")
+        app.tabBars.buttons["分析"].tap()
+        let coverage = app.descendants(matching: .any).matching(identifier: "analytics-coverage").firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 8))
+        XCTAssertEqual(coverage.label, "已记录 0 分钟，覆盖 0%")
+    }
+
     func testAnalyticsPeriodAndRanking() {
         let app = launch(fixture: "day")
         app.tabBars.buttons["分析"].tap()
@@ -730,6 +738,13 @@ final class ReviewUITests: XCTestCase {
         let ranking = app.staticTexts["常去地点"]
         scrollTo(ranking, in: app)
         XCTAssertTrue(ranking.isHittable)
+        let selector = app.buttons["analytics-ranking"]
+        scrollTo(selector, in: app)
+        selector.tap()
+        app.buttons["停留时长"].tap()
+        XCTAssertTrue(selector.label.contains("停留时长") || (selector.value as? String) == "停留时长")
+        selector.tap()
+        app.buttons["到访次数"].tap()
         let insights = app.staticTexts["本期洞察"]
         scrollTo(insights, in: app)
         XCTAssertTrue(insights.isHittable)
