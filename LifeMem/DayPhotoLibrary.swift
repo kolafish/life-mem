@@ -319,23 +319,72 @@ struct LibraryImage: View {
     }
 }
 
+private struct DayMemoriesKey: EnvironmentKey {
+    static let defaultValue = DayMemories()
+}
+
+extension EnvironmentValues {
+    var dayMemories: DayMemories {
+        get { self[DayMemoriesKey.self] }
+        set { self[DayMemoriesKey.self] = newValue }
+    }
+}
+
 struct DayPhotoSource: ViewModifier {
     let day: RouteReviewDay
     var fullPhotoDay: RouteReviewDay? = nil
     let library: DayPhotoLibrary
     let enabled: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @Query(filter: #Predicate<MemoryPhoto> { $0.assetID != nil }) private var photoDecisions: [MemoryPhoto]
+    @Environment(\.modelContext) private var context
+    @State private var contents = DayMemories()
+    @State private var decisions: (request: Request, excluded: Set<String>)?
+    @State private var version = 0
+    @State private var loadFailed = false
+
+    private struct Request: Equatable {
+        let values: [String]
+        let version: Int
+    }
 
     func body(content: Content) -> some View {
         let matchingDay = fullPhotoDay ?? day
         let entryKeys = Set(day.entries.compactMap { $0.memoryKey?.value })
-        let assignedIDs = Set(photoDecisions.compactMap { item -> String? in
-            guard !item.hidden, let key = item.memory?.key, entryKeys.contains(key) else { return nil }
-            return item.assetID
-        })
+        let keys = DayMemories.keys(for: day)
+        let candidateIDs = library.available.keys.sorted()
+        let assignedIDs = Set(contents.photos.values.flatMap { $0.compactMap(\.assetID) })
+        let decisionRequest = Request(values: candidateIDs, version: version)
+        // Hold automatic matches until cross-day moves and hides have been checked.
+        let excluded = decisions.flatMap { $0.request == decisionRequest ? $0.excluded : nil } ?? Set(candidateIDs)
         content
-            .environment(\.dayLibrary, DayLibraryContext(library: library, excluded: Set(photoDecisions.compactMap(\.assetID))))
+            .environment(\.dayMemories, contents)
+            .environment(\.dayLibrary, DayLibraryContext(library: library, excluded: excluded))
+            .task(id: Request(values: keys, version: version)) {
+                do {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if version == 0, ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] == "1" {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    #endif
+                    contents = try DayMemories.load(keys: keys, in: context.container)
+                } catch { loadFailed = true }
+            }
+            .task(id: decisionRequest) {
+                do {
+                    let reader = ModelContext(context.container)
+                    let rows = candidateIDs.isEmpty ? [] : try reader.fetch(DayMemories.decisions(for: candidateIDs))
+                    decisions = (decisionRequest, Set(rows.compactMap(\.assetID)))
+                } catch {
+                    loadFailed = true
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
+                version += 1
+            }
+            .alert("暂时无法读取这一天的文字和照片", isPresented: $loadFailed) {
+                Button("重试") { version += 1 }
+                Button("关闭", role: .cancel) {}
+            }
             .task(id: DayLibraryRevision(date: matchingDay.date, entries: matchingDay.entries.map {
                 .init(key: $0.memoryKey, start: $0.startedAt, end: $0.endedAt, segments: $0.segments.count, observations: $0.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) })
             }, enabled: enabled, visibleKeys: fullPhotoDay == nil ? nil : entryKeys, assignedIDs: assignedIDs, active: scenePhase == .active, revision: library.revision)) {

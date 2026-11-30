@@ -40,6 +40,7 @@
 		AA0000000000000000000491 /* RouteStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000391 /* RouteStyle.swift */; };
 		AA0000000000000000000410 /* LocationPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000310 /* LocationPoint.swift */; };
 		AA0000000000000000000411 /* RouteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000311 /* RouteModels.swift */; };
+		AA0000000000000000000465 /* DayMemories.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000365 /* DayMemories.swift */; };
 		AA0000000000000000000412 /* SegmentBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000312 /* SegmentBuilder.swift */; };
 		AA0000000000000000000413 /* TimelineSegment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000313 /* TimelineSegment.swift */; };
 		AA0000000000000000000414 /* SavedPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000314 /* SavedPlace.swift */; };
@@ -100,6 +101,7 @@
 		AA0000000000000000000391 /* RouteStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStyle.swift; sourceTree = "<group>"; };
 		AA0000000000000000000310 /* LocationPoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPoint.swift; sourceTree = "<group>"; };
 		AA0000000000000000000311 /* RouteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteModels.swift; sourceTree = "<group>"; };
+		AA0000000000000000000365 /* DayMemories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayMemories.swift; sourceTree = "<group>"; };
 		AA0000000000000000000312 /* SegmentBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentBuilder.swift; sourceTree = "<group>"; };
 		AA0000000000000000000313 /* TimelineSegment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineSegment.swift; sourceTree = "<group>"; };
 		AA0000000000000000000314 /* SavedPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPlace.swift; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 				AA0000000000000000000313 /* TimelineSegment.swift */,
 				AA0000000000000000000312 /* SegmentBuilder.swift */,
 				AA0000000000000000000311 /* RouteModels.swift */,
+				AA0000000000000000000365 /* DayMemories.swift */,
 				AA0000000000000000000310 /* LocationPoint.swift */,
 				AA0000000000000000000304 /* RoutePresentation.swift */,
 				AA0000000000000000000391 /* RouteStyle.swift */,
@@ -276,6 +279,7 @@
 				AA0000000000000000000413 /* TimelineSegment.swift in Sources */,
 				AA0000000000000000000412 /* SegmentBuilder.swift in Sources */,
 				AA0000000000000000000411 /* RouteModels.swift in Sources */,
+				AA0000000000000000000465 /* DayMemories.swift in Sources */,
 				AA0000000000000000000410 /* LocationPoint.swift in Sources */,
 				AA0000000000000000000404 /* RoutePresentation.swift in Sources */,
 				AA0000000000000000000491 /* RouteStyle.swift in Sources */,
@@ -354,7 +358,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 58;
+				CURRENT_PROJECT_VERSION = 59;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -373,7 +377,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 58;
+				CURRENT_PROJECT_VERSION = 59;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";

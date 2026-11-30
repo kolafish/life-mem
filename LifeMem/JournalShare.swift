@@ -176,16 +176,15 @@ struct JournalShare: View {
 
     @MainActor private func prepare(in directory: URL) async throws -> [JournalCard] {
         let reader = ModelContext(context.container)
-        let decisions = try reader.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.assetID != nil }))
-        let pickedKeys = Set(picked.entries.compactMap { $0.memoryKey?.value })
-        let assigned = Set(decisions.compactMap { item -> String? in
-            guard !item.hidden, let key = item.memory?.key, pickedKeys.contains(key) else { return nil }
-            return item.assetID
-        })
+        let keys = DayMemories.keys(for: picked)
+        let photos = try reader.fetch(DayMemories.photos(for: keys))
+        let memories = DayMemories(notes: try reader.fetch(DayMemories.notes(for: keys)), photos: photos)
+        let assigned = Set(photos.compactMap(\.assetID))
         let library = DayPhotoLibrary()
         defer { library.observe(false) }
         // Match against the entire day first so an excluded overlapping trip cannot change photo ownership.
         await library.refresh(day, detail: nil, enabled: matchPhotos, assignedIDs: assigned)
+        let decisions = try reader.fetch(DayMemories.decisions(for: Array(library.available.keys)))
         let source = DayLibraryContext(library: library, excluded: Set(decisions.compactMap(\.assetID)))
         let cards = JournalCards(directory: directory, day: day.date)
         try Task.checkCancellation()
@@ -195,11 +194,11 @@ struct JournalShare: View {
             try Task.checkCancellation()
             let entryName = name(entry)
             let value = entry.memoryKey?.value ?? ""
-            let memory = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value })).first
+            let memory = memories.notes[value]
             let includeNote = entry.memoryKey.map { placement.includes($0, entry: entry) } ?? false
             try await cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: includeNote ? memory?.text ?? "" : "")
             if let key = entry.memoryKey {
-                let photos = GalleryPhoto.forJournal(attachments: memory?.photos ?? [], key: key, library: source,
+                let photos = GalleryPhoto.forJournal(attachments: memories.photos[value] ?? [], key: key, library: source,
                                                      date: day.date, dates: dates[key] ?? [day.date], calendar: calendar,
                                                      placement: placement, entry: entry)
                 for photo in photos {

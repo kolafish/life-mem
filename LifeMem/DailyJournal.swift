@@ -162,8 +162,7 @@ private struct JournalMemories: View {
     let day: Date
     let dates: [Date]
     let playback: MemoPlayback
-    @Query private var memories: [RouteMemory]
-    @Query private var attachments: [MemoryPhoto]
+    @Environment(\.dayMemories) private var memories
     @Environment(\.dayLibrary) private var library
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var scheme
@@ -171,25 +170,11 @@ private struct JournalMemories: View {
     let entry: RouteReviewEntry
     let openPhoto: (GalleryPhoto) -> Void
 
-    init(key: RouteMemoryKey, day: Date, dates: [Date], playback: MemoPlayback,
-         placement: JournalMediaPlacement, entry: RouteReviewEntry, openPhoto: @escaping (GalleryPhoto) -> Void) {
-        self.placement = placement
-        self.entry = entry
-        self.openPhoto = openPhoto
-        self.key = key
-        self.day = day
-        self.dates = dates
-        self.playback = playback
-        let value = key.value
-        _memories = Query(filter: #Predicate<RouteMemory> { $0.key == value })
-        _attachments = Query(filter: #Predicate<MemoryPhoto> { !$0.hidden && $0.memory?.key == value })
-    }
-
     var body: some View {
-        if placement.includes(key, entry: entry), let text = memories.first?.text, !text.isEmpty {
+        if placement.includes(key, entry: entry), let text = memories.notes[key.value]?.text, !text.isEmpty {
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled).padding(.top, 8)
         }
-        let photos = GalleryPhoto.forJournal(attachments: attachments, key: key, library: library, date: day, dates: dates, calendar: calendar,
+        let photos = GalleryPhoto.forJournal(attachments: memories.photos[key.value] ?? [], key: key, library: library, date: day, dates: dates, calendar: calendar,
                                              placement: placement, entry: entry)
         ForEach(photos, id: \.journalID) { photo in
             VStack(alignment: .leading, spacing: 4) {
