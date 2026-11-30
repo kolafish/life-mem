@@ -6,9 +6,27 @@ struct RouteReviewRevision: Hashable, Sendable {
     struct RouteVersion: Hashable, Codable, Sendable {
         let id: UUID
         let pointCount: Int
-        var visitRevision: UUID?
-        var endedAtRest: Bool?
-        var isAutomatic: Bool?
+        let visitRevision: UUID?
+        let endedAtRest: Bool?
+        let isAutomatic: Bool?
+        let isFinished: Bool
+        let arrivalDecision: String?
+        let arrivalName: String?
+        let sessionStart: Date?
+        let previousRoute: UUID?
+
+        init(_ route: RecordedRoute) {
+            id = route.id
+            pointCount = route.pointCount
+            visitRevision = route.visitRevision
+            endedAtRest = route.endedAtRest
+            isAutomatic = route.isAutomatic
+            isFinished = route.isFinished
+            arrivalDecision = route.arrivalDecision
+            arrivalName = route.arrivalName
+            sessionStart = route.automaticSessionStart
+            previousRoute = route.previousAutomaticRouteID
+        }
     }
 
     let calendar: Calendar
@@ -22,7 +40,7 @@ struct RouteReviewRevision: Hashable, Sendable {
         resolved.firstWeekday = calendar.firstWeekday
         resolved.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
         self.calendar = resolved
-        self.routes = routes.map { RouteVersion(id: $0.id, pointCount: $0.pointCount, visitRevision: $0.visitRevision, endedAtRest: $0.endedAtRest, isAutomatic: $0.isAutomatic) }
+        self.routes = routes.map(RouteVersion.init)
     }
 }
 
@@ -125,8 +143,7 @@ final class RouteReviewCache {
         var ids = Set(included.map(\.id))
         selectCalendar(calendar)
         func boundary(_ route: RecordedRoute) -> AutomaticVisitBoundary? {
-            let version = RouteReviewRevision.RouteVersion(id: route.id, pointCount: route.pointCount, visitRevision: route.visitRevision,
-                                                         endedAtRest: route.endedAtRest, isAutomatic: route.isAutomatic)
+            let version = RouteReviewRevision.RouteVersion(route)
             if let existing = contributions[version] { return existing.boundary }
             let result = RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
             contributions[version] = result

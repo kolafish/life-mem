@@ -1,4 +1,5 @@
 import CoreLocation
+import SwiftData
 import SwiftUI
 
 struct TimelineSegmentRow: View {
@@ -107,7 +108,7 @@ struct TimelineSegmentRow: View {
     }
 
     private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {
-        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context) }
+        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context.container) }
         catch VisitCorrection.Failure.hasAttachedPhotos { confirmIgnore = true }
         catch { saveError = true }
     }

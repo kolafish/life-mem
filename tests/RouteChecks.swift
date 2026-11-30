@@ -54,7 +54,7 @@ struct RouteChecks {
         let configuration = ModelConfiguration(schema: schema, url: root.appending(path: "routes.store"), cloudKitDatabase: .none)
         try writeRoute(points: [first, nearby, afterGap], schema: schema, configuration: configuration)
 
-        let container = try ModelContainer(for: schema, configurations: [configuration])
+        let container = try RouteStore.open(directory: root)
         let context = container.mainContext
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
@@ -138,10 +138,19 @@ struct RouteChecks {
             photo.image = Data(repeating: 7, count: 200_000)
             writer.insert(photo)
         }
+        let unsaved = RecordedRoute(startedAt: start)
+        context.insert(unsaved)
+        do {
+            try RecordedRoute.deleteWithMemories(id: unsaved.id, in: container)
+            preconditionFailure("An isolated deletion must not see a pending recording")
+        } catch VisitCorrection.Failure.sourceUnavailable {}
         let originalPointIDs = Set(protected.points.map(\.persistentModelID))
-        try protected.deleteWithMemories(in: context)
-        try context.save()
+        try RecordedRoute.deleteWithMemories(id: protected.id, in: container)
         let afterRemoval = ModelContext(container)
+        let unsavedID = unsaved.id
+        let leaked = try afterRemoval.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == unsavedID }))
+        precondition(context.hasChanges && leaked == 0)
+        context.delete(unsaved)
         let keyValue = key.value
         let orphanCount = try afterRemoval.fetchCount(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == keyValue }))
         let pointsAfterRemoval = try afterRemoval.fetch(FetchDescriptor<RoutePoint>())
@@ -206,8 +215,7 @@ struct RouteChecks {
             try photo.move(to: target, in: writer)
             try origin.attachment(for: secondAsset, in: writer).move(to: target, in: writer)
         }
-        try a.deleteWithMemories(in: context)
-        try context.save()
+        try RecordedRoute.deleteWithMemories(id: a.id, in: container)
         let moved = try copies()
         precondition(moved.count == 1 && moved[0].memory?.key == destination.value)
 
@@ -636,9 +644,18 @@ struct RouteChecks {
         let journey = old.journeys.first!
         precondition(journey.departureStay == nil && journey.arrivalStay == nil)
         precondition(journey.endpoints.startName == nil && journey.endpoints.endName == nil)
-        try VisitCorrection.save(edited, name: "新地名", in: context)
+        let pending = RecordedRoute(startedAt: start)
+        context.insert(pending)
+        let pendingID = pending.id
+        try VisitCorrection.save(edited, name: "独立编辑", in: context.container)
+        let reader = ModelContext(context.container)
+        let otherCount = try reader.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == pendingID }))
+        let persistedPoint = reader.model(for: owner.persistentModelID) as? RoutePoint
+        precondition(otherCount == 0 && persistedPoint?.visitName == "独立编辑" && context.hasChanges)
+        context.delete(pending)
+        try VisitCorrection.apply(edited, name: "新地名", in: context)
         precondition(owner.visitName == "新地名")
-        try VisitCorrection.save(edited, name: nil, in: context)
+        try VisitCorrection.apply(edited, name: nil, in: context)
         precondition(owner.visitName == nil)
 
         // All fixes fit the old named anchor radius, while HHTCore's moving centre sees two clusters.
@@ -763,6 +780,18 @@ struct RouteChecks {
 
         let reopened = RouteSummaryIndex(file: file)
         let loaded = await reopened.records(for: revision)
+        walk.isFinished.toggle()
+        let finishRevision = RouteReviewRevision(calendar: calendar, routes: routes)
+        let afterFinish = await reopened.records(for: finishRevision)
+        precondition(afterFinish.count == 1 && afterFinish[finishRevision.routes[0]] == nil)
+        walk.isFinished.toggle()
+        stay.arrivalName = "更正后"
+        stay.arrivalDecision = "confirmed"
+        let renamed = RouteReviewRevision(calendar: calendar, routes: routes)
+        let afterRename = await reopened.records(for: renamed)
+        precondition(afterRename.count == 1 && afterRename[renamed.routes[1]] == nil)
+        stay.arrivalName = nil
+        stay.arrivalDecision = nil
         let summary = RouteSummary(records: revision.routes.compactMap { loaded[$0] })
         precondition(loaded.count == 2 && summary.days.map(\.movingDuration) == original.days.map(\.movingDuration))
         precondition(summary.places.map(\.id) == original.places.map(\.id))
@@ -1723,9 +1752,9 @@ struct RouteChecks {
                      .record(day([a]).entries[0].memoryKey!))
         precondition(day(chain).entries.count == 1 && entry.stay?.isCandidate == true)
         precondition(entry.startedAt == a.startedAt && entry.endedAt == c.startedAt.addingTimeInterval(1310))
-        try VisitCorrection.save(entry.stay!, name: "测试大厅", in: context)
+        try VisitCorrection.apply(entry.stay!, name: "测试大厅", in: context)
         precondition(day(chain).entries.count == 1 && day(chain).stays.map(\.visitName) == ["测试大厅"])
-        try VisitCorrection.save(entry.stay!, name: nil, ignore: true, in: context)
+        try VisitCorrection.apply(entry.stay!, name: nil, ignore: true, in: context)
         precondition(day(chain).entries.isEmpty)
         let ignored = RouteReviewCache().today(routes: chain, now: start.addingTimeInterval(6800), calendar: calendar,
                                                places: unnamed.snapshot, activeSession: start)
@@ -1760,7 +1789,7 @@ struct RouteChecks {
         try context.save()
         let linked = [tail, a]
         let candidate = day(linked).entries.first { $0.stay?.isCandidate == true }!
-        try VisitCorrection.save(candidate.stay!, name: "测试大厅", in: context)
+        try VisitCorrection.apply(candidate.stay!, name: "测试大厅", in: context)
         for i in 2..<24 {
             let fix = location(longitude: 0.00029, at: tail.startedAt.addingTimeInterval(Double(i * 30)))
             context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: false, route: tail))
@@ -1913,14 +1942,14 @@ struct RouteChecks {
         precondition(meal.endedAt == second.startedAt.addingTimeInterval(Double(time - 30)))
         precondition(day.stays.map(\.id) == [meal.id])
         precondition(meal.stay!.duration == meal.endedAt.timeIntervalSince(meal.startedAt) - 100)
-        try VisitCorrection.save(venue.stay!, name: "测试场馆", in: store.mainContext)
+        try VisitCorrection.apply(venue.stay!, name: "测试场馆", in: store.mainContext)
         let confirmed = review()
         let indexed = RouteSummary(records: routes.map { RouteReview.summaryRecord(for: $0, calendar: calendar) }, calendar: calendar)
         precondition(confirmed.days[0].stays.count == 2 && indexed.places.count == 2)
         precondition(confirmed.places.count == 2 && confirmed.places.flatMap(\.visits).count == 2)
         precondition(confirmed.days[0].entries[1].memoryKey == venue.memoryKey)
 
-        try VisitCorrection.save(venue.stay!, name: nil, ignore: true, in: store.mainContext)
+        try VisitCorrection.apply(venue.stay!, name: nil, ignore: true, in: store.mainContext)
         precondition(review().days[0].entries.compactMap(\.stay).map(\.id) == [meal.id])
 
         // An explicitly reviewed older internal pause keeps its own decision and timestamp.
@@ -1997,12 +2026,12 @@ struct RouteChecks {
         }
         precondition(review().places.isEmpty)
         do {
-            try VisitCorrection.save(second.stay!, name: nil, ignore: true, in: context)
+            try VisitCorrection.apply(second.stay!, name: nil, ignore: true, in: context)
             preconditionFailure("Ignoring a stop with assigned photos needs an explicit decision")
         } catch VisitCorrection.Failure.hasAttachedPhotos {}
         precondition(today.movingDuration + yesterday.movingDuration < 400)
-        try VisitCorrection.save(first.stay!, name: "测试花园", in: context)
-        try VisitCorrection.save(second.stay!, name: nil, ignore: true, removePhotos: true, in: context)
+        try VisitCorrection.apply(first.stay!, name: "测试花园", in: context)
+        try VisitCorrection.apply(second.stay!, name: nil, ignore: true, removePhotos: true, in: context)
         let remaining = try ModelContext(store).fetch(FetchDescriptor<MemoryPhoto>())
         precondition(remaining.count == 1 && remaining[0].memory?.key == first.memoryKey?.value)
         precondition(remaining[0].voiceAudio == Data([1, 2, 3]) && remaining[0].voiceTranscript == "停留中的留言")
@@ -2060,7 +2089,7 @@ struct RouteChecks {
         let possibleKey = possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate)
         precondition(possible.places.isEmpty && possibleKey != nil)
         precondition(possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: nil) == nil)
-        try VisitCorrection.save(projected[0], name: "测试书店", in: context)
+        try VisitCorrection.apply(projected[0], name: "测试书店", in: context)
         let confirmed = RouteReview(routes: [b, a], calendar: calendar)
         precondition(confirmed.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate) == possibleKey)
         precondition(confirmed.places.count == 1 && confirmed.places[0].visitName == "测试书店")
@@ -2073,7 +2102,7 @@ struct RouteChecks {
             precondition(journeys.contains { $0.endpoints.endName == "测试书店" })
             precondition(journeys.contains { $0.endpoints.startName == "测试书店" })
         }
-        try VisitCorrection.save(projected[0], name: nil, ignore: true, in: context)
+        try VisitCorrection.apply(projected[0], name: nil, ignore: true, in: context)
         precondition(candidates().isEmpty && RouteReview(routes: [b, a], calendar: calendar).places.isEmpty)
         b.arrivalDecision = nil
         b.automaticSessionStart = midnight
@@ -2122,14 +2151,14 @@ struct RouteChecks {
         let rawDay = RouteReview(routes: [arriving], calendar: calendar).days[0]
         let observedEntry = rawDay.entries.first { $0.kind == .visit }!
         precondition(joined.days[0].placement(forPhotoAt: captured, coordinate: nil, in: rawDay) == .record(observedEntry.memoryKey!))
-        try VisitCorrection.save(observedEntry.stay!, name: "Separate visit", in: context)
+        try VisitCorrection.apply(observedEntry.stay!, name: "Separate visit", in: context)
         let observedKey = observedEntry.memoryKey!
         try observedKey.update(in: container) { memory, _ in memory.text = "Window seat" }
-        try VisitCorrection.save(observedEntry.stay!, name: nil, in: context)
+        try VisitCorrection.apply(observedEntry.stay!, name: nil, in: context)
         let retained = RouteReview(routes: [leaving, arriving], calendar: calendar)
         precondition(retained.days.flatMap(\.entries).contains { $0.memoryKey == observedKey })
         precondition(retained.places.flatMap(\.visits).contains { $0.id == observedEntry.stay?.visitID })
-        try VisitCorrection.save(joined.days[0].stays[0], name: nil, ignore: true, in: context)
+        try VisitCorrection.apply(joined.days[0].stays[0], name: nil, ignore: true, in: context)
         let ignored = RouteReview(routes: [leaving, arriving], calendar: calendar)
         precondition(ignored.days.flatMap(\.stays).map(\.duration) == [720])
 
@@ -2143,7 +2172,7 @@ struct RouteChecks {
         }
         try context.save()
         let stay = RouteReview(routes: [observed], calendar: calendar).days[0].stays[0]
-        try VisitCorrection.save(stay, name: "隔壁咖啡店", in: context)
+        try VisitCorrection.apply(stay, name: "隔壁咖啡店", in: context)
         let edited = RouteReview(routes: [observed], calendar: calendar)
         precondition(edited.places[0].visitName == "隔壁咖啡店")
         for (index, x) in [0.001, 0.002].enumerated() {

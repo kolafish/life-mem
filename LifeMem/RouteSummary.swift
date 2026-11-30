@@ -78,7 +78,7 @@ struct RouteSummary: Sendable {
 
 actor RouteSummaryIndex {
     // Increment when the stored fields or the segmentation and projection rules change.
-    private static let version = 7
+    private static let version = 8
 
     private struct Index: Codable {
         let version: Int
@@ -173,9 +173,7 @@ actor ArchiveSummaryReader {
             let id = version.id
             var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })
             query.fetchLimit = 1
-            guard let route = try context.fetch(query).first, route.pointCount == version.pointCount,
-                  route.visitRevision == version.visitRevision, route.endedAtRest == version.endedAtRest,
-                  route.isAutomatic == version.isAutomatic else { return nil }
+            guard let route = try context.fetch(query).first, RouteReviewRevision.RouteVersion(route) == version else { return nil }
             updated[version] = RouteReview.summaryRecord(for: route, calendar: revision.calendar)
         }
         try Task.checkCancellation()
