@@ -194,9 +194,14 @@ final class AutomaticTrips {
         forget()
     }
 
-    func forget() {
+    func forget(deletedAt: Date? = nil) {
+        if let deletedAt {
+            // Core Motion reports transitions. Its last activity still applies while this stream is running.
+            sessionStart = deletedAt
+        } else {
+            motionActivity = nil
+        }
         route = nil
-        motionActivity = nil
         lastFix = nil
         latestUpdate = nil
         departureAnchor = nil

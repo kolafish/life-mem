@@ -242,8 +242,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             // recreate the deleted trip, including after a process restart.
             let since = Date.now
             preferences.set(since, forKey: "automaticRecordingSince")
-            automaticTrips.forget()
-            automaticTrips.sessionStart = since
+            automaticTrips.forget(deletedAt: since)
         }
         if wasActive {
             activeRoute = nil

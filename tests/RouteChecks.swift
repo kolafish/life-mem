@@ -2347,8 +2347,8 @@ struct RouteChecks {
         try expired.restore(now: start.addingTimeInterval(31 + ArrivalMotion.maximumResumption))
         precondition(expired.route == nil)
 
-        trips.forget()
-        trips.sessionStart = start.addingTimeInterval(60)
+        trips.receiveMotion(.cycling, since: start.addingTimeInterval(40))
+        trips.forget(deletedAt: start.addingTimeInterval(60))
         try trips.restore(now: start.addingTimeInterval(61))
         try event(trips, 40, 0.0005)
         try event(trips, 55, 0.0009)
@@ -2357,6 +2357,7 @@ struct RouteChecks {
         try event(trips, 95, 0.0015)
         let fresh = trips.route!
         precondition(fresh.id != route.id && fresh.previousAutomaticRouteID == nil && fresh.pointCount == 2)
+        precondition(fresh.points.allSatisfy { $0.mode == .cycling })
 
         let failing = AutomaticTrips(context: context) { _ in throw CocoaError(.fileWriteOutOfSpace) }
         failing.sessionStart = trips.sessionStart
