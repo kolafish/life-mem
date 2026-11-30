@@ -66,7 +66,7 @@ struct RoutePlaceSnapshot: Sendable {
         let nearest = places.indices.lazy
             .map { (index: $0, distance: places[$0].location.distance(from: location)) }
             .min { $0.distance < $1.distance }
-        guard let nearest, nearest.distance <= RouteReview.placeRadius else { return nil }
+        guard let nearest, nearest.distance <= SegmentBuilder.stayRadius else { return nil }
         return nearest.index
     }
 }

@@ -10,6 +10,7 @@ struct RouteChecks {
         checkWeeklyVisits()
         try checkVisitCandidates()
         try checkInternalPauseVisits()
+        try checkNeighbouringVenues()
         try checkTodayPlaceStays()
         try checkAutomaticTrips()
         try checkDrivingStops()
@@ -1658,6 +1659,73 @@ struct RouteChecks {
         }
         records[1] = RouteSummaryRecord(days: evenings, visits: prior.visits, journeys: [])
         precondition(report(records)?.usualDays == nil)
+    }
+
+    @MainActor
+    private static func checkNeighbouringVenues() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: .now).addingTimeInterval(7200)
+        func recording(_ offset: Double, _ samples: [Sample]) -> RecordedRoute {
+            let route = insertRoute(context: store.mainContext, start: start.addingTimeInterval(offset), samples: samples)
+            route.isAutomatic = true
+            route.isFinished = true
+            route.automaticSessionStart = start
+            for p in route.points { p.startsRecordingRun = p.startsNewSegment }
+            return route
+        }
+        // Two recordings and multiple indoor restarts, then a walk to a second venue.
+        let first = recording(0, [(0, -0.003, .automotive, true), (40, -0.0006, .walking, false),
+                                  (80, 0, .stationary, false), (700, 0.0001, .unknown, true),
+                                  (740, 0, .stationary, false), (1400, 0, .unknown, true),
+                                  (1440, 0, .stationary, false)])
+        first.endedAtRest = true
+        var next: [Sample] = [(0, 0.0001, .unknown, true), (30, 0, .stationary, false),
+                              (360, 0, .unknown, true), (400, 0, .stationary, false),
+                              (1000, 0, .unknown, true), (1040, 0.0001, .stationary, false),
+                              (3100, 0, .unknown, true), (3110, 0.0002, .walking, false),
+                              (3140, 0.0005, .walking, false), (3170, 0.0008, .walking, false)]
+        let mealStart = 3200
+        var time = mealStart
+        for i in 0..<30 {
+            let x = 0.00086 + Double(i % 3) * 0.00002
+            next.append((Double(time), x, i % 5 == 2 ? .walking : .stationary, false))
+            time += i == 8 ? 100 : 30
+        }
+        next += [(Double(time), 0.0011, .walking, false), (Double(time + 30), 0.0015, .walking, false),
+                 (Double(time + 60), 0.004, .automotive, false)]
+        let second = recording(2400, next)
+        second.previousAutomaticRouteID = first.id
+        try store.mainContext.save()
+        let routes = [second, first]
+        func review() -> RouteReview { RouteReview(routes: routes, calendar: calendar) }
+        let day = review().days[0]
+        precondition(day.entries.map(\.kind) == [.trip, .visit, .trip, .visit, .trip])
+        let venue = day.entries[1], meal = day.entries[3]
+        precondition(venue.stay?.isCandidate == true && venue.startedAt == start.addingTimeInterval(80))
+        precondition(venue.endedAt == second.startedAt.addingTimeInterval(3100))
+        precondition(meal.startedAt == second.startedAt.addingTimeInterval(Double(mealStart)))
+        precondition(meal.endedAt == second.startedAt.addingTimeInterval(Double(time - 30)))
+        precondition(day.stays.map(\.id) == [meal.id])
+        precondition(meal.stay!.duration == meal.endedAt.timeIntervalSince(meal.startedAt) - 100)
+        try VisitCorrection.save(venue.stay!, name: "测试场馆", in: store.mainContext)
+        let confirmed = review()
+        let indexed = RouteSummary(records: routes.map { RouteReview.summaryRecord(for: $0, calendar: calendar) }, calendar: calendar)
+        precondition(confirmed.days[0].stays.count == 2 && indexed.places.count == 2)
+        precondition(confirmed.places.count == 2 && confirmed.places.flatMap(\.visits).count == 2)
+        precondition(confirmed.days[0].entries[1].memoryKey == venue.memoryKey)
+
+        try VisitCorrection.save(venue.stay!, name: nil, ignore: true, in: store.mainContext)
+        precondition(review().days[0].entries.compactMap(\.stay).map(\.id) == [meal.id])
+
+        // An explicitly reviewed older internal pause keeps its own decision and timestamp.
+        let original = second.points.first { $0.timestamp == second.startedAt.addingTimeInterval(1040) }!
+        original.pauseVisitDecision = "confirmed"
+        original.pauseVisitName = "单独确认的一站"
+        try store.mainContext.save()
+        let edited = review().days[0].entries.first { $0.stay?.visitName == original.pauseVisitName }
+        precondition(edited?.stay?.visitID == original.persistentModelID)
     }
 
     @MainActor

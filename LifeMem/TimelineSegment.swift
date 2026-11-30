@@ -99,7 +99,7 @@ struct RouteReviewDay: Identifiable {
             if let coordinate {
                 let position = observed?.coordinate ?? stay.coordinate
                 if coordinate.location.distance(from: position.location) <= 150 { stops.insert(key) }
-            } else if stay.isInferred == true && observed == nil {
+            } else if (stay.isInferred == true && observed == nil) || stay.observedSpans?.contains(where: { $0.contains(time) }) == false {
                 needsLocation = true
             } else {
                 stops.insert(key)
@@ -229,7 +229,9 @@ struct StayEvent: Identifiable, Codable, Sendable {
     let endedAt: Date
 
     var coordinate: CLLocationCoordinate2D { position.coordinate }
-    var duration: TimeInterval { endedAt.timeIntervalSince(startedAt) }
+    var observedSpans: [DateInterval]?
+    var coverage: [DateInterval] { observedSpans ?? [DateInterval(start: startedAt, end: endedAt)] }
+    var duration: TimeInterval { observedSpans?.reduce(0) { $0 + $1.duration } ?? endedAt.timeIntervalSince(startedAt) }
 
     init(id: PersistentIdentifier, visitID: PersistentIdentifier, coordinate: CLLocationCoordinate2D, startedAt: Date, endedAt: Date) {
         self.id = id

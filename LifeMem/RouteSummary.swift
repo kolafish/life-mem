@@ -67,7 +67,7 @@ struct RouteSummary: Sendable {
         }
         let byDate = Dictionary(grouping: records.flatMap(\.days) + extra, by: \.date)
         days = byDate.keys.sorted(by: >).map { DailySummary(date: $0, combining: byDate[$0, default: []], excluding: resolved.incorporated) }
-        places = RoutePlace.group(resolved.placeVisits(records.flatMap(\.visits)), within: RouteReview.placeRadius)
+        places = RoutePlace.group(resolved.placeVisits(records.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         recall = VisitRecallIndex(places: places)
         let edges = ConfirmedVisitEdges(visits: confirmed)
         journeys = resolved.journeys(records.flatMap { item in
@@ -78,7 +78,7 @@ struct RouteSummary: Sendable {
 
 actor RouteSummaryIndex {
     // Increment when the stored fields or the segmentation and projection rules change.
-    private static let version = 6
+    private static let version = 7
 
     private struct Index: Codable {
         let version: Int
