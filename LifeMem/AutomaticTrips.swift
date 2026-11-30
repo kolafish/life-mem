@@ -12,7 +12,7 @@ final class AutomaticTrips {
     private let context: ModelContext
     private(set) var route: RecordedRoute?
     var sessionStart: Date?
-    var motionActivity: (mode: TravelMode, since: Date)?
+    private(set) var motionActivity: (mode: TravelMode, since: Date)?
     private var lastFix: CLLocation?
     private var lastMode = TravelMode.unknown
     private var dwellAnchor: CLLocation?
@@ -23,14 +23,28 @@ final class AutomaticTrips {
     private var speed = SpeedModeEstimate()
     private var mode = TravelMode.unknown
 
-    init(context: ModelContext) { self.context = context }
+    private let commit: (ModelContext) throws -> Void
+
+    init(context: ModelContext, commit: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+        self.context = context
+        self.commit = commit
+    }
+
+    func receiveMotion(_ mode: TravelMode, since time: Date) {
+        guard time >= (motionActivity?.since ?? .distantPast) else { return }
+        motionActivity = (mode, time)
+    }
 
     func restore(now: Date) throws {
-        var query = FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        let session = sessionStart
+        let earliest = session ?? .distantPast
+        var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { route in
+            route.isAutomatic == true && (route.automaticSessionStart == session ||
+                (route.automaticSessionStart == nil && route.startedAt >= earliest))
+        }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         query.fetchLimit = 1
-        guard let saved = try context.fetch(query).first, saved.isAutomatic == true,
-              saved.automaticSessionStart == nil || saved.automaticSessionStart == sessionStart,
-              !saved.isFinished || saved.automaticPauseAt.map({ now.timeIntervalSince($0) <= ArrivalMotion.maximumResumption }) == true
+        guard let saved = try context.fetch(query).first,
+              !saved.isFinished || saved.automaticPauseAt.map({ (0...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0)) }) == true
         else { return }
         route = saved
         let ordered = saved.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)
@@ -60,7 +74,7 @@ final class AutomaticTrips {
     func receive(_ location: CLLocation?, stationary: Bool, receivedAt: Date) throws {
         // A pause can close the trip even when its coordinate fails the sampling checks.
         let time = location?.timestamp ?? receivedAt
-        guard time <= receivedAt.addingTimeInterval(5), time >= (latestUpdate ?? .distantPast) else { return }
+        guard time >= (sessionStart ?? .distantPast), time <= receivedAt.addingTimeInterval(5), time >= (latestUpdate ?? .distantPast) else { return }
         if stationary {
             departureAnchor = nil
             if let route, !route.isFinished {
@@ -158,7 +172,10 @@ final class AutomaticTrips {
     }
 
     private func close(_ route: RecordedRoute, at location: CLLocation?, rejoinAfter pause: Date?, observedRest: Bool = true) throws {
-        if let location { append(location, mode: .stationary, to: route) }
+        // A repeated fix carries a pause event, but adds no new observation or distance.
+        if let location, location.timestamp != lastFix?.timestamp {
+            append(location, mode: .stationary, to: route)
+        }
         route.isFinished = true
         let eventTime = pause ?? location?.timestamp ?? lastFix?.timestamp
         route.endedAtRest = observedRest && eventTime.flatMap { time in
@@ -179,6 +196,7 @@ final class AutomaticTrips {
 
     func forget() {
         route = nil
+        motionActivity = nil
         lastFix = nil
         latestUpdate = nil
         departureAnchor = nil
@@ -233,7 +251,7 @@ final class AutomaticTrips {
     }
 
     private func save() throws {
-        do { try context.save() }
+        do { try commit(context) }
         catch {
             context.rollback()
             forget()
