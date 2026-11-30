@@ -401,7 +401,7 @@ struct RouteDayReviewView: View {
 
     var body: some View {
         let selected = day.entries.first { $0.id == selection.id }
-        let photoActions = DayPhotoActions(entries: day.entries, name: { entry in
+        let photoActions = DayPhotoActions(destinations: day.photoDestinations(at:), name: { entry in
             day.title(for: entry) { placeResolver.label(near: $0, names: placeNames) }
         }, showMap: { request in
             selection.focus(request.entryID)

@@ -40,6 +40,38 @@ final class ReviewUITests: XCTestCase {
         #endif
     }
 
+    func testMoveTripPhotoToPossibleStopAndBack() {
+        let app = launch(fixture: "paused-photo")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        day.tap()
+        let photo = app.buttons["查看照片"].firstMatch
+        func movePhoto(to name: String) {
+            XCTAssertTrue(revealTimelineControl(photo, in: app), app.debugDescription)
+            photo.tap()
+            app.buttons["照片选项"].tap()
+            app.buttons["移到其他记录"].tap()
+            let target = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
+            target.tap()
+        }
+        movePhoto(to: "可能停留")
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["回顾"].tap()
+        day.tap()
+        XCTAssertTrue(revealTimelineControl(photo, in: app), app.debugDescription)
+        photo.tap()
+        XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@", "可能停留"))
+            .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["关闭"].tap()
+        movePhoto(to: "→")
+        XCTAssertTrue(revealTimelineControl(photo, in: app), app.debugDescription)
+        photo.tap()
+        XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@", "→"))
+            .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testConfirmPossibleStopFromReview() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()
@@ -50,6 +82,7 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "可能在测试花园附近停留")).firstMatch
         XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
         stop.tap()
+        XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
         let confirm = app.buttons["确认到访"]
         XCTAssertTrue(revealTimelineControl(confirm, in: app), app.debugDescription)
         confirm.tap()

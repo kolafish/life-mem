@@ -88,28 +88,47 @@ struct RouteReviewDay: Identifiable {
     }
 
     func memoryKey(forPhotoAt time: Date, coordinate: CLLocationCoordinate2D?) -> RouteMemoryKey? {
-        var candidate: (key: RouteMemoryKey, position: CLLocationCoordinate2D)?
-        for entry in entries where entry.startedAt <= time && time <= entry.endedAt {
-            guard let key = entry.memoryKey else { continue }
-            let position: CLLocationCoordinate2D?
-            if let stay = entry.stay {
-                if stay.isInferred == true {
-                    let observed = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }
-                    position = observed?.coordinate ?? (coordinate == nil ? nil : stay.coordinate)
-                } else { position = stay.coordinate }
+        let timed = entries.filter { $0.startedAt <= time && time <= $0.endedAt }
+        if let coordinate, !CLLocationCoordinate2DIsValid(coordinate) { return nil }
+
+        var stops = Set<RouteMemoryKey>()
+        var needsLocation = false
+        for entry in timed {
+            guard let stay = entry.stay, let key = entry.memoryKey else { continue }
+            let observed = entry.observedVisits.first { $0.startedAt <= time && time <= $0.endedAt }
+            if let coordinate {
+                let position = observed?.coordinate ?? stay.coordinate
+                if coordinate.location.distance(from: position.location) <= 150 { stops.insert(key) }
+            } else if stay.isInferred == true && observed == nil {
+                needsLocation = true
             } else {
-                position = entry.segments.lazy.compactMap { $0.coordinate(at: time) }.first
+                stops.insert(key)
             }
+        }
+        if needsLocation { return nil }
+        if !stops.isEmpty { return stops.count == 1 ? stops.first : nil }
+
+        var candidate: (key: RouteMemoryKey, position: CLLocationCoordinate2D)?
+        for entry in timed where entry.stay == nil {
+            guard let key = entry.memoryKey else { continue }
+            let position = entry.segments.lazy.compactMap { $0.coordinate(at: time) }.first
             guard let position else { continue }
             if let candidate, candidate.key != key { return nil }
             candidate = (key, position)
         }
         guard let candidate else { return nil }
         if let coordinate {
-            guard CLLocationCoordinate2DIsValid(coordinate),
-                  coordinate.location.distance(from: candidate.position.location) <= 150 else { return nil }
+            guard coordinate.location.distance(from: candidate.position.location) <= 150 else { return nil }
         }
         return candidate.key
+    }
+
+    func photoDestinations(at time: Date?) -> [RouteReviewEntry] {
+        func priority(_ entry: RouteReviewEntry) -> Int {
+            let sameTime = time.map { entry.startedAt <= $0 && $0 <= entry.endedAt } ?? false
+            return (sameTime ? 0 : 2) + (entry.stay == nil ? 1 : 0)
+        }
+        return entries.filter { $0.memoryKey != nil }.sorted { priority($0) < priority($1) }
     }
 
     func title(for entry: RouteReviewEntry, named: (CLLocationCoordinate2D) -> String?) -> String {

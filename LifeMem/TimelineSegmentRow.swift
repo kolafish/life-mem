@@ -3,7 +3,9 @@ import SwiftUI
 
 struct TimelineSegmentRow: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.dayPhotoActions) private var photoActions
     @State private var editVisit = false
+    @State private var confirmIgnore = false
     @State private var saveError = false
     @State private var draftName = ""
     let entry: RouteReviewEntry
@@ -50,7 +52,7 @@ struct TimelineSegmentRow: View {
             if let key = entry.editableMemoryKey {
                 EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), selected: selected || showMemoryActions)
             } else if let key = entry.memoryKey {
-                EntryPhotosView(entry: entry, key: key, selected: false)
+                EntryPhotosView(entry: entry, key: key, selected: selected || showMemoryActions)
             }
             if selected {
                 if moves.count > 1 {
@@ -72,7 +74,7 @@ struct TimelineSegmentRow: View {
                     HStack {
                         if stay.isCandidate == true {
                             Button("确认到访") { save(stay, name: nil) }
-                            Button("忽略") { save(stay, name: nil, ignore: true) }
+                            Button("忽略") { save(stay, name: nil, ignore: true) }.disabled(photoActions.importing)
                         }
                         Button("只改这次地点") {
                             draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
@@ -89,6 +91,12 @@ struct TimelineSegmentRow: View {
             Button("保存") { if let stay = entry.stay { save(stay, name: draftName) } }
             Button("取消", role: .cancel) {}
         } message: { Text("留空会使用附近地点的默认名称。") }
+        .alert("忽略这次停留并移除照片？", isPresented: $confirmIgnore) {
+            Button("取消", role: .cancel) {}
+            Button("忽略并移除", role: .destructive) {
+                if let stay = entry.stay { save(stay, name: nil, ignore: true, removePhotos: true) }
+            }
+        } message: { Text("这次停留中手动关联的照片和随附留言会从记录里移除。系统相册中的原图会保留。") }
         .alert("未能保存到访", isPresented: $saveError) {
             Button("好", role: .cancel) {}
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
@@ -98,8 +106,9 @@ struct TimelineSegmentRow: View {
                     in: .rect(cornerRadius: 14))
     }
 
-    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false) {
-        do { try VisitCorrection.save(stay, name: name, ignore: ignore, in: context) }
+    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {
+        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context) }
+        catch VisitCorrection.Failure.hasAttachedPhotos { confirmIgnore = true }
         catch { saveError = true }
     }
 

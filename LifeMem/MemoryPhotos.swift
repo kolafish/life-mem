@@ -14,7 +14,7 @@ struct PhotoMapRequest: Identifiable {
 struct DayPhotoActions {
     var pick: (RouteMemoryKey) -> Void = { _ in }
     var importing = false
-    var entries: [RouteReviewEntry] = []
+    var destinations: (Date?) -> [RouteReviewEntry] = { _ in [] }
     var name: (RouteReviewEntry) -> String = { _ in "" }
     var showMap: (PhotoMapRequest) -> Void = { _ in }
 }
@@ -128,6 +128,7 @@ struct EntryPhotosView: View {
     let entry: RouteReviewEntry
     @Query private var attachments: [MemoryPhoto]
     let selected: Bool
+    @State private var choosingPending = false
     @State private var viewing: GalleryPhoto?
     @State private var mapRequest: PhotoMapRequest?
 
@@ -156,6 +157,7 @@ struct EntryPhotosView: View {
                                     Text("+\(photos.count - 3)").font(.caption.bold()).padding(4).foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("查看照片")
@@ -163,6 +165,14 @@ struct EntryPhotosView: View {
                 }
             }
             if selected {
+                if entry.stay != nil {
+                    let count = libraryContext.pending(during: entry).count
+                    if count > 0 {
+                        Button("待选照片（\(count)）") { choosingPending = true }
+                            .accessibilityIdentifier("stop-pending-photos")
+                            .font(.subheadline).frame(minHeight: 44)
+                    }
+                }
                 Button {
                     if let key = entry.memoryKey { actions.pick(key) }
                 } label: {
@@ -171,6 +181,9 @@ struct EntryPhotosView: View {
                 }
                 .disabled(actions.importing)
             }
+        }
+        .sheet(isPresented: $choosingPending) {
+            PendingPhotoPicker(destination: entry)
         }
         .sheet(item: $viewing, onDismiss: {
             if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
@@ -303,7 +316,9 @@ private struct MemoryPhotoViewer: View {
             }
             .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
                 NavigationStack {
-                    List(actions.entries.filter { $0.editableMemoryKey != nil && $0.memoryKey != entry.memoryKey }) { other in
+                    let destinations = actions.destinations(photos.first { $0.id == selection }?.taken)
+                        .filter { $0.memoryKey != entry.memoryKey }
+                    List(destinations) { other in
                         Button {
                             if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
                         } label: {
@@ -311,7 +326,7 @@ private struct MemoryPhotoViewer: View {
                         }
                     }
                     .overlay {
-                        if !actions.entries.contains(where: { $0.editableMemoryKey != nil && $0.memoryKey != entry.memoryKey }) {
+                        if destinations.isEmpty {
                             ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
                         }
                     }
