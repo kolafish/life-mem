@@ -396,7 +396,7 @@ private enum ReviewTestFixture {
             try context.save()
             return
         }
-        guard scenario == "photo-day" || scenario == "voice-day" || scenario == "day" || scenario == "mainland-day" || scenario == "damaged-names" || scenario == "damaged-journal" else { return }
+        guard ["photo-day", "voice-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -420,8 +420,9 @@ private enum ReviewTestFixture {
                     altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
                     timestamp: start.addingTimeInterval(Double(seconds))
                 )
-                let point = RoutePoint(location: location, mode: mode, startsNewSegment: seconds == 0,
-                                       startsRecordingRun: seconds == 0, route: route)
+                let startsRun = seconds == 0 || (scenario == "interrupted-day" && seconds == 630)
+                let point = RoutePoint(location: location, mode: mode, startsNewSegment: startsRun,
+                                       startsRecordingRun: startsRun, route: route)
                 context.insert(point)
                 route.pointCount += 1
             }
