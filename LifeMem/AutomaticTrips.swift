@@ -36,17 +36,22 @@ final class AutomaticTrips {
         motionActivity = (mode, time)
     }
 
-    func restore(now: Date) throws {
-        let session = sessionStart
-        let earliest = session ?? .distantPast
-        let candidates = #Predicate<RecordedRoute> { route in
-            route.isAutomatic == true && (route.automaticSessionStart == session ||
-                (route.automaticSessionStart == nil && route.startedAt >= earliest))
+    private func newestAutomaticRoute(in session: Date?) throws -> RecordedRoute? {
+        let predicate = #Predicate<RecordedRoute> { route in
+            route.isAutomatic == true && route.automaticSessionStart == session
         }
-        let newestFirst = SortDescriptor(\RecordedRoute.startedAt, order: .reverse)
-        var query = FetchDescriptor(predicate: candidates, sortBy: [newestFirst])
+        var query = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\RecordedRoute.startedAt, order: .reverse)])
         query.fetchLimit = 1
-        guard let saved = try context.fetch(query).first,
+        return try context.fetch(query).first
+    }
+
+    func restore(now: Date) throws {
+        var candidate = try newestAutomaticRoute(in: sessionStart)
+        if let sessionStart, let legacy = try newestAutomaticRoute(in: nil),
+           legacy.startedAt >= sessionStart, candidate.map({ legacy.startedAt > $0.startedAt }) ?? true {
+            candidate = legacy
+        }
+        guard let saved = candidate,
               !saved.isFinished || saved.automaticPauseAt.map({ (-Self.timestampTolerance...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0)) }) == true
         else { return }
         route = saved

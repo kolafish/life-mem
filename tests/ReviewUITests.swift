@@ -654,14 +654,23 @@ final class ReviewUITests: XCTestCase {
         let photos = app.buttons.matching(identifier: "查看照片")
         XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
         photos.firstMatch.tap()
-        app.buttons["照片选项"].tap()
-        app.buttons["从记录中隐藏"].tap()
+        let voice = app.buttons["查看语音留言"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        let options = app.buttons["照片选项"]
+        let hide = app.buttons["从记录中隐藏"]
+        func selectHide() {
+            XCTAssertTrue(options.waitForExistence(timeout: 5))
+            options.tap()
+            XCTAssertTrue(hide.waitForExistence(timeout: 5))
+            hide.tap()
+        }
+        selectHide()
         let confirmation = app.alerts["隐藏照片并移除留言？"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["取消"].tap()
-        XCTAssertTrue(app.buttons["查看语音留言"].exists)
-        app.buttons["照片选项"].tap()
-        app.buttons["从记录中隐藏"].tap()
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        selectHide()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["隐藏并移除留言"].tap()
         let remaining = NSPredicate { _, _ in photos.count == 1 }
         expectation(for: remaining, evaluatedWith: app)

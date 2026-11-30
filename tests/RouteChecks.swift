@@ -2509,6 +2509,25 @@ struct RouteChecks {
         let freshID = fresh.id
         let stored = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == freshID })).first
         precondition(failing.route == nil && stored?.pointCount == 2 && stored?.points.count == 2)
+
+        func restoredID(in session: Date?) throws -> UUID? {
+            let reopened = AutomaticTrips(context: context)
+            reopened.sessionStart = session
+            try reopened.restore(now: start.addingTimeInterval(100))
+            return reopened.route?.id
+        }
+        let legacy = RecordedRoute(startedAt: start.addingTimeInterval(62))
+        legacy.isAutomatic = true
+        context.insert(legacy)
+        try context.save()
+        let newerTagged = try restoredID(in: trips.sessionStart)
+        let untaggedOnly = try restoredID(in: nil)
+        precondition(newerTagged == freshID && untaggedOnly == legacy.id)
+        legacy.startedAt = start.addingTimeInterval(99)
+        try context.save()
+        let newerLegacy = try restoredID(in: trips.sessionStart)
+        let nextSession = try restoredID(in: start.addingTimeInterval(100))
+        precondition(newerLegacy == legacy.id && nextSession == nil)
     }
 
     @MainActor
