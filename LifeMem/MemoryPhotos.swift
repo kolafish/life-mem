@@ -273,7 +273,9 @@ private struct MemoryPhotoViewer: View {
                 }
                 .navigationTitle(actions.name(entry)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }.tint(.white)
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             Button("移到其他记录") { moving = true }
@@ -283,6 +285,7 @@ private struct MemoryPhotoViewer: View {
                                 else { change(current, to: nil) }
                             }
                         } label: { Label("照片选项", systemImage: "ellipsis.circle") }
+                        .tint(.white)
                     }
                 }
                 .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
@@ -316,6 +319,7 @@ private struct MemoryPhotoViewer: View {
                     ViewThatFits(in: .vertical) {
                         photoControls(at: i).fixedSize(horizontal: false, vertical: true)
                         ScrollView { photoControls(at: i) }
+                            .frame(height: area.size.height * 0.5)
                     }
                     .frame(maxHeight: area.size.height * 0.5, alignment: .bottom)
                     .fixedSize(horizontal: false, vertical: true)
