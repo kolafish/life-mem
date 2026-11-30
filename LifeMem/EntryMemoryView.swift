@@ -168,11 +168,13 @@ private struct EntryNoteEditor: View {
         .onChange(of: note.dictation.phase) { _, phase in
             if phase == .listening { typing = false }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            flushDraft()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || (phase == .inactive && note.dictation.phase == .listening) {
-                note.drafts.cancel()
                 note.endInput()
-                if note.text != note.storedDraft { persist(note.text, operation: .draft) }
+                flushDraft()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
@@ -188,6 +190,11 @@ private struct EntryNoteEditor: View {
         case .listening: "停止转写"
         case .finishing: "正在整理文字…"
         }
+    }
+
+    private func flushDraft() {
+        note.drafts.cancel()
+        if note.text != note.storedDraft { persist(note.text, operation: .draft) }
     }
 
     private func scheduleDraft() {
