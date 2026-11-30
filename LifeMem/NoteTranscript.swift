@@ -40,3 +40,32 @@ struct NoteTranscript {
         return prefix + (needsSpace ? " " : "") + words
     }
 }
+
+@MainActor
+final class NoteDraftSaver {
+    enum Write { case draft, close, publish }
+    private var pending: Task<Void, Never>?
+    private(set) var retry: Write?
+
+    func failed(_ operation: Write) {
+        if operation != .draft || retry == nil { retry = operation }
+    }
+
+    func clearRetry() { retry = nil }
+
+    func schedule(_ save: @escaping @MainActor () -> Void) {
+        cancel()
+        pending = Task {
+            do { try await Task.sleep(for: .milliseconds(500)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            pending = nil
+            save()
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+}
