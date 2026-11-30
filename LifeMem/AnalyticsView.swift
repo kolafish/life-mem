@@ -168,7 +168,7 @@ struct AnalyticsView: View {
     private func timeAllocation(_ data: RouteAnalytics, range: ClosedRange<Date>) -> some View {
         let elapsed = data.elapsedDuration
         let tracked = data.trackedDuration
-        let coverage = (elapsed > 0 ? tracked / elapsed : 0).formatted(.percent.precision(.fractionLength(0...1)))
+        let coverage = RouteAnalytics.coverageLabel(tracked: tracked, elapsed: elapsed)
         let centerFits = typeSize <= .xLarge
         let metric = VStack(spacing: 2) {
             Text("已记录").font(.caption)

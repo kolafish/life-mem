@@ -661,7 +661,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["分析"].tap()
         let coverage = app.descendants(matching: .any).matching(identifier: "analytics-coverage").firstMatch
         XCTAssertTrue(coverage.waitForExistence(timeout: 8))
-        XCTAssertTrue(coverage.label.contains("已记录 0 分钟") && coverage.label.contains("0%"), coverage.label)
+        XCTAssertEqual(coverage.label, "已记录 0 分钟，覆盖 0%")
     }
 
     func testAnalyticsPeriodAndRanking() {
