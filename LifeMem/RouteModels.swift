@@ -36,8 +36,11 @@ final class RecordedRoute {
     }
 
     // A relationship already faulted in the recorder may omit notes saved by a different context on iOS 17.
-    @MainActor func deleteWithMemories(in context: ModelContext) throws {
-        let routeID = id
+    @MainActor static func deleteWithMemories(id routeID: UUID, in container: ModelContainer) throws {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let routes = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == routeID })
+        guard let route = try context.fetch(routes).first else { throw VisitCorrection.Failure.sourceUnavailable }
         let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate {
             $0.owner?.id == routeID || $0.previous?.id == routeID
         })
@@ -49,7 +52,8 @@ final class RecordedRoute {
         }
         let points = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.route?.id == routeID })
         for point in try context.fetch(points) { context.delete(point) }
-        context.delete(self)
+        context.delete(route)
+        try context.save()
     }
 
     func annotatedObservations() -> Set<String> {
@@ -112,7 +116,14 @@ enum VisitCorrection {
     enum Failure: Error { case sourceUnavailable, hasAttachedPhotos }
 
     static func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
-                     in context: ModelContext) throws {
+                     in container: ModelContainer) throws {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        try apply(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context)
+    }
+
+    static func apply(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
+                      in context: ModelContext) throws {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
         let route: RecordedRoute
@@ -148,7 +159,7 @@ enum VisitCorrection {
             route = owner
         }
         route.visitRevision = UUID()
-        do { try context.save() } catch { context.rollback(); throw error }
+        try context.save()
     }
 
     private static func releasePhotos(for key: RouteMemoryKey, remove: Bool, in context: ModelContext) throws {
