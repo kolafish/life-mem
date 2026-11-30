@@ -473,7 +473,7 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
         app.buttons["编辑日记"].tap()
-        let title = "A long walk from the river through the old town and home again"
+        let title = "沿河走回家 · A long walk through the old town and home again"
         let field = app.descendants(matching: .any).matching(identifier: "默认使用日期").firstMatch
         field.tap()
         field.typeText(title)
