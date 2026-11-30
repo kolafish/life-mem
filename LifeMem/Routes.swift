@@ -212,6 +212,7 @@ struct RouteReview {
     fileprivate let visitDecisions: [PersistentIdentifier: ResolvedVisitGaps.VisitDecision]
 
     fileprivate struct Contribution {
+        let routeID: UUID
         var legacyContentKeys: Set<RouteMemoryKey> = []
         var legacyJournal: (() -> Contribution)?
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
@@ -249,6 +250,8 @@ struct RouteReview {
         let sharedKeys = keyResolver.sharedTripKeys(routes)
         let inferred = resolved.gaps
         let edges = ConfirmedVisitEdges(visits: inferred)
+        // Resolve continuity using the displayed rows, including stays that replace several records.
+        var owners: [RouteReviewEntry.ID: (first: UUID, last: UUID)] = [:]
         for contribution in contributions {
             for (date, entries) in contribution.entriesByDay {
                 entriesByDay[date, default: []] += entries.compactMap { entry in
@@ -259,6 +262,7 @@ struct RouteReview {
                         entry.endpoints = edges.names(for: contribution.boundary, endpoints: ends,
                                                       start: entry.startedAt, end: entry.endedAt)
                     }
+                    owners[entry.id] = (contribution.routeID, contribution.routeID)
                     return (contribution.boundary?.routeID, entry)
                 }
             }
@@ -272,6 +276,7 @@ struct RouteReview {
                     observedVisits: resolved.observedEdges[visit.id] ?? [], foldedPauses: resolved.foldedPauses[visit.id] ?? [],
                     kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay
                 )
+                owners[entry.id] = (arrival, visit.lastDepartureID ?? departure)
                 entriesByDay[day, default: []].append((nil, entry))
             }
         }
@@ -282,16 +287,22 @@ struct RouteReview {
         } : nil
         let legacyContentKeys = Set(contributions.flatMap(\.legacyContentKeys))
         days = entriesByDay.keys.sorted(by: >).map { date in
-            RouteReviewDay(
-                date: date,
-                entries: resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
-                    guard let from = first.endpoints, let to = next.endpoints else { return nil }
-                    return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
-                                 memoryKey: first.memoryKey,
-                                 kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
-                                 endpoints: from.continuing(to: to), stay: nil)
-                }, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys
-            )
+            var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
+                guard let from = first.endpoints, let to = next.endpoints else { return nil }
+                return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
+                             memoryKey: first.memoryKey,
+                             kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
+                             endpoints: from.continuing(to: to), stay: nil)
+            }
+            for index in entries.indices.dropFirst() {
+                let previous = entries[index - 1]
+                let previousID = previous.journalLegs.last?.id ?? previous.id
+                if let left = owners[previousID]?.last, let right = owners[entries[index].id]?.first,
+                   left != right && !resolved.continuesDrive(from: left, to: right) {
+                    entries[index].followsGap = true
+                }
+            }
+            return RouteReviewDay(date: date, entries: entries, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
@@ -305,7 +316,7 @@ struct RouteReview {
 
     fileprivate static func contribution(for route: RecordedRoute, calendar: Calendar,
                                          keepsTodaySlices: Bool = false, legacyJournal: Bool = false) -> Contribution {
-        var contribution = Contribution()
+        var contribution = Contribution(routeID: route.id)
         if route.isAutomatic == true && !legacyJournal {
             contribution.legacyJournal = { Self.contribution(for: route, calendar: calendar, legacyJournal: true) }
         }
@@ -644,6 +655,10 @@ struct ResolvedVisitGaps {
             for id in componentIDs { visitDecisions[id] = .visit(start) }
             gaps.append(visit)
         }
+    }
+
+    func continuesDrive(from previous: UUID, to next: UUID) -> Bool {
+        continuing[next] == previous
     }
 
     func sharedTripKeys(_ routes: [(UUID, [RouteReviewEntry])]) -> [RouteMemoryKey: RouteMemoryKey] {
