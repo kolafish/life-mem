@@ -64,7 +64,19 @@ final class ReviewUITests: XCTestCase {
         photo.tap()
         XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@", "可能停留"))
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["添加语音留言"].tap()
+        XCTAssertTrue(app.buttons["开始录音"].waitForExistence(timeout: 5))
+        app.buttons["取消"].tap()
         app.buttons["关闭"].tap()
+
+        app.buttons["open-journal"].tap()
+        let journalPhoto = app.buttons["查看照片和语音留言"].firstMatch
+        scrollTo(journalPhoto, in: app)
+        XCTAssertTrue(journalPhoto.isEnabled && journalPhoto.isHittable)
+        journalPhoto.tap()
+        XCTAssertTrue(app.buttons["开始录音"].waitForExistence(timeout: 5))
+        app.buttons["取消"].tap()
+        app.buttons["完成"].tap()
         movePhoto(to: "→")
         XCTAssertTrue(revealTimelineControl(photo, in: app), app.debugDescription)
         photo.tap()
@@ -431,8 +443,8 @@ final class ReviewUITests: XCTestCase {
         let photo = app.buttons["查看照片和语音留言"].firstMatch
         photo.tap()
         XCTAssertTrue(app.navigationBars["照片语音留言"].waitForExistence(timeout: 5))
-        let caption = app.textViews.firstMatch
-        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        let caption = app.descendants(matching: .any).matching(identifier: "photo-voice-transcript").firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 5), app.debugDescription)
         caption.tap()
         caption.typeText(" River")
         app.buttons["保存"].tap()

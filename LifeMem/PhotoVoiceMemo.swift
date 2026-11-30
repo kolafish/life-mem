@@ -303,6 +303,7 @@ struct PhotoVoiceEditor: View {
                         } else {
                             TextField("转写或补写文字", text: $draft.transcript, axis: .vertical)
                                 .lineLimit(2...12).textFieldStyle(.roundedBorder)
+                                .accessibilityIdentifier("photo-voice-transcript")
                             if draft.transcript.isEmpty {
                                 Button("转写普通话") { draft.beginTranscription() }.frame(minHeight: 44)
                             }
