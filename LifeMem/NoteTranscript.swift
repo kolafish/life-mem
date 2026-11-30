@@ -40,3 +40,23 @@ struct NoteTranscript {
         return prefix + (needsSpace ? " " : "") + words
     }
 }
+
+@MainActor
+final class NoteDraftSaver {
+    private var pending: Task<Void, Never>?
+
+    func schedule(_ save: @escaping @MainActor () -> Void) {
+        cancel()
+        pending = Task {
+            do { try await Task.sleep(for: .milliseconds(500)) }
+            catch { return }
+            pending = nil
+            save()
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+}

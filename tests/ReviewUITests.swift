@@ -355,6 +355,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("River walk"))
     }
 
+    func testNoteDraftFlushesWhenEnteringBackground() {
+        let app = launch(fixture: "day")
+        let entry = app.buttons.matching(identifier: "today-entry").firstMatch
+        entry.tap()
+        let note = app.buttons.matching(identifier: "entry-note").firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        let field = app.textViews["这次记录的一句话"]
+        field.tap()
+        field.typeText("last word")
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        app.launch()
+        entry.tap()
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        XCTAssertEqual(field.value as? String, "last word")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(note.label.contains("last word"))
+    }
+
     func testJournalSelectionPersistsAndRestrictsSharing() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()

@@ -85,6 +85,7 @@ private struct EntryNoteEditor: View {
     @State private var voiceStart: Task<Void, Never>?
     @FocusState private var typing: Bool
     @State private var failedWrite: Write = .draft
+    @State private var drafts = NoteDraftSaver()
     @State private var storedDraft: String
 
     init(key: RouteMemoryKey, title: String, time: String, initial: String) {
@@ -107,7 +108,7 @@ private struct EntryNoteEditor: View {
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(.background, in: .rect(cornerRadius: 12))
-                    .onChange(of: text) { _, value in persist(value, operation: .draft) }
+                    .onChange(of: text) { scheduleDraft() }
                 if let message = dictation.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("note-dictation-message")
@@ -136,6 +137,7 @@ private struct EntryNoteEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") {
+                    drafts.cancel()
                     endInput()
                     if text == storedDraft { dismiss() } else { persist(text, operation: .close) }
                 } }
@@ -153,9 +155,10 @@ private struct EntryNoteEditor: View {
         .onChange(of: dictation.phase) { _, phase in
             if phase == .listening { typing = false }
         }
-        .onDisappear { endInput() }
+        .onDisappear { drafts.cancel(); endInput() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || (phase == .inactive && dictation.phase == .listening) {
+                drafts.cancel()
                 endInput()
                 if text != storedDraft { persist(text, operation: .draft) }
             }
@@ -181,7 +184,20 @@ private struct EntryNoteEditor: View {
         }
     }
 
+    private func scheduleDraft() {
+        guard text != storedDraft else { drafts.cancel(); return }
+        guard scenePhase == .active else {
+            persist(text, operation: .draft)
+            return
+        }
+        drafts.schedule {
+            guard text != storedDraft else { return }
+            persist(text, operation: .draft)
+        }
+    }
+
     private func persist(_ value: String, operation: Write) {
+        drafts.cancel()
         do {
             try key.update(in: context.container) { memory, _ in
                 if operation != .publish {

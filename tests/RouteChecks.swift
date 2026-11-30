@@ -7,6 +7,15 @@ struct RouteChecks {
     @MainActor
     static func main() async throws {
         checkNoteTranscripts()
+        let drafts = NoteDraftSaver()
+        var writes = [String]()
+        for word in ["一", "一句", "一句话"] { drafts.schedule { writes.append(word) } }
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
+        drafts.schedule { writes.append("过期草稿") }
+        drafts.cancel()
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
         checkWeeklyVisits()
         try checkVisitCandidates()
         try checkInternalPauseVisits()
