@@ -283,7 +283,7 @@ private struct MemoryPhotoViewer: View {
                     let photo = photos[i]
                     Text("\(i + 1) / \(photos.count)").font(.caption.monospacedDigit())
                     if let taken = photo.taken { Text(taken.formatted()).font(.caption).foregroundStyle(.secondary) }
-                    if entry.editableMemoryKey != nil {
+                    if entry.memoryKey != nil {
                         Button {
                             voicePhoto = photo
                         } label: {

@@ -47,7 +47,7 @@ struct RouteReviewEntry: Identifiable {
     let stay: StayEvent?
 
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
-    var editableMemoryKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
+    var editableNoteKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
 
     var timeline: [TimelineSegment] {
         if let stay { return [.stay(stay)] }

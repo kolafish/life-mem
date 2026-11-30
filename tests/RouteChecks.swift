@@ -1820,8 +1820,8 @@ struct RouteChecks {
             memory.text = "测试留言"
             _ = try memory.attachment(for: "synthetic-photo", in: writer)
         }
-        let original = day([old]).entries.first { $0.editableMemoryKey == key }
-        let kept = try original?.editableMemoryKey?.memory(in: context)
+        let original = day([old]).entries.first { $0.editableNoteKey == key }
+        let kept = try original?.editableNoteKey?.memory(in: context)
         precondition(kept?.text == "测试留言" && kept?.photos?.count == 1)
 
         let arriving = record(0, [(0, -0.0015, .walking, true), (40, -0.001, .walking, false),
@@ -1965,7 +1965,7 @@ struct RouteChecks {
         precondition(first.endedAt == start.addingTimeInterval(3720) && second.endedAt == start.addingTimeInterval(12000))
         for entry in [first, second] {
             let time = entry.startedAt.addingTimeInterval(500)
-            precondition(entry.stay?.isCandidate == true && entry.editableMemoryKey == nil)
+            precondition(entry.stay?.isCandidate == true && entry.editableNoteKey == nil)
             precondition(today.placement(forPhotoAt: time, coordinate: entry.visitCoordinate, in: nil) == .record(entry.memoryKey!))
             precondition(today.placement(forPhotoAt: time, coordinate: .init(latitude: 0, longitude: 0), in: nil) == .pending)
             precondition(today.placement(forPhotoAt: time, coordinate: nil, in: nil) == .pending)
@@ -1991,7 +1991,8 @@ struct RouteChecks {
         precondition(separate.memoryKey(forPhotoAt: captured, coordinate: distantTrip.endpoints!.start) == distantTrip.memoryKey)
         for entry in [first, second] {
             try entry.memoryKey!.update(in: store) { memory, writer in
-                _ = try memory.attachment(for: "pending-\(entry.startedAt)", in: writer)
+                let photo = try memory.attachment(for: "pending-\(entry.startedAt)", in: writer)
+                photo.setVoice(audio: Data([1, 2, 3]), duration: 1, transcript: "停留中的留言")
             }
         }
         precondition(review().places.isEmpty)
@@ -2004,9 +2005,10 @@ struct RouteChecks {
         try VisitCorrection.save(second.stay!, name: nil, ignore: true, removePhotos: true, in: context)
         let remaining = try ModelContext(store).fetch(FetchDescriptor<MemoryPhoto>())
         precondition(remaining.count == 1 && remaining[0].memory?.key == first.memoryKey?.value)
+        precondition(remaining[0].voiceAudio == Data([1, 2, 3]) && remaining[0].voiceTranscript == "停留中的留言")
         let edited = review()
         let stop = edited.days[0].entries[0]
-        precondition(stop.editableMemoryKey == first.memoryKey && stop.stay?.visitName == "测试花园")
+        precondition(stop.editableNoteKey == first.memoryKey && stop.stay?.visitName == "测试花园")
         precondition(edited.days[0].entries.map(\.kind) == [.visit, .trip, .trip])
         precondition(edited.days[0].entries[1].endpoints?.startName == "测试花园")
         precondition(edited.days[0].entries.last?.memoryKey == today.entries.last?.memoryKey)

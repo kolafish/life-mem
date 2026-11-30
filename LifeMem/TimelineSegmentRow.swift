@@ -49,7 +49,7 @@ struct TimelineSegmentRow: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("timeline-entry")
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if let key = entry.editableMemoryKey {
+            if let key = entry.editableNoteKey {
                 EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), selected: selected || showMemoryActions)
             } else if let key = entry.memoryKey {
                 EntryPhotosView(entry: entry, key: key, selected: selected || showMemoryActions)
@@ -96,7 +96,7 @@ struct TimelineSegmentRow: View {
             Button("忽略并移除", role: .destructive) {
                 if let stay = entry.stay { save(stay, name: nil, ignore: true, removePhotos: true) }
             }
-        } message: { Text("这次停留中手动关联的照片和随附留言会从记录里移除。系统相册中的原图会保留。") }
+        } message: { Text("保存在这次停留里的照片和语音留言会从记录里移除。系统相册中的原图会保留。") }
         .alert("未能保存到访", isPresented: $saveError) {
             Button("好", role: .cancel) {}
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
