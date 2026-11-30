@@ -355,6 +355,61 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("River walk"))
     }
 
+    func testSearchPublishedNoteAndTranscriptText() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("树影")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("窗外的树影"))
+        search.buttons.firstMatch.tap()
+        search.typeText("风停了")
+        let voice = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "label CONTAINS %@", "转过街角")).firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        search.buttons.firstMatch.tap()
+        search.typeText("未发布的草稿")
+        XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
+    }
+
+    func testReturningToSearchAfterPublishingAnEdit() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("树影")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        let note = app.buttons.matching(identifier: "entry-note").matching(NSPredicate(format: "label CONTAINS %@", "树影")).firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        XCTAssertEqual(app.textViews["这次记录的一句话"].value as? String, "未发布的草稿")
+        app.buttons["保存"].tap()
+        app.navigationBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
+    }
+
+    func testSearchPhotoVoiceAndOpenMatchingEntry() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        app.buttons["有语音"].tap()
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("转过街角"))
+        result.tap()
+        let selected = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "entry-note").firstMatch, in: app))
+        XCTAssertTrue(app.buttons.matching(identifier: "entry-note").allElementsBoundByIndex.contains { $0.label.contains("树影") })
+    }
+
     func testJournalSelectionPersistsAndRestrictsSharing() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()

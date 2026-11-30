@@ -362,6 +362,7 @@ private struct MemoryPhotoViewer: View {
                     photo = try destination.attachment(for: asset.localIdentifier, in: writer)
                 } else { throw VisitCorrection.Failure.sourceUnavailable }
                 if target != nil {
+                    if photo.taken == nil { photo.taken = selected.taken }
                     photo.hidden = false
                     try photo.move(to: destination, in: writer)
                 } else { photo.hide(in: writer) }

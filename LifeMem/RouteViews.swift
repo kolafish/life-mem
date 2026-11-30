@@ -20,6 +20,7 @@ struct RouteHistoryView: View {
     private enum BrowseMode: String, CaseIterable {
         case timeline = "时间线"
         case places = "地点"
+        case memories = "记忆"
     }
 
     var body: some View {
@@ -96,6 +97,8 @@ struct RouteHistoryView: View {
             ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
         } else if mode == .timeline {
             timeline(review.days)
+        } else if mode == .memories {
+            MemorySearchView(days: review.days)
         } else if review.places.isEmpty {
             ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("记录到持续停留后，可以在这里回看历次到访。"))
         } else {

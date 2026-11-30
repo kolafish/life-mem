@@ -1,0 +1,134 @@
+import Foundation
+import SwiftData
+
+enum MemorySearchFilter: String, CaseIterable {
+    case all = "全部"
+    case photos = "有照片"
+    case voice = "有语音"
+}
+
+struct MemorySearchResult: Identifiable {
+    struct ID: Hashable {
+        let day: Date
+        let entry: RouteReviewEntry.ID
+        let legacy: Bool
+    }
+
+    let day: RouteReviewDay
+    let entry: RouteReviewEntry
+    let fullPhotoDay: RouteReviewDay?
+    let snippet: String
+
+    var id: ID { ID(day: day.date, entry: entry.id, legacy: fullPhotoDay != nil) }
+}
+
+struct MemorySearchContent: Sendable {
+    struct Photo: Sendable {
+        let key: String
+        let assetID: String?
+        let taken: Date?
+        let transcript: String
+        let hasVoice: Bool
+    }
+
+    let notes: [String: String]
+    let photos: [Photo]
+}
+
+actor MemorySearchReader {
+    func read(term: String, filter: MemorySearchFilter, container: ModelContainer) throws -> MemorySearchContent {
+        try MemorySearch.read(term: term, filter: filter, in: ModelContext(container))
+    }
+}
+
+enum MemorySearch {
+    static func read(term: String, filter: MemorySearchFilter, in context: ModelContext) throws -> MemorySearchContent {
+        let notes: [RouteMemory] = term.isEmpty ? [] : try context.fetch(FetchDescriptor(predicate: #Predicate {
+            $0.text.localizedStandardContains(term)
+        }))
+        let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, $0.text) })
+        let keys = Array(noteText.keys)
+        let voiceOnly = filter == .voice
+        let predicate: Predicate<MemoryPhoto>
+        if term.isEmpty {
+            predicate = #Predicate { !$0.hidden && (!voiceOnly || $0.voiceDuration != nil) }
+        } else if filter == .all || keys.isEmpty {
+            predicate = #Predicate { !$0.hidden && (!voiceOnly || $0.voiceDuration != nil) &&
+                ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false) }
+        } else {
+            predicate = #Predicate { !$0.hidden && (!voiceOnly || $0.voiceDuration != nil) &&
+                (($0.memory.flatMap { keys.contains($0.key) } ?? false) ||
+                    ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false)) }
+        }
+        var query = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\MemoryPhoto.added)])
+        query.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
+        let photos = try context.fetch(query).compactMap { photo -> MemorySearchContent.Photo? in
+            guard let key = photo.memory?.key else { return nil }
+            return .init(key: key, assetID: photo.assetID, taken: photo.taken,
+                         transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil)
+        }
+        return MemorySearchContent(notes: noteText, photos: photos)
+    }
+
+    private struct Destination {
+        let day: RouteReviewDay
+        let row: RouteReviewEntry
+        let fullPhotoDay: RouteReviewDay?
+    }
+
+    static func results(term: String, filter: MemorySearchFilter, content: MemorySearchContent,
+                        days: [RouteReviewDay], calendar: Calendar, assetDates: [String: Date] = [:]) -> [MemorySearchResult] {
+        let noteText = content.notes
+        let assets = Dictionary(grouping: content.photos, by: \.key)
+        let keys = Set(noteText.keys).union(assets.keys)
+        guard !keys.isEmpty else { return [] }
+        var destinations: [String: [Destination]] = [:]
+        func add(_ day: RouteReviewDay, fullPhotoDay: RouteReviewDay? = nil) {
+            for row in day.entries {
+                guard let key = row.memoryKey?.value, keys.contains(key) else { continue }
+                destinations[key, default: []].append(Destination(day: day, row: row, fullPhotoDay: fullPhotoDay))
+            }
+        }
+        for day in days.sorted(by: { $0.date < $1.date }) {
+            add(day)
+            if day.legacyContentKeys.contains(where: { keys.contains($0.value) }), let original = day.legacyContent {
+                add(original, fullPhotoDay: day.legacyJournal?.day(day.date))
+            }
+        }
+        var results: [MemorySearchResult] = []
+        for (key, rows) in destinations {
+            let note = noteText[key]
+            let dates = Set(rows.map { $0.day.date }).sorted()
+            var snippets: [Int: String] = [:]
+            if let note, filter == .all { snippets[0] = note }
+            for photo in assets[key, default: []] {
+                let words = photo.transcript
+                guard term.isEmpty || note != nil || words.localizedStandardContains(term) else { continue }
+                let taken = photo.taken ?? photo.assetID.flatMap { assetDates[$0] }
+                let date = RouteReviewDay.journalDay(for: taken, on: dates, calendar: calendar)
+                let sameDay = rows.indices.filter { rows[$0].day.date == date }
+                let timed = taken.flatMap { time in sameDay.first {
+                    rows[$0].row.startedAt <= time && time <= rows[$0].row.endedAt
+                } }
+                guard let index = timed ?? sameDay.first, snippets[index] == nil else { continue }
+                snippets[index] = note ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
+            }
+            for (index, content) in snippets {
+                let destination = rows[index]
+                results.append(MemorySearchResult(day: destination.day, entry: destination.row,
+                                                  fullPhotoDay: destination.fullPhotoDay, snippet: excerpt(content, term: term)))
+            }
+        }
+        return results.sorted {
+            if $0.day.date != $1.day.date { return $0.day.date > $1.day.date }
+            if $0.entry.startedAt != $1.entry.startedAt { return $0.entry.startedAt < $1.entry.startedAt }
+            return $0.entry.journalKey < $1.entry.journalKey
+        }
+    }
+
+    private static func excerpt(_ text: String, term: String) -> String {
+        guard !term.isEmpty, let match = text.localizedStandardRange(of: term) else { return String(text.prefix(90)) }
+        let start = text.index(match.lowerBound, offsetBy: -16, limitedBy: text.startIndex) ?? text.startIndex
+        return (start == text.startIndex ? "" : "…") + text[start...].prefix(90)
+    }
+}

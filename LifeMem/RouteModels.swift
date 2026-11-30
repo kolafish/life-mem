@@ -54,6 +54,7 @@ final class RecordedRoute {
         for point in try context.fetch(points) { context.delete(point) }
         context.delete(route)
         try context.save()
+        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
 
     func annotatedObservations() -> Set<String> {
@@ -120,6 +121,7 @@ enum VisitCorrection {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         try apply(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context)
+        if ignore && removePhotos { NotificationCenter.default.post(name: .routeMemoriesChanged, object: container) }
     }
 
     static func apply(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
@@ -172,6 +174,10 @@ enum VisitCorrection {
     }
 }
 
+extension Notification.Name {
+    static let routeMemoriesChanged = Self("LifeMem.routeMemoriesChanged")
+}
+
 /// Identifies the original observation, even when midnight splits its presentation.
 struct RouteMemoryKey: Hashable {
     let owner: UUID
@@ -204,6 +210,7 @@ struct RouteMemoryKey: Hashable {
         try edit(memory, writer)
         if wasAnnotated != memory.isAnnotated { memory.owner?.visitRevision = UUID() }
         try writer.save()
+        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
 
     @MainActor func memory(in context: ModelContext) throws -> RouteMemory {
