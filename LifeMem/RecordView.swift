@@ -6,6 +6,7 @@ struct RecordView: View {
     let day: RouteReviewDay?
     let loading: Bool
     let stays: [TodayPlaceStay]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
@@ -30,7 +31,11 @@ struct RecordView: View {
     }
 
     private var statusSymbol: String {
-        switch recorder.state {
+        if recorder.automaticEnabled {
+            if recorder.automaticNeedsSettings { return "location.slash" }
+            return recorder.automaticTrips.route?.isFinished == false ? "location.circle.fill" : "clock"
+        }
+        return switch recorder.state {
         case .idle: "location.circle"
         case .requestingPermission: "location.circle"
         case .recording: "location.circle.fill"
@@ -45,116 +50,21 @@ struct RecordView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let day {
-                    Text(day.placeSequence { resolver.label(near: $0, names: names) } ?? "今天的行程")
-                        .font(.title2.bold())
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 16) {
+                statusCard
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(day?.placeSequence { resolver.label(near: $0, names: names) } ?? "今天的行程")
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("today-title")
+                    itinerary
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(status, systemImage: statusSymbol).font(.headline)
-                    Text(statusDetail).font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(spacing: 10) {
-                    if !recorder.automaticEnabled {
-                        Button(action: primaryAction) {
-                            Label(primaryTitle, systemImage: primarySymbol)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
-                    }
-
-                    if recorder.state == .paused, let route = recorder.activeRoute {
-                        if route.pointCount > 0 {
-                            NavigationLink {
-                                RouteDetailView(route: route)
-                            } label: {
-                                Label("回看当前路线", systemImage: "map")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                        }
-                        Button("结束这次记录", action: recorder.finish)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .disabled(recorder.isDeletingRoute)
-                        Button(role: .destructive) { routeToDiscard = route } label: {
-                            Text("丢弃这次记录").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .disabled(!recorder.canDelete(route))
-                    }
-                }
-
-                if day != nil || !stays.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(timeline) { row in
-                            switch row {
-                            case let .entry(entry):
-                                if let day { entryButton(entry, in: day) }
-                            case let .stay(stay, entries):
-                                if let day, !entries.isEmpty {
-                                    let expanded = expandedStays.contains(stay.id)
-                                    Button {
-                                        if expanded { expandedStays.remove(stay.id) }
-                                        else { expandedStays.insert(stay.id) }
-                                    } label: {
-                                        HStack {
-                                            stayLabel(stay)
-                                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                                .font(.footnote.weight(.semibold))
-                                                .accessibilityHidden(true)
-                                        }
-                                        .frame(minHeight: 44)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityValue(expanded ? "已展开" : "已收起")
-                                    .accessibilityIdentifier("today-place-stay")
-                                    if expanded {
-                                        ForEach(entries) { entry in entryButton(entry, in: day) }
-                                            .padding(.leading, 16)
-                                    }
-                                } else {
-                                    stayLabel(stay)
-                                }
-                            }
-                        }
-                    }
-                } else if loading {
-                    ProgressView("正在读取今天的行程")
-                } else {
-                    Text("今天还没有行程").foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("自动记录（试用）", isOn: Binding(
-                        get: { recorder.automaticEnabled }, set: { recorder.setAutomatic($0) }
-                    ))
-                    .disabled(recorder.state != .idle || recorder.isDeletingRoute)
-                    Text(recorder.state == .idle
-                         ? "允许「使用 App 期间」定位后，可以锁屏自动记录。"
-                         : "结束当前手动记录后可以开启。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                if recorder.automaticNeedsSettings || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(recorder.automaticNeedsSettings ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。")
-                            .font(.subheadline)
-                        Button("打开系统设置") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .foregroundStyle(.secondary)
-                }
+                .routeCard()
+                settingsCard
             }
-            .padding(20)
+            .padding(RouteStyle.pageMargin)
         }
+        .background(RouteStyle.page)
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .navigationTitle("今天")
         .toolbar {
@@ -189,6 +99,116 @@ struct RecordView: View {
         } message: {
             Text("请检查设备的可用存储空间后重试。")
         }
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(status, systemImage: statusSymbol)
+                .font(.title3.weight(.semibold))
+            Text(statusDetail).font(.subheadline).foregroundStyle(.secondary)
+            if !recorder.automaticEnabled {
+                Button(action: primaryAction) {
+                    Label(primaryTitle, systemImage: primarySymbol)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
+            }
+
+            if recorder.state == .paused, let route = recorder.activeRoute {
+                if route.pointCount > 0 {
+                    NavigationLink {
+                        RouteDetailView(route: route)
+                    } label: {
+                        Label("回看当前路线", systemImage: "map")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+                Button(action: recorder.finish) {
+                    Text("结束这次记录").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .disabled(recorder.isDeletingRoute)
+                Button(role: .destructive) { routeToDiscard = route } label: {
+                    Text("丢弃这次记录").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(!recorder.canDelete(route))
+            }
+        }
+        .routeCard()
+    }
+
+    @ViewBuilder
+    private var itinerary: some View {
+        if day != nil || !stays.isEmpty {
+            ForEach(timeline) { row in
+                switch row {
+                case let .entry(entry):
+                    if let day { entryButton(entry, in: day) }
+                case let .stay(stay, entries):
+                    if let day, !entries.isEmpty {
+                        let expanded = expandedStays.contains(stay.id)
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                if expanded { expandedStays.remove(stay.id) }
+                                else { expandedStays.insert(stay.id) }
+                            }
+                        } label: {
+                            HStack {
+                                stayLabel(stay)
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RouteRowButtonStyle())
+                        .accessibilityValue(expanded ? "已展开" : "已收起")
+                        .accessibilityIdentifier("today-place-stay")
+                        if expanded {
+                            ForEach(entries) { entry in entryButton(entry, in: day) }
+                                .padding(.leading, 16)
+                        }
+                    } else {
+                        stayLabel(stay)
+                    }
+                }
+            }
+        } else if loading {
+            ProgressView("正在读取今天的行程")
+        } else {
+            Label("今天还没有行程", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("自动记录（试用）", isOn: Binding(
+                get: { recorder.automaticEnabled }, set: { recorder.setAutomatic($0) }
+            ))
+            .disabled(recorder.state != .idle || recorder.isDeletingRoute)
+            Text(recorder.state == .idle
+                 ? "允许「使用 App 期间」定位后，可以锁屏自动记录。"
+                 : "结束当前手动记录后可以开启。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if recorder.automaticNeedsSettings || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
+                Divider()
+                Label(recorder.automaticNeedsSettings ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("打开系统设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .frame(minHeight: 44)
+            }
+        }
+        .routeCard()
     }
 
     private enum Row: Identifiable {
@@ -242,11 +262,17 @@ struct RecordView: View {
     private func entryButton(_ entry: RouteReviewEntry, in day: RouteReviewDay) -> some View {
         Button { focusedEntry = FocusedEntry(day: day, id: entry.id) } label: {
             let name = day.title(for: entry) { resolver.label(near: $0, names: names) }
-            ReviewTextRow(title: name, detail: nil, time: clockRange(entry.startedAt, entry.endedAt))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                ReviewTextRow(title: name, detail: nil, time: clockRange(entry.startedAt, entry.endedAt))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
+        .buttonStyle(RouteRowButtonStyle())
         .accessibilityIdentifier(entry.stay == nil ? "today-entry" : "today-stop")
         if let stay = entry.stay { VisitMemoryLink(stay: stay) }
     }

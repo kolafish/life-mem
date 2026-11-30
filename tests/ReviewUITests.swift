@@ -709,7 +709,8 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
         XCTAssertTrue(paused.exists)
         discard.tap()
-        app.buttons["丢弃记录"].tap()
+        XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 5))
+        confirmDiscard.tap()
         XCTAssertTrue(app.buttons["回看当前路线"].waitForExistence(timeout: 5))
 
         app.tabBars.buttons["回顾"].tap()
