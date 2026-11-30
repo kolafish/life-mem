@@ -7,6 +7,30 @@ struct RouteChecks {
     @MainActor
     static func main() async throws {
         checkNoteTranscripts()
+        let drafts = NoteDraftSaver()
+        var writes = [String]()
+        for word in ["一", "一句", "一句话"] { drafts.schedule { writes.append(word) } }
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
+        drafts.schedule { writes.append("过期草稿") }
+        drafts.cancel()
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
+        // Let the timer expire while the main actor is busy, then replace its queued callback.
+        drafts.schedule { writes.append("已过期") }
+        try await Task.sleep(for: .milliseconds(50))
+        func occupyMainActor() { Thread.sleep(forTimeInterval: 0.65) }
+        occupyMainActor()
+        drafts.schedule { writes.append("新输入") }
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话", "新输入"])
+        for operation in [NoteDraftSaver.Write.publish, .close] {
+            drafts.failed(operation)
+            drafts.failed(.draft)
+            precondition(drafts.retry == operation)
+            drafts.clearRetry()
+            precondition(drafts.retry == nil)
+        }
         checkWeeklyVisits()
         try checkVisitCandidates()
         try checkInternalPauseVisits()
