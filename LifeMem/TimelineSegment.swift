@@ -41,7 +41,7 @@ struct RouteReviewEntry: Identifiable {
     var observedVisits: [RouteVisit] = []
     var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
-    let followsGap: Bool
+    var followsGap: Bool
     let segments: [RouteActivitySegment]
     var endpoints: Endpoints?
     let stay: StayEvent?

@@ -555,7 +555,7 @@ struct RouteChecks {
         precondition(today[3].endpoints?.start.longitude == 0.03)
         precondition(today[2].segments.last?.coordinates.last?.longitude == 0)
         precondition(today[0].segments.first?.coordinates.first?.longitude == 0)
-        precondition(today.filter(\.followsGap).map(\.startedAt) == [morning.addingTimeInterval(730)])
+        precondition(today.filter(\.followsGap).map(\.startedAt) == [morning.addingTimeInterval(730), drift.startedAt])
         precondition(today[3].segments[1].coordinates.map(\.longitude) == [0.04, 0.0402])
         precondition(review.places.map { $0.visits.count } == [2])
         precondition(review.places[0].visits.map(\.date) == [previousDay, day])
@@ -1779,6 +1779,12 @@ struct RouteChecks {
         try context.save()
         let chain = [c, b, a]
         let originalDay = day(chain)
+        let earlier = record(-3_600, [(0, 0.02, .walking, true), (60, 0.021, .walking, false)])
+        try context.save()
+        for laterRecords in [[a], chain] {
+            let rows = day([earlier] + laterRecords).entries
+            precondition(rows.count == 2 && rows[1].startedAt == a.startedAt && rows[1].followsGap)
+        }
         let ab = RouteMemoryKey(arrival: a.id, departure: b.id)
         let bc = RouteMemoryKey(arrival: b.id, departure: c.id)
         let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -2135,6 +2141,7 @@ struct RouteChecks {
         let projected = candidates()
         precondition(projected.count == 2 && Set(projected.map(\.visitID)).count == 1)
         let possible = RouteReview(routes: [b, a], calendar: calendar)
+        precondition(possible.days.allSatisfy { !$0.entries.contains(where: \.followsGap) })
         let nearMidnight = midnight.addingTimeInterval(300)
         let possibleKey = possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate)
         precondition(possible.places.isEmpty && possibleKey != nil)
@@ -2168,6 +2175,13 @@ struct RouteChecks {
             let sequence = RouteReviewDay(date: midnight, entries: [stay, separate]).placeSequence { _ in nil }
             precondition(sequence == "测试书店 → 学校 → 车站")
         } else { preconditionFailure("Missing synthetic movement or stop") }
+        let elsewhere = route(b.startedAt.addingTimeInterval(3_600), 0.05, 0.0508)
+        elsewhere.previousAutomaticRouteID = b.id
+        b.endedAtRest = true
+        try context.save()
+        let disconnected = RouteReview(routes: [b, elsewhere], calendar: calendar).days[0].entries
+        precondition(disconnected.count == 2 && disconnected[1].followsGap)
+
         // A previously confirmed gap touches a newly recognized observed stay in the arriving route.
         let arriving = route(midnight.addingTimeInterval(4_000), 0, 0.002)
         for offset in stride(from: 90, through: 810, by: 30) {

@@ -410,7 +410,7 @@ struct RouteDayReviewView: View {
         })
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     VStack(alignment: .leading, spacing: 8) {
                         DailySummaryCard(day: day)
                         if let original = day.legacyContent {
@@ -421,19 +421,29 @@ struct RouteDayReviewView: View {
                         }
                         DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)
                     }
+                    .padding(.bottom, 8)
                     Section {
-                        ForEach(day.entries) { entry in
-                            VStack(alignment: .leading, spacing: 12) {
+                        let entries = day.entries
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            VStack(alignment: .leading, spacing: 6) {
                                 if entry.followsGap {
                                     Label("记录中断", systemImage: "ellipsis")
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
-                                        .padding(.leading, 12)
                                 }
                                 TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
-                                    selection.focus(entry.id)
+                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                        selection.focus(entry.id)
+                                    }
                                 } nameTarget: { target in
                                     namingTarget = target
+                                }
+                                .padding(.bottom, 10)
+                                .padding(.leading, 20)
+                                .background(alignment: .leading) {
+                                    TimelineRail(stay: entry.kind == .visit, selected: selection.id == entry.id,
+                                                 connectsAbove: index > 0 && !entry.followsGap,
+                                                 connectsBelow: index + 1 < entries.count && !entries[index + 1].followsGap)
                                 }
                             }
                             .id(entry.id)
@@ -459,13 +469,25 @@ struct RouteDayReviewView: View {
                                 expandedMap = true
                             }
                             .frame(height: 184)
-                            .clipShape(.rect(cornerRadius: 16))
+                            .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
+                            .overlay(alignment: .topTrailing) {
+                                Button {
+                                    expandedMap = true
+                                } label: {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .padding(7)
+                                        .background(.regularMaterial, in: .circle)
+                                        .frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel("展开地图")
+                            }
                         }
                         .padding(.bottom, 8)
-                        .background(Color(uiColor: .systemGroupedBackground))
+                        .background(RouteStyle.page)
+                        .overlay(alignment: .bottom) { Divider() }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, RouteStyle.pageMargin)
                 .padding(.bottom, 16)
             }
             .modifier(DayPhotoPicker())
@@ -491,6 +513,8 @@ struct RouteDayReviewView: View {
                                     ScrollView { mapCard(selected) }
                                 }
                                 .frame(maxHeight: area.size.height * 0.42, alignment: .bottom)
+                                .padding(.horizontal, RouteStyle.pageMargin)
+                                .padding(.bottom, 8)
                             }
                         }
                     }
@@ -538,10 +562,36 @@ struct RouteDayReviewView: View {
             photoRequest = nil
             selection.focus(entry.id)
         } nameTarget: { _ in }
-        .padding(8)
-        .background(.regularMaterial)
+        .background(.regularMaterial, in: .rect(cornerRadius: RouteStyle.cardRadius))
+        .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
     }
 
+}
+
+private struct TimelineRail: View {
+    let stay: Bool
+    let selected: Bool
+    let connectsAbove: Bool
+    let connectsBelow: Bool
+
+    var body: some View {
+        GeometryReader { area in
+            let center = CGPoint(x: 6, y: 32)
+            Path { path in
+                path.move(to: CGPoint(x: center.x, y: connectsAbove ? 0 : center.y))
+                path.addLine(to: CGPoint(x: center.x, y: connectsBelow ? area.size.height : center.y))
+            }
+            .stroke(Color.secondary.opacity(0.4), lineWidth: 1)
+            Circle()
+                .fill(stay || selected ? Color.indigo : RouteStyle.page)
+                .strokeBorder(selected ? Color.indigo : Color.secondary, lineWidth: 1.5)
+                .frame(width: 10, height: 10)
+                .position(center)
+        }
+        .frame(width: 12)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
 }
 
 struct RouteDetailView: View {
