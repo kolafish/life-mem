@@ -158,6 +158,19 @@ struct RouteAnalytics: Sendable {
 
     var elapsedDuration: TimeInterval { time.reduce(0) { $0 + $1.seconds } }
 
+    static func coverageLabel(tracked: TimeInterval, elapsed: TimeInterval, locale: Locale = .current) -> String {
+        let share = elapsed > 0 ? tracked / elapsed : 0
+        let format = FloatingPointFormatStyle<Double>.Percent(locale: locale).precision(.fractionLength(0...1))
+        let rounded = share.formatted(format)
+        if share > 0, rounded == 0.0.formatted(format) {
+            return "低于 " + 0.001.formatted(format)
+        }
+        if share < 1, rounded == 1.0.formatted(format) {
+            return "高于 " + 0.999.formatted(format)
+        }
+        return rounded
+    }
+
     init(
         review: RouteReview, range: ClosedRange<Date>, calendar: Calendar,
         now: Date = .now, category: (CLLocationCoordinate2D) -> PlaceCategory?

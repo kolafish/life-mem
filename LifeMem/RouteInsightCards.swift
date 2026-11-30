@@ -6,11 +6,14 @@ struct RouteInsightCards: View {
 
     var body: some View {
         analyticsCard("本期洞察") {
-            Text("首次记录到 \(insights.newPlaceCount) 个地点。")
+            Text("首次记录到 \(Text("\(insights.newPlaceCount)").font(.title3.bold().monospacedDigit())) 个地点。")
+                .accessibilityLabel("首次记录到 \(insights.newPlaceCount) 个地点。")
             if let commute = insights.commute {
+                Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(commute.pattern, 0)).font(.subheadline.weight(.semibold))
-                    Text("平均通勤 \(routeDuration(commute.average))，\(commuteChange(commute))。")
+                    Text("平均通勤 \(Text(routeDuration(commute.average)).bold())").monospacedDigit()
+                    Text(commuteChange(commute)).font(.subheadline)
                     Text("本期 \(commute.sampleCount) 次，前一对应时段 \(commute.previousSampleCount) 次")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -22,9 +25,10 @@ struct RouteInsightCards: View {
                 .accessibilityElement(children: .combine)
             }
             if let home = insights.home {
+                Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     let share = home.share.formatted(.percent.precision(.fractionLength(0)))
-                    Text("居家占已记录时长的 \(share)。")
+                    Text("居家占已记录时长的 \(Text(share).bold())").monospacedDigit()
                     if let previous = home.previousShare {
                         Text(homeChange(current: home.share, previous: previous))
                     }
@@ -38,9 +42,10 @@ struct RouteInsightCards: View {
         if !insights.routes.isEmpty {
             analyticsCard("常走路线") {
                 ForEach(Array(insights.routes.enumerated()), id: \.element.id) { index, route in
+                    if index > 0 { Divider() }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title(route.pattern, index)).font(.subheadline.weight(.semibold))
-                        Text("本期 \(route.count) 次，平均 \(routeDuration(route.average))")
+                        Text("本期 \(Text("\(route.count)").bold()) 次，平均 \(Text(routeDuration(route.average)).bold())").monospacedDigit()
                         Text("历史最短 \(routeDuration(route.fastest))，最长 \(routeDuration(route.slowest))")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
