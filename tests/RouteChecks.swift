@@ -1727,6 +1727,25 @@ struct RouteChecks {
         precondition(day(chain).entries.count == 1 && day(chain).stays.map(\.visitName) == ["测试大厅"])
         try VisitCorrection.save(entry.stay!, name: nil, ignore: true, in: context)
         precondition(day(chain).entries.isEmpty)
+        let ignored = RouteReviewCache().today(routes: chain, now: start.addingTimeInterval(6800), calendar: calendar,
+                                               places: unnamed.snapshot, activeSession: start)
+        precondition(ignored.stays.isEmpty)
+        let shift = calendar.startOfDay(for: start).addingTimeInterval(-3600).timeIntervalSince(start)
+        for route in chain {
+            route.startedAt.addTimeInterval(shift)
+            route.automaticSessionStart = start.addingTimeInterval(shift)
+            for point in route.points { point.timestamp.addTimeInterval(shift) }
+        }
+        b.arrivalDecision = nil
+        try context.save()
+        let across = RouteReviewCache().today(routes: chain, now: a.startedAt.addingTimeInterval(6800), calendar: calendar,
+                                              places: unnamed.snapshot, activeSession: a.automaticSessionStart)
+        precondition(across.review.days.count == 2 && across.stays.first?.startedAt == a.startedAt)
+        for route in chain {
+            route.startedAt.addTimeInterval(-shift)
+            route.automaticSessionStart = start
+            for point in route.points { point.timestamp.addTimeInterval(-shift) }
+        }
         b.arrivalDecision = "confirmed"
         c.arrivalDecision = "confirmed"
         c.arrivalName = "先前单独确认的地点"
@@ -1762,9 +1781,15 @@ struct RouteChecks {
             memory.text = "旧行程的留言"
             let photo = try memory.attachment(for: "outbound", in: writer)
             photo.taken = start.addingTimeInterval(990)
+            photo.setVoice(audio: Data([1]), duration: 1, transcript: "旧日记的语音")
         }
-        let retainedTrip = day([outbound]).entries.first { $0.memoryKey == oldKey }
+        let coexist = day([outbound])
+        let retainedTrip = coexist.legacyContent?.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
+        precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)
+        let oldPhoto = try oldKey.memory(in: context).photos?.first
+        let newText = try indoorKey.memory(in: context).text
+        precondition(oldPhoto?.voiceTranscript == "旧日记的语音" && newText == "新停留的留言")
 
         let old = record(0, [(0, 0, .unknown, true)] + indoor(180, x: 0) +
                          [(1110, 0.0004, .walking, false), (1150, 0.0008, .walking, false), (1190, 0.0012, .walking, false)])

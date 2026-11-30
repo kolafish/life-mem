@@ -99,14 +99,12 @@ final class RouteReviewCache {
             slices[route.id] = earlier
             return earlier
         }
-        // An active tail may be the final raw pause of a longer canonical visit.
-        // Use that visit's arrival so the Today row contains its editable entry.
-        if let last = stays.indices.last, stays[last].end == nil,
-           let visit = review.days.flatMap(\.entries).compactMap(\.stay).first(where: {
-               $0.startedAt < stays[last].startedAt && $0.endedAt == stays[last].lastSeen &&
-                   $0.coordinate.location.distance(from: stays[last].center.location) <= SegmentBuilder.stayRadius
-           }) {
-            stays[last].startedAt = visit.startedAt
+        if let last = stays.indices.last, stays[last].end == nil, let id = stays[last].visitID,
+           let disposition = review.pauseDecisions[id] {
+            switch disposition {
+            case .ignored: stays.removeLast()
+            case let .visit(start): stays[last].startedAt = start
+            }
         }
         return (review, stays)
     }
@@ -194,7 +192,10 @@ struct RouteReview {
     let places: [RoutePlace]
     let journeys: [RouteJourney]
 
+    fileprivate let pauseDecisions: [PersistentIdentifier: ResolvedVisitGaps.PauseDecision]
+
     fileprivate struct Contribution {
+        var legacyContentKeys: Set<RouteMemoryKey> = []
         var legacyJournal: (() -> Contribution)?
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
         var boundary: AutomaticVisitBoundary?
@@ -219,6 +220,7 @@ struct RouteReview {
         let resolved = ResolvedVisitGaps(contributions.compactMap { item in
             item.boundary.map { ($0, item.visits) }
         }, calendar: calendar)
+        pauseDecisions = resolved.pauseDecisions
         // Link the source trip keys before projecting joined drives into individual days.
         let keyResolver = keyContext.map { sources in
             ResolvedVisitGaps(sources.compactMap { item in item.boundary.map { ($0, item.visits) } }, calendar: calendar)
@@ -261,6 +263,7 @@ struct RouteReview {
             let context = keyContext?.map { $0.legacyJournal?() ?? $0 }
             return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
         } : nil
+        let legacyContentKeys = Set(contributions.flatMap(\.legacyContentKeys))
         days = entriesByDay.keys.sorted(by: >).map { date in
             RouteReviewDay(
                 date: date,
@@ -270,7 +273,7 @@ struct RouteReview {
                                  memoryKey: first.memoryKey,
                                  kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
                                  endpoints: from.continuing(to: to), stay: nil)
-                }, legacyJournal: legacyJournal
+                }, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys
             )
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
@@ -297,15 +300,21 @@ struct RouteReview {
         let pauseEdits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
             point.pauseVisitDecision.map { (point.persistentModelID, (decision: $0, name: point.pauseVisitName)) }
         })
+        func memoryKey(for slice: SegmentBuilder.Slice<PersistentIdentifier>, refined: Bool) -> RouteMemoryKey {
+            let first = slice.points.first!
+            if case .pausedStay = slice { return RouteMemoryKey(owner: route.id, pauseAt: first.timestamp) }
+            return RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined)
+        }
         var refined = Set<PersistentIdentifier>()
         let runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), legacyJournal: legacyJournal,
-                                        refinedObservation: { refined.insert($0) }) { slice in
-            guard let first = slice.points.first else { return false }
-            if case .pausedStay = slice {
-                return pauseEdits[first.id] != nil || annotated.contains(RouteMemoryKey(owner: route.id, pauseAt: first.timestamp).value)
+                                        refinedObservation: { refined.insert($0) },
+                                        keepLegacyEntry: { contribution.legacyContentKeys.insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
+            let id = slice.points.first!.id
+            switch slice {
+            case .pausedStay where pauseEdits[id] != nil, .stay where edits[id] != nil: return true
+            default: return annotated.contains(memoryKey(for: slice, refined: refined).value)
             }
-            return annotated.contains(RouteMemoryKey(owner: route.id, start: first.timestamp).value)
         }
         if keepsTodaySlices, route.isAutomatic == true { contribution.todaySlices = runs.flatMap { $0 } }
         if route.isAutomatic == true, let session = route.automaticSessionStart,
@@ -542,6 +551,8 @@ struct AutomaticVisitBoundary: Codable, Sendable {
 
 /// A confirmed gap remains editable after a new detector recognizes additional dwell on either edge.
 struct ResolvedVisitGaps {
+    enum PauseDecision { case ignored, visit(Date) }
+    private(set) var pauseDecisions: [PersistentIdentifier: PauseDecision] = [:]
     private let continuing: [UUID: UUID]
     private(set) var incorporated = Set<PersistentIdentifier>()
     private(set) var foldedPauses: [PersistentIdentifier: Set<PersistentIdentifier>] = [:]
@@ -576,18 +587,23 @@ struct ResolvedVisitGaps {
             let ignored = first.sourceDepartureID.flatMap { sources[$0]?.decision } == "ignored"
             var start = first.startedAt
             var end = last.endedAt
+            var pauseIDs: [PersistentIdentifier] = []
             for link in chain {
                 let left = link.sourceArrivalID.flatMap { sources[$0]?.finalPause }
                 let right = link.sourceDepartureID.flatMap { sources[$0]?.initialPause }
                 for pause in [left, right].compactMap({ $0 }) where
                     pause.coordinate.location.distance(from: link.coordinate.location) <= SegmentBuilder.stayRadius {
                     guard incorporated.insert(pause.id).inserted else { continue }
+                    pauseIDs.append(pause.id)
                     if !ignored { foldedPauses[first.id, default: []].insert(pause.id) }
                     start = min(start, pause.startedAt)
                     end = max(end, pause.endedAt)
                 }
             }
-            if ignored { continue }
+            if ignored {
+                for id in pauseIDs { pauseDecisions[id] = .ignored }
+                continue
+            }
             if first.isConfirmed {
                 let before = first.sourceArrivalID.flatMap { byRoute[$0]?.last }
                 let after = last.sourceDepartureID.flatMap { byRoute[$0]?.first }
@@ -607,6 +623,7 @@ struct ResolvedVisitGaps {
             visit.sourceArrivalID = first.sourceArrivalID
             visit.sourceDepartureID = first.sourceDepartureID
             visit.lastDepartureID = last.sourceDepartureID
+            for id in pauseIDs { pauseDecisions[id] = .visit(start) }
             gaps.append(visit)
         }
     }
@@ -732,7 +749,8 @@ struct TodayPlaceStay: Identifiable {
     let name: String?
     var end: Date?
     let center: CLLocationCoordinate2D
-    fileprivate var lastSeen: Date
+    private var lastSeen: Date
+    fileprivate var visitID: PersistentIdentifier?
     private let session: Date?
 
     private func contains(_ point: LocationPoint<PersistentIdentifier>, places: RoutePlaceSnapshot) -> Bool {
@@ -820,6 +838,7 @@ struct TodayPlaceStay: Identifiable {
                        let activeSession, activeSession == route.automaticSessionStart, let anchor = points.first,
                        !route.points.contains(where: { $0.persistentModelID == anchor.id && $0.pauseVisitDecision == "ignored" }) {
                         pending = Self(run: points, places: places, session: activeSession, stopped: true, legacyEnd: false)
+                        pending?.visitID = anchor.id
                     }
                     continue
                 }

@@ -254,6 +254,27 @@ private enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        if scenario == "legacy-trip-content" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(2 * 3600)
+            let route = RecordedRoute(startedAt: start)
+            route.isAutomatic = true
+            route.isFinished = true
+            route.automaticSessionStart = start
+            context.insert(route)
+            for i in 0...34 {
+                let x = i <= 30 ? Double(i % 3) * 0.000015 : Double(i - 30) * 0.0004
+                let mode: TravelMode = i <= 30 && i % 5 != 2 ? .stationary : .walking
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
+                                     horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(i * 30)))
+                context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: i == 0, startsRecordingRun: i == 0, route: route))
+                route.pointCount += 1
+            }
+            try context.save()
+            let stop = RouteReview(routes: [route], calendar: .current).days[0].entries[0]
+            try stop.memoryKey!.update(in: context.container) { memory, _ in memory.text = "新版停留留言" }
+            try RouteMemoryKey(owner: route.id, start: start).update(in: context.container) { memory, _ in memory.text = "旧版行程留言" }
+            return
+        }
         if ["paused-visit", "mapped-visit", "paused-photo"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)

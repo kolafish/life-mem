@@ -307,6 +307,25 @@ final class ReviewUITests: XCTestCase {
     }
     #endif
 
+    func testCurrentAndLegacyTripNotes() {
+        let app = launch(fixture: "legacy-trip-content")
+        app.buttons.matching(identifier: "today-stop").firstMatch.tap()
+        let note = app.buttons.matching(identifier: "entry-note").firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        XCTAssertTrue(note.label.contains("新版停留留言"))
+        app.buttons["完成"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let legacy = app.buttons["旧版行程的留言与照片"]
+        XCTAssertTrue(legacy.waitForExistence(timeout: 5))
+        legacy.tap()
+        let trip = app.buttons.matching(identifier: "timeline-entry").firstMatch
+        XCTAssertTrue(revealTimelineControl(trip, in: app))
+        trip.tap()
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        XCTAssertTrue(note.label.contains("旧版行程留言"))
+    }
+
     func testNoteDraftAndSave() {
         let app = launch(fixture: "day")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()

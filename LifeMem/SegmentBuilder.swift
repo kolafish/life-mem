@@ -84,7 +84,8 @@ enum SegmentBuilder {
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
         legacyJournal: Bool = false, refinedObservation: (ID) -> Void = { _ in },
-        protects: (Slice<ID>) -> Bool = { _ in false }
+        keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
+        protects: (Slice<ID>, Bool) -> Bool = { _, _ in false }
     ) -> [[Slice<ID>]] {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
             let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
@@ -107,15 +108,33 @@ enum SegmentBuilder {
                 // An older trip's note and manual photos describe the original journey.
                 // Give a newly shortened or reclassified observation a separate memory key.
                 let byAnchor = Dictionary(uniqueKeysWithValues: expanded.map { ($0.points.first!.id, $0) })
-                var changedObservations: [ID] = []
+                var changedObservations = Set<ID>()
+                var legacyOwners: [Slice<ID>] = []
+                var unchanged = Set<ID>()
                 for old in original {
                     let id = old.points.first!.id
                     let replacement = byAnchor[id]
                     if let replacement, old.points.count == replacement.points.count,
-                       (old.visitCoordinate == nil) == (replacement.visitCoordinate == nil) { continue }
-                    if protects(old) { return original }
+                       (old.visitCoordinate == nil) == (replacement.visitCoordinate == nil) {
+                        unchanged.insert(id)
+                        continue
+                    }
+                    if protects(old, false) { legacyOwners.append(old) }
                     if case .move = old, let replacement, case .pausedStay = replacement { continue }
-                    if case .move = old, replacement != nil { changedObservations.append(id) }
+                    if case .move = old, replacement != nil { changedObservations.insert(id) }
+                }
+                if !legacyOwners.isEmpty {
+                    let hasNewOwner = expanded.contains { part in
+                        let id = part.points.first!.id
+                        if unchanged.contains(id) { return false }
+                        if case .pausedStay = part, legacyOwners.contains(where: { old in
+                            if case .pausedStay = old { return old.points.first?.id == id }
+                            return false
+                        }) { return false }
+                        return protects(part, changedObservations.contains(id))
+                    }
+                    guard hasNewOwner else { return original }
+                    legacyOwners.forEach(keepLegacyEntry)
                 }
                 changedObservations.forEach(refinedObservation)
                 return expanded

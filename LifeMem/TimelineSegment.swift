@@ -66,7 +66,14 @@ struct RouteReviewDay: Identifiable {
     let date: Date
     let entries: [RouteReviewEntry]
     var legacyJournal: LegacyJournalTimeline?
+    var legacyContentKeys: Set<RouteMemoryKey> = []
     var usesLegacyJournal = false
+
+    var legacyContent: RouteReviewDay? {
+        guard !legacyContentKeys.isEmpty, let original = legacyJournal?.day(date) else { return nil }
+        let entries = original.entries.filter { $0.memoryKey.map(legacyContentKeys.contains) == true }
+        return entries.isEmpty ? nil : RouteReviewDay(date: date, entries: entries)
+    }
 
     enum PhotoPlacement: Equatable {
         case record(RouteMemoryKey), pending, outsideDetail
