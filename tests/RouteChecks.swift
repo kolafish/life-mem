@@ -240,6 +240,21 @@ struct RouteChecks {
         precondition(remoteDecisions.count == 1 && remoteDecisions[0].hidden)
         let empty = try scopedReader.fetch(DayMemories.photos(for: []))
         precondition(empty.isEmpty)
+        let absent = try source.existingMemory(in: ModelContext(container))
+        precondition(absent == nil)
+        let previousText = scoped.notes[destination.value]!.text
+        let previousDraft = scoped.notes[destination.value]!.draft
+        try destination.update(in: container) { memory, _ in
+            memory.text = "original"
+            memory.draft = "newer draft"
+        }
+        let editorReader = ModelContext(container)
+        let editable = try destination.existingMemory(in: editorReader)
+        precondition(editable?.text == "original" && editable?.draft == "newer draft")
+        try destination.update(in: container) { memory, _ in
+            memory.text = previousText
+            memory.draft = previousDraft
+        }
         let prior = try destination.memory(in: ModelContext(container)).owner?.visitRevision
         try destination.update(in: container) { memory, writer in
             let photo = memory.photos!.first { $0.assetID == nil }!

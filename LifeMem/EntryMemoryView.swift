@@ -40,6 +40,8 @@ struct EntryMemoryView: View {
     let time: String
     let selected: Bool
     @Environment(\.dayMemories) private var memories
+    @Environment(\.modelContext) private var context
+    @State private var readFailed = false
     @Environment(\.editEntryNote) private var editNote
 
     var body: some View {
@@ -47,9 +49,7 @@ struct EntryMemoryView: View {
         let note = memory?.text ?? ""
         EntryPhotosView(entry: entry, key: key, selected: selected)
         if selected || !note.isEmpty || memory?.draft != nil {
-            Button {
-                editNote(EntryNoteTarget(key: key, title: title, time: time, initial: memory?.draft ?? note))
-            } label: {
+            Button(action: openEditor) {
                 Label(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
                       systemImage: note.isEmpty ? "square.and.pencil" : "quote.opening")
                     .font(.subheadline)
@@ -58,7 +58,20 @@ struct EntryMemoryView: View {
                     .frame(minHeight: 44, alignment: .leading)
             }
             .accessibilityIdentifier("entry-note")
+            .alert("暂时无法读取这段文字", isPresented: $readFailed) {
+                Button("重试", action: openEditor)
+                Button("关闭", role: .cancel) {}
+            }
         }
+    }
+
+    private func openEditor() {
+        do {
+            // A failed attachment read or an older day snapshot must never seed an empty edit.
+            let reader = ModelContext(context.container)
+            let saved = try key.existingMemory(in: reader)
+            editNote(EntryNoteTarget(key: key, title: title, time: time, initial: saved?.draft ?? saved?.text ?? ""))
+        } catch { readFailed = true }
     }
 }
 

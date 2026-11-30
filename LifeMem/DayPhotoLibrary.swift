@@ -360,8 +360,14 @@ struct DayPhotoSource: ViewModifier {
             .environment(\.dayMemories, contents)
             .environment(\.dayLibrary, DayLibraryContext(library: library, excluded: excluded))
             .task(id: Request(values: keys, version: version)) {
-                do { contents = try DayMemories.load(keys: keys, in: context.container) }
-                catch { loadFailed = true }
+                do {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if version == 0, ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] == "1" {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    #endif
+                    contents = try DayMemories.load(keys: keys, in: context.container)
+                } catch { loadFailed = true }
             }
             .task(id: decisionRequest) {
                 do {

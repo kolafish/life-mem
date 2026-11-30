@@ -213,9 +213,13 @@ struct RouteMemoryKey: Hashable {
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
 
-    @MainActor func memory(in context: ModelContext) throws -> RouteMemory {
+    @MainActor func existingMemory(in context: ModelContext) throws -> RouteMemory? {
         let value = value
-        if let existing = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value })).first {
+        return try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value })).first
+    }
+
+    @MainActor func memory(in context: ModelContext) throws -> RouteMemory {
+        if let existing = try existingMemory(in: context) {
             return existing
         }
         func route(_ id: UUID) throws -> RecordedRoute {
