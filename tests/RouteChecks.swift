@@ -796,6 +796,15 @@ struct RouteChecks {
     }
 
     private static func checkCoverageDates() {
+        let month: TimeInterval = 30 * 24 * 3_600
+        let coverageCases: [(TimeInterval, String)] = [
+            (0, "0%"), (20 * 60, "低于 0.1%"), (month / 2, "50%"),
+            (month - 5 * 60, "高于 99.9%"), (month, "100%")
+        ]
+        for (tracked, expected) in coverageCases {
+            precondition(RouteAnalytics.coverageLabel(tracked: tracked, elapsed: month, locale: Locale(identifier: "zh_CN")) == expected)
+        }
+
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
         let empty = RouteSummary(records: [])
