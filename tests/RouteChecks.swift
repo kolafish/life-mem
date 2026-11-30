@@ -7,6 +7,30 @@ struct RouteChecks {
     @MainActor
     static func main() async throws {
         checkNoteTranscripts()
+        let drafts = NoteDraftSaver()
+        var writes = [String]()
+        for word in ["一", "一句", "一句话"] { drafts.schedule { writes.append(word) } }
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
+        drafts.schedule { writes.append("过期草稿") }
+        drafts.cancel()
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话"])
+        // Let the timer expire while the main actor is busy, then replace its queued callback.
+        drafts.schedule { writes.append("已过期") }
+        try await Task.sleep(for: .milliseconds(50))
+        func occupyMainActor() { Thread.sleep(forTimeInterval: 0.65) }
+        occupyMainActor()
+        drafts.schedule { writes.append("新输入") }
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(writes == ["一句话", "新输入"])
+        for operation in [NoteDraftSaver.Write.publish, .close] {
+            drafts.failed(operation)
+            drafts.failed(.draft)
+            precondition(drafts.retry == operation)
+            drafts.clearRetry()
+            precondition(drafts.retry == nil)
+        }
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -15,6 +39,7 @@ struct RouteChecks {
         try checkIndoorVisitOwners()
         try checkTodayPlaceStays()
         try checkAutomaticTrips()
+        try checkAutomaticSessionBoundaries()
         try checkDrivingStops()
         try checkLegacyDrivingEdges()
         checkMapProjection()
@@ -270,6 +295,31 @@ struct RouteChecks {
             try memory.attachment(for: secondAsset, in: writer).hide(in: writer)
             try memory.attachment(for: asset, in: writer).hide(in: writer)
             _ = try memory.attachment(for: nil, in: writer)
+        }
+        let scopedReader = ModelContext(container)
+        let keys = [destination.value]
+        let scopedNotes = try scopedReader.fetch(DayMemories.notes(for: keys))
+        let scopedPhotos = try scopedReader.fetch(DayMemories.photos(for: keys))
+        let scoped = DayMemories(notes: scopedNotes, photos: scopedPhotos)
+        precondition(scoped.notes.count == 1 && scoped.photos[destination.value]?.count == 1)
+        let remoteDecisions = try scopedReader.fetch(DayMemories.decisions(for: [secondAsset, "unassigned"]))
+        precondition(remoteDecisions.count == 1 && remoteDecisions[0].hidden)
+        let empty = try scopedReader.fetch(DayMemories.photos(for: []))
+        precondition(empty.isEmpty)
+        let absent = try source.existingMemory(in: ModelContext(container))
+        precondition(absent == nil)
+        let previousText = scoped.notes[destination.value]!.text
+        let previousDraft = scoped.notes[destination.value]!.draft
+        try destination.update(in: container) { memory, _ in
+            memory.text = "original"
+            memory.draft = "newer draft"
+        }
+        let editorReader = ModelContext(container)
+        let editable = try destination.existingMemory(in: editorReader)
+        precondition(editable?.text == "original" && editable?.draft == "newer draft")
+        try destination.update(in: container) { memory, _ in
+            memory.text = previousText
+            memory.draft = previousDraft
         }
         let prior = try destination.memory(in: ModelContext(container)).owner?.visitRevision
         try destination.update(in: container) { memory, writer in
@@ -2354,6 +2404,79 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkAutomaticSessionBoundaries() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        func event(_ trips: AutomaticTrips, _ seconds: Double, _ x: Double, paused: Bool = false) throws {
+            let time = start.addingTimeInterval(seconds)
+            try trips.receive(location(longitude: x, at: time), stationary: paused, receivedAt: time)
+        }
+        var trips = AutomaticTrips(context: context)
+        trips.sessionStart = start
+        trips.receiveMotion(.walking, since: start)
+        trips.receiveMotion(.automotive, since: start.addingTimeInterval(-1))
+        try event(trips, 0, 0)
+        try event(trips, 30, 0.0004)
+        let route = trips.route!
+        let distance = route.distanceMeters
+        try event(trips, 30, 0.0004, paused: true)
+        precondition(route.pointCount == 2 && route.distanceMeters == distance && route.endedAtRest == true)
+        precondition(route.points.allSatisfy { $0.mode == .walking })
+
+        let manual = RecordedRoute(startedAt: start.addingTimeInterval(31))
+        manual.isFinished = true
+        context.insert(manual)
+        let other = RecordedRoute(startedAt: start.addingTimeInterval(32))
+        other.isAutomatic = true
+        other.automaticSessionStart = start.addingTimeInterval(-500)
+        context.insert(other)
+        try context.save()
+        trips = AutomaticTrips(context: context)
+        trips.sessionStart = start
+        try trips.restore(now: start.addingTimeInterval(40))
+        precondition(trips.route?.id == route.id)
+        let earlyRestore = AutomaticTrips(context: context)
+        earlyRestore.sessionStart = start
+        let justBeforePause = start.addingTimeInterval(27)
+        try earlyRestore.restore(now: justBeforePause)
+        precondition(earlyRestore.route?.id == route.id)
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(-1), receivedAt: justBeforePause))
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(29), receivedAt: justBeforePause))
+        precondition(!earlyRestore.acceptsUpdate(at: start.addingTimeInterval(33), receivedAt: justBeforePause))
+        let expired = AutomaticTrips(context: context)
+        expired.sessionStart = start
+        try expired.restore(now: start.addingTimeInterval(31 + ArrivalMotion.maximumResumption))
+        precondition(expired.route == nil)
+        try event(earlyRestore, 31, 0.0004)
+        try event(earlyRestore, 61, 0.0008)
+        precondition(earlyRestore.route?.id == route.id && !route.isFinished)
+
+        trips.receiveMotion(.cycling, since: start.addingTimeInterval(40))
+        trips.forget(deletedAt: start.addingTimeInterval(60))
+        try trips.restore(now: start.addingTimeInterval(61))
+        try event(trips, 40, 0.0005)
+        try event(trips, 55, 0.0009)
+        precondition(trips.route == nil)
+        try event(trips, 65, 0.001)
+        try event(trips, 95, 0.0015)
+        let fresh = trips.route!
+        precondition(fresh.id != route.id && fresh.previousAutomaticRouteID == nil && fresh.pointCount == 2)
+        precondition(fresh.points.allSatisfy { $0.mode == .cycling })
+
+        let failing = AutomaticTrips(context: context) { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        failing.sessionStart = trips.sessionStart
+        try failing.restore(now: start.addingTimeInterval(96))
+        do {
+            try event(failing, 125, 0.002)
+            preconditionFailure("Expected failure saving an automatic location")
+        } catch let error as CocoaError { precondition(error.code == .fileWriteOutOfSpace) }
+        let freshID = fresh.id
+        let stored = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == freshID })).first
+        precondition(failing.route == nil && stored?.pointCount == 2 && stored?.points.count == 2)
+    }
+
+    @MainActor
     private static func checkDrivingStops() throws {
         // Feed the live recorder, reopen its archive, then check both the timeline and the index.
         let start = Date(timeIntervalSince1970: 1_600_000_000)
@@ -2362,7 +2485,7 @@ struct RouteChecks {
             let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, configurations: config)
             var recorder = AutomaticTrips(context: store.mainContext)
             recorder.sessionStart = start
-            if inVehicle { recorder.motionActivity = (.automotive, start) }
+            if inVehicle { recorder.receiveMotion(.automotive, since: start) }
             var time = start
             var x = 0.0, y = 0.0
             func fix(_ speed: Double, paused: Bool = false) throws {

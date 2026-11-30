@@ -126,21 +126,15 @@ struct EntryPhotosView: View {
     @Environment(\.dayPhotoActions) private var actions
     @Environment(\.dayLibrary) private var libraryContext
     let entry: RouteReviewEntry
-    @Query private var attachments: [MemoryPhoto]
+    let key: RouteMemoryKey
+    @Environment(\.dayMemories) private var memories
     let selected: Bool
     @State private var choosingPending = false
     @State private var viewing: GalleryPhoto?
     @State private var mapRequest: PhotoMapRequest?
 
-    init(entry: RouteReviewEntry, key: RouteMemoryKey, selected: Bool) {
-        self.entry = entry
-        self.selected = selected
-        let value = key.value
-        _attachments = Query(filter: #Predicate<MemoryPhoto> { !$0.hidden && $0.memory?.key == value })
-    }
-
     private var photos: [GalleryPhoto] {
-        GalleryPhoto.visible(attachments: attachments, key: entry.memoryKey, libraryContext: libraryContext)
+        GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: entry.memoryKey, libraryContext: libraryContext)
     }
 
     var body: some View {
