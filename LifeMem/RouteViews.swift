@@ -411,88 +411,100 @@ struct RouteDayReviewView: View {
             photoRequest = request
             expandedMap = true
         })
+        let rowInsets = EdgeInsets(top: 0, leading: RouteStyle.pageMargin, bottom: 0, trailing: RouteStyle.pageMargin)
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        DailySummaryCard(day: day)
-                        if let original = day.legacyContent {
-                            NavigationLink("旧版行程的留言与照片") {
-                                RouteDayReviewView(day: original, fullPhotoDay: day.legacyJournal?.day(day.date))
-                                    .environment(\.currentRouteReview, nil)
+            List {
+                VStack(alignment: .leading, spacing: 8) {
+                    DailySummaryCard(day: day)
+                    if let original = day.legacyContent {
+                        NavigationLink("旧版行程的留言与照片") {
+                            RouteDayReviewView(day: original, fullPhotoDay: day.legacyJournal?.day(day.date))
+                                .environment(\.currentRouteReview, nil)
+                        }
+                    }
+                    DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)
+                }
+                .padding(.bottom, 8)
+                .listRowInsets(rowInsets)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                Section {
+                    let entries = day.entries
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        VStack(alignment: .leading, spacing: 6) {
+                            if entry.followsGap {
+                                Label("记录中断", systemImage: "ellipsis")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                    selection.focus(entry.id)
+                                }
+                            } nameTarget: { target in
+                                namingTarget = target
+                            }
+                            .padding(.bottom, 10)
+                            .padding(.leading, 20)
+                            .background(alignment: .leading) {
+                                TimelineRail(stay: entry.kind == .visit, selected: selection.id == entry.id,
+                                             connectsAbove: index > 0 && !entry.followsGap,
+                                             connectsBelow: index + 1 < entries.count && !entries[index + 1].followsGap)
                             }
                         }
-                        DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)
+                        .id(entry.id)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("时间线").font(.headline).accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 8)
+                            if selected != nil {
+                                Button("显示全天") { selection.focus(nil) }
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
+                                          openMap: { group in
+                            if let group { selection.focus(nil, group: group) }
+                            expandedMap = true
+                        }) { id in
+                            selection.focus(id)
+                            expandedMap = true
+                        }
+                        .frame(height: 184)
+                        .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                expandedMap = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .padding(7)
+                                    .background(.regularMaterial, in: .circle)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("展开地图")
+                        }
                     }
                     .padding(.bottom, 8)
-                    Section {
-                        let entries = day.entries
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            VStack(alignment: .leading, spacing: 6) {
-                                if entry.followsGap {
-                                    Label("记录中断", systemImage: "ellipsis")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                        selection.focus(entry.id)
-                                    }
-                                } nameTarget: { target in
-                                    namingTarget = target
-                                }
-                                .padding(.bottom, 10)
-                                .padding(.leading, 20)
-                                .background(alignment: .leading) {
-                                    TimelineRail(stay: entry.kind == .visit, selected: selection.id == entry.id,
-                                                 connectsAbove: index > 0 && !entry.followsGap,
-                                                 connectsBelow: index + 1 < entries.count && !entries[index + 1].followsGap)
-                                }
-                            }
-                            .id(entry.id)
-                        }
-                    } header: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("时间线").font(.headline).accessibilityAddTraits(.isHeader)
-                                Spacer(minLength: 8)
-                                if selected != nil {
-                                    Button("显示全天") { selection.focus(nil) }
-                                        .font(.subheadline)
-                                        .frame(minHeight: 44)
-                                }
-                            }
-                            .frame(minHeight: 44)
-                            RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
-                                              openMap: { group in
-                                if let group { selection.focus(nil, group: group) }
-                                expandedMap = true
-                            }) { id in
-                                selection.focus(id)
-                                expandedMap = true
-                            }
-                            .frame(height: 184)
-                            .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
-                            .overlay(alignment: .topTrailing) {
-                                Button {
-                                    expandedMap = true
-                                } label: {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .padding(7)
-                                        .background(.regularMaterial, in: .circle)
-                                        .frame(width: 44, height: 44)
-                                }
-                                .accessibilityLabel("展开地图")
-                            }
-                        }
-                        .padding(.bottom, 8)
-                        .background(RouteStyle.page)
-                        .overlay(alignment: .bottom) { Divider() }
-                    }
+                    .background(RouteStyle.page)
+                    .overlay(alignment: .bottom) { Divider() }
+                    .listRowInsets(rowInsets)
+                    .textCase(nil)
+                    .foregroundStyle(.primary)
                 }
-                .padding(.horizontal, RouteStyle.pageMargin)
-                .padding(.bottom, 16)
+                .listSectionSeparator(.hidden)
             }
+            .listStyle(.plain)
+            .buttonStyle(.borderless)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.bottom, 16, for: .scrollContent)
             .modifier(DayPhotoPicker())
             .modifier(EntryNotePresentation())
             .fullScreenCover(isPresented: $expandedMap, onDismiss: {
