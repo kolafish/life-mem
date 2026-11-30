@@ -32,6 +32,7 @@ struct RouteChecks {
             precondition(drafts.retry == nil)
         }
         checkWeeklyVisits()
+        try checkMemorySearch()
         try checkVisitCandidates()
         try checkInternalPauseVisits()
         try checkNeighbouringVenues()
@@ -184,6 +185,58 @@ struct RouteChecks {
         precondition(orphanCount == 0 && pointsAfterRemoval.allSatisfy { !originalPointIDs.contains($0.persistentModelID) })
         try checkPhotoAttachments(context: context, start: start)
         print("Passed map projection, sampling, persistence, deletion, daily review, visit grouping, and place name checks.")
+    }
+
+    @MainActor
+    private static func checkMemorySearch() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let writer = store.mainContext
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: .now)
+        let route = insertRoute(context: writer, start: midnight.addingTimeInterval(-30), samples: [
+            (0, 0, .walking, true), (20, 0.0003, .walking, false),
+            (40, 0.0006, .walking, false), (60, 0.0009, .walking, false)
+        ])
+        try writer.save()
+        let days = RouteReview(routes: [route], calendar: calendar).days
+        let key = days[0].entries[0].memoryKey!
+        let memory = try key.memory(in: writer)
+        memory.text = String(repeating: "远", count: 100) + "River"
+        memory.draft = "private draft"
+        let photo = try memory.attachment(for: "synthetic", in: writer)
+        photo.taken = midnight.addingTimeInterval(15)
+        photo.setVoice(audio: Data([1]), duration: 1, transcript: "After midnight")
+        try writer.save()
+        func results(_ term: String, _ filter: MemorySearchFilter,
+                     assets: [String: MemorySearchContent.LibraryAsset] = [:]) throws -> [MemorySearchResult] {
+            let reader = ModelContext(store)
+            let content = try MemorySearch.read(term: term, filter: filter, in: reader)
+            return MemorySearch.results(term: term, filter: filter, content: content, days: days, calendar: calendar, libraryAssets: assets)
+        }
+        let note = try results("river", .all)
+        let audio = try results("midnight", .voice)
+        let filtered = try results("river", .photos)
+        let draft = try results("private", .all)
+        precondition(note.count == 1 && note[0].snippet.contains("River") && note[0].day.date < midnight)
+        precondition(audio.count == 1 && audio[0].day.date == midnight && filtered.first?.day.date == midnight)
+        precondition(draft.isEmpty)
+        photo.setVoice(audio: nil, duration: nil, transcript: nil)
+        try writer.save()
+        for term in ["", "river"] {
+            let unavailable = try results(term, .photos)
+            let visible = try results(term, .photos, assets: ["synthetic": .init(taken: nil)])
+            precondition(unavailable.isEmpty && visible.count == 1)
+        }
+        photo.thumbnail = Data([1])
+        try writer.save()
+        let withCopy = try results("", .photos)
+        precondition(withCopy.count == 1)
+        photo.hide(in: writer)
+        memory.text = "edited"
+        try writer.save()
+        let missing = try results("river", .all)
+        let hidden = try results("", .photos)
+        precondition(hidden.isEmpty && missing.isEmpty)
     }
 
     @MainActor
@@ -1902,6 +1955,10 @@ struct RouteChecks {
         let retainedTrip = coexist.legacyContent?.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)
+        let searchReader = ModelContext(store)
+        let oldMatches = try MemorySearch.read(term: "旧行程", filter: .all, in: searchReader)
+        let search = MemorySearch.results(term: "旧行程", filter: .all, content: oldMatches, days: [coexist], calendar: calendar)
+        precondition(search.count == 1 && search[0].entry.memoryKey == oldKey && search[0].fullPhotoDay != nil)
         let oldPhoto = try oldKey.memory(in: context).photos?.first
         let newText = try indoorKey.memory(in: context).text
         precondition(oldPhoto?.voiceTranscript == "旧日记的语音" && newText == "新停留的留言")
@@ -2452,6 +2509,25 @@ struct RouteChecks {
         let freshID = fresh.id
         let stored = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == freshID })).first
         precondition(failing.route == nil && stored?.pointCount == 2 && stored?.points.count == 2)
+
+        func restoredID(in session: Date?) throws -> UUID? {
+            let reopened = AutomaticTrips(context: context)
+            reopened.sessionStart = session
+            try reopened.restore(now: start.addingTimeInterval(100))
+            return reopened.route?.id
+        }
+        let legacy = RecordedRoute(startedAt: start.addingTimeInterval(62))
+        legacy.isAutomatic = true
+        context.insert(legacy)
+        try context.save()
+        let newerTagged = try restoredID(in: trips.sessionStart)
+        let untaggedOnly = try restoredID(in: nil)
+        precondition(newerTagged == freshID && untaggedOnly == legacy.id)
+        legacy.startedAt = start.addingTimeInterval(99)
+        try context.save()
+        let newerLegacy = try restoredID(in: trips.sessionStart)
+        let nextSession = try restoredID(in: start.addingTimeInterval(100))
+        precondition(newerLegacy == legacy.id && nextSession == nil)
     }
 
     @MainActor

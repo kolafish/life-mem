@@ -2,12 +2,32 @@ import AVFAudio
 import SwiftData
 import SwiftUI
 
-private struct EntryNoteTarget: Identifiable {
+// SwiftUI can recreate a presented editor when a system permission alert closes.
+@Observable @MainActor
+private final class EntryNoteTarget: Identifiable {
     let key: RouteMemoryKey
     let title: String
     let time: String
-    let initial: String
-    var id: String { key.value }
+    var text: String
+    var storedDraft: String
+    var saveError = false
+    let drafts = NoteDraftSaver()
+    let dictation = NoteDictation()
+    var voiceStart: Task<Void, Never>?
+
+    init(key: RouteMemoryKey, title: String, time: String, initial: String) {
+        self.key = key
+        self.title = title
+        self.time = time
+        text = initial
+        storedDraft = initial
+    }
+
+    func endInput() {
+        voiceStart?.cancel()
+        voiceStart = nil
+        dictation.interrupt()
+    }
 }
 
 private struct EditEntryNoteKey: EnvironmentKey {
@@ -27,8 +47,14 @@ struct EntryNotePresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.editEntryNote, { target = $0 })
-            .sheet(item: $target) { item in
-                EntryNoteEditor(key: item.key, title: item.title, time: item.time, initial: item.initial)
+            .sheet(item: Binding(get: { target }, set: { next in
+                if next == nil {
+                    target?.drafts.cancel()
+                    target?.endInput()
+                }
+                target = next
+            })) { item in
+                EntryNoteEditor(note: item)
             }
     }
 }
@@ -78,60 +104,44 @@ struct EntryMemoryView: View {
 private struct EntryNoteEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    let key: RouteMemoryKey
-    let title: String
-    let time: String
-    @State private var text: String
-    @State private var saveError = false
     @Environment(\.scenePhase) private var scenePhase
-    @State private var dictation = NoteDictation()
-    @State private var voiceStart: Task<Void, Never>?
+    @Bindable var note: EntryNoteTarget
     @FocusState private var typing: Bool
-    @State private var drafts = NoteDraftSaver()
-    @State private var storedDraft: String
-
-    init(key: RouteMemoryKey, title: String, time: String, initial: String) {
-        self.key = key
-        self.title = title
-        self.time = time
-        _text = State(initialValue: initial)
-        _storedDraft = State(initialValue: initial)
-    }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.headline)
-                Text(time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                TextEditor(text: $text)
+                Text(note.title).font(.headline)
+                Text(note.time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                TextEditor(text: $note.text)
                     .focused($typing)
-                    .allowsHitTesting(dictation.phase != .listening && dictation.phase != .finishing)
+                    .allowsHitTesting(note.dictation.phase != .listening && note.dictation.phase != .finishing)
                     .accessibilityLabel("这次记录的一句话")
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(.background, in: .rect(cornerRadius: 12))
-                    .onChange(of: text) { scheduleDraft() }
-                if dictation.phase == .listening { CaptureStatus(text: "正在听写") }
-                if let message = dictation.message {
+                    .onChange(of: note.text) { scheduleDraft() }
+                if note.dictation.phase == .listening { CaptureStatus(text: "正在听写") }
+                if let message = note.dictation.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("note-dictation-message")
                 }
                 Button {
-                    if dictation.phase == .idle {
-                        voiceStart = Task {
+                    if note.dictation.phase == .idle {
+                        note.voiceStart = Task {
                             var prefix: String?
-                            await dictation.start { words in
-                                let original = prefix ?? text
+                            await note.dictation.start { words in
+                                let original = prefix ?? note.text
                                 prefix = original
-                                text = NoteTranscript.join(original, words)
+                                note.text = NoteTranscript.join(original, words)
                             }
                         }
-                    } else { dictation.stop() }
+                    } else { note.dictation.stop() }
                 } label: {
-                    Label(voiceButtonTitle, systemImage: dictation.phase == .idle ? "mic" : "stop.circle")
+                    Label(voiceButtonTitle, systemImage: note.dictation.phase == .idle ? "mic" : "stop.circle")
                         .frame(minHeight: 44)
                 }
-                .disabled(dictation.phase == .finishing)
+                .disabled(note.dictation.phase == .finishing)
                 .accessibilityIdentifier("note-dictation")
             }
             .padding()
@@ -140,46 +150,41 @@ private struct EntryNoteEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") {
-                    drafts.cancel()
-                    endInput()
-                    if text == storedDraft { dismiss() } else { persist(text, operation: .close) }
+                    note.drafts.cancel()
+                    note.endInput()
+                    if note.text == note.storedDraft { dismiss() } else { persist(note.text, operation: .close) }
                 } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { persist(text, operation: .publish) }
-                        .disabled(dictation.phase != .idle)
+                    Button("保存") { persist(note.text, operation: .publish) }
+                        .disabled(note.dictation.phase != .idle)
                 }
             }
-            .interactiveDismissDisabled(text != storedDraft)
-            .alert("未能保存文字", isPresented: $saveError) {
-                Button("重试") { if let operation = drafts.retry { persist(text, operation: operation) } }
-                Button("继续编辑", role: .cancel) { drafts.clearRetry() }
+            .interactiveDismissDisabled(note.text != note.storedDraft)
+            .alert("未能保存文字", isPresented: $note.saveError) {
+                Button("重试") { if let operation = note.drafts.retry { persist(note.text, operation: operation) } }
+                Button("继续编辑", role: .cancel) { note.drafts.clearRetry() }
             } message: { Text("请检查可用空间，文字仍在编辑框中。") }
         }
-        .onChange(of: dictation.phase) { _, phase in
+        .onChange(of: note.dictation.phase) { _, phase in
             if phase == .listening { typing = false }
         }
-        .onDisappear { drafts.cancel(); endInput() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            flushDraft()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background || (phase == .inactive && dictation.phase == .listening) {
-                drafts.cancel()
-                endInput()
-                if text != storedDraft { persist(text, operation: .draft) }
+            if phase == .background || (phase == .inactive && note.dictation.phase == .listening) {
+                note.endInput()
+                flushDraft()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
-            if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-               AVAudioSession.InterruptionType(rawValue: raw) == .began { endInput() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+            if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               AVAudioSession.InterruptionType(rawValue: raw) == .began { note.endInput() }
         }
-    }
-
-    private func endInput() {
-        voiceStart?.cancel()
-        voiceStart = nil
-        dictation.interrupt()
     }
 
     private var voiceButtonTitle: String {
-        switch dictation.phase {
+        switch note.dictation.phase {
         case .idle: "语音输入"
         case .authorizing: "取消启动语音"
         case .listening: "停止转写"
@@ -187,22 +192,27 @@ private struct EntryNoteEditor: View {
         }
     }
 
+    private func flushDraft() {
+        note.drafts.cancel()
+        if note.text != note.storedDraft { persist(note.text, operation: .draft) }
+    }
+
     private func scheduleDraft() {
-        guard text != storedDraft else { drafts.cancel(); return }
+        guard note.text != note.storedDraft else { note.drafts.cancel(); return }
         guard scenePhase == .active else {
-            persist(text, operation: .draft)
+            persist(note.text, operation: .draft)
             return
         }
-        drafts.schedule {
-            guard text != storedDraft else { return }
-            persist(text, operation: .draft)
+        note.drafts.schedule {
+            guard note.text != note.storedDraft else { return }
+            persist(note.text, operation: .draft)
         }
     }
 
     private func persist(_ value: String, operation: NoteDraftSaver.Write) {
-        drafts.cancel()
+        note.drafts.cancel()
         do {
-            try key.update(in: context.container) { memory, _ in
+            try note.key.update(in: context.container) { memory, _ in
                 if operation != .publish {
                     memory.draft = value == memory.text ? nil : value
                 } else {
@@ -210,12 +220,12 @@ private struct EntryNoteEditor: View {
                     memory.draft = nil
                 }
             }
-            if drafts.retry == operation { drafts.clearRetry() }
-            storedDraft = value
+            if note.drafts.retry == operation { note.drafts.clearRetry() }
+            note.storedDraft = value
             if operation != .draft { dismiss() }
         } catch {
-            drafts.failed(operation)
-            saveError = true
+            note.drafts.failed(operation)
+            note.saveError = true
         }
     }
 }

@@ -336,6 +336,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 4))
         XCTAssertEqual(input.value as? String, "River")
         input.tap()
+        input.typeKey(.rightArrow, modifierFlags: .command)
         input.typeText(" walk")
         XCTAssertEqual(input.value as? String, "River walk")
         app.buttons["保存"].tap()
@@ -422,6 +423,61 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "last word")
         app.buttons["保存"].tap()
         XCTAssertTrue(note.label.contains("last word"))
+    }
+
+    func testSearchPublishedNoteAndTranscriptText() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("树影")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("窗外的树影"))
+        search.buttons.firstMatch.tap()
+        search.typeText("风停了")
+        let voice = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "label CONTAINS %@", "转过街角")).firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        search.buttons.firstMatch.tap()
+        search.typeText("未发布的草稿")
+        XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
+    }
+
+    func testReturningToSearchAfterPublishingAnEdit() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("树影")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        let note = app.buttons.matching(identifier: "entry-note").matching(NSPredicate(format: "label CONTAINS %@", "树影")).firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        XCTAssertEqual(app.textViews["这次记录的一句话"].value as? String, "未发布的草稿")
+        app.buttons["保存"].tap()
+        app.navigationBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
+    }
+
+    func testSearchPhotoVoiceAndOpenMatchingEntry() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["记忆"].tap()
+        app.buttons["有语音"].tap()
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("转过街角"))
+        result.tap()
+        let selected = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "entry-note").firstMatch, in: app))
+        XCTAssertTrue(app.buttons.matching(identifier: "entry-note").allElementsBoundByIndex.contains { $0.label.contains("树影") })
     }
 
     func testJournalSelectionPersistsAndRestrictsSharing() {
@@ -598,14 +654,23 @@ final class ReviewUITests: XCTestCase {
         let photos = app.buttons.matching(identifier: "查看照片")
         XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
         photos.firstMatch.tap()
-        app.buttons["照片选项"].tap()
-        app.buttons["从记录中隐藏"].tap()
+        let voice = app.buttons["查看语音留言"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        let options = app.buttons["照片选项"]
+        let hide = app.buttons["从记录中隐藏"]
+        func selectHide() {
+            XCTAssertTrue(options.waitForExistence(timeout: 5))
+            options.tap()
+            XCTAssertTrue(hide.waitForExistence(timeout: 5))
+            hide.tap()
+        }
+        selectHide()
         let confirmation = app.alerts["隐藏照片并移除留言？"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["取消"].tap()
-        XCTAssertTrue(app.buttons["查看语音留言"].exists)
-        app.buttons["照片选项"].tap()
-        app.buttons["从记录中隐藏"].tap()
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        selectHide()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["隐藏并移除留言"].tap()
         let remaining = NSPredicate { _, _ in photos.count == 1 }
         expectation(for: remaining, evaluatedWith: app)
