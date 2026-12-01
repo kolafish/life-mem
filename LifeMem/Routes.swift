@@ -51,7 +51,7 @@ final class RouteReviewCache {
     private var contributionCalendar: Calendar?
     private var contributions: [RouteReviewRevision.RouteVersion: RouteReview.Contribution] = [:]
     private var snapshot: RouteReview?
-    private var overnight: (date: Date, revision: RouteReviewRevision, owners: Set<UUID>)?
+    private var dayNeighbors: (date: Date, revision: RouteReviewRevision, owners: Set<UUID>)?
 
     func review(routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
         let current = RouteReviewRevision(calendar: calendar, routes: routes)
@@ -74,31 +74,61 @@ final class RouteReviewCache {
     func day(routes: [RecordedRoute], containing date: Date, calendar: Calendar) -> RouteReview {
         let midnight = calendar.startOfDay(for: date)
         let end = calendar.dateInterval(of: .day, for: midnight)?.end ?? midnight
-        let future = routes.prefix { $0.startedAt >= end }
-        let earlier = routes.dropFirst(future.count)
-        let sameDay = earlier.prefix { $0.startedAt >= midnight }
-        let prior = earlier.dropFirst(sameDay.count)
-        var subset = Array(future.suffix(1)) + sameDay + prior.prefix(1)
-        if prior.count > 1 {
-            let previous = RouteReviewRevision(calendar: calendar, routes: Array(prior))
-            if overnight?.date != midnight || overnight?.revision != previous {
-                let points = FetchDescriptor<RoutePoint>(predicate: #Predicate {
-                    $0.timestamp >= midnight && $0.timestamp < end
-                })
-                let owners: Set<UUID>
-                if let context = prior.first?.modelContext, let found = try? context.fetch(points) {
-                    owners = Set(found.compactMap { $0.route?.id })
-                } else {
-                    owners = Set(prior.filter { route in
-                        route.points.contains { $0.timestamp >= midnight && $0.timestamp < end }
-                    }.map(\.id))
-                }
-                overnight = (midnight, previous, owners)
-            }
-            let linked = Set(subset.compactMap(\.previousAutomaticRouteID))
-            subset += prior.dropFirst().filter { overnight?.owners.contains($0.id) == true || linked.contains($0.id) }
+        let sameDay = routes.filter { midnight <= $0.startedAt && $0.startedAt < end }
+        let outside = routes.filter { $0.startedAt < midnight || $0.startedAt >= end }
+        let surrounding = RouteReviewRevision(calendar: calendar, routes: outside)
+        if dayNeighbors?.date != midnight || dayNeighbors?.revision != surrounding {
+            let owners = try? adjacentOwners(in: outside, from: midnight, to: end, calendar: surrounding.calendar)
+            dayNeighbors = (midnight, surrounding, owners ?? Set(outside.map(\.id)))
         }
+        var subset = sameDay + outside.filter { dayNeighbors?.owners.contains($0.id) == true }
+        let included = Set(subset.map(\.id))
+        let linked = Set(subset.compactMap(\.previousAutomaticRouteID)).subtracting(included)
+        subset += outside.filter { linked.contains($0.id) }
         return review(routes: includingPredecessors(of: subset, in: routes, calendar: calendar), calendar: calendar)
+    }
+
+    /// A route can start well before its first usable fix. Bound the lookup with actual
+    /// observations on either side, keeping all overlapping routes and ties in that window.
+    private func adjacentOwners(in routes: [RecordedRoute], from start: Date, to end: Date, calendar: Calendar) throws -> Set<UUID> {
+        let ids = routes.map(\.id)
+        guard routes.count > 2, let context = routes.first?.modelContext else { return Set(ids) }
+        selectCalendar(calendar)
+
+        func bound(at edge: Date, before: Bool) throws -> Date? {
+            let predicate: Predicate<RoutePoint> = before
+                ? #Predicate { $0.timestamp < edge && ($0.route.flatMap { ids.contains($0.id) } ?? false) }
+                : #Predicate { $0.timestamp >= edge && ($0.route.flatMap { ids.contains($0.id) } ?? false) }
+            var descriptor = FetchDescriptor(predicate: predicate,
+                sortBy: [SortDescriptor(\.timestamp, order: before ? .reverse : .forward)])
+            descriptor.fetchLimit = 1
+            guard let route = try context.fetch(descriptor).first?.route else { return edge }
+            let version = RouteReviewRevision.RouteVersion(route)
+            let source = contributions[version] ?? RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
+            contributions[version] = source
+            // An unusable nearest raw fix may be beyond its route's filtered endpoint.
+            // If the entire route is unusable, let the full projection find the neighbor.
+            let endpoints = source.spans.flatMap { [$0.first.timestamp, $0.last.timestamp] }
+            return before ? endpoints.filter { $0 < edge }.max() : endpoints.filter { $0 >= edge }.min()
+        }
+
+        guard let lower = try bound(at: start, before: true), let upper = try bound(at: end, before: false)
+        else { return Set(ids) }
+        let points = try context.fetch(FetchDescriptor<RoutePoint>(predicate: #Predicate {
+            $0.timestamp >= lower && $0.timestamp <= upper && ($0.route.flatMap { ids.contains($0.id) } ?? false)
+        }))
+        var owners = Set(points.compactMap { $0.route?.id })
+        // A saved gap can outlive the observations that currently border this day.
+        let past = Date.distantPast
+        let accounts = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
+            (($0.gapStart ?? past) >= start && ($0.gapStart ?? past) < end) ||
+            (($0.gapEnd ?? past) >= start && ($0.gapEnd ?? past) < end)
+        }))
+        for account in accounts {
+            if let id = account.owner?.id { owners.insert(id) }
+            if let id = account.previous?.id { owners.insert(id) }
+        }
+        return owners
     }
 
     func today(routes: [RecordedRoute], now: Date, calendar: Calendar, places: RoutePlaceSnapshot,

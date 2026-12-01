@@ -37,6 +37,7 @@ struct RouteChecks {
         try checkMemorySearch()
         try checkVisitCandidates()
         try checkTimelineGapAccount()
+        try checkScopedGapEndpoints()
         try checkInternalPauseVisits()
         try checkNeighbouringVenues()
         try checkIndoorVisitOwners()
@@ -2392,6 +2393,55 @@ struct RouteChecks {
         try RecordedRoute.deleteWithMemories(id: first.id, in: container)
         stored = try gap.key.existingMemory(in: ModelContext(container))
         precondition(stored == nil)
+    }
+
+    @MainActor
+    private static func checkScopedGapEndpoints() throws {
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: .now)
+        func route(_ minutes: Int, _ points: [Sample]) -> RecordedRoute {
+            insertRoute(context: context, start: day.addingTimeInterval(Double(minutes * 60)), samples: points)
+        }
+        let previous = route(-30, [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let delayed = route(-1, [(120, 0.002, .walking, true), (180, 0.003, .walking, false)])
+        let distant = [-5000, -3000].map { route($0, [(0, 0, .walking, true), (60, 0.001, .walking, false)]) }
+        try context.save()
+
+        func gaps(_ routes: [RecordedRoute], on date: Date) -> (TimelineGap, TimelineGap) {
+            let sorted = routes.sorted { $0.startedAt > $1.startedAt }
+            let history = RouteReview(routes: sorted, calendar: calendar).days.first { $0.date == date }!.gaps
+            let selected = RouteReviewCache().day(routes: sorted, containing: date, calendar: calendar)
+            precondition(!selected.days.contains { $0.date == calendar.startOfDay(for: distant[0].startedAt) })
+            let focused = selected.days.first { $0.date == date }!.gaps
+            precondition(history.map(\.key) == focused.map(\.key))
+            precondition(history.map(\.interval) == focused.map(\.interval))
+            precondition(history.map(\.endpointDistance) == focused.map(\.endpointDistance))
+            return (history.last!, focused.last!)
+        }
+        let late = gaps(distant + [previous, delayed], on: day)
+        precondition(late.0.interval.duration == 1800)
+        let slowFuture = route(1, [(600, 0.004, .walking, true), (660, 0.005, .walking, false)])
+        let earlyFix = route(3, [(0, 0.002, .walking, true), (60, 0.003, .walking, false)])
+        try context.save()
+        let priorDay = calendar.startOfDay(for: previous.startedAt)
+        let outgoing = gaps(distant + [previous, slowFuture, earlyFix], on: priorDay)
+        precondition(outgoing.0.interval.duration == 32 * 60)
+
+        let ongoing = route(-19, (0...17).map { (Double($0 * 60), Double($0) * 0.0001, .walking, $0 == 0) })
+        let nested = route(-15, [(0, 0.01, .walking, true), (60, 0.011, .walking, false)])
+        let next = route(5, [(0, 0.002, .walking, true), (60, 0.003, .walking, false)])
+        try context.save()
+        let history = distant + [ongoing, nested, next]
+        let overlap = gaps(history, on: day)
+        precondition(overlap.0.interval.duration == 420)
+        let account = GapAccount(place: "测试庭院")
+        try account.save(for: overlap.0, replacing: GapAccount(), in: container)
+        let reread = gaps(history, on: day)
+        let notes = try DayMemories.load(keys: [reread.1.key.value], in: container)
+        precondition(GapAccount(notes.notes[reread.1.key.value]) == account)
     }
 
     @MainActor
