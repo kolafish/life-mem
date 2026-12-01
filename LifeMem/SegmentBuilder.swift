@@ -83,6 +83,7 @@ enum SegmentBuilder {
 
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
+        savedPauseStarts: Set<ID> = [],
         legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
         refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
@@ -96,7 +97,7 @@ enum SegmentBuilder {
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
                 if legacyJournal { return original }
-                let indoor = repeatedPauses(in: points).flatMap { part -> [Slice<ID>] in
+                let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
                     return indoorStays(in: rest)
                 }
@@ -147,7 +148,7 @@ enum SegmentBuilder {
     // Repeated stationary suspensions inside one compact footprint indicate a single
     // possible visit. Keep the unsampled intervals inferred and leave from the last
     // stationary fix (or its nearby restart) when outward movement begins.
-    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var i = start + 1
@@ -180,6 +181,13 @@ enum SegmentBuilder {
             var first = i - 1
             while first > start, local(first - 1), connected(first) { first -= 1 }
             while first < i - 1, points[first].mode != .stationary, points[first].startsRecordingRun != true { first += 1 }
+            if !savedStarts.isEmpty {
+                let owners = points[first...lastRest].indices.filter { savedStarts.contains(points[$0].id) }
+                // Keep separately addressed visits separate. When a single stop grows
+                // into a longer stay at the same venue, retain its original owner.
+                if owners.count > 1 { i = end; continue }
+                if let owner = owners.first { first = owner }
+            }
             if start < first { slices.append(.move(points[start..<first])) }
             slices.append(.pausedStay(points[first...lastRest]))
             start = lastRest + 1
@@ -265,12 +273,15 @@ enum SegmentBuilder {
     private static func traveled<S: Sequence, ID>(in samples: S, from edge: LocationPoint<ID>) -> Bool
     where S.Element == LocationPoint<ID> {
         var previous = edge
-        var moving = edge.mode != .stationary
+        var moving = false
         var displaced = false
         for point in samples {
             let forward = point.timestamp > previous.timestamp
             guard forward ? point.continuesObservation(after: previous) : previous.continuesObservation(after: point) else { break }
-            moving = moving || point.mode != .stationary
+            if !moving, measuredDistance(from: previous, to: point) > 0 {
+                let knownTravel = [point.mode, previous.mode].contains { $0 != .stationary && $0 != .unknown }
+                moving = knownTravel || (point.mode != .stationary && previous.mode != .stationary)
+            }
             displaced = displaced || point.fix.distance(from: edge.fix) >= max(25, point.accuracy + edge.accuracy)
             if moving && displaced { return true }
             previous = point

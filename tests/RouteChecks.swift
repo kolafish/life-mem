@@ -2333,6 +2333,10 @@ struct RouteChecks {
         precondition(changed.entries.map(\.kind) == [.trip, .visit, .trip])
         precondition(changed.entries.allSatisfy { $0.memoryKey != owner })
         precondition(changed.retainedContent(for: .indoor)?.day.entries.first?.endedAt == whole.endedAt)
+        let raw = RouteReviewCache().detail(for: first, among: [first, second], calendar: calendar).days[0]
+        precondition(raw.entries[0].memoryKey == changed.entries[0].memoryKey)
+        precondition(changed.placement(forPhotoAt: first.startedAt.addingTimeInterval(30), coordinate: nil, in: raw)
+                     == .record(raw.entries[0].memoryKey!))
         let span = DateInterval(start: taken, duration: 10)
         let timing = WorkoutTiming(start: span.start, end: span.end, duration: span.duration)
         let choice = whole.workoutLink(during: span)
@@ -2358,6 +2362,25 @@ struct RouteChecks {
         let still = try record(arriving: .stationary, leaving: .stationary)
         for point in still.points { point.travelMode = TravelMode.stationary.rawValue }
         precondition(review(still).days[0].entries.allSatisfy { $0.kind != .visit })
+        for point in still.points where point.startsRecordingRun == true { point.travelMode = TravelMode.unknown.rawValue }
+        precondition(review(still).days[0].entries.allSatisfy { $0.kind != .visit })
+
+        let nearby = automaticRecording(in: context, session: start, offset: 3600, samples: [
+            (0, -0.0015, .walking, true), (40, -0.00028, .stationary, false), (70, -0.00016, .walking, false),
+            (90, 0, .stationary, false), (750, 0.00005, .unknown, true), (775, 0.00032, .walking, false)])
+        try context.save()
+        let chosen = review(nearby).days[0].entries[1]
+        try VisitCorrection.apply(chosen.stay!, name: "测试展馆", in: context)
+        for (seconds, x, mode, restart) in [(805, 0.00030, TravelMode.stationary, false),
+                (1465, 0.00031, .unknown, true), (1495, 0.00090, .walking, false)] {
+            let fix = location(longitude: x, at: nearby.startedAt.addingTimeInterval(Double(seconds)))
+            context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: restart, startsRecordingRun: restart, route: nearby))
+            nearby.pointCount += 1
+        }
+        try context.save()
+        let extended = review(nearby).days[0]
+        precondition(extended.stays.map(\.visitName) == ["测试展馆"])
+        precondition(extended.entries.contains { $0.memoryKey == chosen.memoryKey && $0.endedAt > chosen.endedAt })
         let manual = try record()
         manual.isAutomatic = false
         precondition(review(manual).days[0].entries.allSatisfy { $0.kind != .visit })

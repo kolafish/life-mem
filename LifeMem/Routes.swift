@@ -85,7 +85,7 @@ final class RouteReviewCache {
         let included = Set(subset.map(\.id))
         let linked = Set(subset.compactMap(\.previousAutomaticRouteID)).subtracting(included)
         subset += outside.filter { linked.contains($0.id) }
-        return review(routes: includingPredecessors(of: subset, in: routes, calendar: calendar), calendar: calendar)
+        return review(routes: includingLinkedRecords(of: subset, in: routes, calendar: calendar), calendar: calendar)
     }
 
     /// A route can start well before its first usable fix. Bound the lookup with actual
@@ -159,17 +159,16 @@ final class RouteReviewCache {
 
     func detail(for route: RecordedRoute, among routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
         let source = RouteReview.contribution(for: route, calendar: calendar)
-        guard route.previousAutomaticRouteID != nil else {
-            return RouteReview(contributions: [source], calendar: calendar)
-        }
-        let related = includingPredecessors(of: [route], in: routes, calendar: calendar)
+        let related = includingLinkedRecords(of: [route], in: routes, calendar: calendar)
+        guard related.count > 1 else { return RouteReview(contributions: [source], calendar: calendar) }
         let context = related.map { $0.id == route.id ? source : RouteReview.contribution(for: $0, calendar: calendar) }
         return RouteReview(contributions: [source], calendar: calendar, keyContext: context)
     }
 
-    private func includingPredecessors(of subset: [RecordedRoute], in routes: [RecordedRoute], calendar: Calendar) -> [RecordedRoute] {
+    private func includingLinkedRecords(of subset: [RecordedRoute], in routes: [RecordedRoute], calendar: Calendar) -> [RecordedRoute] {
         var included = subset
         let known = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
+        let successors = Dictionary(grouping: routes.compactMap { route in route.previousAutomaticRouteID.map { ($0, route) } }, by: { $0.0 })
         var ids = Set(included.map(\.id))
         selectCalendar(calendar)
         func boundary(_ route: RecordedRoute) -> AutomaticVisitBoundary? {
@@ -183,6 +182,13 @@ final class RouteReviewCache {
         while index < included.endIndex {
             let next = included[index]
             index += 1
+            // A downstream stop can change the shared owner of an earlier driving leg.
+            if next.endedAtRest == true, let following = successors[next.id], let tail = boundary(next) {
+                for (_, route) in following where !ids.contains(route.id) && boundary(route)?.continuesDrive(from: tail) == true {
+                    ids.insert(route.id)
+                    included.append(route)
+                }
+            }
             guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
                   previous.endedAtRest == true, let head = boundary(next), let tail = boundary(previous),
                   head.continuesDrive(from: tail) || (head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
@@ -410,9 +416,15 @@ struct RouteReview {
                 DateInterval(start: $0.first.timestamp, end: $0.last.timestamp)
             }
         }
+        var savedPauseStarts = Set(pauseEdits.keys)
+        if !annotations.keys.isEmpty {
+            for point in points where annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: point.timestamp).value) {
+                savedPauseStarts.insert(point.persistentModelID)
+            }
+        }
         var refined = Set<PersistentIdentifier>()
         var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
-                                        namedVisitStarts: Set(edits.keys), legacyJournal: legacyJournal,
+                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [], legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
