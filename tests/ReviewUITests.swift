@@ -77,6 +77,56 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["workout-card"].exists)
     }
 
+    func testWorkoutAssociationAndManualOverride() {
+        let app = launch(fixture: "health-links")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.tabBars.buttons["今天"].tap()
+        let card = app.buttons["workout-card"].firstMatch
+        scrollTo(card, in: app)
+        card.tap()
+        let change = app.buttons["更改关联"]
+        scrollTo(change, in: app)
+        XCTAssertTrue(change.exists, app.debugDescription)
+        change.tap()
+        app.buttons["解除关联"].tap()
+        app.terminate()
+        app.launch()
+        scrollTo(card, in: app)
+        card.tap()
+        let link = app.buttons["关联到…"]
+        scrollTo(link, in: app)
+        link.tap()
+        app.buttons.matching(identifier: "workout-target").firstMatch.tap()
+        scrollTo(card, in: app)
+        if !change.exists { card.tap() }
+        XCTAssertTrue(change.exists, app.debugDescription)
+        change.tap()
+        app.buttons["恢复自动匹配"].tap()
+        scrollTo(card, in: app)
+        if !change.exists { card.tap() }
+        XCTAssertTrue(change.exists, app.debugDescription)
+    }
+
+    func testHideWorkoutAndClearChoiceOnDisconnect() {
+        let app = launch(fixture: "health-training")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["从时间线隐藏"].tap()
+        app.buttons["完成"].tap()
+        XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
+        app.buttons["回顾选项"].tap()
+        app.buttons["健康与运动"].tap()
+        XCTAssertTrue(app.buttons["在时间线显示"].exists)
+        app.buttons["断开并清除运动数据"].tap()
+        app.buttons["断开并清除"].tap()
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.exists)
+    }
+
     func testWatchOnlyWorkoutAcrossMidnight() {
         let app = launch(fixture: "health-midnight")
         openHealth(app)

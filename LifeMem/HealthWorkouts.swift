@@ -16,6 +16,17 @@ struct HealthWorkout: Identifiable {
         WorkoutTiming(start: start, end: end, duration: duration, transitions: transitions)
     }
 
+    var motion: WorkoutMotion {
+        if indoor == true { return .atPlace }
+        switch activity {
+        case .walking, .running, .hiking: return .onFoot
+        case .cycling: return .bicycle
+        case .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining, .pilates,
+             .yoga, .elliptical, .barre, .flexibility, .stairs, .stairClimbing: return .atPlace
+        default: return .other
+        }
+    }
+
     var title: String {
         switch activity {
         case .walking: return indoor == true ? "室内步行" : "步行训练"
@@ -118,15 +129,28 @@ final class HealthWorkouts {
     private let store = HKHealthStore()
     private let defaults: UserDefaults
     private let connectionKey = "readsHealthWorkouts"
+    private let pendingRemovalKey = "pendingWorkoutChoiceRemoval"
     private var request = UUID()
     private(set) var connected: Bool
     private(set) var busy = false
     private(set) var message: String?
     private(set) var workouts: [HealthWorkout] = []
 
-    init(defaults: UserDefaults) {
+    private let choiceFile: WorkoutChoiceFile
+    private(set) var choices: [UUID: WorkoutChoice] = [:]
+    private(set) var choiceError: String?
+    private(set) var needsRemoval: Bool
+
+    var visibleWorkouts: [HealthWorkout] {
+        guard choiceError == nil else { return [] }
+        return workouts.filter { choices[$0.id]?.hidden != true }
+    }
+
+    init(defaults: UserDefaults, directory: URL) {
+        choiceFile = WorkoutChoiceFile(url: directory.appending(path: "workout-choices.json"))
         self.defaults = defaults
         connected = defaults.bool(forKey: connectionKey)
+        needsRemoval = defaults.bool(forKey: pendingRemovalKey)
     }
 
     private static let distances: [HKQuantityTypeIdentifier] = {
@@ -146,7 +170,7 @@ final class HealthWorkouts {
     }
 
     func connect() async {
-        guard !busy, !connected else { return }
+        guard !busy, !connected, !needsRemoval else { return }
         let token = UUID()
         request = token
         busy = true
@@ -176,6 +200,7 @@ final class HealthWorkouts {
     }
 
     func refresh() async {
+        if needsRemoval { clearChoices() }
         guard connected else { return }
         let token = UUID()
         request = token
@@ -190,6 +215,16 @@ final class HealthWorkouts {
             items = try await query()
             #endif
             guard request == token else { return }
+            do {
+                let saved = try choiceFile.read()
+                let visible = Set(items.map(\.id))
+                let relevant = saved.filter { visible.contains($0.key) }
+                if saved != relevant { try choiceFile.save(relevant) }
+                choices = relevant
+                choiceError = nil
+            } catch {
+                choiceError = "暂时无法读取或更新运动关联，请稍后刷新。"
+            }
             workouts = items
             message = nil
         } catch {
@@ -223,13 +258,40 @@ final class HealthWorkouts {
         }
     }
 
+    func updateChoice(for id: UUID, _ edit: (inout WorkoutChoice) -> Void) throws {
+        guard connected, workouts.contains(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        var saved = try choiceFile.read()
+        var choice = saved[id] ?? WorkoutChoice()
+        edit(&choice)
+        saved[id] = choice == WorkoutChoice() ? nil : choice
+        try choiceFile.save(saved)
+        choices = saved
+        choiceError = nil
+    }
+
     func disconnect() {
         request = UUID()
-        defaults.removeObject(forKey: connectionKey)
         connected = false
+        defaults.removeObject(forKey: connectionKey)
         workouts = []
+        choices = [:]
         message = nil
         busy = false
+        needsRemoval = true
+        defaults.set(true, forKey: pendingRemovalKey)
+        clearChoices()
+    }
+
+    func clearChoices() {
+        guard needsRemoval else { return }
+        do {
+            try choiceFile.save([:])
+            needsRemoval = false
+            defaults.removeObject(forKey: pendingRemovalKey)
+            choiceError = nil
+        } catch {
+            choiceError = "健康读取已关闭。请解锁并检查可用空间后，重试清除本机关联。"
+        }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -263,7 +325,7 @@ final class HealthWorkouts {
             }
             let sample = HKWorkout(activityType: .running, start: start, end: midnight.addingTimeInterval(600),
                                    workoutEvents: events, totalEnergyBurned: nil, totalDistance: nil, metadata: nil)
-            return [HealthWorkout(id: sample.uuid, activity: .running, start: sample.startDate, end: sample.endDate,
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000002")!, activity: .running, start: sample.startDate, end: sample.endDate,
                                   duration: sample.duration, meters: nil, source: "测试手表", indoor: false,
                                   transitions: Self.transitions(of: sample))]
         }
@@ -278,6 +340,7 @@ struct HealthWorkoutSettings: View {
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsDisconnect = false
+    @State private var saveFailed = false
 
     var body: some View {
         List {
@@ -285,11 +348,14 @@ struct HealthWorkoutSettings: View {
                 if health.connected {
                     Button("刷新训练") { Task { await health.refresh() } }.disabled(health.busy)
                     Button("断开并清除运动数据", role: .destructive) { confirmsDisconnect = true }
+                } else if health.needsRemoval {
+                    Button("重试清除运动关联") { health.clearChoices() }
                 } else {
                     Button("关联 Apple 健康") { Task { await health.connect() } }.disabled(health.busy)
                 }
                 if health.busy { ProgressView() }
                 if let message = health.message { Text(message) }
+                if let error = health.choiceError { Text(error) }
             } footer: {
                 Text("在本机回顾训练类型、时间和距离。Apple Watch 完成的训练同步到 iPhone 后即可读取。可在系统「健康」中调整访问权限。")
             }
@@ -304,6 +370,11 @@ struct HealthWorkoutSettings: View {
                             Text(item.start, format: .dateTime.year().month().day().hour().minute())
                             Text(item.metrics)
                             Text(item.source).foregroundStyle(.secondary)
+                            Button(health.choices[item.id]?.hidden == true ? "在时间线显示" : "从时间线隐藏") {
+                                do { try health.updateChoice(for: item.id) { $0.hidden.toggle() } }
+                                catch { saveFailed = true }
+                            }
+                            .buttonStyle(.borderless)
                         }
                     }
                 }
@@ -311,6 +382,7 @@ struct HealthWorkoutSettings: View {
         }
         .navigationTitle("健康与运动")
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        .alert("暂时无法保存显示设置", isPresented: $saveFailed) { Button("好", role: .cancel) {} }
         .confirmationDialog("从 Life Mem 清除运动数据？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
             Button("断开并清除", role: .destructive) { health.disconnect() }
         } message: { Text("原始训练仍保存在 Apple 健康中。") }

@@ -5,6 +5,7 @@ struct DayWorkout: Identifiable {
     let day: DateInterval
     let interval: DateInterval
     var id: UUID { workout.id }
+    var placement: WorkoutPlacement?
 
     static func on(_ date: Date, among workouts: [HealthWorkout], calendar: Calendar) -> [Self] {
         guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
@@ -15,8 +16,33 @@ struct DayWorkout: Identifiable {
     }
 }
 
+@MainActor
+struct DayWorkoutPlacements {
+    var standalone: [DayWorkout] = []
+    var attached: [RouteReviewEntry.ID: [DayWorkout]] = [:]
+
+    init(date: Date, entries: [RouteReviewEntry], health: HealthWorkouts, calendar: Calendar) {
+        for var item in DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar) {
+            let choice = health.choices[item.id]?.link
+            if let match = WorkoutPlacement.resolve(timing: item.workout.timing, day: item.day,
+                                                    motion: item.workout.motion, entries: entries, choice: choice) {
+                item.placement = match
+                attached[match.entry.id, default: []].append(item)
+            } else {
+                standalone.append(item)
+            }
+        }
+    }
+}
+
 struct WorkoutTimelineCard: View {
     let item: DayWorkout
+    var routeDay: RouteReviewDay? = nil
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @State private var choosesEntry = false
+    @State private var saveFailed = false
     @State private var expanded = false
 
     private var metrics: String {
@@ -49,13 +75,57 @@ struct WorkoutTimelineCard: View {
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityIdentifier("workout-card")
             if expanded {
+                if let placement = item.placement, let routeDay {
+                    let title = routeDay.title(for: placement.entry) { resolver.label(near: $0, names: names) }
+                    Text("已关联 · \(title)")
+                    if placement.entry.stay == nil {
+                        ForEach(placement.observed, id: \.self) { span in
+                            Text("匹配的移动时段 · \(clockRange(span.start, span.end))")
+                        }
+                    }
+                }
                 Text("来源 · \(item.workout.source)")
                 Text("全程 · \(item.workout.metrics)")
                 Text(item.workout.start..<item.workout.end, format: .interval.month().day().hour().minute())
+                if let routeDay, routeDay.entries.contains(where: { $0.workoutTarget != nil }) {
+                    Button(item.placement == nil ? "关联到…" : "更改关联") { choosesEntry = true }
+                        .frame(minHeight: 44)
+                }
             }
         }
         .font(.subheadline)
         .padding(.vertical, 6)
+        .sheet(isPresented: $choosesEntry) {
+            NavigationStack {
+                List {
+                    if let routeDay {
+                        ForEach(routeDay.entries) { entry in
+                            if let key = entry.workoutTarget {
+                                Button { choose(.entry(key)) } label: {
+                                    ReviewTextRow(title: routeDay.title(for: entry) { resolver.label(near: $0, names: names) },
+                                                  detail: nil, time: clockRange(entry.startedAt, entry.endedAt))
+                                }
+                                .accessibilityIdentifier("workout-target")
+                            }
+                        }
+                    }
+                    Button("解除关联") { choose(.independent) }
+                    if health.choices[item.id]?.link != nil {
+                        Button("恢复自动匹配") { choose(nil) }
+                    }
+                }
+                .navigationTitle("关联到行程或停留")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { choosesEntry = false } } }
+                .alert("暂时无法保存关联", isPresented: $saveFailed) { Button("好", role: .cancel) {} }
+            }
+        }
+    }
+
+    private func choose(_ link: WorkoutChoice.Link?) {
+        do {
+            try health.updateChoice(for: item.id) { $0.link = link }
+            choosesEntry = false
+        } catch { saveFailed = true }
     }
 }
 
@@ -65,11 +135,12 @@ struct WorkoutOnlyDay: View {
     @Environment(HealthWorkouts.self) private var health
 
     var body: some View {
-        let workouts = DayWorkout.on(date, among: health.workouts, calendar: calendar)
+        let workouts = DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar)
         List(workouts) { item in WorkoutTimelineCard(item: item) }
             .overlay {
                 if workouts.isEmpty { ContentUnavailableView("暂无可读取的训练", systemImage: "figure.run") }
             }
+            .task(id: date) { await health.refresh() }
             .navigationTitle(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
             .navigationBarTitleDisplayMode(.inline)
     }

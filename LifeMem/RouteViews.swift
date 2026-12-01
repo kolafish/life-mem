@@ -99,7 +99,7 @@ struct RouteHistoryView: View {
 
     @ViewBuilder
     private func history(_ review: RouteReview) -> some View {
-        if (!hasRoutes || mode == .timeline) && (!health.workouts.isEmpty || !review.days.isEmpty) {
+        if (!hasRoutes || mode == .timeline) && (!health.visibleWorkouts.isEmpty || !review.days.isEmpty) {
             timeline(review.days)
         } else if review.days.isEmpty {
             ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
@@ -167,7 +167,7 @@ struct RouteHistoryView: View {
         let routeDays = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
         var starts: [Date: Int] = [:]
         var continuations: Set<Date> = []
-        for workout in health.workouts {
+        for workout in health.visibleWorkouts {
             starts[calendar.startOfDay(for: workout.start), default: 0] += 1
             continuations.formUnion(workout.timing.days(in: calendar).dropFirst())
         }
@@ -450,11 +450,14 @@ struct RouteDayReviewView: View {
                 .listRowBackground(Color.clear)
                 Section {
                     let entries = day.entries
-                    let workouts = currentReview == nil ? [] : DayWorkout.on(day.date, among: health.workouts, calendar: calendar)
+                    let placements = currentReview.map { _ in
+                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar)
+                    }
+                    let workouts = placements?.standalone ?? []
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         ForEach(workouts.filter { $0.interval.start < entry.startedAt &&
                             (index == 0 || $0.interval.start >= entries[index - 1].startedAt) }) { item in
-                            WorkoutTimelineCard(item: item)
+                            WorkoutTimelineCard(item: item, routeDay: day)
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             if entry.followsGap {
@@ -476,6 +479,10 @@ struct RouteDayReviewView: View {
                                              connectsAbove: index > 0 && !entry.followsGap,
                                              connectsBelow: index + 1 < entries.count && !entries[index + 1].followsGap)
                             }
+                            ForEach(placements?.attached[entry.id] ?? []) { item in
+                                WorkoutTimelineCard(item: item, routeDay: day)
+                                    .padding(.leading, 20)
+                            }
                         }
                         .id(entry.id)
                         .listRowInsets(rowInsets)
@@ -483,7 +490,7 @@ struct RouteDayReviewView: View {
                         .listRowBackground(Color.clear)
                     }
                     ForEach(workouts.filter { item in entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
-                        WorkoutTimelineCard(item: item)
+                        WorkoutTimelineCard(item: item, routeDay: day)
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 8) {
@@ -578,6 +585,9 @@ struct RouteDayReviewView: View {
             .task {
                 if let initialFocus { proxy.scrollTo(initialFocus, anchor: .bottom) }
             }
+        }
+        .task(id: day.date) {
+            if currentReview != nil { await health.refresh() }
         }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
