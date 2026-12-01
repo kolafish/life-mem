@@ -71,7 +71,7 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if shouldSeed {
                 try ReviewTestFixture.seed(context: container.mainContext, names: names, directory: Self.storageDirectory)
-                if ReviewTestFixture.scenario == "home-stay" {
+                if ["home-stay", "health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
                 }
@@ -174,6 +174,7 @@ private struct RootView: View {
             .tag(Tab.analytics)
         }
         .environment(\.liveRouteStart, liveRouteStart)
+        .environment(\.todayPlaceStays, todayStays)
         .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
@@ -191,7 +192,7 @@ private struct RootView: View {
         .tint(.indigo)
         .task(id: request) {
             guard !Task.isCancelled else { return }
-            if request.tab == .record {
+            if request.tab == .record || request.tab == .review {
                 let timeline = todayCache.today(routes: routes, now: .now, calendar: request.revision.calendar,
                                                 places: placeNames.snapshot, activeSession: request.activeSession)
                 todayReview = timeline.review
@@ -250,7 +251,9 @@ enum ReviewTestFixture {
     static let scenario = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FIXTURE"]
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 
-    static let staySession = Date.now.addingTimeInterval(-12 * 3600)
+    static let staySession = scenario == "health-overnight-court"
+        ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
+        : Date.now.addingTimeInterval(-12 * 3600)
 
     private final class ReplayLocationManager: CLLocationManager {
         var access = CLAuthorizationStatus.authorizedWhenInUse
@@ -381,10 +384,11 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if scenario == "home-stay" {
-            let start = Date.now.addingTimeInterval(-30 * 60)
+        if ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) {
+            let end = scenario == "health-overnight-court" ? Calendar.current.startOfDay(for: .now) : Date.now
+            let start = end.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
-            try names.save("测试之家", for: home)
+            try names.save(scenario == "home-stay" ? "测试之家" : "测试羽毛球馆", for: home)
             for (offset, from, to) in [(0, 0.002, 0.0), (600, 0.0, 0.0003), (1200, 0.0002, 0.0)] {
                 let route = RecordedRoute(startedAt: start.addingTimeInterval(Double(offset)))
                 route.isAutomatic = true
@@ -416,6 +420,34 @@ enum ReviewTestFixture {
                                       altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start)
             context.insert(RoutePoint(location: location, mode: .walking, startsNewSegment: true, route: older))
             older.pointCount = 1
+            try context.save()
+            return
+        }
+        if scenario == "health-court" {
+            let session = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600)
+            let court = CLLocationCoordinate2D(latitude: 37.33, longitude: -122.03)
+            var previous: RecordedRoute?
+            for (offset, arrival) in [(0, true), (3600, false)] {
+                let start = session.addingTimeInterval(Double(offset))
+                let route = RecordedRoute(startedAt: start)
+                route.isAutomatic = true
+                route.isFinished = true
+                route.automaticSessionStart = session
+                route.endedAtRest = arrival
+                route.previousAutomaticRouteID = previous?.id
+                context.insert(route)
+                for index in 0...2 {
+                    let delta = Double(arrival ? index - 2 : index) * 0.0008
+                    let fix = CLLocation(coordinate: .init(latitude: court.latitude, longitude: court.longitude + delta),
+                                         altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                         timestamp: start.addingTimeInterval(Double(index * 30)))
+                    context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: index == 0,
+                                              startsRecordingRun: index == 0, route: route))
+                    route.pointCount += 1
+                }
+                previous = route
+            }
+            try names.save("测试羽毛球馆", category: .exercise, for: court)
             try context.save()
             return
         }

@@ -1,7 +1,64 @@
 import Foundation
 
-enum WorkoutMotion {
+enum CourtSport: String {
+    case badminton = "羽毛球", tennis = "网球", tableTennis = "乒乓", basketball = "篮球"
+    case volleyball = "排球", squash = "壁球", pickleball = "匹克球"
+
+    var symbol: String {
+        switch self {
+        case .badminton: return "figure.badminton"
+        case .tennis: return "figure.tennis"
+        case .tableTennis: return "figure.table.tennis"
+        case .basketball: return "figure.basketball"
+        case .volleyball: return "figure.volleyball"
+        case .squash: return "figure.squash"
+        case .pickleball: return "figure.pickleball"
+        }
+    }
+
+    func uniqueVenue<T>(among candidates: [T], named: (T) -> String?) -> T? {
+        if candidates.count == 1 { return candidates[0] }
+        let matching = candidates.filter { recognizes(named($0)) }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
+    private func recognizes(_ name: String?) -> Bool {
+        guard let name else { return false }
+        if name.contains(rawValue) { return true }
+        if self == .tennis && name.localizedCaseInsensitiveContains("table tennis") { return false }
+        let english = self == .tableTennis ? "table tennis" : String(describing: self)
+        return name.localizedCaseInsensitiveContains(english)
+    }
+}
+
+struct CourtWorkoutWindow {
+    let interval: DateInterval
+    private let active: [DateInterval]?
+    private let duration: TimeInterval?
+
+    init?(timing: WorkoutTiming, day: DateInterval) {
+        guard timing.duration > 0, let interval = timing.interval(on: day), interval.duration > 0 else { return nil }
+        self.interval = interval
+        active = timing.active?.compactMap { $0.intersection(with: day) }
+        duration = active?.reduce(0) { $0 + $1.duration }
+        if duration == 0 { return nil }
+    }
+
+    func overlaps(_ window: DateInterval) -> Bool {
+        (active ?? [interval]).contains { ($0.intersection(with: window)?.duration ?? 0) > 0 }
+    }
+
+    func qualifies(_ window: DateInterval) -> Bool {
+        // Without pause timestamps only full containment establishes where the active minutes fell.
+        guard let active, let duration else { return window.start <= interval.start && interval.end <= window.end }
+        let overlap = active.reduce(0) { $0 + ($1.intersection(with: window)?.duration ?? 0) }
+        return overlap >= 0.8 * duration
+    }
+}
+
+enum WorkoutMotion: Equatable {
     case onFoot, bicycle, atPlace, other
+    case court(CourtSport)
 }
 
 struct WorkoutChoice: Codable, Equatable {
@@ -74,7 +131,7 @@ struct WorkoutChoiceFile {
 
 extension RouteReviewEntry {
     var workoutTarget: String? {
-        guard kind != .fragment && stay?.isCandidate != true else { return nil }
+        guard kind != .fragment else { return nil }
         return (stay == nil ? "trip/" : "visit/") + journalKey
     }
 
@@ -101,7 +158,7 @@ extension RouteReviewEntry {
     }
 
     func workoutSpans(for motion: WorkoutMotion) -> [DateInterval] {
-        guard workoutTarget != nil else { return [] }
+        guard workoutTarget != nil, stay?.isCandidate != true else { return [] }
         if let stay {
             guard motion == .atPlace else { return [] }
             if stay.isInferred == true {
@@ -121,8 +178,26 @@ struct WorkoutPlacement {
     let entry: RouteReviewEntry
     let observed: [DateInterval]
 
+    func appears(in journalEntry: RouteReviewEntry, choice: WorkoutChoice.Link?) -> Bool {
+        if entry.journalKey == journalEntry.journalKey && entry.startedAt == journalEntry.startedAt && entry.endedAt == journalEntry.endedAt {
+            return true
+        }
+        guard entry.journalParts.count > 1 else { return false }
+        let selected = journalEntry.journalParts
+        if case let .entry(key, span) = choice {
+            return selected.contains { $0.workoutTarget == key && $0.startedAt <= span.start && span.end <= $0.endedAt }
+        }
+        let included = entry.journalParts.filter { leg in
+            selected.contains { $0.journalKey == leg.journalKey && $0.startedAt == leg.startedAt && $0.endedAt == leg.endedAt }
+        }
+        return !observed.isEmpty && observed.allSatisfy { span in
+            included.contains { $0.startedAt <= span.start && span.end <= $0.endedAt }
+        }
+    }
+
     static func resolve(timing: WorkoutTiming, day: DateInterval, motion: WorkoutMotion,
-                        entries: [RouteReviewEntry], choice: WorkoutChoice.Link?) -> Self? {
+                        entries: [RouteReviewEntry], choice: WorkoutChoice.Link?,
+                        placeName: (StayEvent) -> String? = { $0.visitName }) -> Self? {
         if let choice {
             guard case let .entry(key, original) = choice,
                   let required = original.intersection(with: day) else { return nil }
@@ -133,6 +208,15 @@ struct WorkoutPlacement {
             }
             guard matches.count == 1 else { return nil }
             return Self(entry: matches[0], observed: [])
+        }
+        if case let .court(sport) = motion {
+            guard let workout = CourtWorkoutWindow(timing: timing, day: day) else { return nil }
+            let candidates = entries.filter { entry in
+                guard let stay = entry.stay else { return false }
+                return workout.qualifies(DateInterval(start: stay.startedAt, end: stay.endedAt))
+            }
+            let match = sport.uniqueVenue(among: candidates) { entry in entry.stay.flatMap(placeName) }
+            return match.map { Self(entry: $0, observed: []) }
         }
         guard let active = timing.active else { return nil }
         let local = active.compactMap { $0.intersection(with: day) }.filter { $0.duration > 0 }

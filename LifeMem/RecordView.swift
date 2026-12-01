@@ -70,7 +70,7 @@ struct RecordView: View {
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .navigationTitle("今天")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day).disabled(loading) }
+            ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date).disabled(loading) }
         }
         .sheet(item: $focusedEntry) { entry in
             NavigationStack {
@@ -144,7 +144,7 @@ struct RecordView: View {
 
     @ViewBuilder
     private var itinerary: some View {
-        let placements = DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar)
+        let placements = DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar, todayStays: stays) { resolver.label(near: $0, names: names) }
         let rows = timeline(placements)
         if !rows.isEmpty {
             ForEach(rows) { row in
@@ -179,6 +179,12 @@ struct RecordView: View {
                         }
                     } else {
                         stayLabel(stay)
+                    }
+                    let closed = !expandedStays.contains(stay.id)
+                    let workouts = placements.standalone.filter { $0.nearbyStay?.id == stay.id } +
+                        (closed ? entries.flatMap { placements.attached[$0.id] ?? [] } : [])
+                    ForEach(workouts.sorted { $0.interval.start < $1.interval.start }) { item in
+                        WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
                     }
                 }
             }
@@ -240,7 +246,7 @@ struct RecordView: View {
 
     private func timeline(_ placements: DayWorkoutPlacements) -> [Row] {
         var entries = day?.entries ?? []
-        var rows = placements.standalone.map(Row.workout)
+        var rows = placements.standalone.filter { $0.nearbyStay == nil }.map(Row.workout)
         for stay in stays {
             let end = stay.end ?? .distantFuture
             let covered = entries.filter { stay.startedAt <= $0.startedAt && $0.endedAt <= end }

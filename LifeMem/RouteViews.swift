@@ -384,6 +384,7 @@ struct RouteDayReviewView: View {
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @Environment(\.currentRouteReview) private var currentReview
+    @Environment(\.todayPlaceStays) private var todayStays
     private let fullPhotoDay: RouteReviewDay?
     private let initialDay: RouteReviewDay
     private var day: RouteReviewDay {
@@ -452,7 +453,8 @@ struct RouteDayReviewView: View {
                     let entries = day.entries
                     let gapRows = day.gapRows
                     let placements = currentReview.map { _ in
-                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar)
+                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar,
+                                             todayStays: todayStays) { placeResolver.label(near: $0, names: placeNames) }
                     }
                     let workouts = placements?.standalone ?? []
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
