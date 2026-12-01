@@ -372,12 +372,29 @@ final class ReviewUITests: XCTestCase {
     func testTimelineDisplaysRecordingBreak() {
         let app = launch(fixture: "interrupted-day")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()
-        let gap = app.staticTexts["记录中断"]
-        XCTAssertTrue(revealTimelineControl(gap, in: app))
-        let screen = XCTAttachment(screenshot: app.screenshot())
-        screen.name = "Recording break in timeline"
-        screen.lifetime = .keepAlways
-        add(screen)
+        let edit = app.buttons["edit-timeline-gap"].firstMatch
+        XCTAssertTrue(revealTimelineControl(edit, in: app))
+        edit.tap()
+        let place = app.textFields["地点名称"]
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["保存"].isEnabled)
+        place.tap()
+        place.typeText("Garden")
+        let detail = app.descendants(matching: .any).matching(identifier: "gap-details").firstMatch
+        detail.tap()
+        detail.typeText("Walked there and back")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["Garden"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        XCTAssertTrue(revealTimelineControl(edit, in: app))
+        edit.tap()
+        XCTAssertEqual(place.value as? String, "Garden")
+        XCTAssertEqual(detail.value as? String, "Walked there and back")
+        app.buttons["移除补记"].tap()
+        app.buttons["确认移除"].tap()
+        XCTAssertTrue(app.staticTexts["轨迹空档"].waitForExistence(timeout: 5))
     }
 
     func testDailyMapAndTimelineSelection() {

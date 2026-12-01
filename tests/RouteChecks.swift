@@ -36,6 +36,7 @@ struct RouteChecks {
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
+        try checkTimelineGapAccount()
         try checkInternalPauseVisits()
         try checkNeighbouringVenues()
         try checkIndoorVisitOwners()
@@ -2302,6 +2303,51 @@ struct RouteChecks {
         }
         try context.save()
         precondition(review().days.flatMap(\.entries).allSatisfy { $0.kind != .visit })
+    }
+
+    @MainActor
+    private static func checkTimelineGapAccount() throws {
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(7200)
+        let first = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let second = insertRoute(context: context, start: start.addingTimeInterval(3600),
+                                 samples: [(0, 0.003, .walking, true), (60, 0.004, .walking, false)])
+        for route in [first, second] { route.isAutomatic = true; route.automaticSessionStart = start }
+        first.endedAtRest = true
+        second.previousAutomaticRouteID = first.id
+        try context.save()
+
+        func projectedDay() -> RouteReviewDay { RouteReview(routes: [second, first], calendar: .current).days[0] }
+        let day = projectedDay()
+        let gap = day.entries.last!.gapBefore!
+        precondition(day.entries.count == 2 && gap.interval.duration == 3540)
+        precondition((200...230).contains(gap.endpointDistance ?? 0))
+        precondition(day.movingDuration == 120 && day.stays.isEmpty)
+        let overlapping = insertRoute(context: context, start: start.addingTimeInterval(10),
+                                      samples: [(0, 0, .walking, true), (15, 0.0003, .walking, false)])
+        try context.save()
+        let mixed = RouteReview(routes: [second, overlapping, first], calendar: .current).days[0].entries
+        precondition(mixed.count == 3 && mixed[1].gapBefore == nil)
+        precondition(mixed.last?.gapBefore?.key == gap.key && mixed.last?.gapBefore?.interval == gap.interval)
+        let account = GapAccount(place: " 测试花园 ", details: "步行前往，停留后原路返回")
+        try account.save(for: gap.key, replacing: GapAccount(), in: container)
+        let repeatDay = projectedDay()
+        let reloaded = try DayMemories.load(keys: DayMemories.keys(for: repeatDay), in: container)
+        precondition(GapAccount(reloaded.notes[repeatDay.entries.last!.gapBefore!.key.value]) == account)
+        precondition(repeatDay.movingDistanceMeters == day.movingDistanceMeters && repeatDay.movingDuration == day.movingDuration)
+        do {
+            try GapAccount(place: "过期修改").save(for: gap.key, replacing: GapAccount(), in: container)
+            preconditionFailure("Stale gap editor overwrote a newer edit")
+        } catch GapAccount.Failure.changed {}
+        try GapAccount().save(for: gap.key, replacing: account, in: container)
+        var stored = try gap.key.existingMemory(in: ModelContext(container))
+        precondition(GapAccount(stored).isEmpty)
+        try account.save(for: gap.key, replacing: GapAccount(), in: container)
+        try RecordedRoute.deleteWithMemories(id: first.id, in: container)
+        stored = try gap.key.existingMemory(in: ModelContext(container))
+        precondition(stored == nil)
     }
 
     @MainActor

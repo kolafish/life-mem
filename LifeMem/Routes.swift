@@ -302,12 +302,20 @@ struct RouteReview {
                              kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
                              endpoints: from.continuing(to: to), stay: nil)
             }
+            var lastCoveredIndex = entries.startIndex
             for index in entries.indices.dropFirst() {
                 let previous = entries[index - 1]
+                let next = entries[index]
+                let lastCovered = entries[lastCoveredIndex]
+                if next.endedAt >= lastCovered.endedAt { lastCoveredIndex = index }
                 let previousID = previous.journalLegs.last?.id ?? previous.id
-                if let left = owners[previousID]?.last, let right = owners[entries[index].id]?.first,
-                   left != right && !resolved.continuesDrive(from: left, to: right) {
+                guard let left = owners[previousID]?.last, let right = owners[next.id]?.first else { continue }
+                if left != right && !resolved.continuesDrive(from: left, to: right) {
                     entries[index].followsGap = true
+                }
+                if entries[index].followsGap, lastCovered.endedAt < next.startedAt,
+                   let from = owners[lastCovered.journalLegs.last?.id ?? lastCovered.id]?.last {
+                    entries[index].gapBefore = TimelineGap(after: lastCovered, before: next, from: from, to: right)
                 }
             }
             return RouteReviewDay(date: date, entries: entries, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)

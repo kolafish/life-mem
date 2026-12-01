@@ -43,6 +43,7 @@ struct RouteReviewEntry: Identifiable {
     var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
     var followsGap: Bool
+    var gapBefore: TimelineGap? = nil
     let segments: [RouteActivitySegment]
     var endpoints: Endpoints?
     let stay: StayEvent?
@@ -59,6 +60,23 @@ struct RouteReviewEntry: Identifiable {
         return segments.filter { $0.distanceMeters > 0 }.map(MoveEvent.init)
     }
 
+}
+
+/// A break between two displayed observations. Its distance is never added to the route.
+struct TimelineGap {
+    let key: RouteMemoryKey
+    let interval: DateInterval
+    let endpointDistance: CLLocationDistance?
+
+    init(after previous: RouteReviewEntry, before next: RouteReviewEntry, from: UUID, to: UUID) {
+        key = RouteMemoryKey(gapFrom: from, to: to, resumingAt: next.startedAt)
+        interval = DateInterval(start: previous.endedAt, end: next.startedAt)
+        if let last = previous.segments.last?.lastCoordinate, let first = next.segments.first?.firstCoordinate {
+            endpointDistance = last.location.distance(from: first.location)
+        } else {
+            endpointDistance = nil
+        }
+    }
 }
 
 struct RouteReviewDay: Identifiable {

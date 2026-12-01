@@ -196,6 +196,12 @@ struct RouteMemoryKey: Hashable {
         value = "\(arrival.uuidString)/arrival/\(departure.uuidString)"
     }
 
+    init(gapFrom left: UUID, to right: UUID, resumingAt time: Date) {
+        owner = right
+        previous = left == right ? nil : left
+        value = "\(left.uuidString)/gap/\(right.uuidString)/\(time.timeIntervalSinceReferenceDate.bitPattern)"
+    }
+
     init(owner: UUID, pauseAt: Date) {
         self.owner = owner
         value = "\(owner.uuidString)/pause/\(pauseAt.timeIntervalSinceReferenceDate.bitPattern)"
@@ -240,13 +246,14 @@ final class RouteMemory {
     @Attribute(.unique) var key: String
     var text: String
     var draft: String?
+    var gapPlaceName: String?
     @Relationship(deleteRule: .cascade, inverse: \MemoryPhoto.memory)
     var photos: [MemoryPhoto]?
     var owner: RecordedRoute?
     var previous: RecordedRoute?
 
     var isAnnotated: Bool {
-        !text.isEmpty || draft != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true
+        !text.isEmpty || gapPlaceName != nil || draft != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true
     }
 
     func attachment(for assetID: String?, in writer: ModelContext) throws -> MemoryPhoto {
@@ -340,5 +347,31 @@ final class MemoryPhoto {
         guard let latitude, let longitude else { return nil }
         let point = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         return CLLocationCoordinate2DIsValid(point) ? point : nil
+    }
+}
+
+struct GapAccount: Equatable {
+    var place: String
+    var details: String
+
+    init(place: String = "", details: String = "") {
+        self.place = place.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.details = details.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    init(_ memory: RouteMemory?) {
+        self.init(place: memory?.gapPlaceName ?? "", details: memory?.text ?? "")
+    }
+
+    var isEmpty: Bool { place.isEmpty && details.isEmpty }
+
+    enum Failure: Error { case changed }
+
+    @MainActor func save(for key: RouteMemoryKey, replacing original: Self, in container: ModelContainer) throws {
+        try key.update(in: container) { memory, _ in
+            guard GapAccount(memory) == original else { throw Failure.changed }
+            memory.gapPlaceName = place.isEmpty ? nil : place
+            memory.text = details
+        }
     }
 }

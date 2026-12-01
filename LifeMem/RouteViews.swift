@@ -460,8 +460,10 @@ struct RouteDayReviewView: View {
                             WorkoutTimelineCard(item: item, routeDay: day)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            if entry.followsGap {
-                                Label("记录中断", systemImage: "ellipsis")
+                            if let gap = entry.gapBefore {
+                                TimelineGapRow(gap: gap)
+                            } else if entry.followsGap {
+                                Label("轨迹分段", systemImage: "ellipsis")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
