@@ -86,6 +86,7 @@ final class RoutePoint {
     var travelMode: String
     var startsNewSegment: Bool
     var startsRecordingRun: Bool?
+    var resumedAfterStationaryPause: Bool?
     var route: RecordedRoute?
 
     init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute) {
@@ -113,7 +114,7 @@ final class RoutePoint {
             accuracy: accuracy,
             mode: mode,
             startsNewSegment: startsNewSegment,
-            startsRecordingRun: startsRecordingRun
+            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause
         )
     }
 }

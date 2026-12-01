@@ -154,7 +154,7 @@ enum SegmentBuilder {
         func restarts(_ index: Int, minimumGap: TimeInterval = minimumVisitDuration) -> Bool {
             let before = points[index - 1], after = points[index]
             let gap = after.timestamp.timeIntervalSince(before.timestamp)
-            return before.mode == .stationary && after.startsRecordingRun == true &&
+            return (after.resumedAfterStationaryPause ?? (before.mode == .stationary)) && after.startsRecordingRun == true &&
                 (minimumGap...ArrivalMotion.maximumResumption).contains(gap) &&
                 before.fix.distance(from: after.fix) <= indoorRadius
         }
@@ -236,7 +236,8 @@ enum SegmentBuilder {
     /// Split a completed, shorter system pause inside an otherwise continuous trip.
     /// A restart near the stationary fix is evidence for a candidate, even when indoor
     /// walking went unsampled. Continuous driving on both sides still describes one trip.
-    static func intermediateStops<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+    static func intermediateStops<ID>(in points: ArraySlice<LocationPoint<ID>>,
+                                      keeps: (LocationPoint<ID>) -> Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         for resume in points.indices.dropFirst() {
@@ -245,12 +246,14 @@ enum SegmentBuilder {
             guard resume - 1 > start, resume + 1 < points.endIndex,
                   (minimumVisitDuration..<minimumPausedVisitDuration).contains(gap),
                   isNearbyStationaryRestart(from: anchor, to: next) else { continue }
-            let arriving = ArrivalMotion.adjacent(in: points[start..<(resume - 1)].reversed(), from: anchor)
-            let leaving = ArrivalMotion.adjacent(in: points[resume...], from: next)
-            if arriving.includesDriving && leaving.includesDriving &&
-                !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { continue }
-            guard traveled(in: points[start..<(resume - 1)].reversed(), from: anchor),
-                  traveled(in: points[(resume + 1)...], from: next) else { continue }
+            if !keeps(anchor) {
+                let arriving = ArrivalMotion.adjacent(in: points[start..<(resume - 1)].reversed(), from: anchor)
+                let leaving = ArrivalMotion.adjacent(in: points[resume...], from: next)
+                if arriving.includesDriving && leaving.includesDriving &&
+                    !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { continue }
+                guard traveled(in: points[start..<(resume - 1)].reversed(), from: anchor),
+                      traveled(in: points[(resume + 1)...], from: next) else { continue }
+            }
             slices.append(.move(points[start..<(resume - 1)]))
             slices.append(.pausedStay(points[(resume - 1)...resume]))
             start = resume + 1
@@ -262,10 +265,14 @@ enum SegmentBuilder {
     private static func traveled<S: Sequence, ID>(in samples: S, from edge: LocationPoint<ID>) -> Bool
     where S.Element == LocationPoint<ID> {
         var previous = edge
+        var moving = edge.mode != .stationary
+        var displaced = false
         for point in samples {
             let forward = point.timestamp > previous.timestamp
             guard forward ? point.continuesObservation(after: previous) : previous.continuesObservation(after: point) else { break }
-            if point.fix.distance(from: edge.fix) >= max(25, point.accuracy + edge.accuracy) { return true }
+            moving = moving || point.mode != .stationary
+            displaced = displaced || point.fix.distance(from: edge.fix) >= max(25, point.accuracy + edge.accuracy)
+            if moving && displaced { return true }
             previous = point
         }
         return false
@@ -314,7 +321,7 @@ enum SegmentBuilder {
     }
 
     private static func isNearbyStationaryRestart<ID>(from anchor: LocationPoint<ID>, to next: LocationPoint<ID>) -> Bool {
-        next.startsRecordingRun == true && anchor.mode == .stationary &&
+        next.startsRecordingRun == true && (next.resumedAfterStationaryPause ?? (anchor.mode == .stationary)) &&
             next.fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius
     }
 

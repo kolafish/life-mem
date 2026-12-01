@@ -135,6 +135,11 @@ extension RouteReviewEntry {
         return (stay == nil ? "trip/" : "visit/") + journalKey
     }
 
+    func matchesWorkoutTarget(_ key: String, during range: DateInterval) -> Bool {
+        guard workoutTarget != nil, startedAt <= range.start, endedAt >= range.end else { return false }
+        return workoutTarget == key || previousTripKey.map { "trip/" + $0 == key } == true
+    }
+
     func workoutLink(during interval: DateInterval) -> WorkoutChoice.Link? {
         guard workoutTarget != nil else { return nil }
         // Merged trips can split again. Remember the original leg that overlaps the workout.
@@ -185,7 +190,7 @@ struct WorkoutPlacement {
         guard entry.journalParts.count > 1 else { return false }
         let selected = journalEntry.journalParts
         if case let .entry(key, span) = choice {
-            return selected.contains { $0.workoutTarget == key && $0.startedAt <= span.start && span.end <= $0.endedAt }
+            return selected.contains { $0.matchesWorkoutTarget(key, during: span) }
         }
         let included = entry.journalParts.filter { leg in
             selected.contains { $0.journalKey == leg.journalKey && $0.startedAt == leg.startedAt && $0.endedAt == leg.endedAt }
@@ -203,7 +208,7 @@ struct WorkoutPlacement {
                   let required = original.intersection(with: day) else { return nil }
             let matches = entries.filter { entry in
                 entry.workoutTarget != nil && entry.journalParts.contains { part in
-                    part.workoutTarget == key && part.startedAt <= required.start && part.endedAt >= required.end
+                    part.matchesWorkoutTarget(key, during: required)
                 }
             }
             guard matches.count == 1 else { return nil }

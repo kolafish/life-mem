@@ -73,7 +73,7 @@ private struct DailyJournal: View {
             if let edition {
                 let picked = edition.project(day)
                 let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
-                let workouts = DayWorkoutPlacements(date: day.date, entries: day.entries, health: health, calendar: calendar,
+                let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []
                 Group {

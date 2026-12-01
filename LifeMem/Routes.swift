@@ -246,6 +246,8 @@ struct RouteReview {
         var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
         var earlierLayouts: [EarlierRouteLayout: () -> Contribution] = [:]
         var spans: [TimelineGap.Span] = []
+        var annotatedKeys: Set<String> = []
+        var approachKeys: Set<RouteMemoryKey> = []
         var savedGaps: [TimelineGap] = []
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
         var boundary: AutomaticVisitBoundary?
@@ -279,7 +281,19 @@ struct RouteReview {
             guard let id = item.boundary?.routeID else { return nil }
             return (id, item.entriesByDay.values.flatMap { $0 }.filter { $0.kind == .trip })
         }
-        let sharedKeys = keyResolver.sharedTripKeys(routes)
+        var sharedKeys = keyResolver.sharedTripKeys(routes)
+        // A drive can span several route records. When a later record gains a stop,
+        // its shortened approach and the preceding legs need a new shared owner.
+        let sources = keyContext ?? contributions
+        let approaches = sources.flatMap(\.approachKeys).sorted { $0.value < $1.value }
+        var shortened: [RouteMemoryKey: RouteMemoryKey] = [:]
+        for approach in approaches {
+            if let root = sharedKeys[approach] { shortened[root] = approach }
+        }
+        if !shortened.isEmpty {
+            sharedKeys = sharedKeys.mapValues { shortened[$0] ?? $0 }
+            sharedKeys.merge(shortened) { _, later in later }
+        }
         let inferred = resolved.gaps
         let edges = ConfirmedVisitEdges(visits: inferred)
         // Resolve continuity using the displayed rows, including stays that replace several records.
@@ -330,6 +344,10 @@ struct RouteReview {
             }
             retainedKeys[layout] = Set(contributions.flatMap { $0.retainedKeys[layout] ?? [] })
         }
+        if !shortened.isEmpty {
+            let annotated = Set(sources.flatMap(\.annotatedKeys))
+            retainedKeys[.indoor, default: []].formUnion(shortened.keys.filter { annotated.contains($0.value) })
+        }
         let stayIntervals = inferred.map { DateInterval(start: $0.startedAt, end: $0.endedAt) } +
             entriesByDay.values.flatMap { rows in rows.compactMap { _, entry -> DateInterval? in
                 guard let stay = entry.stay else { return nil }
@@ -374,6 +392,7 @@ struct RouteReview {
         }
         let annotations = route.annotations()
         contribution.savedGaps = annotations.gaps
+        contribution.annotatedKeys = annotations.keys
         let points = route.points
         let edits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
             point.visitName.map { (point.persistentModelID, $0) }
@@ -403,22 +422,27 @@ struct RouteReview {
             default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
             }
         }
-        var approachStarts = Set<PersistentIdentifier>()
+        var previousTrips: [PersistentIdentifier: RouteMemoryKey] = [:]
         if route.isAutomatic == true, layout == nil {
             runs = runs.map { run in
                 run.flatMap { slice -> [SegmentBuilder.Slice<PersistentIdentifier>] in
                     guard case let .move(points) = slice else { return [slice] }
-                    let parts = SegmentBuilder.intermediateStops(in: points)
+                    let parts = SegmentBuilder.intermediateStops(in: points) { anchor in
+                        pauseEdits[anchor.id] != nil || annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: anchor.timestamp).value)
+                    }
                     guard parts.count > 1, let first = points.first else { return [slice] }
-                    approachStarts.insert(first.id)
+                    contribution.approachKeys.insert(RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp))
                     let oldKey = memoryKey(for: slice, refined: refined.contains(first.id))
+                    for part in parts {
+                        if case let .move(leg) = part, let start = leg.first { previousTrips[start.id] = oldKey }
+                    }
                     if annotations.keys.contains(oldKey.value) {
                         contribution.retainedKeys[.indoor, default: []].insert(oldKey)
                     }
                     return parts
                 }
             }
-            if !approachStarts.isEmpty {
+            if !previousTrips.isEmpty {
                 contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }
@@ -440,8 +464,9 @@ struct RouteReview {
         for (index, slices) in runs.enumerated() {
             for (sliceIndex, slice) in slices.enumerated() {
                 let first = slice.points[slice.points.startIndex]
-                let key = approachStarts.contains(first.id) ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) :
-                    RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
+                let journalKey = RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
+                let previousTrip = previousTrips[first.id]
+                let key = previousTrip == journalKey ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) : journalKey
                 let firstDay = calendar.startOfDay(for: first.timestamp)
                 let last = slice.points[slice.points.endIndex - 1]
                 let lastDay = calendar.startOfDay(for: last.timestamp)
@@ -528,7 +553,7 @@ struct RouteReview {
                     endpoints?.startName = day == departureDay ? startName : nil
                     endpoints?.endName = day == arrivalDay ? endName : nil
                     contribution.entriesByDay[day, default: []].append(RouteReviewEntry(
-                        journalKey: key.value, memoryKey: hasMovement ? key : nil,
+                        journalKey: journalKey.value, previousTripKey: previousTrip?.value, memoryKey: hasMovement ? key : nil,
                         kind: hasMovement ? .trip : .fragment, followsGap: index > 0 && sliceIndex == 0 && day == firstDay,
                         segments: segments, endpoints: endpoints, stay: nil
                     ))

@@ -40,6 +40,7 @@ struct RouteChecks {
         try checkScopedGapEndpoints()
         try checkInternalPauseVisits()
         try checkIntermediateStops()
+        try checkRecordedPauseEvidence()
         try checkNeighbouringVenues()
         try checkIndoorVisitOwners()
         try checkTodayPlaceStays()
@@ -2303,6 +2304,47 @@ struct RouteChecks {
 
         let atThreshold = try record(gap: 480, arriving: .automotive)
         precondition(review(atThreshold).days[0].entries[1].stay?.isCandidate == true)
+        let activeDay = review(atThreshold).days[0]
+        let beforeSplit = activeDay.earlierTimelines[.indoor]!.day(activeDay.date).entries[0]
+        let liveSelection = JournalEdition(selected: [beforeSplit.journalKey], usesIndoorLayout: true, includesIntermediateStops: true)
+        precondition(liveSelection.project(activeDay).entries.map(\.id) == [activeDay.entries[0].id])
+        let runStop = activeDay.entries[1]
+        try VisitCorrection.apply(runStop.stay!, name: "测试站", in: context)
+        let next = location(longitude: 0.003, at: start.addingTimeInterval(690))
+        context.insert(RoutePoint(location: next, mode: .automotive, startsNewSegment: false, route: atThreshold))
+        atThreshold.pointCount += 1
+        try context.save()
+        precondition(review(atThreshold).days[0].stays.map(\.visitName) == ["测试站"])
+
+        let first = automaticRecording(in: context, session: start, offset: -180,
+                                       samples: [(0, -0.004, .automotive, true), (60, -0.002, .automotive, false)])
+        first.endedAtRest = true
+        let second = try record(arriving: .automotive)
+        second.previousAutomaticRouteID = first.id
+        try context.save()
+        func joined() -> RouteReviewDay { RouteReview(routes: [first, second], calendar: calendar).days[0] }
+        let whole = joined().earlierTimelines[.indoor]!.day(day.date).entries[0]
+        let owner = whole.memoryKey!, taken = second.startedAt.addingTimeInterval(1210)
+        try owner.update(in: store) { memory, writer in
+            memory.text = "整趟留言"
+            try memory.attachment(for: "synthetic-return", in: writer).taken = taken
+        }
+        let changed = joined()
+        precondition(changed.entries.map(\.kind) == [.trip, .visit, .trip])
+        precondition(changed.entries.allSatisfy { $0.memoryKey != owner })
+        precondition(changed.retainedContent(for: .indoor)?.day.entries.first?.endedAt == whole.endedAt)
+        let span = DateInterval(start: taken, duration: 10)
+        let timing = WorkoutTiming(start: span.start, end: span.end, duration: span.duration)
+        let choice = whole.workoutLink(during: span)
+        let edition = JournalEdition(selected: [whole.journalParts.last!.journalKey], usesIndoorLayout: true)
+        for link in [choice, nil] {
+            let workout = WorkoutPlacement.resolve(timing: timing, day: calendar.dateInterval(of: .day, for: start)!,
+                motion: .onFoot, entries: edition.source(for: changed).entries, choice: link)
+            precondition(workout?.appears(in: edition.project(changed).entries[0], choice: link) == true)
+        }
+        let linkedWorkout = WorkoutPlacement.resolve(timing: timing, day: calendar.dateInterval(of: .day, for: start)!,
+            motion: .onFoot, entries: changed.entries, choice: choice)
+        precondition(linkedWorkout?.entry.id == changed.entries.last?.id)
         let controls = try [record(gap: 479), record(restart: false), record(offset: 0.0015),
                             record(anchor: .unknown), record(arriving: .automotive, leaving: .automotive)]
         for control in controls {
@@ -2313,9 +2355,41 @@ struct RouteChecks {
         let drifting = try record()
         for (i, point) in drifting.points.enumerated() { point.longitude = Double(i % 3) * 0.00001 }
         precondition(review(drifting).days[0].entries.allSatisfy { $0.kind != .visit })
+        let still = try record(arriving: .stationary, leaving: .stationary)
+        for point in still.points { point.travelMode = TravelMode.stationary.rawValue }
+        precondition(review(still).days[0].entries.allSatisfy { $0.kind != .visit })
         let manual = try record()
         manual.isAutomatic = false
         precondition(review(manual).days[0].entries.allSatisfy { $0.kind != .visit })
+    }
+
+    @MainActor
+    private static func checkRecordedPauseEvidence() throws {
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+        for systemPause in [false, true] {
+            let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let trips = AutomaticTrips(context: store.mainContext)
+            trips.sessionStart = start
+            func send(_ sec: Double, _ x: Double, pause: Bool = false) throws {
+                let time = start.addingTimeInterval(sec)
+                try trips.receive(location(longitude: x, at: time), stationary: pause, receivedAt: time)
+            }
+            try send(0, -0.002)
+            try send(60, -0.0005)
+            if !systemPause { trips.receiveMotion(.stationary, since: start.addingTimeInterval(89)) }
+            try send(90, 0)
+            if systemPause { try send(90, 0, pause: true) }
+            trips.receiveMotion(.walking, since: start.addingTimeInterval(740))
+            try send(750, 0.00045)
+            try send(780, 0.00085)
+            try send(810, 0.00145)
+            let routes = try store.mainContext.fetch(FetchDescriptor<RecordedRoute>())
+            let day = RouteReview(routes: routes, calendar: .current).days[0]
+            precondition(routes.count == 1 && routes[0].points.compactMap(\.resumedAfterStationaryPause) == [systemPause])
+            precondition(day.entries.map(\.kind) == (systemPause ? [.trip, .visit, .trip] : [.trip]))
+            precondition(day.gaps.count == (systemPause ? 0 : 1))
+        }
     }
 
     @MainActor
