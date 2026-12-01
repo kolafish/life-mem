@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct RecordView: View {
+    @Environment(HealthWorkouts.self) private var health
+    let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
     let loading: Bool
@@ -142,9 +144,11 @@ struct RecordView: View {
 
     @ViewBuilder
     private var itinerary: some View {
-        if day != nil || !stays.isEmpty {
-            ForEach(timeline) { row in
+        let rows = timeline
+        if !rows.isEmpty {
+            ForEach(rows) { row in
                 switch row {
+                case let .workout(item): WorkoutTimelineCard(item: item)
                 case let .entry(entry):
                     if let day { entryButton(entry, in: day) }
                 case let .stay(stay, entries):
@@ -212,11 +216,13 @@ struct RecordView: View {
     }
 
     private enum Row: Identifiable {
+        case workout(DayWorkout)
         case entry(RouteReviewEntry)
         case stay(TodayPlaceStay, [RouteReviewEntry])
 
         var id: AnyHashable {
             switch self {
+            case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
             case let .stay(stay, _): AnyHashable(stay.id)
             }
@@ -224,6 +230,7 @@ struct RecordView: View {
 
         var start: Date {
             switch self {
+            case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
             case let .stay(stay, _): stay.startedAt
             }
@@ -232,7 +239,7 @@ struct RecordView: View {
 
     private var timeline: [Row] {
         var entries = day?.entries ?? []
-        var rows = [Row]()
+        var rows = DayWorkout.on(date, among: health.workouts, calendar: calendar).map(Row.workout)
         for stay in stays {
             let end = stay.end ?? .distantFuture
             let covered = entries.filter { stay.startedAt <= $0.startedAt && $0.endedAt <= end }

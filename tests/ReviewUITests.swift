@@ -57,6 +57,49 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
     }
 
+    func testWorkoutHistoryAfterDeletingLastRouteInPlaces() {
+        let app = launch(fixture: "health-last-route")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.buttons["地点"].tap()
+        app.buttons["回顾选项"].tap()
+        app.buttons["管理记录"].tap()
+        app.cells.firstMatch.swipeLeft()
+        app.buttons["删除"].tap()
+        app.buttons["删除路线"].tap()
+        XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(app.buttons["workout-card"].exists)
+    }
+
+    func testWatchOnlyWorkoutAcrossMidnight() {
+        let app = launch(fixture: "health-midnight")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        let days = app.buttons.matching(identifier: "review-day")
+        XCTAssertEqual(days.count, 2)
+        for index in 0..<2 {
+            days.element(boundBy: index).tap()
+            let card = app.buttons["workout-card"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+            let label = card.label.filter { !$0.isWhitespace }
+            XCTAssertTrue(label.contains(index == 0 ? "当天训练·10" : "当天训练·4"), card.label)
+            card.tap()
+            XCTAssertTrue(app.staticTexts["来源 · 测试手表"].exists)
+            XCTAssertFalse(app.buttons["展开地图"].exists)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        app.tabBars.buttons["今天"].tap()
+        XCTAssertTrue(app.buttons["workout-card"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testHealthEmptyAccess() {
         let app = launch(fixture: "health-empty")
         openHealth(app)

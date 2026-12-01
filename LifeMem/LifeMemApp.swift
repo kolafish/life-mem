@@ -156,7 +156,7 @@ private struct RootView: View {
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
         TabView(selection: $selection) {
             NavigationStack {
-                RecordView(recorder: recorder, day: todayReview?.days.first { $0.date == midnight }, loading: todayReview == nil && !routes.isEmpty, stays: todayStays)
+                RecordView(date: midnight, recorder: recorder, day: todayReview?.days.first { $0.date == midnight }, loading: todayReview == nil && !routes.isEmpty, stays: todayStays)
             }
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
@@ -389,7 +389,7 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if scenario == "midnight" {
+        if scenario == "midnight" || scenario == "health-last-route" {
             let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(-3_600))
             let start = midnight.addingTimeInterval(-20)
             let route = RecordedRoute(startedAt: start)

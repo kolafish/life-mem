@@ -10,6 +10,11 @@ struct HealthWorkout: Identifiable {
     let meters: Double?
     let source: String
     let indoor: Bool?
+    var transitions: [(time: Date, paused: Bool)] = []
+
+    var timing: WorkoutTiming {
+        WorkoutTiming(start: start, end: end, duration: duration, transitions: transitions)
+    }
 
     var title: String {
         switch activity {
@@ -196,13 +201,25 @@ final class HealthWorkouts {
         }
     }
 
+    private static func transitions(of sample: HKWorkout) -> [(time: Date, paused: Bool)] {
+        // HealthKit uses recording state changes, not motion notifications, to calculate workout duration.
+        (sample.workoutEvents ?? []).compactMap { event in
+            switch event.type {
+            case .pause: return (event.dateInterval.start, true)
+            case .resume: return (event.dateInterval.start, false)
+            default: return nil
+            }
+        }
+    }
+
     private func query() async throws -> [HealthWorkout] {
         let query = HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)])
         let samples = try await query.result(for: store)
         return samples.map { sample in
             return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
                                  end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
-                                 source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool)
+                                 source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
+                                 transitions: Self.transitions(of: sample))
         }
     }
 
@@ -235,6 +252,20 @@ final class HealthWorkouts {
                                    totalEnergyBurned: nil, totalDistance: HKQuantity(unit: .meter(), doubleValue: 1000), metadata: nil)
             return [HealthWorkout(id: sample.uuid, activity: .rowing, start: start, end: end, duration: sample.duration,
                                   meters: Self.distance(of: sample), source: "测试手表", indoor: false)]
+        }
+        if ReviewTestFixture.scenario == "health-midnight" {
+            let midnight = Calendar.current.startOfDay(for: start)
+            let start = midnight.addingTimeInterval(-600)
+            let changes: [(Double, HKWorkoutEventType)] = [(240, .pause), (420, .motionResumed), (600, .resume),
+                                                            (800, .motionPaused), (980, .motionResumed)]
+            let events = changes.map { offset, type in
+                HKWorkoutEvent(type: type, dateInterval: DateInterval(start: start.addingTimeInterval(offset), duration: 0), metadata: nil)
+            }
+            let sample = HKWorkout(activityType: .running, start: start, end: midnight.addingTimeInterval(600),
+                                   workoutEvents: events, totalEnergyBurned: nil, totalDistance: nil, metadata: nil)
+            return [HealthWorkout(id: sample.uuid, activity: .running, start: sample.startDate, end: sample.endDate,
+                                  duration: sample.duration, meters: nil, source: "测试手表", indoor: false,
+                                  transitions: Self.transitions(of: sample))]
         }
         return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000001")!, activity: .running,
                               start: start, end: start.addingTimeInterval(180), duration: 180, meters: 560,
