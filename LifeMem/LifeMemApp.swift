@@ -35,7 +35,7 @@ struct LifeMemApp: App {
             preferences = isolated
         }
         #endif
-        _health = State(initialValue: HealthWorkouts(defaults: preferences))
+        _health = State(initialValue: HealthWorkouts(defaults: preferences, directory: Self.storageDirectory))
         self.preferences = preferences
         _placeNames = State(initialValue: names)
         let lookup: PlaceResolver.Lookup?
@@ -177,6 +177,11 @@ private struct RootView: View {
         .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
+        .onChange(of: selection) {
+            if selection == .record && scenePhase == .active {
+                Task { await health.refresh() }
+            }
+        }
         .task(id: scenePhase) {
             if scenePhase == .active {
                 today = .now
@@ -405,7 +410,7 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        guard ["photo-day", "voice-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "voice-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)

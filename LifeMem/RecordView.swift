@@ -144,13 +144,14 @@ struct RecordView: View {
 
     @ViewBuilder
     private var itinerary: some View {
-        let rows = timeline
+        let placements = DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar)
+        let rows = timeline(placements)
         if !rows.isEmpty {
             ForEach(rows) { row in
                 switch row {
-                case let .workout(item): WorkoutTimelineCard(item: item)
+                case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
-                    if let day { entryButton(entry, in: day) }
+                    if let day { entryButton(entry, in: day, workouts: placements.attached[entry.id, default: []]) }
                 case let .stay(stay, entries):
                     if let day, !entries.isEmpty {
                         let expanded = expandedStays.contains(stay.id)
@@ -173,7 +174,7 @@ struct RecordView: View {
                         .accessibilityValue(expanded ? "已展开" : "已收起")
                         .accessibilityIdentifier("today-place-stay")
                         if expanded {
-                            ForEach(entries) { entry in entryButton(entry, in: day) }
+                            ForEach(entries) { entry in entryButton(entry, in: day, workouts: placements.attached[entry.id, default: []]) }
                                 .padding(.leading, 16)
                         }
                     } else {
@@ -237,9 +238,9 @@ struct RecordView: View {
         }
     }
 
-    private var timeline: [Row] {
+    private func timeline(_ placements: DayWorkoutPlacements) -> [Row] {
         var entries = day?.entries ?? []
-        var rows = DayWorkout.on(date, among: health.workouts, calendar: calendar).map(Row.workout)
+        var rows = placements.standalone.map(Row.workout)
         for stay in stays {
             let end = stay.end ?? .distantFuture
             let covered = entries.filter { stay.startedAt <= $0.startedAt && $0.endedAt <= end }
@@ -266,7 +267,7 @@ struct RecordView: View {
     }
 
     @ViewBuilder
-    private func entryButton(_ entry: RouteReviewEntry, in day: RouteReviewDay) -> some View {
+    private func entryButton(_ entry: RouteReviewEntry, in day: RouteReviewDay, workouts: [DayWorkout]) -> some View {
         Button { focusedEntry = FocusedEntry(day: day, id: entry.id) } label: {
             let name = day.title(for: entry) { resolver.label(near: $0, names: names) }
             HStack {
@@ -281,6 +282,7 @@ struct RecordView: View {
         }
         .buttonStyle(RouteRowButtonStyle())
         .accessibilityIdentifier(entry.stay == nil ? "today-entry" : "today-stop")
+        ForEach(workouts) { item in WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16) }
         if let stay = entry.stay { VisitMemoryLink(stay: stay) }
     }
 

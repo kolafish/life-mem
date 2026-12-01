@@ -32,6 +32,7 @@ struct RouteChecks {
             precondition(drafts.retry == nil)
         }
         checkWorkoutDays()
+        try checkWorkoutLinks()
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -186,6 +187,106 @@ struct RouteChecks {
         precondition(orphanCount == 0 && pointsAfterRemoval.allSatisfy { !originalPointIDs.contains($0.persistentModelID) })
         try checkPhotoAttachments(context: context, start: start)
         print("Passed map projection, sampling, persistence, deletion, daily review, visit grouping, and place name checks.")
+    }
+
+    @MainActor
+    private static func checkWorkoutLinks() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+        let raw = insertRoute(context: store.mainContext, start: start,
+                              samples: [(0, 0, .walking, true), (30, 0.0003, .walking, false),
+                                        (60, 0.001, .automotive, false), (90, 0.002, .automotive, false),
+                                        (300, 0.002, .walking, true), (330, 0.0023, .walking, false)])
+        try store.mainContext.save()
+        let entries = RouteReview(routes: [raw], calendar: .current).days.flatMap(\.entries)
+        let day = Calendar.current.dateInterval(of: .day, for: start)!
+        func resolve(_ from: Double, _ to: Double, motion: WorkoutMotion = .onFoot, choices: [RouteReviewEntry]? = nil,
+                     choice: WorkoutChoice.Link? = nil) -> WorkoutPlacement? {
+            let timing = WorkoutTiming(start: start.addingTimeInterval(from), end: start.addingTimeInterval(to), duration: to - from)
+            return WorkoutPlacement.resolve(timing: timing, day: day, motion: motion, entries: choices ?? entries, choice: choice)
+        }
+        let walk = resolve(2, 26)!
+        precondition(walk.observed.map(\.duration) == [24])
+        precondition(resolve(65, 85) == nil && resolve(2, 26, motion: .bicycle) == nil)
+        precondition(resolve(0, 58) == nil)
+        precondition(resolve(110, 200) == nil && resolve(2, 26, choice: .independent) == nil)
+        precondition(resolve(2, 26, choices: [walk.entry, walk.entry]) == nil)
+        precondition(resolve(2, 26, choice: .entry("removed-observation", day)) == nil)
+        precondition(resolve(65, 85, choice: walk.entry.workoutLink(during: walk.observed[0]))?.entry.id == walk.entry.id)
+
+        // The first row keeps its journal key after resegmentation but no longer covers the chosen time.
+        let shortened = RouteReviewEntry(journalKey: walk.entry.journalKey, kind: .trip, followsGap: false,
+                                        segments: [walk.entry.segments[0]], endpoints: walk.entry.endpoints, stay: nil)
+        let late = DateInterval(start: start.addingTimeInterval(304), duration: 12)
+        let stale = WorkoutChoice.Link.entry(shortened.workoutTarget!, late)
+        precondition(resolve(304, 316, choices: [shortened], choice: stale) == nil)
+
+        let gym = insertRoute(context: store.mainContext, start: start, samples: stop(start: 0, longitude: 0))
+        try store.mainContext.save()
+        let visits = RouteReview(routes: [gym], calendar: .current).days.flatMap(\.entries)
+        let stay = resolve(30, 240, motion: .atPlace, choices: visits)!
+        precondition(stay.entry.kind == .visit && resolve(30, 240, choices: visits) == nil)
+        var inferred = stay.entry.stay!
+        inferred.isCandidate = true
+        let possible = RouteReviewEntry(journalKey: stay.entry.journalKey, kind: .visit, followsGap: false, segments: [], stay: inferred)
+        precondition(resolve(30, 240, motion: .atPlace, choices: [possible]) == nil)
+
+        // A confirmed stop may combine a pause inside one automatic route and the gap before the next.
+        var samples: [Sample] = [(0, 0, .automotive, true), (60, 0.02, .automotive, false),
+                                 (90, 0.02, .stationary, false), (3690, 0.02, .unknown, true)]
+        for time in stride(from: 3720, through: 3990, by: 30) {
+            samples.append((Double(time), 0.02, .stationary, false))
+        }
+        let arrival = automaticRecording(in: store.mainContext, session: start, offset: 0, samples: samples)
+        arrival.endedAtRest = true
+        let departure = automaticRecording(in: store.mainContext, session: start, offset: 4800, samples: [
+            (0, 0.02, .walking, true), (30, 0.021, .walking, false), (60, 0.025, .automotive, false)
+        ])
+        departure.previousAutomaticRouteID = arrival.id
+        try store.mainContext.save()
+        func joinedEntries() -> [RouteReviewEntry] {
+            RouteReview(routes: [arrival, departure], calendar: .current).days.flatMap(\.entries)
+        }
+        let beforeConfirmation = joinedEntries()
+        let candidate = beforeConfirmation.compactMap(\.stay).first { $0.sourceArrivalID == arrival.id }!
+        precondition(candidate.isCandidate == true)
+        precondition(resolve(3720, 3990, motion: .atPlace, choices: beforeConfirmation) == nil)
+        try VisitCorrection.apply(candidate, name: "测试场馆", in: store.mainContext)
+        let confirmed = joinedEntries()
+        let indoor = resolve(3720, 3990, motion: .atPlace, choices: confirmed)
+        precondition(indoor?.entry.stay?.visitID == candidate.visitID && indoor?.observed.map(\.duration) == [270])
+        precondition(resolve(600, 1200, motion: .atPlace, choices: confirmed) == nil)
+
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = WorkoutChoiceFile(url: url)
+        let id = UUID()
+        let previous = DateInterval(start: day.start.addingTimeInterval(-300), end: day.start)
+        let next = DateInterval(start: day.start, duration: 300)
+        var choice = WorkoutChoice(hidden: true)
+        let manual = walk.entry.workoutLink(during: walk.observed[0])!
+        choice.setLink(manual, during: previous)
+        choice.setLink(.independent, during: next)
+        precondition(choice.link(during: previous) == manual && choice.link(during: next) == .independent)
+        choice.setLink(nil, during: next)
+        precondition(choice.link(during: next) == nil && choice.link(during: previous) == manual)
+        let shifted = DateInterval(start: previous.start.addingTimeInterval(100), end: next.end)
+        precondition(choice.link(during: shifted) == .independent)
+        let secondTarget = stay.entry.workoutLink(during: next)!
+        choice.setLink(secondTarget, during: next)
+        let removed = UUID()
+        let saved = [id: choice, removed: WorkoutChoice(hidden: true)]
+        try file.save(saved)
+        let restored = try file.read()
+        precondition(restored == saved)
+        precondition(restored[id]?.link(during: previous) == manual && restored[id]?.link(during: next) == secondTarget)
+        let retained = try file.read(removing: [removed])
+        let reopened = try file.read()
+        precondition(retained == [id: choice] && reopened == retained)
+        try file.save([:])
+        try file.save([:])
+        let cleared = try file.read()
+        precondition(cleared.isEmpty)
     }
 
     private static func checkWorkoutDays() {
@@ -2180,6 +2281,13 @@ struct RouteChecks {
         let edited = review()
         let stop = edited.days[0].entries[0]
         precondition(stop.editableNoteKey == first.memoryKey && stop.stay?.visitName == "测试花园")
+        func trainingAt(_ seconds: Double) -> WorkoutPlacement? {
+            let from = start.addingTimeInterval(seconds)
+            let timing = WorkoutTiming(start: from, end: from.addingTimeInterval(20), duration: 20)
+            let window = calendar.dateInterval(of: .day, for: from)!
+            return WorkoutPlacement.resolve(timing: timing, day: window, motion: .atPlace, entries: [stop], choice: nil)
+        }
+        precondition(trainingAt(3695)?.entry.id == stop.id && trainingAt(3000) == nil)
         precondition(edited.days[0].entries.map(\.kind) == [.visit, .trip, .trip])
         precondition(edited.days[0].entries[1].endpoints?.startName == "测试花园")
         precondition(edited.days[0].entries.last?.memoryKey == today.entries.last?.memoryKey)

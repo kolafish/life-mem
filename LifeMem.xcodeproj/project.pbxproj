@@ -22,6 +22,7 @@
 		AA0000000000000000000081 /* ReviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000080 /* ReviewUITests.swift */; };
 		AA0000000000000000000400 /* DailySummaryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000300 /* DailySummaryCard.swift */; };
 		AA0000000000000000000401 /* RouteMapContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000301 /* RouteMapContainer.swift */; };
+		AA0000000000000000000A77 /* WorkoutLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A76 /* WorkoutLinks.swift */; };
 		AA0000000000000000000A73 /* WorkoutTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A72 /* WorkoutTiming.swift */; };
 		AA0000000000000000000A75 /* WorkoutTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A74 /* WorkoutTimeline.swift */; };
 		AA0000000000000000000A71 /* HealthWorkouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A70 /* HealthWorkouts.swift */; };
@@ -88,6 +89,7 @@
 		AA0000000000000000000082 /* LifeMemUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = LifeMemUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000300 /* DailySummaryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySummaryCard.swift; sourceTree = "<group>"; };
 		AA0000000000000000000301 /* RouteMapContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapContainer.swift; sourceTree = "<group>"; };
+		AA0000000000000000000A76 /* WorkoutLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLinks.swift; sourceTree = "<group>"; };
 		AA0000000000000000000A72 /* WorkoutTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTiming.swift; sourceTree = "<group>"; };
 		AA0000000000000000000A74 /* WorkoutTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTimeline.swift; sourceTree = "<group>"; };
 		AA0000000000000000000A70 /* HealthWorkouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWorkouts.swift; sourceTree = "<group>"; };
@@ -179,6 +181,7 @@
 				AA0000000000000000000303 /* DayPickerHeader.swift */,
 				AA0000000000000000000302 /* TimelineSegmentRow.swift */,
 				AA0000000000000000000301 /* RouteMapContainer.swift */,
+				AA0000000000000000000A76 /* WorkoutLinks.swift */,
 				AA0000000000000000000A72 /* WorkoutTiming.swift */,
 				AA0000000000000000000A74 /* WorkoutTimeline.swift */,
 				AA0000000000000000000A70 /* HealthWorkouts.swift */,
@@ -303,6 +306,7 @@
 				AA0000000000000000000403 /* DayPickerHeader.swift in Sources */,
 				AA0000000000000000000402 /* TimelineSegmentRow.swift in Sources */,
 				AA0000000000000000000401 /* RouteMapContainer.swift in Sources */,
+				AA0000000000000000000A77 /* WorkoutLinks.swift in Sources */,
 				AA0000000000000000000A73 /* WorkoutTiming.swift in Sources */,
 				AA0000000000000000000A75 /* WorkoutTimeline.swift in Sources */,
 				AA0000000000000000000A71 /* HealthWorkouts.swift in Sources */,
@@ -379,7 +383,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 67;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -399,7 +403,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 67;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";

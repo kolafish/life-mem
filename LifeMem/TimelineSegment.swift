@@ -39,6 +39,7 @@ struct RouteReviewEntry: Identifiable {
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var observedVisits: [RouteVisit] = []
+    var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
     var followsGap: Bool
