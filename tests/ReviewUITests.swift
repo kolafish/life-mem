@@ -89,7 +89,8 @@ final class ReviewUITests: XCTestCase {
             days.element(boundBy: index).tap()
             let card = app.buttons["workout-card"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(card.label.contains("10"), card.label)
+            let label = card.label.filter { !$0.isWhitespace }
+            XCTAssertTrue(label.contains(index == 0 ? "当天训练·10分钟" : "当天训练·4分钟"), card.label)
             card.tap()
             XCTAssertTrue(app.staticTexts["来源 · 测试手表"].exists)
             XCTAssertFalse(app.buttons["展开地图"].exists)
