@@ -424,7 +424,8 @@ struct RouteReview {
         }
         var refined = Set<PersistentIdentifier>()
         var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
-                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [], legacyJournal: legacyJournal,
+                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [],
+                                        preserveIntermediateLegs: layout == nil, legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false)) }) { slice, refined in

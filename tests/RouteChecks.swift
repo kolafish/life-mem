@@ -2365,12 +2365,20 @@ struct RouteChecks {
         for point in still.points where point.startsRecordingRun == true { point.travelMode = TravelMode.unknown.rawValue }
         precondition(review(still).days[0].entries.allSatisfy { $0.kind != .visit })
 
+        for point in still.points where point.startsRecordingRun == true { point.travelMode = TravelMode.walking.rawValue }
+        precondition(review(still).days[0].entries.allSatisfy { $0.kind != .visit })
+
         let nearby = automaticRecording(in: context, session: start, offset: 3600, samples: [
             (0, -0.0015, .walking, true), (40, -0.00028, .stationary, false), (70, -0.00016, .walking, false),
             (90, 0, .stationary, false), (750, 0.00005, .unknown, true), (775, 0.00032, .walking, false)])
         try context.save()
+        let tripBefore = review(nearby).days[0].entries[0]
         let chosen = review(nearby).days[0].entries[1]
-        try VisitCorrection.apply(chosen.stay!, name: "测试展馆", in: context)
+        let pickedStop = JournalEdition(selected: [chosen.journalKey], usesIndoorLayout: true, includesIntermediateStops: true)
+        try tripBefore.memoryKey!.update(in: store) { memory, writer in
+            memory.text = "进站留言"
+            _ = try memory.attachment(for: "test-inbound", in: writer)
+        }
         for (seconds, x, mode, restart) in [(805, 0.00030, TravelMode.stationary, false),
                 (1465, 0.00031, .unknown, true), (1495, 0.00090, .walking, false)] {
             let fix = location(longitude: x, at: nearby.startedAt.addingTimeInterval(Double(seconds)))
@@ -2379,8 +2387,11 @@ struct RouteChecks {
         }
         try context.save()
         let extended = review(nearby).days[0]
-        precondition(extended.stays.map(\.visitName) == ["测试展馆"])
-        precondition(extended.entries.contains { $0.memoryKey == chosen.memoryKey && $0.endedAt > chosen.endedAt })
+        precondition(extended.entries[0].memoryKey == tripBefore.memoryKey)
+        precondition(pickedStop.project(extended).entries.map(\.id) == [chosen.id])
+        try VisitCorrection.apply(chosen.stay!, name: "测试展馆", in: context)
+        precondition(review(nearby).days[0].stays.map(\.visitName) == ["测试展馆"])
+        precondition(review(nearby).days[0].entries[1].memoryKey == chosen.memoryKey)
         let manual = try record()
         manual.isAutomatic = false
         precondition(review(manual).days[0].entries.allSatisfy { $0.kind != .visit })

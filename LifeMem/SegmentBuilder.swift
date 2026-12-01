@@ -83,7 +83,7 @@ enum SegmentBuilder {
 
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
-        savedPauseStarts: Set<ID> = [],
+        savedPauseStarts: Set<ID> = [], preserveIntermediateLegs: Bool = false,
         legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
         refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
@@ -97,7 +97,7 @@ enum SegmentBuilder {
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
                 if legacyJournal { return original }
-                let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts).flatMap { part -> [Slice<ID>] in
+                let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts, preserveIntermediateLegs: preserveIntermediateLegs).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
                     return indoorStays(in: rest)
                 }
@@ -148,7 +148,8 @@ enum SegmentBuilder {
     // Repeated stationary suspensions inside one compact footprint indicate a single
     // possible visit. Keep the unsampled intervals inferred and leave from the last
     // stationary fix (or its nearby restart) when outward movement begins.
-    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>) -> [Slice<ID>] {
+    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>,
+                                           preserveIntermediateLegs: Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var i = start + 1
@@ -181,13 +182,16 @@ enum SegmentBuilder {
             var first = i - 1
             while first > start, local(first - 1), connected(first) { first -= 1 }
             while first < i - 1, points[first].mode != .stationary, points[first].startsRecordingRun != true { first += 1 }
-            if !savedStarts.isEmpty {
-                let owners = points[first...lastRest].indices.filter { savedStarts.contains(points[$0].id) }
-                // Keep separately addressed visits separate. When a single stop grows
-                // into a longer stay at the same venue, retain its original owner.
-                if owners.count > 1 { i = end; continue }
-                if let owner = owners.first { first = owner }
+            let owners = savedStarts.isEmpty ? [] : points[first...lastRest].indices.filter { savedStarts.contains(points[$0].id) }
+            // Once a real departure separates two pauses, the intervening trip is
+            // independently selectable. A later restart must not absorb those rows.
+            if preserveIntermediateLegs, owners.allSatisfy({ $0 == i - 1 }),
+               isIntermediateStop(in: points, start: start, resume: i, retained: savedStarts.contains(points[i - 1].id)) {
+                i = end
+                continue
             }
+            if owners.count > 1 { i = end; continue }
+            if let owner = owners.first { first = owner }
             if start < first { slices.append(.move(points[start..<first])) }
             slices.append(.pausedStay(points[first...lastRest]))
             start = lastRest + 1
@@ -249,19 +253,8 @@ enum SegmentBuilder {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         for resume in points.indices.dropFirst() {
-            let anchor = points[resume - 1], next = points[resume]
-            let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
-            guard resume - 1 > start, resume + 1 < points.endIndex,
-                  (minimumVisitDuration..<minimumPausedVisitDuration).contains(gap),
-                  isNearbyStationaryRestart(from: anchor, to: next) else { continue }
-            if !keeps(anchor) {
-                let arriving = ArrivalMotion.adjacent(in: points[start..<(resume - 1)].reversed(), from: anchor)
-                let leaving = ArrivalMotion.adjacent(in: points[resume...], from: next)
-                if arriving.includesDriving && leaving.includesDriving &&
-                    !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { continue }
-                guard traveled(in: points[start..<(resume - 1)].reversed(), from: anchor),
-                      traveled(in: points[(resume + 1)...], from: next) else { continue }
-            }
+            let anchor = points[resume - 1]
+            guard isIntermediateStop(in: points, start: start, resume: resume, retained: keeps(anchor)) else { continue }
             slices.append(.move(points[start..<(resume - 1)]))
             slices.append(.pausedStay(points[(resume - 1)...resume]))
             start = resume + 1
@@ -270,23 +263,32 @@ enum SegmentBuilder {
         return slices
     }
 
-    private static func traveled<S: Sequence, ID>(in samples: S, from edge: LocationPoint<ID>) -> Bool
-    where S.Element == LocationPoint<ID> {
-        var previous = edge
-        var moving = false
-        var displaced = false
-        for point in samples {
-            let forward = point.timestamp > previous.timestamp
-            guard forward ? point.continuesObservation(after: previous) : previous.continuesObservation(after: point) else { break }
-            if !moving, measuredDistance(from: previous, to: point) > 0 {
-                let knownTravel = [point.mode, previous.mode].contains { $0 != .stationary && $0 != .unknown }
-                moving = knownTravel || (point.mode != .stationary && previous.mode != .stationary)
-            }
-            displaced = displaced || point.fix.distance(from: edge.fix) >= max(25, point.accuracy + edge.accuracy)
-            if moving && displaced { return true }
-            previous = point
+    private static func isIntermediateStop<ID>(
+        in points: ArraySlice<LocationPoint<ID>>, start: Int, resume: Int, retained: @autoclosure () -> Bool
+    ) -> Bool {
+        let anchor = points[resume - 1], next = points[resume]
+        let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
+        guard resume - 1 > start, resume + 1 < points.endIndex,
+              (minimumVisitDuration..<minimumPausedVisitDuration).contains(gap),
+              isNearbyStationaryRestart(from: anchor, to: next) else { return false }
+        if retained() { return true }
+        var first = resume - 1, end = resume + 1
+        while first > start, points[first].continuesObservation(after: points[first - 1]) { first -= 1 }
+        while end < points.endIndex, points[end].continuesObservation(after: points[end - 1]) { end += 1 }
+        let incoming = points[first..<(resume - 1)], outgoing = points[(resume + 1)..<end]
+        let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor)
+        let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next)
+        if arriving.includesDriving && leaving.includesDriving &&
+            !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { return false }
+        func displaced(_ samples: ArraySlice<LocationPoint<ID>>, from edge: LocationPoint<ID>) -> Bool {
+            samples.contains { $0.fix.distance(from: edge.fix) >= max(25, $0.accuracy + edge.accuracy) }
         }
-        return false
+        guard displaced(incoming, from: anchor), displaced(outgoing, from: next) else { return false }
+        // Use the same distance accounting as the two timeline trips. Isolated mode
+        // labels amid stationary drift can show displacement without a moving leg.
+        let inbound = group(sortedPoints: Array(incoming), inferModes: true, trailingStayPoint: anchor)
+        let outbound = group(sortedPoints: Array(outgoing), inferModes: true, leadingStayPoint: next)
+        return inbound.contains { $0.distanceMeters > 0 } && outbound.contains { $0.distanceMeters > 0 }
     }
 
     // An explicit stationary suspension and a nearby restart support a possible stop,
