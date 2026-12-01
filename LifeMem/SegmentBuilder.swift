@@ -273,12 +273,23 @@ enum SegmentBuilder {
               (minimumVisitDuration..<minimumPausedVisitDuration).contains(gap),
               isNearbyStationaryRestart(from: anchor, to: next) else { return false }
         if retained() { return true }
+        // A brief indoor outage can separate an observed approach from the final
+        // stationary fix. Inspect both observed runs, preserving the break in coverage.
+        func localGap(_ earlier: LocationPoint<ID>, _ later: LocationPoint<ID>, near center: CLLocation) -> Bool {
+            let seconds = later.timestamp.timeIntervalSince(earlier.timestamp)
+            return later.startsRecordingRun != true && seconds > LocationSampling.maximumGap && seconds <= indoorSampleGap &&
+                earlier.fix.distance(from: center) <= stayRadius && later.fix.distance(from: center) <= stayRadius &&
+                later.fix.distance(from: earlier.fix) <= max(25, earlier.accuracy + later.accuracy)
+        }
+        let arrivalCenter = anchor.fix, departureCenter = next.fix
         var first = resume - 1, end = resume + 1
-        while first > start, points[first].continuesObservation(after: points[first - 1]) { first -= 1 }
-        while end < points.endIndex, points[end].continuesObservation(after: points[end - 1]) { end += 1 }
+        while first > start, points[first].continuesObservation(after: points[first - 1]) ||
+            localGap(points[first - 1], points[first], near: arrivalCenter) { first -= 1 }
+        while end < points.endIndex, points[end].continuesObservation(after: points[end - 1]) ||
+            localGap(points[end - 1], points[end], near: departureCenter) { end += 1 }
         let incoming = points[first..<(resume - 1)], outgoing = points[(resume + 1)..<end]
-        let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor)
-        let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next)
+        let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor) { localGap($0, $1, near: arrivalCenter) }
+        let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next) { localGap($0, $1, near: departureCenter) }
         if arriving.includesDriving && leaving.includesDriving &&
             !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { return false }
         func displaced(_ samples: ArraySlice<LocationPoint<ID>>, from edge: LocationPoint<ID>) -> Bool {

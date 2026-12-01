@@ -41,6 +41,7 @@ struct RouteChecks {
         try checkInternalPauseVisits()
         try checkIntermediateStops()
         try checkRecordedPauseEvidence()
+        try checkIndoorGapAroundPause()
         try checkNeighbouringVenues()
         try checkIndoorVisitOwners()
         try checkTodayPlaceStays()
@@ -2425,6 +2426,44 @@ struct RouteChecks {
         let manual = try record()
         manual.isAutomatic = false
         precondition(review(manual).days[0].entries.allSatisfy { $0.kind != .visit })
+    }
+
+    @MainActor
+    private static func checkIndoorGapAroundPause() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let calendar = Calendar.current, context = store.mainContext
+        let session = calendar.startOfDay(for: .now).addingTimeInterval(3600)
+        func project(interruption: Double = 105, offset: Double = 0, restart: Bool = false,
+                     travel: TravelMode = .walking, reverse: Bool = false) throws -> RouteReviewDay {
+            let last = 120 + interruption, resume = last + 960
+            var samples: [Sample] = [(0, -0.002, travel, true), (40, -0.001, travel, false), (80, -0.0003, travel, false),
+                (120, offset, .stationary, false), (last, 0, .stationary, restart), (last + 40, 0.00001, .stationary, false),
+                (resume + 40, 0.0002, .unknown, true), (resume + 70, 0.0005, travel, false),
+                (resume + 100, 0.0011, travel, false)]
+            if reverse {
+                let total = samples.last!.0, original = samples
+                samples = original.indices.reversed().map { i in
+                    (total - original[i].0, original[i].1, original[i].2, i + 1 == original.count || original[i + 1].3)
+                }
+            }
+            let route = automaticRecording(in: context, session: session, offset: 0, samples: samples)
+            // New records preserve an explicit system pause even if the repeated fix was unclassified.
+            let ordered = route.points.sorted { $0.timestamp < $1.timestamp }
+            let pair = zip(ordered, ordered.dropFirst()).first { $1.timestamp.timeIntervalSince($0.timestamp) == 960 }!
+            pair.1.resumedAfterStationaryPause = true
+            try context.save()
+            return RouteReview(routes: [route], calendar: calendar).days[0]
+        }
+        for reverse in [false, true] {
+            let day = try project(reverse: reverse)
+            precondition(day.entries.map(\.kind) == [.trip, .visit, .trip])
+            precondition(day.entries[1].stay?.isCandidate == true && day.entries[1].endedAt.timeIntervalSince(day.entries[1].startedAt) == 960)
+            precondition(day.gaps.contains { $0.interval.duration == 105 } && day.movingDuration < 240)
+        }
+        let controls = try [project(interruption: 160), project(offset: 0.001), project(restart: true),
+                            project(travel: .automotive)]
+        for day in controls { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
     }
 
     @MainActor

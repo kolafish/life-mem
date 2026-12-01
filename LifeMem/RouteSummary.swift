@@ -78,7 +78,7 @@ struct RouteSummary: Sendable {
 
 actor RouteSummaryIndex {
     // Increment when the stored fields or the segmentation and projection rules change.
-    private static let version = 9
+    private static let version = 10
 
     private struct Index: Codable {
         let version: Int
