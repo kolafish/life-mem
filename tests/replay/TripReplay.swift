@@ -152,13 +152,14 @@ struct TripReplay {
 
 extension TripReplay {
     @MainActor
-    static func export(store: URL, to output: URL, shiftDays: Int = 0) throws {
+    static func export(store: URL, to output: URL, shiftDays: Int = 0,
+                       temporaryDirectory: URL = FileManager.default.temporaryDirectory) throws {
         let primary = store.appending(path: "routes.store")
         guard FileManager.default.fileExists(atPath: primary.path) else {
             throw CLIError("missing source store at \(primary.path)")
         }
         // Work on a private copy so the pulled database (and its WAL) is never modified.
-        let copy = FileManager.default.temporaryDirectory.appending(path: "trip-replay-\(UUID().uuidString)")
+        let copy = temporaryDirectory.appending(path: "trip-replay-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: copy) }
         for name in ["routes.store", "routes.store-wal", "routes.store-shm"] {
@@ -541,6 +542,7 @@ struct Score {
     private struct MaskedEvent {
         let original: DateInterval
         let pieces: [DateInterval]
+        var group: Int = 0
         var kind: PredictedTimeline.Item.Kind? = nil
         var distance: Double = 0
         var detail: String = ""
@@ -606,18 +608,26 @@ struct Score {
         }
 
         let activeStays = rawStays.compactMap { mask($0) }
-        // Truth trips: intervals between consecutive stays, clipped to [first, last], with `unknown` subtracted.
+        // Truth trips: each contiguous known piece between consecutive stays is evaluated
+        // independently for splits (an `unknown` hole cannot prove two sides are one trip),
+        // while keeping its `group` so merging is only penalized across a known stay.
         var bounds = [first] + rawStays.flatMap { [$0.start, $0.end] } + [last]
         bounds = bounds.map { min(max($0, first), last) }
         var trips: [MaskedEvent] = []
         var unrecordedTrips: [MaskedEvent] = []
+        var tripGroup = 0
         for index in stride(from: 0, to: bounds.count - 1, by: 2) where bounds[index] < bounds[index + 1] {
-            guard let event = mask(DateInterval(start: bounds[index], end: bounds[index + 1])) else { continue }
-            if observed(event) >= Self.minimumTripDuration {
-                trips.append(event)
-            } else if event.duration >= Self.minimumTripDuration {
-                unrecordedTrips.append(event)
+            let rawInterval = DateInterval(start: bounds[index], end: bounds[index + 1])
+            let pieces = IntervalMath.subtract(unknown, from: rawInterval).filter { $0.duration > 0 }
+            for piece in pieces {
+                let event = MaskedEvent(original: piece, pieces: [piece], group: tripGroup)
+                if observed(event) >= Self.minimumTripDuration {
+                    trips.append(event)
+                } else if event.duration >= Self.minimumTripDuration {
+                    unrecordedTrips.append(event)
+                }
             }
+            tripGroup += 1
         }
 
         let maskedItems = timeline.items.compactMap { mask($0.interval, item: $0) }
@@ -645,12 +655,13 @@ struct Score {
         }
         for predicted in predictedTrips {
             let covered = trips.filter { significantTripOverlap(predicted, $0) }
+            let distinctGroups = Set(covered.map(\.group)).count
             if covered.isEmpty {
                 falseTrips += 1
                 notes.append(String(format: "false trip %@ (%.0fm %@)", describe(predicted), predicted.distance, predicted.detail))
-            } else if covered.count > 1 {
-                mergedTrips += covered.count - 1
-                notes.append("predicted trip \(describe(predicted)) joins \(covered.count) trips")
+            } else if distinctGroups > 1 {
+                mergedTrips += distinctGroups - 1
+                notes.append("predicted trip \(describe(predicted)) joins \(distinctGroups) trips")
             }
         }
         for stay in activeStays {
@@ -684,14 +695,17 @@ struct Score {
             gapMinutes += gap.duration / 60
             let inStay = activeStays.reduce(0) { $0 + gap.overlap(with: $1) }
             let inTrip = trips.reduce(0) { $0 + gap.overlap(with: $1) }
-            let coversUnrecorded = unrecordedTrips.contains { gap.overlap(with: $0) >= 0.5 * min($0.duration, gap.duration) }
-            if inStay > 0 && inStay >= inTrip && !coversUnrecorded {
+            let inUnrecorded = unrecordedTrips.reduce(0) { $0 + gap.overlap(with: $1) }
+            let coversUnrecorded = gap.duration > 0 && inUnrecorded >= 0.5 * gap.duration
+            if coversUnrecorded {
+                continue
+            } else if inStay > 0 && inStay >= inTrip {
                 gapRowsInStay += 1
                 spuriousGaps += 1
-            } else if inTrip > 0 && !coversUnrecorded {
+            } else if inTrip > 0 {
                 gapRowsInTrip += 1
                 spuriousGaps += 1
-            } else if !coversUnrecorded {
+            } else {
                 spuriousGaps += 1
             }
         }
@@ -766,6 +780,45 @@ extension TripReplay {
                                     unknown: [.init(start: "2026-01-10 10:00", end: "2026-01-10 11:00")])
             let score = try Score(timeline: timeline, truth: truth, zone: zone)
             precondition(score.truthStays == 1 && score.missedStays == 1 && score.gapRows == 1 && score.spuriousGaps == 1 && score.gapRowsInStay == 1 && score.errors == 2)
+        }
+
+        // 1c. Separate predictions on either side of an `unknown` gap are not penalized as a split trip,
+        // and a single prediction spanning an `unknown` hole is not penalized as a merged trip.
+        do {
+            let firstTrip = DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 10:00:00"))
+            let secondTrip = DateInterval(start: date("2026-01-10 11:00:00"), end: date("2026-01-10 12:00:00"))
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [],
+                                    unknown: [.init(start: "2026-01-10 10:00", end: "2026-01-10 11:00")])
+            let twoTrips = PredictedTimeline(
+                items: [.init(kind: .trip, interval: firstTrip, distance: 3000),
+                        .init(kind: .trip, interval: secondTrip, distance: 3000)],
+                observed: [firstTrip, secondTrip]
+            )
+            let splitScore = try Score(timeline: twoTrips, truth: truth, zone: zone)
+            precondition(splitScore.splitTrips == 0 && splitScore.mergedTrips == 0 && splitScore.errors == 0)
+
+            let oneTrip = PredictedTimeline(
+                items: [.init(kind: .trip, interval: DateInterval(start: firstTrip.start, end: secondTrip.end), distance: 6000)],
+                observed: [firstTrip, secondTrip]
+            )
+            let mergeScore = try Score(timeline: oneTrip, truth: truth, zone: zone)
+            precondition(mergeScore.splitTrips == 0 && mergeScore.mergedTrips == 0 && mergeScore.errors == 0)
+        }
+
+        // 1d. A 1-minute unrecorded interval between two stays must not mask a 2-hour gap overlapping stays.
+        do {
+            let full = DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 11:00:00"))
+            let timeline = PredictedTimeline(
+                items: [.init(kind: .gap, interval: full, distance: 10)],
+                observed: [DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 09:01:00")),
+                           DateInterval(start: date("2026-01-10 10:59:00"), end: date("2026-01-10 11:00:00"))]
+            )
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [
+                .init(start: "2026-01-10 09:00", end: "2026-01-10 10:45"),
+                .init(start: "2026-01-10 10:46", end: "2026-01-10 11:00")
+            ])
+            let score = try Score(timeline: timeline, truth: truth, zone: zone)
+            precondition(score.gapRows == 1 && score.spuriousGaps == 1 && score.gapRowsInStay == 1)
         }
 
         // 2a. Short 45s continuous trip matches consistently on both sides.
@@ -901,22 +954,22 @@ extension TripReplay {
             precondition(trips[1].interval.start == tB0 && trips[1].interval.end == tB1)
         }
 
-        // 8. Empty store export throws and cleans up its temporary copy.
+        // 8. Empty store export throws and cleans up its temporary copy in an isolated parent directory.
         do {
             let dir = FileManager.default.temporaryDirectory.appending(path: "trip-replay-empty-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let scratch = dir.appending(path: "scratch")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
             _ = try RouteStore.open(directory: dir)
-            let before = Set((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
             var threw = false
             do {
-                try export(store: dir, to: dir.appending(path: "out.json"))
+                try export(store: dir, to: dir.appending(path: "out.json"), temporaryDirectory: scratch)
             } catch {
                 threw = true
             }
             precondition(threw)
-            let after = Set((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
-            precondition(after.subtracting(before).filter { $0.hasPrefix("trip-replay-") }.isEmpty)
+            let remaining = (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? []
+            precondition(remaining.isEmpty)
         }
 
         print("Passed TripReplay self-tests.")
