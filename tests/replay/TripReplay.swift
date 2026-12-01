@@ -608,10 +608,10 @@ struct Score {
         }
 
         let activeStays = rawStays.compactMap { mask($0) }
-        // Truth trips: each contiguous known piece between consecutive stays is evaluated
-        // independently for splits (an `unknown` hole cannot prove two sides are one trip),
-        // while keeping its `group` so merging is only penalized across a known stay.
-        var bounds = [first] + rawStays.flatMap { [$0.start, $0.end] } + [last]
+        // Truth trips: derive boundaries only from stays that remain partially known so
+        // stays fully hidden inside `unknown` cannot alter trip grouping or scores.
+        // Apply the 30s observed-duration threshold per contiguous known piece on both sides.
+        var bounds = [first] + activeStays.flatMap { [$0.start, $0.end] } + [last]
         bounds = bounds.map { min(max($0, first), last) }
         var trips: [MaskedEvent] = []
         var unrecordedTrips: [MaskedEvent] = []
@@ -631,8 +631,17 @@ struct Score {
         }
 
         let maskedItems = timeline.items.compactMap { mask($0.interval, item: $0) }
-        // Use the exact same observed-duration inclusion criterion on both truth and predicted trips.
-        let predictedTrips = maskedItems.filter { $0.kind == .trip && observed($0) >= Self.minimumTripDuration }
+        let predictedTrips: [MaskedEvent] = maskedItems.compactMap { event in
+            guard event.kind == .trip else { return nil }
+            let qualifying = event.pieces.filter { IntervalMath.overlap([$0], activeObserved) >= Self.minimumTripDuration }
+            guard !qualifying.isEmpty else { return nil }
+            let total = event.original.duration
+            let kept = qualifying.reduce(0) { $0 + $1.duration }
+            let ratio = total > 0 ? kept / total : 1
+            return MaskedEvent(original: event.original, pieces: qualifying, kind: .trip,
+                               distance: event.distance * (event.duration > 0 ? kept / event.duration : ratio),
+                               detail: event.detail)
+        }
         let predictedStays = maskedItems.filter { $0.kind == .stay || $0.kind == .candidate }
         let gaps = maskedItems.filter { $0.kind == .gap }
 
@@ -803,6 +812,29 @@ extension TripReplay {
             )
             let mergeScore = try Score(timeline: oneTrip, truth: truth, zone: zone)
             precondition(mergeScore.splitTrips == 0 && mergeScore.mergedTrips == 0 && mergeScore.errors == 0)
+
+            // Adding a stay completely hidden inside the `unknown` window must not change the score.
+            let hiddenStayTruth = ReplayTruth(timeZone: zone.identifier,
+                                              stays: [.init(start: "2026-01-10 10:15", end: "2026-01-10 10:45")],
+                                              unknown: truth.unknown)
+            let hiddenStayScore = try Score(timeline: oneTrip, truth: hiddenStayTruth, zone: zone)
+            precondition(hiddenStayScore.splitTrips == mergeScore.splitTrips &&
+                         hiddenStayScore.mergedTrips == mergeScore.mergedTrips &&
+                         hiddenStayScore.errors == mergeScore.errors)
+
+            // Two 20s known halves on either side of a 1-minute `unknown` window must be filtered
+            // consistently per contiguous known piece on both truth and predicted sides.
+            let left20s = DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 09:00:20"))
+            let right20s = DateInterval(start: date("2026-01-10 09:01:20"), end: date("2026-01-10 09:01:40"))
+            let shortSplitTimeline = PredictedTimeline(
+                items: [.init(kind: .trip, interval: DateInterval(start: left20s.start, end: right20s.end), distance: 120)],
+                observed: [left20s, right20s]
+            )
+            let shortSplitTruth = ReplayTruth(timeZone: zone.identifier, stays: [],
+                                              unknown: [.init(start: "2026-01-10 09:00:20", end: "2026-01-10 09:01:20")])
+            let shortSplitScore = try Score(timeline: shortSplitTimeline, truth: shortSplitTruth, zone: zone)
+            precondition(shortSplitScore.truthTrips == 0 && shortSplitScore.predictedTrips == 0 &&
+                         shortSplitScore.falseTrips == 0 && shortSplitScore.errors == 0)
         }
 
         // 1d. A 1-minute unrecorded interval between two stays must not mask a 2-hour gap overlapping stays.
