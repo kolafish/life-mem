@@ -7,7 +7,7 @@ import SwiftData
 @MainActor
 @Observable
 final class AutomaticTrips {
-    static let shortStop: TimeInterval = 8 * 60
+    nonisolated static let shortStop: TimeInterval = 8 * 60
 
     private static let timestampTolerance: TimeInterval = 5
     private let context: ModelContext
@@ -151,16 +151,19 @@ final class AutomaticTrips {
               meters >= max(25, anchor.horizontalAccuracy + location.horizontalAccuracy) else { return }
 
         let trip: RecordedRoute
+        let resumedAfterRest: Bool?
         if let recent = route, let stopped = recent.automaticPauseAt,
            anchor.timestamp.timeIntervalSince(stopped) <= ArrivalMotion.maximumResumption,
            ((!observedArrival && anchor.timestamp.timeIntervalSince(stopped) < Self.shortStop) || !supportsDeparture(from: anchor, to: location)),
            let lastFix, anchor.distance(from: lastFix) <= ArrivalMotion.resumptionRadius {
             trip = recent
+            resumedAfterRest = recent.endedAtRest
         } else {
             var query = FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
             query.fetchLimit = 1
             let previous = try context.fetch(query).first
             approach = ArrivalMotion()
+            resumedAfterRest = nil
             trip = RecordedRoute(startedAt: anchor.timestamp)
             trip.automaticSessionStart = sessionStart
             if let sessionStart, previous?.automaticSessionStart == sessionStart, previous?.endedAtRest == true {
@@ -179,7 +182,7 @@ final class AutomaticTrips {
         speed = SpeedModeEstimate()
         mode = .unknown
         departureAnchor = nil
-        append(anchor, mode: travelMode(for: anchor), to: trip)
+        append(anchor, mode: travelMode(for: anchor), to: trip, resumedAfterRest: resumedAfterRest)
         append(location, mode: travelMode(for: location), to: trip)
         try save()
     }
@@ -251,11 +254,12 @@ final class AutomaticTrips {
     }
 
     @discardableResult
-    private func append(_ fix: CLLocation, mode: TravelMode, to route: RecordedRoute) -> Bool {
+    private func append(_ fix: CLLocation, mode: TravelMode, to route: RecordedRoute, resumedAfterRest: Bool? = nil) -> Bool {
         guard let step = LocationSampling(mode: mode).assess(fix, after: lastFix, mode: mode, previousMode: lastMode)
         else { return false }
         let point = RoutePoint(location: fix, mode: mode, startsNewSegment: step.startsNewSegment,
                                startsRecordingRun: lastFix == nil, route: route)
+        point.resumedAfterStationaryPause = resumedAfterRest
         context.insert(point)
         route.pointCount += 1
         route.distanceMeters += step.distance

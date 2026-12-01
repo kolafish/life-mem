@@ -108,8 +108,8 @@ enum MemorySearch {
         }
         for day in days.sorted(by: { $0.date < $1.date }) {
             add(day)
-            if day.legacyContentKeys.contains(where: { keys.contains($0.value) }), let original = day.legacyContent {
-                add(original, fullPhotoDay: day.legacyJournal?.day(day.date))
+            for (layout, retained) in day.retainedKeys where !retained.isDisjoint(with: keys) {
+                if let content = day.retainedContent(for: layout) { add(content.day, fullPhotoDay: content.fullDay) }
             }
         }
         var results: [MemorySearchResult] = []

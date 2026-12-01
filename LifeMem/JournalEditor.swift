@@ -25,7 +25,10 @@ struct JournalEditor: View {
         self.name = name
         self.save = save
         var draft = edition
-        if draft.selected == nil { draft.usesIndoorLayout = true }
+        if draft.selected == nil {
+            draft.usesIndoorLayout = true
+            draft.includesIntermediateStops = true
+        }
         _draft = State(initialValue: draft)
     }
 

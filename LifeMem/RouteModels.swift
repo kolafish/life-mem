@@ -83,9 +83,11 @@ final class RoutePoint {
     var visitName: String?
     var pauseVisitDecision: String?
     var pauseVisitName: String?
+    var choseIntermediatePause: Bool?
     var travelMode: String
     var startsNewSegment: Bool
     var startsRecordingRun: Bool?
+    var resumedAfterStationaryPause: Bool?
     var route: RecordedRoute?
 
     init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute) {
@@ -113,7 +115,7 @@ final class RoutePoint {
             accuracy: accuracy,
             mode: mode,
             startsNewSegment: startsNewSegment,
-            startsRecordingRun: startsRecordingRun
+            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause
         )
     }
 }
@@ -156,8 +158,9 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp), remove: removePhotos, in: context)
+                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), remove: removePhotos, in: context)
                 }
+                if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
                 point.pauseVisitName = ignore ? nil : savedName
             } else {
@@ -196,6 +199,11 @@ struct RouteMemoryKey: Hashable {
         value = "\(owner.uuidString)/\(kind)/\(start.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
+    init(owner: UUID, approachStartingAt time: Date) {
+        self.owner = owner
+        value = "\(owner.uuidString)/approach/\(time.timeIntervalSinceReferenceDate.bitPattern)"
+    }
+
     init(arrival: UUID, departure: UUID) {
         owner = departure
         previous = arrival
@@ -208,9 +216,10 @@ struct RouteMemoryKey: Hashable {
         value = "\(left.uuidString)/gap/\(right.uuidString)/\(time.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
-    init(owner: UUID, pauseAt: Date) {
+    init(owner: UUID, pauseAt: Date, intermediate: Bool = false) {
         self.owner = owner
-        value = "\(owner.uuidString)/pause/\(pauseAt.timeIntervalSinceReferenceDate.bitPattern)"
+        let kind = intermediate ? "intermediate-pause" : "pause"
+        value = "\(owner.uuidString)/\(kind)/\(pauseAt.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
     @MainActor func update(in container: ModelContainer, _ edit: (RouteMemory, ModelContext) throws -> Void) throws {

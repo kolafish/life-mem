@@ -9,6 +9,7 @@ struct LocationPoint<ID: Hashable> {
     let mode: TravelMode
     let startsNewSegment: Bool
     let startsRecordingRun: Bool?
+    var resumedAfterStationaryPause: Bool? = nil
 
     func continuesObservation(after previous: Self) -> Bool {
         let elapsed = timestamp.timeIntervalSince(previous.timestamp)

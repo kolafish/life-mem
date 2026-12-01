@@ -437,10 +437,12 @@ struct RouteDayReviewView: View {
             List {
                 VStack(alignment: .leading, spacing: 8) {
                     DailySummaryCard(day: day)
-                    if let original = day.legacyContent {
-                        NavigationLink("旧版行程的留言与照片") {
-                            RouteDayReviewView(day: original, fullPhotoDay: day.legacyJournal?.day(day.date))
-                                .environment(\.currentRouteReview, nil)
+                    ForEach(EarlierRouteLayout.allCases, id: \.self) { layout in
+                        if let content = day.retainedContent(for: layout) {
+                            NavigationLink(layout == .original ? "旧版行程的留言与照片" : "分站前整趟行程的留言与照片") {
+                                RouteDayReviewView(day: content.day, fullPhotoDay: content.fullDay)
+                                    .environment(\.currentRouteReview, nil)
+                            }
                         }
                     }
                     DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)

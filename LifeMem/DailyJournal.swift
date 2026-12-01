@@ -73,7 +73,7 @@ private struct DailyJournal: View {
             if let edition {
                 let picked = edition.project(day)
                 let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
-                let workouts = DayWorkoutPlacements(date: day.date, entries: day.entries, health: health, calendar: calendar,
+                let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []
                 Group {
@@ -111,7 +111,7 @@ private struct DailyJournal: View {
         .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
-            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true), name: name) { value in
+            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true), name: name) { value in
                 if loadError is DecodingError { try file.recover(with: value) }
                 else { try file.save(value) }
                 edition = value
