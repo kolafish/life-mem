@@ -330,7 +330,8 @@ enum ReviewTestFixture {
             context.insert(route)
             let samples: [(Int, Double, TravelMode)] = scenario == "intermediate-stop" ? [
                 (0, 0.018, .walking), (60, 0.0195, .walking), (90, 0.02, .stationary),
-                (1170, 0.02045, .unknown), (1200, 0.02085, .walking), (1230, 0.02145, .walking)
+                (195, 0.02001, .stationary), (1275, 0.02045, .unknown),
+                (1305, 0.02085, .walking), (1335, 0.02145, .walking)
             ] : [
                 (0, 0, .automotive), (60, 0.02, .automotive), (90, 0.02, .stationary),
                 (3600, 0.0201, .unknown), (3660, 0.01, .automotive), (3720, scenario == "mapped-visit" ? -0.01 : 0, .automotive)
@@ -339,7 +340,7 @@ enum ReviewTestFixture {
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
                                      horizontalAccuracy: 5, verticalAccuracy: 5,
                                      timestamp: start.addingTimeInterval(Double(seconds)))
-                let restart = seconds == 0 || seconds == samples[3].0
+                let restart = seconds == 0 || mode == .unknown
                 context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: restart,
                                           startsRecordingRun: restart, route: route))
             }

@@ -253,9 +253,29 @@ struct ArrivalMotion {
         return arriving.supportsVisit || leaving.supportsVisit
     }
 
-    /// Scan outward from a stop, in either time direction. A signal gap
-    /// cannot supply evidence about the approach on the other side.
-    static func adjacent<S: Sequence, ID>(in points: S, from edge: LocationPoint<ID>, acrossResumption: Bool = false) -> Self
+    /// Compare the measured walks on either side of a pause. Both observations
+    /// are stored facing out from the venue, even when their origins are different.
+    static func retracesApproach(arriving: Self, leaving: Self) -> Bool {
+        guard let entry = arriving.walkOrigin, let approach = arriving.walkEnd,
+              let exit = leaving.walkOrigin, let departure = leaving.walkEnd else { return false }
+        func bearing(from start: CLLocation, to end: CLLocation) -> Double {
+            let radians = Double.pi / 180
+            let a = start.coordinate.latitude * radians, b = end.coordinate.latitude * radians
+            let delta = (end.coordinate.longitude - start.coordinate.longitude) * radians
+            return atan2(sin(delta) * cos(b), cos(a) * sin(b) - sin(a) * cos(b) * cos(delta))
+        }
+        let alignment = cos(bearing(from: entry, to: approach) - bearing(from: exit, to: departure))
+        // Each walk must retrace the other's direction by more than its own uncertainty.
+        return alignment * entry.distance(from: approach) >= max(8, entry.horizontalAccuracy + approach.horizontalAccuracy) &&
+            alignment * exit.distance(from: departure) >= max(8, exit.horizontalAccuracy + departure.horizontalAccuracy)
+    }
+
+    /// Scan observed movement outward from a stop. A permitted gap may connect
+    /// two searches, but the missing interval cannot establish walking distance or time.
+    static func adjacent<S: Sequence, ID>(
+        in points: S, from edge: LocationPoint<ID>, acrossResumption: Bool = false,
+        acrossLocalGap: (LocationPoint<ID>, LocationPoint<ID>) -> Bool = { _, _ in false }
+    ) -> Self
     where S.Element == LocationPoint<ID> {
         var evidence = Self()
         var closest: Self?
@@ -264,17 +284,19 @@ struct ArrivalMotion {
             let later = point.timestamp > previous.timestamp ? point : previous
             let earlier = point.timestamp > previous.timestamp ? previous : point
             if point.timestamp != previous.timestamp, !later.continuesObservation(after: earlier) {
-                // A resumed automatic run still has a map break. Look at travel on
-                // its far side only if it restarts at the same observed position.
-                let gap = later.timestamp.timeIntervalSince(earlier.timestamp)
-                let distance = later.fix.distance(from: earlier.fix)
-                guard acrossResumption, later.startsRecordingRun == true, gap <= Self.maximumResumption,
-                      distance <= Self.resumptionRadius else { break }
-                evidence = Self()
-                // A late first fix may already be down the road. Vehicle evidence
-                // can rule out a stop across this gap, but cannot establish a walk.
-                let samePosition = distance <= max(25, later.accuracy, earlier.accuracy)
-                if closest == nil, gap > LocationSampling.maximumGap || !samePosition { closest = evidence }
+                if acrossLocalGap(earlier, later) {
+                    evidence = Self()
+                } else {
+                    // Inspect a resumed run only if it returns to the same area. A
+                    // late fix can rule out a visit but cannot establish a walk.
+                    let gap = later.timestamp.timeIntervalSince(earlier.timestamp)
+                    let distance = later.fix.distance(from: earlier.fix)
+                    guard acrossResumption, later.startsRecordingRun == true, gap <= Self.maximumResumption,
+                          distance <= Self.resumptionRadius else { break }
+                    evidence = Self()
+                    let samePosition = distance <= max(25, later.accuracy, earlier.accuracy)
+                    if closest == nil, gap > LocationSampling.maximumGap || !samePosition { closest = evidence }
+                }
             }
             if closest == nil {
                 evidence.observe(point.mode, at: point.fix)
