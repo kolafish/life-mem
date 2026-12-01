@@ -2472,24 +2472,25 @@ struct RouteChecks {
                             project(travel: .automotive)]
         for day in controls { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
 
-        func betweenDrives(quietIntervals: Int, exit: Double, departure: TravelMode = .walking) throws -> RouteReviewDay {
+        func betweenDrives(quietIntervals: Int, exit: Double, direction: Double = -1, departure: TravelMode = .walking) throws -> RouteReviewDay {
             var samples: [Sample] = [(0, -0.005, .automotive, true), (30, -0.002, .automotive, false),
                                      (60, -0.0008, .walking, false), (90, -0.00035, .walking, false),
                                      (120, 0, .walking, false), (225, 0, .stationary, false)]
             for i in 1...quietIntervals { samples.append((225 + Double(i) * 60, 0, .stationary, false)) }
             let restart = samples.last!.seconds + 960
-            let leaving: [Sample] = [(restart, exit, .unknown, true), (restart + 25, exit + 0.0001, departure, false),
-                                     (restart + 50, exit + 0.0005, departure, false),
-                                     (restart + 75, exit + 0.001, .automotive, false)]
+            let leaving: [Sample] = [(restart, exit, .unknown, true), (restart + 25, exit + direction * 0.0001, departure, false),
+                                     (restart + 50, exit + direction * 0.0005, departure, false),
+                                     (restart + 75, exit + direction * 0.001, .automotive, false)]
             samples.append(contentsOf: leaving)
             let route = automaticRecording(in: context, session: session, offset: 0, samples: samples)
             try context.save()
             return RouteReview(routes: [route], calendar: calendar).days[0]
         }
-        let separateDoors = try betweenDrives(quietIntervals: 4, exit: 0.0004)
+        let separateDoors = try betweenDrives(quietIntervals: 4, exit: 0.0008)
         precondition(separateDoors.entries.map(\.kind) == [.trip, .visit, .trip] && separateDoors.entries[1].stay?.isCandidate == true)
-        let traffic = try [betweenDrives(quietIntervals: 3, exit: 0.0004), betweenDrives(quietIntervals: 4, exit: 0.00004),
-                           betweenDrives(quietIntervals: 4, exit: 0.0004, departure: .automotive)]
+        let traffic = try [betweenDrives(quietIntervals: 3, exit: 0.0008), betweenDrives(quietIntervals: 4, exit: 0.00004, direction: 1),
+                           betweenDrives(quietIntervals: 4, exit: 0.0008, direction: 1),
+                           betweenDrives(quietIntervals: 4, exit: 0.0008, departure: .automotive)]
         for day in traffic { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
     }
 
@@ -3118,7 +3119,7 @@ struct RouteChecks {
     private static func checkDrivingStops() throws {
         // Feed the live recorder, reopen its archive, then check both the timeline and the index.
         let start = Date(timeIntervalSince1970: 1_600_000_000)
-        func replay(shop: Bool, paused: Bool = false, creep: Double = 0, stopAndGo: Bool = false, restore: Bool = false, inVehicle: Bool = false, crawlBefore: Bool = false, crawlAfter: Bool = false, distantSignalLoss: Bool = false, latePause: Bool = false, resumeWhileMoving: Bool = false) throws {
+        func replay(shop: Bool, paused: Bool = false, creep: Double = 0, stopAndGo: Bool = false, restore: Bool = false, inVehicle: Bool = false, crawlBefore: Bool = false, crawlAfter: Bool = false, distantSignalLoss: Bool = false, latePause: Bool = false, resumeWhileMoving: Bool = false, queueAdvanced: Bool = false) throws {
             let config = ModelConfiguration(isStoredInMemoryOnly: true)
             let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, configurations: config)
             var recorder = AutomaticTrips(context: store.mainContext)
@@ -3157,10 +3158,11 @@ struct RouteChecks {
                 }
             }
             if paused {
-                try move(25)
+                try move(queueAdvanced ? 300 : 25)
                 time.addTimeInterval(5)
                 try fix(0, paused: true)
                 time.addTimeInterval(870)
+                if queueAdvanced { x += 35 }
                 if restore { try reopen() }
                 try fix(0)
             } else if stopAndGo {
@@ -3210,6 +3212,7 @@ struct RouteChecks {
         try replay(shop: false, crawlAfter: true)
         try replay(shop: false, crawlBefore: true, crawlAfter: true)
         try replay(shop: false, paused: true, crawlBefore: true, crawlAfter: true)
+        try replay(shop: false, paused: true, crawlBefore: true, crawlAfter: true, queueAdvanced: true)
         try replay(shop: false, crawlBefore: true, latePause: true)
         try replay(shop: false, restore: true, crawlBefore: true, latePause: true)
         try replay(shop: false, crawlBefore: true, latePause: true, resumeWhileMoving: true)

@@ -253,6 +253,23 @@ struct ArrivalMotion {
         return arriving.supportsVisit || leaving.supportsVisit
     }
 
+    /// Compare the measured walks on either side of a pause. Both observations
+    /// are stored facing out from the venue, even when their origins are different.
+    static func retracesApproach(arriving: Self, leaving: Self) -> Bool {
+        guard let entry = arriving.walkOrigin, let approach = arriving.walkEnd,
+              let exit = leaving.walkOrigin, let departure = leaving.walkEnd else { return false }
+        func bearing(from start: CLLocation, to end: CLLocation) -> Double {
+            let radians = Double.pi / 180
+            let a = start.coordinate.latitude * radians, b = end.coordinate.latitude * radians
+            let delta = (end.coordinate.longitude - start.coordinate.longitude) * radians
+            return atan2(sin(delta) * cos(b), cos(a) * sin(b) - sin(a) * cos(b) * cos(delta))
+        }
+        let alignment = cos(bearing(from: entry, to: approach) - bearing(from: exit, to: departure))
+        // Each walk must retrace the other's direction by more than its own uncertainty.
+        return alignment * entry.distance(from: approach) >= max(8, entry.horizontalAccuracy + approach.horizontalAccuracy) &&
+            alignment * exit.distance(from: departure) >= max(8, exit.horizontalAccuracy + departure.horizontalAccuracy)
+    }
+
     /// Scan observed movement outward from a stop. A permitted gap may connect
     /// two searches, but the missing interval cannot establish walking distance or time.
     static func adjacent<S: Sequence, ID>(

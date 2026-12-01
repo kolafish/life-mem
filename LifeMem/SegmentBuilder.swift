@@ -294,7 +294,7 @@ enum SegmentBuilder {
             !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) {
             // A venue can have separate entrances. Require both observed walks and
             // independent time at rest before the suspension to distinguish slow traffic.
-            guard arriving.supportsVisit, leaving.supportsVisit, let walk = arriving.walkOrigin,
+            guard ArrivalMotion.retracesApproach(arriving: arriving, leaving: leaving), let walk = arriving.walkOrigin,
                   next.fix.distance(from: anchor.fix) >= max(25, next.accuracy + anchor.accuracy),
                   settledBeforePause(in: points[first..<resume], after: walk.timestamp) else { return false }
         }
