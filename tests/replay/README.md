@@ -5,17 +5,20 @@
 ## 命令
 
 ```sh
-# 1. 从本机复制的 routes.store 导出脱敏轨迹（坐标平移到赤道并随机旋转）
+# 1. 从本机复制的 routes.store 导出脱敏轨迹（球面旋转至赤道并保留亚秒时间戳；可选 --shift-days N 平移日期）
 ./tests/replay/run.sh export tests/replay/private/store tests/replay/private/trace.json
 
 # 2. 按当前算法生成标注模板（包含识别出的停留及疑似停留的长空档）
 ./tests/replay/run.sh template tests/replay/private/trace.json tests/replay/private/truth.json
 
-# 3. 查看当前算法按天切分出的时间线
+# 3. 查看当前算法按天切分出的时间线（指定日期时包含跨午夜延续条目）
 ./tests/replay/run.sh show tests/replay/private/trace.json [yyyy-MM-dd]
 
 # 4. 对照标注打分（可传多组 trace/truth，也可用 --max-errors 设上限）
 ./tests/replay/run.sh eval tests/replay/private/trace.json tests/replay/private/truth.json
+
+# 5. 运行回放与评分器自检
+./tests/replay/run.sh self-test
 ```
 
 ## 标注格式（`truth.json`）

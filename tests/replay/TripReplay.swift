@@ -9,6 +9,7 @@ import SwiftData
 //   trip-replay template <trace.json> <truth.json>
 //   trip-replay show <trace.json> [yyyy-MM-dd]
 //   trip-replay eval [--max-errors N] <trace.json> <truth.json> [...]
+//   trip-replay self-test
 
 // MARK: - Trace format
 
@@ -64,7 +65,15 @@ struct TripReplay {
         let args = Array(CommandLine.arguments.dropFirst())
         switch args.first {
         case "export" where args.count == 3 || (args.count == 5 && args[3] == "--shift-days"):
-            let shiftDays = args.count == 5 ? (Int(args[4]) ?? 0) : 0
+            let shiftDays: Int
+            if args.count == 5 {
+                guard let parsed = Int(args[4]) else {
+                    fail("invalid --shift-days value '\(args[4])'; expected an integer", code: 2)
+                }
+                shiftDays = parsed
+            } else {
+                shiftDays = 0
+            }
             try export(store: URL(fileURLWithPath: args[1]), to: URL(fileURLWithPath: args[2]), shiftDays: shiftDays)
         case "template" where args.count == 3:
             try template(trace: URL(fileURLWithPath: args[1]), truth: URL(fileURLWithPath: args[2]))
@@ -73,7 +82,10 @@ struct TripReplay {
         case "eval":
             var pairs = Array(args.dropFirst())
             var maxErrors: Int?
-            if pairs.count >= 2, pairs[0] == "--max-errors", let limit = Int(pairs[1]) {
+            if let first = pairs.first, first == "--max-errors" {
+                guard pairs.count >= 2, let limit = Int(pairs[1]), limit >= 0 else {
+                    fail("invalid --max-errors value; expected a non-negative integer", code: 2)
+                }
                 maxErrors = limit
                 pairs = Array(pairs.dropFirst(2))
             }
@@ -89,12 +101,18 @@ struct TripReplay {
                 total.printSummary()
             }
             if let maxErrors, total.errors > maxErrors {
-                FileHandle.standardError.write(Data("error: total ERRORS \(total.errors) exceeds --max-errors \(maxErrors)\n".utf8))
-                exit(1)
+                fail("total ERRORS \(total.errors) exceeds --max-errors \(maxErrors)", code: 1)
             }
+        case "self-test" where args.count == 1:
+            try runSelfTests()
         default:
             printUsageAndExit()
         }
+    }
+
+    private static func fail(_ message: String, code: Int32) -> Never {
+        FileHandle.standardError.write(Data("error: \(message)\n".utf8))
+        exit(code)
     }
 
     private static func printUsageAndExit() -> Never {
@@ -104,6 +122,7 @@ struct TripReplay {
           trip-replay template <trace.json> <truth.json>
           trip-replay show <trace.json> [yyyy-MM-dd]
           trip-replay eval [--max-errors N] <trace.json> <truth.json> [<trace.json> <truth.json> ...]
+          trip-replay self-test
 
         """.utf8))
         exit(2)
@@ -115,6 +134,10 @@ struct TripReplay {
 extension TripReplay {
     @MainActor
     static func export(store: URL, to output: URL, shiftDays: Int = 0) throws {
+        let primary = store.appending(path: "routes.store")
+        guard FileManager.default.fileExists(atPath: primary.path) else {
+            fail("missing source store at \(primary.path)", code: 1)
+        }
         // Work on a private copy so the pulled database (and its WAL) is never modified.
         let copy = FileManager.default.temporaryDirectory.appending(path: "trip-replay-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
@@ -132,7 +155,7 @@ extension TripReplay {
         let routes = try container.mainContext.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt)]))
         let all = routes.flatMap(\.points)
         guard let origin = all.min(by: { $0.timestamp < $1.timestamp }) else {
-            print("store has no points"); return
+            fail("store at \(primary.path) has no points to export", code: 1)
         }
         let shift = TimeInterval(shiftDays) * 86_400
         let anonymizer = Anonymizer(origin: origin.coordinate)
@@ -154,24 +177,47 @@ extension TripReplay {
                 }
             )
         })
-        try encoder().encode(trace).write(to: output)
+        try encoder().encode(trace).write(to: output, options: .atomic)
         print("exported \(routes.count) routes, \(all.count) points -> \(output.path)")
     }
 
-    /// Moves the trace to the equator with a random rotation. Distances between
-    /// nearby points are preserved, so the segmentation sees the same geometry.
+    /// Applies a single SO(3) rotation on the unit sphere, moving `origin` to (0, 0)
+    /// with a random compass heading. Great-circle distances and antimeridian crossings
+    /// are preserved exactly.
     struct Anonymizer {
-        let origin: CLLocationCoordinate2D
-        let angle = Double.random(in: 0..<(2 * .pi))
-        private let radius = 6_371_000.0
+        private let r0: (Double, Double, Double)
+        private let r1: (Double, Double, Double)
+        private let r2: (Double, Double, Double)
+
+        init(origin: CLLocationCoordinate2D, angle: Double = Double.random(in: 0..<(2 * .pi))) {
+            let deg = Double.pi / 180
+            let lat = origin.latitude * deg
+            let lon = origin.longitude * deg
+            let sinLat = sin(lat), cosLat = cos(lat)
+            let sinLon = sin(lon), cosLon = cos(lon)
+
+            // Basis at origin: u = radial (maps to +x), e = local east, n = local north.
+            let u = (cosLat * cosLon, cosLat * sinLon, sinLat)
+            let e = (-sinLon, cosLon, 0.0)
+            let n = (-sinLat * cosLon, -sinLat * sinLon, cosLat)
+
+            let c = cos(angle), s = sin(angle)
+            r0 = u
+            r1 = (c * e.0 - s * n.0, c * e.1 - s * n.1, c * e.2 - s * n.2)
+            r2 = (s * e.0 + c * n.0, s * e.1 + c * n.1, s * e.2 + c * n.2)
+        }
 
         func map(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
-            let radians = Double.pi / 180
-            let east = (coordinate.longitude - origin.longitude) * radians * cos(origin.latitude * radians) * radius
-            let north = (coordinate.latitude - origin.latitude) * radians * radius
-            let x = east * cos(angle) - north * sin(angle)
-            let y = east * sin(angle) + north * cos(angle)
-            return CLLocationCoordinate2D(latitude: y / radius / radians, longitude: x / radius / radians)
+            let deg = Double.pi / 180
+            let lat = coordinate.latitude * deg
+            let lon = coordinate.longitude * deg
+            let p = (cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat))
+            let x = r0.0 * p.0 + r0.1 * p.1 + r0.2 * p.2
+            let y = r1.0 * p.0 + r1.1 * p.1 + r1.2 * p.2
+            let z = r2.0 * p.0 + r2.1 * p.1 + r2.2 * p.2
+            let outLat = asin(min(1, max(-1, z))) / deg
+            let outLon = atan2(y, x) / deg
+            return CLLocationCoordinate2D(latitude: outLat, longitude: outLon)
         }
     }
 }
@@ -185,6 +231,7 @@ struct PredictedTimeline {
         let interval: DateInterval
         var distance: Double = 0
         var detail = ""
+        var sourceKey: String? = nil
     }
 
     var items: [Item]
@@ -192,15 +239,34 @@ struct PredictedTimeline {
 }
 
 extension TripReplay {
+    private static func isoFormatter(fractionalSeconds: Bool) -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = fractionalSeconds
+            ? [.withInternetDateTime, .withFractionalSeconds]
+            : [.withInternetDateTime]
+        return formatter
+    }
+
     static func decoder() -> JSONDecoder {
+        let fractional = isoFormatter(fractionalSeconds: true)
+        let whole = isoFormatter(fractionalSeconds: false)
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            if let date = fractional.date(from: raw) ?? whole.date(from: raw) { return date }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "invalid ISO-8601 date: \(raw)")
+        }
         return decoder
     }
 
     static func encoder() -> JSONEncoder {
+        let fractional = isoFormatter(fractionalSeconds: true)
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(fractional.string(from: date))
+        }
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return encoder
     }
@@ -223,7 +289,7 @@ extension TripReplay {
             context.insert(route)
             var previous: Date?
             var spanStart: Date?
-            for item in source.points {
+            for item in source.points.sorted(by: { $0.t < $1.t }) {
                 let location = CLLocation(coordinate: .init(latitude: item.lat, longitude: item.lon), altitude: 0,
                                           horizontalAccuracy: item.acc, verticalAccuracy: -1, timestamp: item.t)
                 let point = RoutePoint(location: location, mode: TravelMode(rawValue: item.mode) ?? .unknown,
@@ -250,35 +316,90 @@ extension TripReplay {
         for day in review.days {
             for entry in day.entries {
                 let interval = DateInterval(start: entry.startedAt, end: max(entry.startedAt, entry.endedAt))
+                let sourceKey = entry.memoryKey?.value ?? entry.journalKey
                 if let stay = entry.stay {
                     let candidate = stay.isCandidate == true || (stay.isInferred == true && stay.visitName == nil) ||
                         entry.memoryKey?.value.contains("pause") == true
                     items.append(.init(kind: candidate ? .candidate : .stay, interval: interval,
-                                       detail: stay.isIntermediatePause == true ? "intermediate" : ""))
+                                       detail: stay.isIntermediatePause == true ? "intermediate" : "",
+                                       sourceKey: sourceKey))
                 } else if entry.kind == .trip {
                     let distance = entry.segments.reduce(0) { $0 + $1.distanceMeters }
                     let modes = Set(entry.moves.map(\.mode.rawValue)).sorted().joined(separator: "+")
-                    items.append(.init(kind: .trip, interval: interval, distance: distance, detail: modes))
+                    items.append(.init(kind: .trip, interval: interval, distance: distance, detail: modes,
+                                       sourceKey: sourceKey))
                 }
             }
             for gap in day.gaps where gapKeys.insert(gap.key.value).inserted {
-                items.append(.init(kind: .gap, interval: gap.interval, distance: gap.endpointDistance ?? 0))
+                items.append(.init(kind: .gap, interval: gap.interval, distance: gap.endpointDistance ?? 0,
+                                   sourceKey: gap.key.value))
             }
         }
-        // A trip or stay crossing midnight appears once per day. Join touching pieces of the same kind.
-        items.sort { $0.interval.start == $1.interval.start ? $0.kind.rawValue < $1.kind.rawValue : $0.interval.start < $1.interval.start }
+        // A trip or stay crossing midnight appears once per day. Join only matching source entries.
+        items.sort {
+            if $0.interval.start != $1.interval.start { return $0.interval.start < $1.interval.start }
+            if $0.kind.rawValue != $1.kind.rawValue { return $0.kind.rawValue < $1.kind.rawValue }
+            return ($0.sourceKey ?? "") < ($1.sourceKey ?? "")
+        }
         var joined: [PredictedTimeline.Item] = []
         for item in items {
-            if let index = joined.lastIndex(where: { $0.kind == item.kind }), item.kind != .gap,
-               let midnight = Optional(calendar.startOfDay(for: item.interval.start)),
-               joined[index].interval.end == midnight, item.interval.start == midnight {
-                joined[index] = .init(kind: item.kind, interval: DateInterval(start: joined[index].interval.start, end: item.interval.end),
-                                      distance: joined[index].distance + item.distance, detail: joined[index].detail)
+            let midnight = calendar.startOfDay(for: item.interval.start)
+            if item.kind != .gap, item.interval.start == midnight, let key = item.sourceKey,
+               let index = joined.lastIndex(where: { $0.kind == item.kind && $0.sourceKey == key && $0.interval.end == midnight }) {
+                let mergedModes = Set((joined[index].detail + "+" + item.detail)
+                    .split(separator: "+").map(String.init)).sorted().joined(separator: "+")
+                joined[index] = .init(kind: item.kind,
+                                      interval: DateInterval(start: joined[index].interval.start, end: item.interval.end),
+                                      distance: joined[index].distance + item.distance,
+                                      detail: item.kind == .trip ? mergedModes : joined[index].detail,
+                                      sourceKey: key)
                 continue
             }
             joined.append(item)
         }
-        return PredictedTimeline(items: joined, observed: observed.sorted { $0.start < $1.start })
+        return PredictedTimeline(items: joined, observed: IntervalMath.merge(observed))
+    }
+}
+
+// MARK: - Interval utilities
+
+enum IntervalMath {
+    static func merge(_ intervals: [DateInterval]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        for interval in intervals.sorted(by: { $0.start < $1.start }) {
+            if let last = result.last, interval.start <= last.end {
+                result[result.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                result.append(interval)
+            }
+        }
+        return result
+    }
+
+    static func overlap(_ a: DateInterval, _ b: DateInterval) -> TimeInterval {
+        a.intersection(with: b)?.duration ?? 0
+    }
+
+    static func subtract(_ excluded: [DateInterval], from interval: DateInterval) -> [DateInterval] {
+        guard !excluded.isEmpty else { return [interval] }
+        var pieces = [interval]
+        for cut in excluded {
+            var next: [DateInterval] = []
+            for piece in pieces {
+                if cut.end <= piece.start || cut.start >= piece.end {
+                    next.append(piece)
+                    continue
+                }
+                if piece.start < cut.start { next.append(DateInterval(start: piece.start, end: cut.start)) }
+                if cut.end < piece.end { next.append(DateInterval(start: cut.end, end: piece.end)) }
+            }
+            pieces = next
+        }
+        return pieces
+    }
+
+    static func subtract(_ excluded: [DateInterval], from intervals: [DateInterval]) -> [DateInterval] {
+        intervals.flatMap { subtract(excluded, from: $0) }
     }
 }
 
@@ -298,16 +419,32 @@ extension TripReplay {
         let trace = try decoder().decode(ReplayTrace.self, from: Data(contentsOf: url))
         let timeline = try predict(trace)
         let zone = TimeZone(identifier: trace.timeZone) ?? .current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
         let stamp = formatter(zone, "MM-dd HH:mm:ss")
         let dayFormat = formatter(zone, "yyyy-MM-dd")
+        var dayWindow: DateInterval?
+        if let day {
+            guard let start = dayFormat.date(from: day),
+                  let window = calendar.dateInterval(of: .day, for: start) else {
+                fail("invalid day '\(day)'; expected yyyy-MM-dd", code: 2)
+            }
+            dayWindow = window
+        }
         var currentDay = ""
         var counts: [PredictedTimeline.Item.Kind: Int] = [:]
-        for item in timeline.items where day == nil || dayFormat.string(from: item.interval.start) == day {
-            let itemDay = dayFormat.string(from: item.interval.start)
-            if itemDay != currentDay {
+        for item in timeline.items {
+            if let window = dayWindow {
+                let overlaps = item.interval.duration > 0
+                    ? (item.interval.start < window.end && item.interval.end > window.start)
+                    : (window.start <= item.interval.start && item.interval.start < window.end)
+                guard overlaps else { continue }
+            }
+            let heading = day ?? dayFormat.string(from: item.interval.start)
+            if heading != currentDay {
                 if !currentDay.isEmpty { print("") }
-                print("== \(itemDay)")
-                currentDay = itemDay
+                print("== \(heading)")
+                currentDay = heading
             }
             counts[item.kind, default: 0] += 1
             let minutes = Int((item.interval.duration / 60).rounded())
@@ -320,7 +457,7 @@ extension TripReplay {
     @MainActor
     static func template(trace url: URL, truth output: URL) throws {
         guard !FileManager.default.fileExists(atPath: output.path) else {
-            print("\(output.path) already exists; refusing to overwrite labels"); exit(1)
+            fail("\(output.path) already exists; refusing to overwrite labels", code: 1)
         }
         let trace = try decoder().decode(ReplayTrace.self, from: Data(contentsOf: url))
         let timeline = try predict(trace)
@@ -350,17 +487,21 @@ extension TripReplay {
         let truth = ReplayTruth(timeZone: trace.timeZone, stays: seeded.map(\.1), unknown: [])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(truth).write(to: output)
+        try encoder.encode(truth).write(to: output, options: .atomic)
         print("wrote \(seeded.count) candidate stays to \(output.path). Edit them to match what really happened.")
     }
 
     @MainActor
     static func evaluate(trace traceURL: URL, truth truthURL: URL) throws -> Score {
         let trace = try decoder().decode(ReplayTrace.self, from: Data(contentsOf: traceURL))
+        guard trace.routes.contains(where: { !$0.points.isEmpty }) else {
+            throw NSError(domain: "TripReplay", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "trace \(traceURL.lastPathComponent) contains no points"])
+        }
         let truth = try JSONDecoder().decode(ReplayTruth.self, from: Data(contentsOf: truthURL))
         let timeline = try predict(trace)
         let zone = TimeZone(identifier: truth.timeZone) ?? .current
-        let score = try Score(timeline: timeline, truth: truth, zone: zone)
+        let score = try Score(timeline: timeline, truth: truth, zone: zone, sourceName: traceURL.lastPathComponent)
         print("== \(traceURL.lastPathComponent)")
         score.printSummary()
         return score
@@ -370,6 +511,8 @@ extension TripReplay {
 // MARK: - Scoring
 
 struct Score {
+    static let minimumTripDuration: TimeInterval = 30
+
     var truthStays = 0, truthTrips = 0
     var predictedTrips = 0, predictedStays = 0, predictedCandidates = 0
     var splitTrips = 0, mergedTrips = 0, missedTrips = 0, falseTrips = 0
@@ -380,41 +523,69 @@ struct Score {
 
     init() {}
 
-    init(timeline: PredictedTimeline, truth: ReplayTruth, zone: TimeZone) throws {
-        let format = TripReplay.formatter(zone)
+    init(timeline: PredictedTimeline, truth: ReplayTruth, zone: TimeZone, sourceName: String = "trace") throws {
+        let formatMinute = TripReplay.formatter(zone, "yyyy-MM-dd HH:mm")
+        let formatSecond = TripReplay.formatter(zone, "yyyy-MM-dd HH:mm:ss")
+        func parse(_ text: String) -> Date? { formatSecond.date(from: text) ?? formatMinute.date(from: text) }
         func window(_ item: ReplayTruth.Window) throws -> DateInterval {
-            guard let start = format.date(from: item.start), let end = format.date(from: item.end), start < end else {
+            guard let start = parse(item.start), let end = parse(item.end), start < end else {
                 throw NSError(domain: "TripReplay", code: 1, userInfo: [NSLocalizedDescriptionKey: "bad window \(item.start) – \(item.end)"])
             }
             return DateInterval(start: start, end: end)
         }
-        let stays = try truth.stays.map(window).sorted { $0.start < $1.start }
-        for (a, b) in zip(stays, stays.dropFirst()) where a.end > b.start {
-            throw NSError(domain: "TripReplay", code: 2, userInfo: [NSLocalizedDescriptionKey: "overlapping truth stays at \(format.string(from: b.start))"])
+        let rawStays = try truth.stays.map(window).sorted { $0.start < $1.start }
+        for (a, b) in zip(rawStays, rawStays.dropFirst()) where a.end > b.start {
+            throw NSError(domain: "TripReplay", code: 2, userInfo: [NSLocalizedDescriptionKey: "overlapping truth stays at \(formatMinute.string(from: b.start))"])
         }
-        let unknown = try (truth.unknown ?? []).map(window)
+        let unknown = IntervalMath.merge(try (truth.unknown ?? []).map(window))
+        let mergedObserved = IntervalMath.merge(timeline.observed)
+        guard let first = mergedObserved.first?.start, let last = mergedObserved.last?.end else {
+            throw NSError(domain: "TripReplay", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(sourceName) has no observed intervals"])
+        }
+
         let stamp = TripReplay.formatter(zone, "MM-dd HH:mm")
         func describe(_ interval: DateInterval) -> String { "\(stamp.string(from: interval.start))–\(stamp.string(from: interval.end))" }
-        func overlap(_ a: DateInterval, _ b: DateInterval) -> TimeInterval { a.intersection(with: b)?.duration ?? 0 }
-        func observed(_ interval: DateInterval) -> TimeInterval { timeline.observed.reduce(0) { $0 + overlap($1, interval) } }
-        func excluded(_ interval: DateInterval) -> Bool { unknown.contains { overlap($0, interval) >= interval.duration / 2 } }
+        func overlap(_ a: DateInterval, _ b: DateInterval) -> TimeInterval { IntervalMath.overlap(a, b) }
 
-        guard let first = timeline.observed.first?.start, let last = timeline.observed.last?.end else { return }
-        // Truth trips: intervals between consecutive stays. Split into observed vs unrecorded.
-        var bounds = [first] + stays.flatMap { [$0.start, $0.end] } + [last]
+        // Subtract merged `unknown` intervals from observations, truth, and predictions.
+        let activeObserved = IntervalMath.subtract(unknown, from: mergedObserved)
+        func observed(_ interval: DateInterval) -> TimeInterval {
+            activeObserved.reduce(0) { $0 + overlap($1, interval) }
+        }
+        func trimItem(_ item: PredictedTimeline.Item) -> [PredictedTimeline.Item] {
+            let pieces = IntervalMath.subtract(unknown, from: item.interval)
+            let totalDuration = item.interval.duration
+            return pieces.compactMap { piece in
+                guard piece.duration > 0 else { return nil }
+                let ratio = totalDuration > 0 ? (piece.duration / totalDuration) : 1
+                return PredictedTimeline.Item(kind: item.kind, interval: piece,
+                                              distance: item.distance * ratio, detail: item.detail,
+                                              sourceKey: item.sourceKey)
+            }
+        }
+
+        let activeStays = IntervalMath.subtract(unknown, from: rawStays).filter { $0.duration > 0 }
+        // Truth trips: intervals between consecutive stays, clipped to [first, last], with `unknown` removed.
+        var bounds = [first] + rawStays.flatMap { [$0.start, $0.end] } + [last]
         bounds = bounds.map { min(max($0, first), last) }
         var trips: [DateInterval] = []
         var unrecordedTrips: [DateInterval] = []
         for index in stride(from: 0, to: bounds.count - 1, by: 2) where bounds[index] < bounds[index + 1] {
-            let trip = DateInterval(start: bounds[index], end: bounds[index + 1])
-            guard !excluded(trip) else { continue }
-            if observed(trip) >= 60 { trips.append(trip) }
-            else if trip.duration >= 60 { unrecordedTrips.append(trip) }
+            let rawTrip = DateInterval(start: bounds[index], end: bounds[index + 1])
+            for piece in IntervalMath.subtract(unknown, from: rawTrip) {
+                if observed(piece) >= Self.minimumTripDuration {
+                    trips.append(piece)
+                } else if piece.duration >= Self.minimumTripDuration {
+                    unrecordedTrips.append(piece)
+                }
+            }
         }
-        let activeStays = stays.filter { !excluded($0) }
-        let predictedTrips = timeline.items.filter { $0.kind == .trip && !excluded($0.interval) }
-        let predictedStays = timeline.items.filter { ($0.kind == .stay || $0.kind == .candidate) && !excluded($0.interval) }
-        let gaps = timeline.items.filter { $0.kind == .gap && !excluded($0.interval) }
+
+        let trimmedItems = timeline.items.flatMap(trimItem)
+        let predictedTrips = trimmedItems.filter { $0.kind == .trip && $0.interval.duration >= Self.minimumTripDuration }
+        let predictedStays = trimmedItems.filter { $0.kind == .stay || $0.kind == .candidate }
+        let gaps = trimmedItems.filter { $0.kind == .gap }
+
         truthTrips = trips.count
         truthStays = activeStays.count
         self.predictedTrips = predictedTrips.count
@@ -423,7 +594,9 @@ struct Score {
 
         func significantTripOverlap(_ a: DateInterval, _ b: DateInterval) -> Bool {
             let shared = overlap(a, b)
-            return shared >= 60 && shared >= 0.2 * min(a.duration, b.duration)
+            let shorter = min(a.duration, b.duration)
+            let floor = min(60, 0.5 * shorter)
+            return shared >= floor && shared >= 0.2 * shorter
         }
         for trip in trips {
             let parts = predictedTrips.filter { significantTripOverlap($0.interval, trip) }
@@ -471,7 +644,7 @@ struct Score {
             gapMinutes += gap.interval.duration / 60
             let middle = gap.interval.start.addingTimeInterval(gap.interval.duration / 2)
             let coversUnrecorded = unrecordedTrips.contains { overlap($0, gap.interval) >= 0.5 * min($0.duration, gap.interval.duration) }
-            if stays.contains(where: { $0.contains(middle) }) {
+            if activeStays.contains(where: { $0.contains(middle) }) {
                 gapRowsInStay += 1
                 spuriousGaps += 1
             } else if trips.contains(where: { $0.contains(middle) }) {
@@ -515,5 +688,126 @@ struct Score {
         print(String(format: "gaps:  total %d | spurious %d (%.0fmin; %d inside stays, %d inside trips)", gapRows, spuriousGaps, gapMinutes, gapRowsInStay, gapRowsInTrip))
         print("ERRORS \(errors)")
         for note in notes { print("  - \(note)") }
+    }
+}
+
+// MARK: - Self-tests
+
+extension TripReplay {
+    @MainActor
+    static func runSelfTests() throws {
+        let zone = TimeZone(identifier: "Asia/Shanghai")!
+        let fmt = formatter(zone, "yyyy-MM-dd HH:mm:ss")
+        func date(_ s: String) -> Date { fmt.date(from: s)! }
+
+        // 1. Partial `unknown` window subtracts only the unknown slice.
+        do {
+            let timeline = PredictedTimeline(
+                items: [.init(kind: .trip, interval: DateInterval(start: date("2026-01-10 11:00:00"), end: date("2026-01-10 12:00:00")), distance: 5000)],
+                observed: [DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 12:00:00"))]
+            )
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [],
+                                    unknown: [.init(start: "2026-01-10 09:00", end: "2026-01-10 11:00")])
+            let score = try Score(timeline: timeline, truth: truth, zone: zone)
+            precondition(score.truthTrips == 1 && score.falseTrips == 0 && score.errors == 0)
+        }
+
+        // 2. Short 45s trip matches consistently on both sides.
+        do {
+            let span = DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 09:00:45"))
+            let timeline = PredictedTimeline(
+                items: [.init(kind: .trip, interval: span, distance: 60)],
+                observed: [span]
+            )
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [])
+            let score = try Score(timeline: timeline, truth: truth, zone: zone)
+            precondition(score.truthTrips == 1 && score.predictedTrips == 1 && score.falseTrips == 0 && score.errors == 0)
+        }
+
+        // 3. Overlapping observed intervals merge cleanly for upper bound and duration.
+        do {
+            let full = DateInterval(start: date("2026-01-10 09:00:00"), end: date("2026-01-10 12:00:00"))
+            let nested = DateInterval(start: date("2026-01-10 09:10:00"), end: date("2026-01-10 09:15:00"))
+            let timeline = PredictedTimeline(
+                items: [.init(kind: .trip, interval: full, distance: 10000)],
+                observed: [full, nested]
+            )
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [])
+            let score = try Score(timeline: timeline, truth: truth, zone: zone)
+            precondition(score.truthTrips == 1 && score.errors == 0)
+        }
+
+        // 4. Empty observed timeline throws an error instead of returning zero errors.
+        do {
+            let timeline = PredictedTimeline(items: [], observed: [])
+            let truth = ReplayTruth(timeZone: zone.identifier, stays: [.init(start: "2026-01-10 09:00", end: "2026-01-10 10:00")])
+            var threw = false
+            do { _ = try Score(timeline: timeline, truth: truth, zone: zone) } catch { threw = true }
+            precondition(threw)
+        }
+
+        // 5. Spherical anonymizer preserves great-circle distances across the ±180° antimeridian and high latitudes.
+        do {
+            let a = CLLocationCoordinate2D(latitude: 60.0, longitude: 179.999)
+            let b = CLLocationCoordinate2D(latitude: 60.0, longitude: -179.999)
+            let c = CLLocationCoordinate2D(latitude: 10.0, longitude: -175.0)
+            let anonymizer = Anonymizer(origin: a, angle: 1.23)
+            let ma = anonymizer.map(a), mb = anonymizer.map(b), mc = anonymizer.map(c)
+            precondition(CLLocationCoordinate2DIsValid(ma) && CLLocationCoordinate2DIsValid(mb) && CLLocationCoordinate2DIsValid(mc))
+            let origAB = CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+            let rotAB = CLLocation(latitude: ma.latitude, longitude: ma.longitude).distance(from: CLLocation(latitude: mb.latitude, longitude: mb.longitude))
+            precondition(abs(origAB - rotAB) < 1.0)
+            let origAC = CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+            let rotAC = CLLocation(latitude: ma.latitude, longitude: ma.longitude).distance(from: CLLocation(latitude: mc.latitude, longitude: mc.longitude))
+            precondition(abs(origAC - rotAC) / origAC < 0.005)
+        }
+
+        // 6. Sub-second ISO-8601 round-trip preserves fractional seconds and decodes whole-second inputs.
+        do {
+            let t0 = Date(timeIntervalSince1970: 1_768_000_000.0)
+            let t1 = Date(timeIntervalSince1970: 1_768_000_090.2)
+            let sample = ReplayTrace(timeZone: zone.identifier, routes: [
+                .init(id: UUID(), startedAt: t0, isAutomatic: true, isFinished: true, points: [
+                    .init(t: t0, lat: 0, lon: 0, acc: 5, mode: "walking", newSegment: true),
+                    .init(t: t1, lat: 0, lon: 0.001, acc: 5, mode: "walking", newSegment: false)
+                ])
+            ])
+            let data = try encoder().encode(sample)
+            let roundTripped = try decoder().decode(ReplayTrace.self, from: data)
+            let delta = roundTripped.routes[0].points[1].t.timeIntervalSince(roundTripped.routes[0].points[0].t)
+            precondition(abs(delta - 90.2) < 0.005)
+            let wholeJSON = Data("{\"version\":1,\"timeZone\":\"UTC\",\"routes\":[{\"id\":\"\(UUID().uuidString)\",\"startedAt\":\"2026-01-10T00:00:00Z\",\"isFinished\":true,\"points\":[]}]}".utf8)
+            _ = try decoder().decode(ReplayTrace.self, from: wholeJSON)
+        }
+
+        // 7. Two independent routes crossing midnight simultaneously stay distinct and join their own halves.
+        do {
+            let r1 = UUID(), r2 = UUID()
+            let tA0 = date("2026-01-10 23:50:00"), tA1 = date("2026-01-11 00:10:00")
+            let tB0 = date("2026-01-10 23:55:00"), tB1 = date("2026-01-11 00:15:00")
+            func walk(_ start: Date, _ end: Date, lat: Double) -> [ReplayTrace.Point] {
+                var pts: [ReplayTrace.Point] = []
+                var cur = start
+                var step = 0
+                while cur <= end {
+                    pts.append(.init(t: cur, lat: lat, lon: Double(step) * 0.0005, acc: 5, mode: "walking",
+                                     newSegment: step == 0, run: step == 0))
+                    cur = cur.addingTimeInterval(60)
+                    step += 1
+                }
+                return pts
+            }
+            let trace = ReplayTrace(timeZone: zone.identifier, routes: [
+                .init(id: r1, startedAt: tA0, isAutomatic: false, isFinished: true, points: walk(tA0, tA1, lat: 0)),
+                .init(id: r2, startedAt: tB0, isAutomatic: false, isFinished: true, points: walk(tB0, tB1, lat: 0.05))
+            ])
+            let timeline = try predict(trace)
+            let trips = timeline.items.filter { $0.kind == .trip }
+            precondition(trips.count == 2)
+            precondition(trips[0].interval.start == tA0 && trips[0].interval.end == tA1)
+            precondition(trips[1].interval.start == tB0 && trips[1].interval.end == tB1)
+        }
+
+        print("Passed TripReplay self-tests.")
     }
 }
