@@ -5,7 +5,7 @@
 ## 命令
 
 ```sh
-# 1. 从本机复制的 routes.store 导出脱敏轨迹（球面旋转至赤道并保留亚秒时间戳；可选 --shift-days N 平移日期）
+# 1. 从本机复制的 routes.store 导出脱敏轨迹（球面旋转至赤道并保留双精度时间戳；可选 --shift-days N 平移日期）
 ./tests/replay/run.sh export tests/replay/private/store tests/replay/private/trace.json
 
 # 2. 按当前算法生成标注模板（包含识别出的停留及疑似停留的长空档）
