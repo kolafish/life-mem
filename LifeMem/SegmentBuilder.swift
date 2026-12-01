@@ -83,7 +83,7 @@ enum SegmentBuilder {
 
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
-        savedPauseStarts: Set<ID> = [], preserveIntermediateLegs: Bool = false,
+        savedPauseStarts: Set<ID> = [], savedIntermediateStarts: Set<ID> = [], preserveIntermediateLegs: Bool = false,
         legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
         refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
@@ -97,7 +97,8 @@ enum SegmentBuilder {
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
                 if legacyJournal { return original }
-                let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts, preserveIntermediateLegs: preserveIntermediateLegs).flatMap { part -> [Slice<ID>] in
+                let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts, savedIntermediate: savedIntermediateStarts,
+                                            preserveIntermediateLegs: preserveIntermediateLegs).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
                     return indoorStays(in: rest)
                 }
@@ -148,7 +149,7 @@ enum SegmentBuilder {
     // Repeated stationary suspensions inside one compact footprint indicate a single
     // possible visit. Keep the unsampled intervals inferred and leave from the last
     // stationary fix (or its nearby restart) when outward movement begins.
-    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>,
+    private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>, savedIntermediate: Set<ID>,
                                            preserveIntermediateLegs: Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
@@ -185,8 +186,8 @@ enum SegmentBuilder {
             let owners = savedStarts.isEmpty ? [] : points[first...lastRest].indices.filter { savedStarts.contains(points[$0].id) }
             // Once a real departure separates two pauses, the intervening trip is
             // independently selectable. A later restart must not absorb those rows.
-            if preserveIntermediateLegs, owners.allSatisfy({ $0 == i - 1 }),
-               isIntermediateStop(in: points, start: start, resume: i, retained: savedStarts.contains(points[i - 1].id)) {
+            if preserveIntermediateLegs, owners.allSatisfy({ $0 == i - 1 && savedIntermediate.contains(points[$0].id) }),
+               isIntermediateStop(in: points, start: start, resume: i, retained: savedIntermediate.contains(points[i - 1].id)) {
                 i = end
                 continue
             }

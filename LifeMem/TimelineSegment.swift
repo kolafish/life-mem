@@ -137,7 +137,7 @@ struct RouteReviewDay: Identifiable {
     let entries: [RouteReviewEntry]
     var gaps: [TimelineGap] = []
     var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
-    var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+    var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
     var journalLayout: EarlierRouteLayout?
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
@@ -153,7 +153,7 @@ struct RouteReviewDay: Identifiable {
 
     func retainedContent(for layout: EarlierRouteLayout) -> (day: RouteReviewDay, fullDay: RouteReviewDay)? {
         guard let keys = retainedKeys[layout], !keys.isEmpty, let fullDay = earlierTimelines[layout]?.day(date) else { return nil }
-        let entries = fullDay.entries.filter { $0.memoryKey.map(keys.contains) == true }
+        let entries = fullDay.entries.filter { $0.memoryKey.map { keys.contains($0.value) } == true }
         return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries), fullDay)
     }
 
@@ -310,6 +310,7 @@ enum TimelineSegment: Identifiable {
 struct StayEvent: Identifiable, Codable, Sendable {
     let id: PersistentIdentifier
     var isInferred: Bool? = nil
+    var isIntermediatePause: Bool? = nil
     var sourceArrivalID: UUID? = nil
     var visitName: String? = nil
     var isCandidate: Bool? = nil

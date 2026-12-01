@@ -249,7 +249,7 @@ struct RouteReview {
 
     fileprivate struct Contribution {
         let routeID: UUID
-        var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+        var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
         var earlierLayouts: [EarlierRouteLayout: () -> Contribution] = [:]
         var spans: [TimelineGap.Span] = []
         var annotatedKeys: Set<String> = []
@@ -341,7 +341,7 @@ struct RouteReview {
             }
         }
         var timelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
-        var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+        var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
         for layout in EarlierRouteLayout.allCases where contributions.contains(where: { $0.earlierLayouts[layout] != nil }) {
             timelines[layout] = LegacyJournalTimeline {
                 let original = contributions.map { $0.earlierLayouts[layout]?() ?? $0 }
@@ -352,8 +352,9 @@ struct RouteReview {
         }
         if !shortened.isEmpty {
             let annotated = Set(sources.flatMap(\.annotatedKeys))
-            retainedKeys[.indoor, default: []].formUnion(shortened.keys.filter { annotated.contains($0.value) })
+            retainedKeys[.indoor, default: []].formUnion(shortened.keys.map(\.value).filter(annotated.contains))
         }
+        let changedAnnotations = Set(contributions.filter { $0.earlierLayouts[.indoor] != nil }.flatMap(\.annotatedKeys))
         let stayIntervals = inferred.map { DateInterval(start: $0.startedAt, end: $0.endedAt) } +
             entriesByDay.values.flatMap { rows in rows.compactMap { _, entry -> DateInterval? in
                 guard let stay = entry.stay else { return nil }
@@ -377,7 +378,14 @@ struct RouteReview {
                     entries[index].followsGap = true
                 }
             }
-            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retainedKeys)
+            var retained = retainedKeys
+            if !changedAnnotations.isEmpty {
+                // Look up missing owners in the actual previous layout, including
+                // legs that were already refined before single pauses were recognized.
+                let visible = Set(entries.compactMap { $0.memoryKey?.value })
+                retained[.indoor, default: []].formUnion(changedAnnotations.subtracting(visible).subtracting(retained[.original] ?? []))
+            }
+            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained)
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
@@ -403,8 +411,8 @@ struct RouteReview {
         let edits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
             point.visitName.map { (point.persistentModelID, $0) }
         })
-        let pauseEdits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
-            point.pauseVisitDecision.map { (point.persistentModelID, (decision: $0, name: point.pauseVisitName)) }
+        var pauseEdits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
+            point.pauseVisitDecision.map { (point.persistentModelID, (decision: $0, name: point.pauseVisitName, intermediate: point.choseIntermediatePause == true)) }
         })
         func memoryKey(for slice: SegmentBuilder.Slice<PersistentIdentifier>, refined: Bool) -> RouteMemoryKey {
             let first = slice.points.first!
@@ -417,40 +425,48 @@ struct RouteReview {
             }
         }
         var savedPauseStarts = Set(pauseEdits.keys)
+        var savedIntermediate = Set(pauseEdits.compactMap { $0.value.intermediate ? $0.key : nil })
         if !annotations.keys.isEmpty {
-            for point in points where annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: point.timestamp).value) {
-                savedPauseStarts.insert(point.persistentModelID)
+            for point in points {
+                if annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: point.timestamp, intermediate: true).value) {
+                    savedIntermediate.insert(point.persistentModelID)
+                    savedPauseStarts.insert(point.persistentModelID)
+                } else if annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: point.timestamp).value) {
+                    savedPauseStarts.insert(point.persistentModelID)
+                }
             }
         }
         var refined = Set<PersistentIdentifier>()
         var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
-                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [],
+                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
                                         preserveIntermediateLegs: layout == nil, legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         refinedObservation: { refined.insert($0) },
-                                        keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
+                                        keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false).value) }) { slice, refined in
             let id = slice.points.first!.id
             switch slice {
-            case .pausedStay where pauseEdits[id] != nil, .stay where edits[id] != nil: return true
+            case .pausedStay where pauseEdits[id]?.intermediate == false, .stay where edits[id] != nil: return true
             default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
             }
         }
+        var intermediatePauses = Set<PersistentIdentifier>()
         var previousTrips: [PersistentIdentifier: RouteMemoryKey] = [:]
         if route.isAutomatic == true, layout == nil {
             runs = runs.map { run in
                 run.flatMap { slice -> [SegmentBuilder.Slice<PersistentIdentifier>] in
                     guard case let .move(points) = slice else { return [slice] }
                     let parts = SegmentBuilder.intermediateStops(in: points) { anchor in
-                        pauseEdits[anchor.id] != nil || annotations.keys.contains(RouteMemoryKey(owner: route.id, pauseAt: anchor.timestamp).value)
+                        savedIntermediate.contains(anchor.id)
                     }
                     guard parts.count > 1, let first = points.first else { return [slice] }
                     contribution.approachKeys.insert(RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp))
                     let oldKey = memoryKey(for: slice, refined: refined.contains(first.id))
                     for part in parts {
                         if case let .move(leg) = part, let start = leg.first { previousTrips[start.id] = oldKey }
+                        if case let .pausedStay(visit) = part, let start = visit.first { intermediatePauses.insert(start.id) }
                     }
                     if annotations.keys.contains(oldKey.value) {
-                        contribution.retainedKeys[.indoor, default: []].insert(oldKey)
+                        contribution.retainedKeys[.indoor, default: []].insert(oldKey.value)
                     }
                     return parts
                 }
@@ -459,6 +475,7 @@ struct RouteReview {
                 contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }
+        pauseEdits = pauseEdits.filter { $0.value.intermediate == intermediatePauses.contains($0.key) }
         if keepsTodaySlices, route.isAutomatic == true { contribution.todaySlices = runs.flatMap { $0 } }
         if route.isAutomatic == true, let session = route.automaticSessionStart,
            let first = runs.first?.first, let last = runs.last?.last,
@@ -489,14 +506,16 @@ struct RouteReview {
                                            endedAt: last.timestamp, coordinate: first.coordinate)
                     visit.isConfirmed = pauseEdits[first.id]?.decision == "confirmed"
                     visit.visitName = pauseEdits[first.id]?.name
-                    let pauseKey = RouteMemoryKey(owner: route.id, pauseAt: first.timestamp)
+                    let intermediate = intermediatePauses.contains(first.id)
+                    let pauseKey = RouteMemoryKey(owner: route.id, pauseAt: first.timestamp, intermediate: intermediate)
                     if visit.isConfirmed { contribution.visits.append(visit) }
                     if !legacyJournal && !visit.isConfirmed && !annotations.keys.contains(pauseKey.value) {
                         if first.timestamp == contribution.boundary?.start { contribution.boundary?.initialPause = visit }
                         if last.timestamp == contribution.boundary?.end { contribution.boundary?.finalPause = visit }
                     }
                     let observed = observedSpans(in: slice.points).filter { $0.duration > 0 }
-                    for (day, stay) in visit.dailyInferredStays(calendar: calendar) {
+                    for (day, var stay) in visit.dailyInferredStays(calendar: calendar) {
+                        stay.isIntermediatePause = intermediate
                         let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         contribution.entriesByDay[day, default: []].append(RouteReviewEntry(
                             journalKey: pauseKey.value, memoryKey: pauseKey,

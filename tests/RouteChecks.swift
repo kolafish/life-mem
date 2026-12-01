@@ -2392,6 +2392,36 @@ struct RouteChecks {
         try VisitCorrection.apply(chosen.stay!, name: "测试展馆", in: context)
         precondition(review(nearby).days[0].stays.map(\.visitName) == ["测试展馆"])
         precondition(review(nearby).days[0].entries[1].memoryKey == chosen.memoryKey)
+        // A build-70 repeated stop and its approach can already own separate content.
+        // Only a saved decision made on a single-pause card may pin that shorter scope.
+        for oldStopHasContent in [false, true] {
+            let olderRoute = automaticRecording(in: context, session: start, offset: 7200, samples: [
+                (0, -0.0015, .walking, true), (40, -0.00065, .walking, false), (70, -0.00016, .walking, false),
+                (90, 0, .stationary, false), (750, 0.00005, .unknown, true), (775, 0.00032, .walking, false),
+                (805, 0.00030, .stationary, false), (1465, 0.00031, .unknown, true), (1495, 0.00090, .walking, false)])
+            try context.save()
+            let current = review(olderRoute).days[0]
+            let oldRows = current.earlierTimelines[.indoor]!.day(current.date).entries
+            let oldStop = oldRows.first { $0.stay != nil }!
+            let oldApproach = oldRows[0].memoryKey!
+            try oldApproach.update(in: store) { memory, writer in
+                memory.text = "旧进站记录"
+                _ = try memory.attachment(for: "legacy-approach", in: writer)
+            }
+            if oldStopHasContent {
+                try oldStop.memoryKey!.update(in: store) { memory, writer in
+                    try memory.attachment(for: "legacy-stay", in: writer).taken = oldStop.endedAt.addingTimeInterval(-10)
+                }
+                let kept = review(olderRoute).days[0].entries.first { $0.memoryKey == oldStop.memoryKey }!
+                try VisitCorrection.apply(kept.stay!, name: "旧场馆", in: context)
+                let confirmed = review(olderRoute).days[0].stays[0]
+                precondition(confirmed.startedAt == oldStop.startedAt && confirmed.endedAt == oldStop.endedAt)
+            } else {
+                let projected = review(olderRoute).days[0]
+                let retained = projected.retainedContent(for: .indoor)?.day.entries ?? []
+                precondition((projected.entries + retained).contains { $0.memoryKey == oldApproach && $0.endedAt == oldRows[0].endedAt })
+            }
+        }
         let manual = try record()
         manual.isAutomatic = false
         precondition(review(manual).days[0].entries.allSatisfy { $0.kind != .visit })

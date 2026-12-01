@@ -108,7 +108,7 @@ enum MemorySearch {
         }
         for day in days.sorted(by: { $0.date < $1.date }) {
             add(day)
-            for (layout, retained) in day.retainedKeys where retained.contains(where: { keys.contains($0.value) }) {
+            for (layout, retained) in day.retainedKeys where !retained.isDisjoint(with: keys) {
                 if let content = day.retainedContent(for: layout) { add(content.day, fullPhotoDay: content.fullDay) }
             }
         }
