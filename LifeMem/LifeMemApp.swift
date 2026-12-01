@@ -389,7 +389,7 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if scenario == "midnight" {
+        if scenario == "midnight" || scenario == "health-last-route" {
             let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(-3_600))
             let start = midnight.addingTimeInterval(-20)
             let route = RecordedRoute(startedAt: start)

@@ -57,6 +57,26 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
     }
 
+    func testWorkoutHistoryAfterDeletingLastRouteInPlaces() {
+        let app = launch(fixture: "health-last-route")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.buttons["地点"].tap()
+        app.buttons["回顾选项"].tap()
+        app.buttons["管理记录"].tap()
+        app.cells.firstMatch.swipeLeft()
+        app.buttons["删除"].tap()
+        app.buttons["删除路线"].tap()
+        XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(app.buttons["workout-card"].exists)
+    }
+
     func testWatchOnlyWorkoutAcrossMidnight() {
         let app = launch(fixture: "health-midnight")
         openHealth(app)

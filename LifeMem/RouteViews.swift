@@ -99,7 +99,7 @@ struct RouteHistoryView: View {
 
     @ViewBuilder
     private func history(_ review: RouteReview) -> some View {
-        if mode == .timeline && (!health.workouts.isEmpty || !review.days.isEmpty) {
+        if (!hasRoutes || mode == .timeline) && (!health.workouts.isEmpty || !review.days.isEmpty) {
             timeline(review.days)
         } else if review.days.isEmpty {
             ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
