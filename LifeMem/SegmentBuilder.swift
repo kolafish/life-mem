@@ -55,7 +55,7 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
 }
 
 enum SegmentBuilder {
-    private static let minimumVisitDuration: TimeInterval = 8 * 60
+    private static let minimumVisitDuration = AutomaticTrips.shortStop
     private static let minimumPausedVisitDuration: TimeInterval = 30 * 60
     static let stayRadius: CLLocationDistance = 60
     private static let indoorRadius: CLLocationDistance = 45
@@ -233,6 +233,44 @@ enum SegmentBuilder {
         return slices
     }
 
+    /// Split a completed, shorter system pause inside an otherwise continuous trip.
+    /// A restart near the stationary fix is evidence for a candidate, even when indoor
+    /// walking went unsampled. Continuous driving on both sides still describes one trip.
+    static func intermediateStops<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+        var slices: [Slice<ID>] = []
+        var start = points.startIndex
+        for resume in points.indices.dropFirst() {
+            let anchor = points[resume - 1], next = points[resume]
+            let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
+            guard resume - 1 > start, resume + 1 < points.endIndex,
+                  (minimumVisitDuration..<minimumPausedVisitDuration).contains(gap),
+                  isNearbyStationaryRestart(from: anchor, to: next) else { continue }
+            let arriving = ArrivalMotion.adjacent(in: points[start..<(resume - 1)].reversed(), from: anchor)
+            let leaving = ArrivalMotion.adjacent(in: points[resume...], from: next)
+            if arriving.includesDriving && leaving.includesDriving &&
+                !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { continue }
+            guard traveled(in: points[start..<(resume - 1)].reversed(), from: anchor),
+                  traveled(in: points[(resume + 1)...], from: next) else { continue }
+            slices.append(.move(points[start..<(resume - 1)]))
+            slices.append(.pausedStay(points[(resume - 1)...resume]))
+            start = resume + 1
+        }
+        slices.append(.move(points[start...]))
+        return slices
+    }
+
+    private static func traveled<S: Sequence, ID>(in samples: S, from edge: LocationPoint<ID>) -> Bool
+    where S.Element == LocationPoint<ID> {
+        var previous = edge
+        for point in samples {
+            let forward = point.timestamp > previous.timestamp
+            guard forward ? point.continuesObservation(after: previous) : previous.continuesObservation(after: point) else { break }
+            if point.fix.distance(from: edge.fix) >= max(25, point.accuracy + edge.accuracy) { return true }
+            previous = point
+        }
+        return false
+    }
+
     // An explicit stationary suspension and a nearby restart support a possible stop,
     // even without the walking evidence needed to establish an observed visit.
     private static func splitAtPausedStays<ID>(
@@ -271,8 +309,12 @@ enum SegmentBuilder {
 
     private static func isPausedVisit<ID>(from anchor: LocationPoint<ID>, to next: LocationPoint<ID>) -> Bool {
         let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
-        return next.startsRecordingRun == true && anchor.mode == .stationary &&
-            (minimumPausedVisitDuration...ArrivalMotion.maximumResumption).contains(gap) &&
+        return (minimumPausedVisitDuration...ArrivalMotion.maximumResumption).contains(gap) &&
+            isNearbyStationaryRestart(from: anchor, to: next)
+    }
+
+    private static func isNearbyStationaryRestart<ID>(from anchor: LocationPoint<ID>, to next: LocationPoint<ID>) -> Bool {
+        next.startsRecordingRun == true && anchor.mode == .stationary &&
             next.fix.distance(from: anchor.fix) <= ArrivalMotion.resumptionRadius
     }
 

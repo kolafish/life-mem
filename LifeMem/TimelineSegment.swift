@@ -135,9 +135,9 @@ struct RouteReviewDay: Identifiable {
     let date: Date
     let entries: [RouteReviewEntry]
     var gaps: [TimelineGap] = []
-    var legacyJournal: LegacyJournalTimeline?
-    var legacyContentKeys: Set<RouteMemoryKey> = []
-    var usesLegacyJournal = false
+    var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
+    var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+    var journalLayout: EarlierRouteLayout?
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
     var gapRows: [Int: [TimelineGap]] {
@@ -150,10 +150,10 @@ struct RouteReviewDay: Identifiable {
         return result
     }
 
-    var legacyContent: RouteReviewDay? {
-        guard !legacyContentKeys.isEmpty, let original = legacyJournal?.day(date) else { return nil }
-        let entries = original.entries.filter { $0.memoryKey.map(legacyContentKeys.contains) == true }
-        return entries.isEmpty ? nil : RouteReviewDay(date: date, entries: entries)
+    func retainedContent(for layout: EarlierRouteLayout) -> (day: RouteReviewDay, fullDay: RouteReviewDay)? {
+        guard let keys = retainedKeys[layout], !keys.isEmpty, let fullDay = earlierTimelines[layout]?.day(date) else { return nil }
+        let entries = fullDay.entries.filter { $0.memoryKey.map(keys.contains) == true }
+        return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries), fullDay)
     }
 
     enum PhotoPlacement: Equatable {

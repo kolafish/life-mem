@@ -342,6 +342,24 @@ final class ReviewUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testIntermediateStopAcrossTodayReviewAndJournal() {
+        let app = launch(fixture: "intermediate-stop")
+        let garden = NSPredicate(format: "label CONTAINS %@", "测试花园")
+        let today = app.buttons.matching(identifier: "today-stop").matching(garden).firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "today-entry").count, 2)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let stop = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "可能在测试花园附近停留")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let title = app.staticTexts.matching(identifier: "journal-entry-title").matching(garden)
+            .matching(NSPredicate(format: "label CONTAINS %@", "可能停留")).firstMatch
+        scrollTo(title, in: app)
+        XCTAssertTrue(title.exists, app.debugDescription)
+    }
+
     func testConfirmPossibleStopFromReview() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()

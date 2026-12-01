@@ -243,8 +243,8 @@ struct RouteReview {
 
     fileprivate struct Contribution {
         let routeID: UUID
-        var legacyContentKeys: Set<RouteMemoryKey> = []
-        var legacyJournal: (() -> Contribution)?
+        var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+        var earlierLayouts: [EarlierRouteLayout: () -> Contribution] = [:]
         var spans: [TimelineGap.Span] = []
         var savedGaps: [TimelineGap] = []
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
@@ -320,12 +320,16 @@ struct RouteReview {
                 entriesByDay[day, default: []].append((nil, entry))
             }
         }
-        let legacyJournal: LegacyJournalTimeline? = contributions.contains { $0.legacyJournal != nil } ? LegacyJournalTimeline {
-            let original = contributions.map { $0.legacyJournal?() ?? $0 }
-            let context = keyContext?.map { $0.legacyJournal?() ?? $0 }
-            return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
-        } : nil
-        let legacyContentKeys = Set(contributions.flatMap(\.legacyContentKeys))
+        var timelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
+        var retainedKeys: [EarlierRouteLayout: Set<RouteMemoryKey>] = [:]
+        for layout in EarlierRouteLayout.allCases where contributions.contains(where: { $0.earlierLayouts[layout] != nil }) {
+            timelines[layout] = LegacyJournalTimeline {
+                let original = contributions.map { $0.earlierLayouts[layout]?() ?? $0 }
+                let context = keyContext?.map { $0.earlierLayouts[layout]?() ?? $0 }
+                return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
+            }
+            retainedKeys[layout] = Set(contributions.flatMap { $0.retainedKeys[layout] ?? [] })
+        }
         let stayIntervals = inferred.map { DateInterval(start: $0.startedAt, end: $0.endedAt) } +
             entriesByDay.values.flatMap { rows in rows.compactMap { _, entry -> DateInterval? in
                 guard let stay = entry.stay else { return nil }
@@ -349,7 +353,7 @@ struct RouteReview {
                     entries[index].followsGap = true
                 }
             }
-            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
+            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retainedKeys)
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
@@ -362,10 +366,11 @@ struct RouteReview {
     }
 
     fileprivate static func contribution(for route: RecordedRoute, calendar: Calendar,
-                                         keepsTodaySlices: Bool = false, legacyJournal: Bool = false) -> Contribution {
+                                         keepsTodaySlices: Bool = false, layout: EarlierRouteLayout? = nil) -> Contribution {
+        let legacyJournal = layout == .original
         var contribution = Contribution(routeID: route.id)
         if route.isAutomatic == true && !legacyJournal {
-            contribution.legacyJournal = { Self.contribution(for: route, calendar: calendar, legacyJournal: true) }
+            contribution.earlierLayouts[.original] = { Self.contribution(for: route, calendar: calendar, layout: .original) }
         }
         let annotations = route.annotations()
         contribution.savedGaps = annotations.gaps
@@ -387,15 +392,34 @@ struct RouteReview {
             }
         }
         var refined = Set<PersistentIdentifier>()
-        let runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
+        var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         refinedObservation: { refined.insert($0) },
-                                        keepLegacyEntry: { contribution.legacyContentKeys.insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
+                                        keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
             let id = slice.points.first!.id
             switch slice {
             case .pausedStay where pauseEdits[id] != nil, .stay where edits[id] != nil: return true
             default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
+            }
+        }
+        var approachStarts = Set<PersistentIdentifier>()
+        if route.isAutomatic == true, layout == nil {
+            runs = runs.map { run in
+                run.flatMap { slice -> [SegmentBuilder.Slice<PersistentIdentifier>] in
+                    guard case let .move(points) = slice else { return [slice] }
+                    let parts = SegmentBuilder.intermediateStops(in: points)
+                    guard parts.count > 1, let first = points.first else { return [slice] }
+                    approachStarts.insert(first.id)
+                    let oldKey = memoryKey(for: slice, refined: refined.contains(first.id))
+                    if annotations.keys.contains(oldKey.value) {
+                        contribution.retainedKeys[.indoor, default: []].insert(oldKey)
+                    }
+                    return parts
+                }
+            }
+            if !approachStarts.isEmpty {
+                contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }
         if keepsTodaySlices, route.isAutomatic == true { contribution.todaySlices = runs.flatMap { $0 } }
@@ -416,7 +440,8 @@ struct RouteReview {
         for (index, slices) in runs.enumerated() {
             for (sliceIndex, slice) in slices.enumerated() {
                 let first = slice.points[slice.points.startIndex]
-                let key = RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
+                let key = approachStarts.contains(first.id) ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) :
+                    RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
                 let firstDay = calendar.startOfDay(for: first.timestamp)
                 let last = slice.points[slice.points.endIndex - 1]
                 let lastDay = calendar.startOfDay(for: last.timestamp)
@@ -609,7 +634,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
                   departure.decision != "ignored" || arrival.finalPause != nil || departure.initialPause != nil,
                   departure.decision == "confirmed" || departure.hasArrivalMemory == true || ((!arrival.endsWithVisit || arrival.finalPause != nil) &&
                       (!departure.startsWithVisit || departure.initialPause != nil)),
-                  departure.start.timeIntervalSince(arrival.end) >= 8 * 60,
+                  departure.start.timeIntervalSince(arrival.end) >= AutomaticTrips.shortStop,
                   departure.start.timeIntervalSince(arrival.end) <= 24 * 3600,
                   arrival.destination.coordinate.location.distance(from: departure.origin.coordinate.location) <= RouteReview.placeRadius
             else { return nil }
@@ -935,9 +960,8 @@ struct TodayPlaceStay: Identifiable {
                     if pending?.observe(run, places: places) == false { finish() }
                     if pending == nil {
                         let final = index == slices.count - 1 && next == points.endIndex
-                        let pausedHere = next < points.endIndex && run.last?.mode == .stationary
                         pending = Self(run: run, places: places, session: route.automaticSessionStart,
-                                       stopped: slice.visitCoordinate != nil || pausedHere || (final && route.endedAtRest == true),
+                                       stopped: final && route.endedAtRest == true,
                                        legacyEnd: final && route.isFinished && route.endedAtRest == nil)
                     }
                     start = next

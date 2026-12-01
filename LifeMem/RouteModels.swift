@@ -196,6 +196,11 @@ struct RouteMemoryKey: Hashable {
         value = "\(owner.uuidString)/\(kind)/\(start.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
+    init(owner: UUID, approachStartingAt time: Date) {
+        self.owner = owner
+        value = "\(owner.uuidString)/approach/\(time.timeIntervalSinceReferenceDate.bitPattern)"
+    }
+
     init(arrival: UUID, departure: UUID) {
         owner = departure
         previous = arrival

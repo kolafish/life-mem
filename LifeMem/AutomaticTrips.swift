@@ -7,7 +7,7 @@ import SwiftData
 @MainActor
 @Observable
 final class AutomaticTrips {
-    static let shortStop: TimeInterval = 8 * 60
+    nonisolated static let shortStop: TimeInterval = 8 * 60
 
     private static let timestampTolerance: TimeInterval = 5
     private let context: ModelContext
