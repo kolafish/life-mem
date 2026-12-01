@@ -231,6 +231,32 @@ struct RouteChecks {
         let possible = RouteReviewEntry(journalKey: stay.entry.journalKey, kind: .visit, followsGap: false, segments: [], stay: inferred)
         precondition(resolve(30, 240, motion: .atPlace, choices: [possible]) == nil)
 
+        // A confirmed stop may combine a pause inside one automatic route and the gap before the next.
+        var samples: [Sample] = [(0, 0, .automotive, true), (60, 0.02, .automotive, false),
+                                 (90, 0.02, .stationary, false), (3690, 0.02, .unknown, true)]
+        for time in stride(from: 3720, through: 3990, by: 30) {
+            samples.append((Double(time), 0.02, .stationary, false))
+        }
+        let arrival = automaticRecording(in: store.mainContext, session: start, offset: 0, samples: samples)
+        arrival.endedAtRest = true
+        let departure = automaticRecording(in: store.mainContext, session: start, offset: 4800, samples: [
+            (0, 0.02, .walking, true), (30, 0.021, .walking, false), (60, 0.025, .automotive, false)
+        ])
+        departure.previousAutomaticRouteID = arrival.id
+        try store.mainContext.save()
+        func joinedEntries() -> [RouteReviewEntry] {
+            RouteReview(routes: [arrival, departure], calendar: .current).days.flatMap(\.entries)
+        }
+        let beforeConfirmation = joinedEntries()
+        let candidate = beforeConfirmation.compactMap(\.stay).first { $0.sourceArrivalID == arrival.id }!
+        precondition(candidate.isCandidate == true)
+        precondition(resolve(3720, 3990, motion: .atPlace, choices: beforeConfirmation) == nil)
+        try VisitCorrection.apply(candidate, name: "测试场馆", in: store.mainContext)
+        let confirmed = joinedEntries()
+        let indoor = resolve(3720, 3990, motion: .atPlace, choices: confirmed)
+        precondition(indoor?.entry.stay?.visitID == candidate.visitID && indoor?.observed.map(\.duration) == [270])
+        precondition(resolve(600, 1200, motion: .atPlace, choices: confirmed) == nil)
+
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let file = WorkoutChoiceFile(url: url)

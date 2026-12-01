@@ -252,10 +252,16 @@ struct RouteReview {
         let edges = ConfirmedVisitEdges(visits: inferred)
         // Resolve continuity using the displayed rows, including stays that replace several records.
         var owners: [RouteReviewEntry.ID: (first: UUID, last: UUID)] = [:]
+        var pauseSpansByDay: [Date: [PersistentIdentifier: [DateInterval]]] = [:]
         for contribution in contributions {
             for (date, entries) in contribution.entriesByDay {
                 entriesByDay[date, default: []] += entries.compactMap { entry in
-                    if let stay = entry.stay, resolved.incorporated.contains(stay.visitID) { return nil }
+                    if let stay = entry.stay, resolved.incorporated.contains(stay.visitID) {
+                        if !entry.observedPauseSpans.isEmpty {
+                            pauseSpansByDay[date, default: [:]][stay.visitID] = entry.observedPauseSpans
+                        }
+                        return nil
+                    }
                     var entry = entry
                     if let key = entry.memoryKey, let shared = sharedKeys[key] { entry.memoryKey = shared }
                     if let ends = entry.endpoints {
@@ -270,10 +276,12 @@ struct RouteReview {
         for visit in inferred {
             guard let arrival = visit.sourceArrivalID, let departure = visit.sourceDepartureID else { continue }
             let key = RouteMemoryKey(arrival: arrival, departure: departure)
+            let folded = resolved.foldedPauses[visit.id] ?? []
             for (day, stay) in visit.dailyInferredStays(calendar: calendar) {
                 let entry = RouteReviewEntry(
                     journalKey: key.value, memoryKey: key,
-                    observedVisits: resolved.observedEdges[visit.id] ?? [], foldedPauses: resolved.foldedPauses[visit.id] ?? [],
+                    observedVisits: resolved.observedEdges[visit.id] ?? [],
+                    observedPauseSpans: folded.flatMap { pauseSpansByDay[day]?[$0] ?? [] }, foldedPauses: folded,
                     kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay
                 )
                 owners[entry.id] = (arrival, visit.lastDepartureID ?? departure)
@@ -389,7 +397,7 @@ struct RouteReview {
                         if first.timestamp == contribution.boundary?.start { contribution.boundary?.initialPause = visit }
                         if last.timestamp == contribution.boundary?.end { contribution.boundary?.finalPause = visit }
                     }
-                    let observed = visit.isConfirmed ? observedSpans(in: slice.points) : []
+                    let observed = observedSpans(in: slice.points).filter { $0.duration > 0 }
                     for (day, stay) in visit.dailyInferredStays(calendar: calendar) {
                         let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         contribution.entriesByDay[day, default: []].append(RouteReviewEntry(
