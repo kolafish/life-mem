@@ -451,7 +451,7 @@ struct RouteDayReviewView: View {
                 Section {
                     let entries = day.entries
                     let placements = currentReview.map { _ in
-                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar)
+                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar) { placeResolver.label(near: $0, names: placeNames) }
                     }
                     let workouts = placements?.standalone ?? []
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in

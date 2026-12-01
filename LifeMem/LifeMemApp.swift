@@ -394,6 +394,34 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
+        if scenario == "health-court" {
+            let session = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600)
+            let court = CLLocationCoordinate2D(latitude: 37.33, longitude: -122.03)
+            var previous: RecordedRoute?
+            for (offset, arrival) in [(0, true), (3600, false)] {
+                let start = session.addingTimeInterval(Double(offset))
+                let route = RecordedRoute(startedAt: start)
+                route.isAutomatic = true
+                route.isFinished = true
+                route.automaticSessionStart = session
+                route.endedAtRest = arrival
+                route.previousAutomaticRouteID = previous?.id
+                context.insert(route)
+                for index in 0...2 {
+                    let delta = Double(arrival ? index - 2 : index) * 0.0008
+                    let fix = CLLocation(coordinate: .init(latitude: court.latitude, longitude: court.longitude + delta),
+                                         altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                         timestamp: start.addingTimeInterval(Double(index * 30)))
+                    context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: index == 0,
+                                              startsRecordingRun: index == 0, route: route))
+                    route.pointCount += 1
+                }
+                previous = route
+            }
+            try names.save("测试羽毛球馆", category: .exercise, for: court)
+            try context.save()
+            return
+        }
         if scenario == "midnight" || scenario == "health-last-route" {
             let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(-3_600))
             let start = midnight.addingTimeInterval(-20)

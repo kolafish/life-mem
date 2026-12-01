@@ -16,7 +16,34 @@ struct HealthWorkout: Identifiable {
         WorkoutTiming(start: start, end: end, duration: duration, transitions: transitions)
     }
 
+    var courtSport: CourtSport? {
+        switch activity {
+        case .badminton: return .badminton
+        case .tennis: return .tennis
+        case .tableTennis: return .tableTennis
+        case .basketball: return .basketball
+        case .volleyball: return .volleyball
+        case .squash: return .squash
+        case .pickleball: return .pickleball
+        default: return nil
+        }
+    }
+
+    var symbol: String {
+        if let courtSport { return courtSport.symbol }
+        switch activity {
+        case .running: return "figure.run"
+        case .walking, .hiking: return "figure.walk"
+        case .cycling: return "bicycle"
+        case .swimming: return "figure.pool.swim"
+        case .yoga: return "figure.yoga"
+        case .traditionalStrengthTraining, .functionalStrengthTraining: return "dumbbell.fill"
+        default: return "figure.mixed.cardio"
+        }
+    }
+
     var motion: WorkoutMotion {
+        if let courtSport { return .court(courtSport) }
         if indoor == true { return .atPlace }
         switch activity {
         case .walking, .running, .hiking: return .onFoot
@@ -304,6 +331,11 @@ final class HealthWorkouts {
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
+        if ReviewTestFixture.scenario == "health-court" {
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000003")!, activity: .badminton,
+                                  start: start, end: start.addingTimeInterval(2400), duration: 2100,
+                                  meters: nil, source: "测试手表", indoor: nil)]
+        }
         if ReviewTestFixture.scenario == "health-rowing" {
             let end = start.addingTimeInterval(300)
             let sample = HKWorkout(activityType: .rowing, start: start, end: end, duration: 300,

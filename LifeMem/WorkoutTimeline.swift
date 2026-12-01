@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 struct DayWorkout: Identifiable {
@@ -6,6 +7,13 @@ struct DayWorkout: Identifiable {
     let interval: DateInterval
     var id: UUID { workout.id }
     var placement: WorkoutPlacement?
+    var nearbyStay: (id: Date, name: String?)?
+
+    var metrics: String {
+        if interval.start == workout.start && interval.end == workout.end { return workout.metrics }
+        if let duration = workout.timing.duration(on: day) { return "当天训练 · \(routeDuration(duration))" }
+        return "跨日训练 · 全程 \(routeDuration(workout.duration))"
+    }
 
     static func on(_ date: Date, among workouts: [HealthWorkout], calendar: Calendar) -> [Self] {
         guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
@@ -21,14 +29,46 @@ struct DayWorkoutPlacements {
     var standalone: [DayWorkout] = []
     var attached: [RouteReviewEntry.ID: [DayWorkout]] = [:]
 
-    init(date: Date, entries: [RouteReviewEntry], health: HealthWorkouts, calendar: Calendar) {
+    // Match against the full day first. Editing a journal may hide its owner or select only one leg.
+    func journalItems(for entry: RouteReviewEntry, choices: [UUID: WorkoutChoice]) -> [DayWorkout] {
+        let parts = entry.journalParts
+        let items = attached.values.joined().filter { item in
+            guard let owner = item.placement?.entry else { return false }
+            if owner.journalKey == entry.journalKey && owner.startedAt == entry.startedAt && owner.endedAt == entry.endedAt {
+                return true
+            }
+            guard owner.journalParts.count > 1,
+                  case let .entry(key, span) = choices[item.id]?.link(during: item.interval) ?? owner.workoutLink(during: item.interval)
+            else { return false }
+            return parts.contains { $0.workoutTarget == key && $0.startedAt <= span.start && span.end <= $0.endedAt }
+        }
+        return items.sorted { $0.interval.start < $1.interval.start }
+    }
+
+    init(date: Date, entries: [RouteReviewEntry], health: HealthWorkouts, calendar: Calendar,
+         todayStays: [TodayPlaceStay] = [], named: (CLLocationCoordinate2D) -> String?) {
         for var item in DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar) {
             let choice = health.choices[item.id]?.link(during: item.interval)
             if let match = WorkoutPlacement.resolve(timing: item.workout.timing, day: item.day,
-                                                    motion: item.workout.motion, entries: entries, choice: choice) {
+                                                    motion: item.workout.motion, entries: entries, choice: choice,
+                                                    placeName: { $0.visitName ?? named($0.coordinate) }) {
                 item.placement = match
                 attached[match.entry.id, default: []].append(item)
             } else {
+                // Today can show a provisional stay before its departure creates a review entry.
+                if choice == nil, let sport = item.workout.courtSport, item.workout.duration > 0,
+                   item.interval.duration > 0, item.workout.timing.duration(on: item.day) != 0 {
+                    let nearby = todayStays.filter { stay in
+                        stay.startedAt <= item.interval.start && item.interval.end <= (stay.end ?? .now) &&
+                            !entries.contains { entry in
+                                guard let stop = entry.stay, stop.startedAt < item.interval.end, item.interval.start < stop.endedAt else { return false }
+                                return stop.coordinate.location.distance(from: stay.center.location) > RouteReview.placeRadius
+                            }
+                    }
+                    if let stay = sport.uniqueVenue(among: nearby, named: { $0.name ?? named($0.center) }) {
+                        item.nearbyStay = (stay.id, stay.name ?? named(stay.center))
+                    }
+                }
                 standalone.append(item)
             }
         }
@@ -45,25 +85,13 @@ struct WorkoutTimelineCard: View {
     @State private var saveFailed = false
     @State private var expanded = false
 
-    private var metrics: String {
-        if item.interval.start == item.workout.start && item.interval.end == item.workout.end {
-            return item.workout.metrics
-        }
-        if let duration = item.workout.timing.duration(on: item.day) { return "当天训练 · \(routeDuration(duration))" }
-        return "跨日训练 · 全程 \(routeDuration(item.workout.duration))"
-    }
-
     var body: some View {
         let time = clockRange(item.interval.start, item.interval.end)
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(item.workout.title, systemImage: "figure.run").font(.headline)
-                        Text(time)
-                        Text(metrics)
-                    }
-                    Spacer()
+                    WorkoutHeadline(item: item)
+                    Spacer(minLength: 4)
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -71,7 +99,7 @@ struct WorkoutTimelineCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(RouteRowButtonStyle())
-            .accessibilityLabel("\(item.workout.title)，\(time)，\(metrics)")
+            .accessibilityLabel("\(item.workout.title)，\(time)，\(item.metrics)")
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityIdentifier("workout-card")
             if expanded {
@@ -84,17 +112,23 @@ struct WorkoutTimelineCard: View {
                         }
                     }
                 }
+                if let nearby = item.nearbyStay {
+                    Text(nearby.name.map { "同期可能停留 · \($0)" } ?? "同期可能停留")
+                }
                 Text("来源 · \(item.workout.source)")
                 Text("全程 · \(item.workout.metrics)")
                 Text(item.workout.start..<item.workout.end, format: .interval.month().day().hour().minute())
-                if let routeDay, routeDay.entries.contains(where: { $0.workoutTarget != nil }) {
-                    Button(item.placement == nil ? "关联到…" : "更改关联") { choosesEntry = true }
+                if item.placement != nil || item.nearbyStay != nil || health.choices[item.id]?.link(during: item.interval) != nil ||
+                    routeDay?.entries.contains(where: { $0.workoutTarget != nil }) == true {
+                    Button(item.placement == nil && item.nearbyStay == nil ? "关联到…" : "更改关联") { choosesEntry = true }
                         .frame(minHeight: 44)
                 }
             }
         }
         .font(.subheadline)
-        .padding(.vertical, 6)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: JournalPalette.readingAccent).opacity(0.07), in: .rect(cornerRadius: 12))
         .sheet(isPresented: $choosesEntry) {
             NavigationStack {
                 List {
@@ -129,6 +163,31 @@ struct WorkoutTimelineCard: View {
     }
 }
 
+struct WorkoutHeadline: View {
+    let item: DayWorkout
+    var journal = false
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 34
+
+    var body: some View {
+        let accent = Color(uiColor: JournalPalette.readingAccent)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: item.workout.symbol)
+                .font(.body.weight(.medium)).foregroundStyle(accent)
+                .frame(width: iconSize, height: iconSize)
+                .background(accent.opacity(0.11), in: .circle)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.workout.title)
+                    .font(.system(.headline, design: journal ? .serif : .default))
+                Text(item.metrics).font(.subheadline.weight(.medium)).monospacedDigit()
+                Text(clockRange(item.interval.start, item.interval.end))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct WorkoutOnlyDay: View {
     let date: Date
     @Environment(\.calendar) private var calendar
@@ -143,5 +202,6 @@ struct WorkoutOnlyDay: View {
             .task(id: date) { await health.refresh() }
             .navigationTitle(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { JournalLink(day: nil, date: date) } }
     }
 }

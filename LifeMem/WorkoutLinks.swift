@@ -1,7 +1,39 @@
 import Foundation
 
-enum WorkoutMotion {
+enum CourtSport: String {
+    case badminton = "羽毛球", tennis = "网球", tableTennis = "乒乓", basketball = "篮球"
+    case volleyball = "排球", squash = "壁球", pickleball = "匹克球"
+
+    var symbol: String {
+        switch self {
+        case .badminton: return "figure.badminton"
+        case .tennis: return "figure.tennis"
+        case .tableTennis: return "figure.table.tennis"
+        case .basketball: return "figure.basketball"
+        case .volleyball: return "figure.volleyball"
+        case .squash: return "figure.squash"
+        case .pickleball: return "figure.pickleball"
+        }
+    }
+
+    func uniqueVenue<T>(among candidates: [T], named: (T) -> String?) -> T? {
+        if candidates.count == 1 { return candidates[0] }
+        let matching = candidates.filter { recognizes(named($0)) }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
+    private func recognizes(_ name: String?) -> Bool {
+        guard let name else { return false }
+        if name.contains(rawValue) { return true }
+        if self == .tennis && name.localizedCaseInsensitiveContains("table tennis") { return false }
+        let english = self == .tableTennis ? "table tennis" : String(describing: self)
+        return name.localizedCaseInsensitiveContains(english)
+    }
+}
+
+enum WorkoutMotion: Equatable {
     case onFoot, bicycle, atPlace, other
+    case court(CourtSport)
 }
 
 struct WorkoutChoice: Codable, Equatable {
@@ -122,7 +154,8 @@ struct WorkoutPlacement {
     let observed: [DateInterval]
 
     static func resolve(timing: WorkoutTiming, day: DateInterval, motion: WorkoutMotion,
-                        entries: [RouteReviewEntry], choice: WorkoutChoice.Link?) -> Self? {
+                        entries: [RouteReviewEntry], choice: WorkoutChoice.Link?,
+                        placeName: (StayEvent) -> String? = { $0.visitName }) -> Self? {
         if let choice {
             guard case let .entry(key, original) = choice,
                   let required = original.intersection(with: day) else { return nil }
@@ -133,6 +166,23 @@ struct WorkoutPlacement {
             }
             guard matches.count == 1 else { return nil }
             return Self(entry: matches[0], observed: [])
+        }
+        if case let .court(sport) = motion {
+            guard timing.duration > 0, let interval = timing.interval(on: day), interval.duration > 0 else { return nil }
+            let active = timing.active?.compactMap { $0.intersection(with: day) }
+            let duration = active?.reduce(0) { $0 + $1.duration }
+            if duration == 0 { return nil }
+            let candidates = entries.filter { entry in
+                guard let stay = entry.stay else { return false }
+                let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
+                // A containing stop also works when the watch omits its pause timestamps.
+                if window.start <= interval.start && interval.end <= window.end { return true }
+                guard let active, let duration else { return false }
+                let overlap = active.reduce(0) { $0 + ($1.intersection(with: window)?.duration ?? 0) }
+                return overlap >= 0.8 * duration
+            }
+            let match = sport.uniqueVenue(among: candidates) { entry in entry.stay.flatMap(placeName) }
+            return match.map { Self(entry: $0, observed: []) }
         }
         guard let active = timing.active else { return nil }
         let local = active.compactMap { $0.intersection(with: day) }.filter { $0.duration > 0 }
