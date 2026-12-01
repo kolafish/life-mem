@@ -3,6 +3,9 @@ import SwiftUI
 
 struct JournalLink: View {
     let day: RouteReviewDay?
+    var date = Date.now
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.calendar) private var calendar
     @State private var presented = false
 
     var body: some View {
@@ -12,9 +15,12 @@ struct JournalLink: View {
                 NavigationStack {
                     Group {
                         if let day { DailyJournal(day: day).id(day.date) }
+                        else if !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty {
+                            DailyJournal(day: RouteReviewDay(date: calendar.startOfDay(for: date), entries: []))
+                        }
                         else {
                             ContentUnavailableView("今天的日记还是空白", systemImage: "book",
-                                                   description: Text("有了第一段轨迹，就会在这里生成今天的日记。"))
+                                                   description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
                         }
                     }
                     .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
@@ -26,6 +32,8 @@ struct JournalLink: View {
 
 private struct DailyJournal: View {
     let day: RouteReviewDay
+    @Environment(\.todayPlaceStays) private var todayStays
+    @Environment(HealthWorkouts.self) private var health
     @Environment(\.currentRouteReview) private var review
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
@@ -65,19 +73,24 @@ private struct DailyJournal: View {
             if let edition {
                 let picked = edition.project(day)
                 let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
+                let workouts = DayWorkoutPlacements(date: day.date, entries: day.entries, health: health, calendar: calendar,
+                                                    todayStays: todayStays) { resolver.label(near: $0, names: names) }
+                let independent = edition.selected == nil ? workouts.standalone : []
                 Group {
-                    if picked.entries.isEmpty {
+                    if picked.entries.isEmpty && independent.isEmpty {
                         ContentUnavailableView {
                             Label("日记里还没有行程", systemImage: "book")
                         } actions: { Button("选择行程") { editing = true } }
-                    } else { pages(picked, title: edition.title, dates: dates) }
+                    } else { pages(picked, title: edition.title, dates: dates, workouts: workouts, independent: independent) }
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarLeading) {
-                        Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
-                        Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
-                            .disabled(picked.entries.isEmpty)
+                    if !day.entries.isEmpty {
+                        ToolbarItemGroup(placement: .topBarLeading) {
+                            Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
+                            Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
+                                .disabled(picked.entries.isEmpty)
+                        }
                     }
                 }
                 .sheet(isPresented: $sharing) {
@@ -109,7 +122,22 @@ private struct DailyJournal: View {
         .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
     }
 
-    private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]]) -> some View {
+    private func journalWorkout(_ item: DayWorkout) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            WorkoutHeadline(item: item, journal: true)
+            if let name = item.nearbyStay?.name {
+                Text("可能停留 · \(name)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(uiColor: JournalPalette.readingAccent).opacity(0.07), in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("journal-workout")
+    }
+
+    private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]],
+                       workouts: DayWorkoutPlacements, independent: [DayWorkout]) -> some View {
         let placement = JournalMediaPlacement(day: source, picked: day)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -119,15 +147,21 @@ private struct DailyJournal: View {
                     Text(title.isEmpty ? day.date.formatted(.dateTime.month(.wide).day().locale(Locale(identifier: "zh_CN"))) : title)
                         .font(.system(.largeTitle, design: .serif, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text(day.journalSummary { resolver.label(near: $0, names: names) })
-                        .font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                    RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
-                        .labelStyle(.iconOnly)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                        .frame(height: 172).clipShape(.rect(cornerRadius: 12))
-                        .padding(.top, 2)
+                    if !day.entries.isEmpty {
+                        Text(day.journalSummary { resolver.label(near: $0, names: names) })
+                            .font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                        RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
+                            .labelStyle(.iconOnly)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                            .frame(height: 172).clipShape(.rect(cornerRadius: 12))
+                            .padding(.top, 2)
+                    }
                 }.padding(.bottom, 24)
-                ForEach(day.entries) { entry in
+                ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(independent.filter { $0.interval.start < entry.startedAt &&
+                        (index == 0 || $0.interval.start >= day.entries[index - 1].startedAt) }) { item in
+                        journalWorkout(item).padding(.bottom, 16)
+                    }
                     LazyVStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 7) {
                             Divider()
@@ -139,6 +173,9 @@ private struct DailyJournal: View {
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier("journal-entry-title")
                         }
+                        ForEach(workouts.journalItems(for: entry, choices: health.choices)) { item in
+                            journalWorkout(item).padding(.top, 8)
+                        }
                         if let key = entry.memoryKey {
                             JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback,
                                             placement: placement, entry: entry) { photo in
@@ -148,6 +185,9 @@ private struct DailyJournal: View {
                         }
                     }
                     .padding(.bottom, 18)
+                }
+                ForEach(independent.filter { item in day.entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
+                    journalWorkout(item).padding(.bottom, 16)
                 }
             }
             .padding(.horizontal, 22).padding(.vertical, 20)

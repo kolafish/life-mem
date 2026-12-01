@@ -77,6 +77,87 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["workout-card"].exists)
     }
 
+    func testCourtWorkoutInferredStopAndJournal() {
+        let app = launch(fixture: "health-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.tabBars.buttons["今天"].tap()
+        let card = app.buttons["workout-card"].firstMatch
+        scrollTo(card, in: app)
+        card.tap()
+        let venue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "已关联", "测试羽毛球馆")).firstMatch
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
+        scrollTo(workout, in: app)
+        XCTAssertTrue(workout.label.contains("羽毛球"), app.debugDescription)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Synthetic court journal"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["编辑日记"].tap()
+        app.buttons["清空选择"].tap()
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
+        XCTAssertFalse(workout.exists)
+    }
+
+    func testWorkoutAtOngoingCourtStay() {
+        let app = launch(fixture: "health-live-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["完成"].tap()
+        app.tabBars.buttons["今天"].tap()
+        let card = app.buttons["workout-card"].firstMatch
+        scrollTo(card, in: app)
+        card.tap()
+        let venue = app.staticTexts["同期可能停留 · 测试羽毛球馆"]
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        app.buttons["open-journal"].tap()
+        let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
+        scrollTo(workout, in: app)
+        XCTAssertTrue(workout.label.contains("测试羽毛球馆"), app.debugDescription)
+    }
+
+    func testOvernightCourtInWorkoutOnlyHistory() {
+        let app = launch(fixture: "health-overnight-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["完成"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let card = app.buttons["workout-card"].firstMatch
+        card.tap()
+        let venue = app.staticTexts["同期可能停留 · 测试羽毛球馆"]
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["更改关联"].tap()
+        app.buttons["解除关联"].tap()
+        XCTAssertFalse(venue.exists)
+        if !app.buttons["关联到…"].exists { card.tap() }
+        app.buttons["关联到…"].tap()
+        app.buttons["恢复自动匹配"].tap()
+        if !venue.exists { card.tap() }
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
+        XCTAssertTrue(workout.waitForExistence(timeout: 5) && workout.label.contains("测试羽毛球馆"), app.debugDescription)
+    }
+
+    func testWorkoutOnlyJournal() {
+        let app = launch(fixture: "health-midnight")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["完成"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        app.buttons["open-journal"].tap()
+        let item = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5) && item.label.contains("户外跑步"), app.debugDescription)
+        XCTAssertFalse(app.buttons["分享日记"].exists)
+    }
+
     func testWorkoutAssociationAndManualOverride() {
         let app = launch(fixture: "health-links")
         openHealth(app)
