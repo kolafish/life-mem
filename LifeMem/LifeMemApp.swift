@@ -71,7 +71,7 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if shouldSeed {
                 try ReviewTestFixture.seed(context: container.mainContext, names: names, directory: Self.storageDirectory)
-                if ["home-stay", "health-live-court"].contains(ReviewTestFixture.scenario) {
+                if ["home-stay", "health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
                 }
@@ -251,7 +251,9 @@ enum ReviewTestFixture {
     static let scenario = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FIXTURE"]
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 
-    static let staySession = Date.now.addingTimeInterval(-12 * 3600)
+    static let staySession = scenario == "health-overnight-court"
+        ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
+        : Date.now.addingTimeInterval(-12 * 3600)
 
     private final class ReplayLocationManager: CLLocationManager {
         var access = CLAuthorizationStatus.authorizedWhenInUse
@@ -357,10 +359,11 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "home-stay" || scenario == "health-live-court" {
-            let start = Date.now.addingTimeInterval(-30 * 60)
+        if ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) {
+            let end = scenario == "health-overnight-court" ? Calendar.current.startOfDay(for: .now) : Date.now
+            let start = end.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
-            try names.save(scenario == "health-live-court" ? "测试羽毛球馆" : "测试之家", for: home)
+            try names.save(scenario == "home-stay" ? "测试之家" : "测试羽毛球馆", for: home)
             for (offset, from, to) in [(0, 0.002, 0.0), (600, 0.0, 0.0003), (1200, 0.0002, 0.0)] {
                 let route = RecordedRoute(startedAt: start.addingTimeInterval(Double(offset)))
                 route.isAutomatic = true

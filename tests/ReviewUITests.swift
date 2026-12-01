@@ -123,6 +123,29 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(workout.label.contains("测试羽毛球馆"), app.debugDescription)
     }
 
+    func testOvernightCourtInWorkoutOnlyHistory() {
+        let app = launch(fixture: "health-overnight-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["完成"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let card = app.buttons["workout-card"].firstMatch
+        card.tap()
+        let venue = app.staticTexts["同期可能停留 · 测试羽毛球馆"]
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["更改关联"].tap()
+        app.buttons["解除关联"].tap()
+        XCTAssertFalse(venue.exists)
+        if !app.buttons["关联到…"].exists { card.tap() }
+        app.buttons["关联到…"].tap()
+        app.buttons["恢复自动匹配"].tap()
+        if !venue.exists { card.tap() }
+        XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
+        XCTAssertTrue(workout.waitForExistence(timeout: 5) && workout.label.contains("测试羽毛球馆"), app.debugDescription)
+    }
+
     func testWorkoutOnlyJournal() {
         let app = launch(fixture: "health-midnight")
         openHealth(app)

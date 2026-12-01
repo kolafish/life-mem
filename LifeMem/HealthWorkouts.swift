@@ -331,8 +331,10 @@ final class HealthWorkouts {
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
-        if ReviewTestFixture.scenario == "health-live-court" {
-            let end = Date.now.addingTimeInterval(-60)
+        if ["health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
+            let end = ReviewTestFixture.scenario == "health-overnight-court"
+                ? min(.now, Calendar.current.startOfDay(for: .now).addingTimeInterval(360))
+                : Date.now.addingTimeInterval(-60)
             return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000004")!, activity: .badminton,
                                   start: end.addingTimeInterval(-180), end: end, duration: 180,
                                   meters: nil, source: "测试手表", indoor: false)]

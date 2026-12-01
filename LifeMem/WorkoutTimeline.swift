@@ -189,8 +189,14 @@ struct WorkoutOnlyDay: View {
     @Environment(\.calendar) private var calendar
     @Environment(HealthWorkouts.self) private var health
 
+    @Environment(\.todayPlaceStays) private var todayStays
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
     var body: some View {
-        let workouts = DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar)
+        let placements = DayWorkoutPlacements(date: date, entries: [], health: health, calendar: calendar,
+                                             todayStays: todayStays) { resolver.label(near: $0, names: names) }
+        let workouts = placements.standalone
         List(workouts) { item in WorkoutTimelineCard(item: item) }
             .overlay {
                 if workouts.isEmpty { ContentUnavailableView("暂无可读取的训练", systemImage: "figure.run") }
