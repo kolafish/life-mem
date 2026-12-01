@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct RouteHistoryView: View {
+    @Environment(HealthWorkouts.self) private var health
     let review: RouteReview?
     let hasRoutes: Bool
     let recorder: RouteRecorder
@@ -98,10 +99,10 @@ struct RouteHistoryView: View {
 
     @ViewBuilder
     private func history(_ review: RouteReview) -> some View {
-        if review.days.isEmpty {
-            ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
-        } else if mode == .timeline {
+        if mode == .timeline && (!health.workouts.isEmpty || !review.days.isEmpty) {
             timeline(review.days)
+        } else if review.days.isEmpty {
+            ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
         } else if mode == .memories {
             MemorySearchView(days: review.days)
         } else if review.places.isEmpty {
@@ -163,18 +164,30 @@ struct RouteHistoryView: View {
     }
 
     private func timeline(_ days: [RouteReviewDay]) -> some View {
-        let months = Dictionary(grouping: days) { calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date }
+        let routeDays = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
+        var starts: [Date: Int] = [:]
+        var continuations: Set<Date> = []
+        for workout in health.workouts {
+            starts[calendar.startOfDay(for: workout.start), default: 0] += 1
+            continuations.formUnion(workout.timing.days(in: calendar).dropFirst())
+        }
+        let dates = Set(routeDays.keys).union(starts.keys).union(continuations).sorted(by: >)
+        let months = Dictionary(grouping: dates) { calendar.dateInterval(of: .month, for: $0)?.start ?? $0 }
         return List {
             ForEach(months.keys.sorted(by: >), id: \.self) { month in
                 Section {
-                    ForEach(months[month, default: []]) { day in
+                    ForEach(months[month, default: []], id: \.self) { date in
+                        let day = routeDays[date]
+                        let detail = [day.map(daySummary), starts[date].map { "\($0) 次训练" },
+                                      continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · ")
                         NavigationLink {
-                            RouteDayReviewView(day: day)
+                            if let day {
+                                RouteDayReviewView(day: day)
+                            } else {
+                                WorkoutOnlyDay(date: date)
+                            }
                         } label: {
-                            ReviewTextRow(
-                                title: day.date.formatted(.dateTime.month().day().weekday(.wide)),
-                                detail: daySummary(day)
-                            )
+                            ReviewTextRow(title: date.formatted(.dateTime.month().day().weekday(.wide)), detail: detail)
                         }
                         .modifier(ItineraryPlaceNames(day: day))
                         .accessibilityIdentifier("review-day")
@@ -368,6 +381,8 @@ extension EnvironmentValues {
 }
 
 struct RouteDayReviewView: View {
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.calendar) private var calendar
     @Environment(\.currentRouteReview) private var currentReview
     private let fullPhotoDay: RouteReviewDay?
     private let initialDay: RouteReviewDay
@@ -435,7 +450,12 @@ struct RouteDayReviewView: View {
                 .listRowBackground(Color.clear)
                 Section {
                     let entries = day.entries
+                    let workouts = currentReview == nil ? [] : DayWorkout.on(day.date, among: health.workouts, calendar: calendar)
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        ForEach(workouts.filter { $0.interval.start < entry.startedAt &&
+                            (index == 0 || $0.interval.start >= entries[index - 1].startedAt) }) { item in
+                            WorkoutTimelineCard(item: item)
+                        }
                         VStack(alignment: .leading, spacing: 6) {
                             if entry.followsGap {
                                 Label("记录中断", systemImage: "ellipsis")
@@ -461,6 +481,9 @@ struct RouteDayReviewView: View {
                         .listRowInsets(rowInsets)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                    }
+                    ForEach(workouts.filter { item in entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
+                        WorkoutTimelineCard(item: item)
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 8) {

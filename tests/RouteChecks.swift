@@ -31,6 +31,7 @@ struct RouteChecks {
             drafts.clearRetry()
             precondition(drafts.retry == nil)
         }
+        checkWorkoutDays()
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -185,6 +186,25 @@ struct RouteChecks {
         precondition(orphanCount == 0 && pointsAfterRemoval.allSatisfy { !originalPointIDs.contains($0.persistentModelID) })
         try checkPhotoAttachments(context: context, start: start)
         print("Passed map projection, sampling, persistence, deletion, daily review, visit grouping, and place name checks.")
+    }
+
+    private static func checkWorkoutDays() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let midnight = calendar.date(from: DateComponents(year: 2025, month: 3, day: 9))!
+        let day = calendar.dateInterval(of: .day, for: midnight)!
+        let previous = calendar.dateInterval(of: .day, for: midnight.addingTimeInterval(-1))!
+        precondition(day.duration == 23 * 3600)
+        let start = midnight.addingTimeInterval(-600)
+        let end = midnight.addingTimeInterval(600)
+        let timing = WorkoutTiming(start: start, end: end, duration: 900,
+                                   transitions: [(midnight.addingTimeInterval(-60), true), (midnight.addingTimeInterval(240), false)])
+        precondition(timing.days(in: calendar) == [previous.start, day.start])
+        precondition(timing.duration(on: previous) == 540 && timing.duration(on: day) == 360)
+        let incomplete = WorkoutTiming(start: start, end: end, duration: 700)
+        precondition(incomplete.duration(on: day) == nil)
+        let exact = WorkoutTiming(start: start, end: midnight, duration: 600)
+        precondition(exact.days(in: calendar) == [previous.start] && exact.interval(on: day) == nil)
     }
 
     @MainActor
