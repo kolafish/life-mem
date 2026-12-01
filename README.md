@@ -107,6 +107,14 @@ App 使用系统定位和运动识别，按运动状态设置定位精度与距�
 ./tests/check-routes.sh
 ```
 
+### 行程分段回放评估
+
+使用合成基准集量化行程切分误差（被拆行程、误连行程、误报行程、被拆/漏判停留与无效空档），详见 [回放评估说明](tests/replay/README.md)。
+
+```sh
+./tests/replay/eval-fixtures.sh
+```
+
 ### 模拟器构建
 
 使用共享的 `LifeMem` scheme 检查 iOS App 能否编译。此命令无需启动模拟器或配置签名。
