@@ -22,6 +22,7 @@ struct LifeMemApp: App {
 
     private let storage: Result<AppStorage, Error>
     private let preferences: UserDefaults
+    @State private var health: HealthWorkouts
     @State private var placeNames: RoutePlaceNames
     @State private var placeResolver: PlaceResolver
 
@@ -34,6 +35,7 @@ struct LifeMemApp: App {
             preferences = isolated
         }
         #endif
+        _health = State(initialValue: HealthWorkouts(defaults: preferences))
         self.preferences = preferences
         _placeNames = State(initialValue: names)
         let lookup: PlaceResolver.Lookup?
@@ -95,6 +97,7 @@ struct LifeMemApp: App {
                     .modelContainer(store.container)
                     .defaultAppStorage(preferences)
                     .environment(\.journalDirectory, Self.storageDirectory)
+                    .environment(health)
                     .environment(placeNames)
                     .environment(placeResolver)
             case .failure:
@@ -124,6 +127,7 @@ private struct RootView: View {
 
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(HealthWorkouts.self) private var health
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @Query(filter: #Predicate<RecordedRoute> { $0.pointCount > 0 }, sort: \RecordedRoute.startedAt, order: .reverse)
@@ -173,7 +177,12 @@ private struct RootView: View {
         .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
-        .onChange(of: scenePhase) { if scenePhase == .active { today = .now } }
+        .task(id: scenePhase) {
+            if scenePhase == .active {
+                today = .now
+                await health.refresh()
+            }
+        }
         .tint(.indigo)
         .task(id: request) {
             guard !Task.isCancelled else { return }
@@ -232,7 +241,7 @@ private struct RootView: View {
 #if DEBUG && targetEnvironment(simulator)
 import AVFoundation
 
-private enum ReviewTestFixture {
+enum ReviewTestFixture {
     static let scenario = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FIXTURE"]
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 

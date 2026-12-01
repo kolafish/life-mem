@@ -6,6 +6,36 @@ final class ReviewUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    private func openHealth(_ app: XCUIApplication) {
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["回顾选项"].tap()
+        app.buttons["健康与运动"].tap()
+    }
+
+    func testHealthConnectRefreshAndDisconnect() {
+        let app = launch(fixture: "health-training")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let running = app.staticTexts["户外跑步"]
+        XCTAssertTrue(running.waitForExistence(timeout: 5))
+        app.buttons["刷新训练"].tap()
+        XCTAssertEqual(app.staticTexts.matching(identifier: "户外跑步").count, 1)
+        app.buttons["断开并清除运动数据"].tap()
+        app.buttons["断开并清除"].tap()
+        XCTAssertFalse(running.exists)
+        app.terminate()
+        app.launch()
+        openHealth(app)
+        XCTAssertTrue(app.buttons["关联 Apple 健康"].exists)
+    }
+
+    func testHealthEmptyAccess() {
+        let app = launch(fixture: "health-empty")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
+    }
+
     func testAutomaticRecordingSwitchAndRestore() {
         let app = launch(fixture: "empty")
         let toggle = app.switches["自动记录（试用）"]
