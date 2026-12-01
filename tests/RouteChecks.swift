@@ -2435,12 +2435,17 @@ struct RouteChecks {
         let calendar = Calendar.current, context = store.mainContext
         let session = calendar.startOfDay(for: .now).addingTimeInterval(3600)
         func project(interruption: Double = 105, offset: Double = 0, restart: Bool = false,
-                     travel: TravelMode = .walking, reverse: Bool = false) throws -> RouteReviewDay {
+                     travel: TravelMode = .walking, reverse: Bool = false, shortApproach: Bool = false) throws -> RouteReviewDay {
             let last = 120 + interruption, resume = last + 960
             var samples: [Sample] = [(0, -0.002, travel, true), (40, -0.001, travel, false), (80, -0.0003, travel, false),
                 (120, offset, .stationary, false), (last, 0, .stationary, restart), (last + 40, 0.00001, .stationary, false),
                 (resume + 40, 0.0002, .unknown, true), (resume + 70, 0.0005, travel, false),
                 (resume + 100, 0.0011, travel, false)]
+            if shortApproach {
+                // Only ten metres were observed. The other 21 metres fall inside the outage.
+                let observed: [Sample] = [(90, -0.00028, travel, true), (120, -0.00019, travel, false)]
+                samples.replaceSubrange(0..<4, with: observed)
+            }
             if reverse {
                 let total = samples.last!.0, original = samples
                 samples = original.indices.reversed().map { i in
@@ -2460,10 +2465,32 @@ struct RouteChecks {
             precondition(day.entries.map(\.kind) == [.trip, .visit, .trip])
             precondition(day.entries[1].stay?.isCandidate == true && day.entries[1].endedAt.timeIntervalSince(day.entries[1].startedAt) == 960)
             precondition(day.gaps.contains { $0.interval.duration == 105 } && day.movingDuration < 240)
+            let short = try project(reverse: reverse, shortApproach: true)
+            precondition(short.entries.allSatisfy { $0.kind != .visit })
         }
         let controls = try [project(interruption: 160), project(offset: 0.001), project(restart: true),
                             project(travel: .automotive)]
         for day in controls { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
+
+        func betweenDrives(quietIntervals: Int, exit: Double, departure: TravelMode = .walking) throws -> RouteReviewDay {
+            var samples: [Sample] = [(0, -0.005, .automotive, true), (30, -0.002, .automotive, false),
+                                     (60, -0.0008, .walking, false), (90, -0.00035, .walking, false),
+                                     (120, 0, .walking, false), (225, 0, .stationary, false)]
+            for i in 1...quietIntervals { samples.append((225 + Double(i) * 60, 0, .stationary, false)) }
+            let restart = samples.last!.seconds + 960
+            let leaving: [Sample] = [(restart, exit, .unknown, true), (restart + 25, exit + 0.0001, departure, false),
+                                     (restart + 50, exit + 0.0005, departure, false),
+                                     (restart + 75, exit + 0.001, .automotive, false)]
+            samples.append(contentsOf: leaving)
+            let route = automaticRecording(in: context, session: session, offset: 0, samples: samples)
+            try context.save()
+            return RouteReview(routes: [route], calendar: calendar).days[0]
+        }
+        let separateDoors = try betweenDrives(quietIntervals: 4, exit: 0.0004)
+        precondition(separateDoors.entries.map(\.kind) == [.trip, .visit, .trip] && separateDoors.entries[1].stay?.isCandidate == true)
+        let traffic = try [betweenDrives(quietIntervals: 3, exit: 0.0004), betweenDrives(quietIntervals: 4, exit: 0.00004),
+                           betweenDrives(quietIntervals: 4, exit: 0.0004, departure: .automotive)]
+        for day in traffic { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
     }
 
     @MainActor

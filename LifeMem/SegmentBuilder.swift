@@ -287,20 +287,59 @@ enum SegmentBuilder {
             localGap(points[first - 1], points[first], near: arrivalCenter) { first -= 1 }
         while end < points.endIndex, points[end].continuesObservation(after: points[end - 1]) ||
             localGap(points[end - 1], points[end], near: departureCenter) { end += 1 }
-        let incoming = points[first..<(resume - 1)], outgoing = points[(resume + 1)..<end]
+        let incoming = points[first..<(resume - 1)]
         let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor) { localGap($0, $1, near: arrivalCenter) }
         let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next) { localGap($0, $1, near: departureCenter) }
         if arriving.includesDriving && leaving.includesDriving &&
-            !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) { return false }
-        func displaced(_ samples: ArraySlice<LocationPoint<ID>>, from edge: LocationPoint<ID>) -> Bool {
-            samples.contains { $0.fix.distance(from: edge.fix) >= max(25, $0.accuracy + edge.accuracy) }
+            !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) {
+            // A venue can have separate entrances. Require both observed walks and
+            // independent time at rest before the suspension to distinguish slow traffic.
+            guard arriving.supportsVisit, leaving.supportsVisit, let walk = arriving.walkOrigin,
+                  next.fix.distance(from: anchor.fix) >= max(25, next.accuracy + anchor.accuracy),
+                  settledBeforePause(in: points[first..<resume], after: walk.timestamp) else { return false }
         }
-        guard displaced(incoming, from: anchor), displaced(outgoing, from: next) else { return false }
-        // Use the same distance accounting as the two timeline trips. Isolated mode
-        // labels amid stationary drift can show displacement without a moving leg.
-        let inbound = group(sortedPoints: Array(incoming), inferModes: true, trailingStayPoint: anchor)
-        let outbound = group(sortedPoints: Array(outgoing), inferModes: true, leadingStayPoint: next)
-        return inbound.contains { $0.distanceMeters > 0 } && outbound.contains { $0.distanceMeters > 0 }
+        // Displacement and a moving leg must come from the same uninterrupted run.
+        // At the actual stay edge, count distance exactly as the timeline trip does.
+        func hasObservedLeg(_ samples: ArraySlice<LocationPoint<ID>>, arriving: Bool) -> Bool {
+            var start = samples.startIndex
+            while start < samples.endIndex {
+                var end = start + 1
+                while end < samples.endIndex, samples[end].continuesObservation(after: samples[end - 1]) { end += 1 }
+                let run = samples[start..<end]
+                let edge = arriving ? run[end - 1] : run[start]
+                if run.contains(where: { $0.fix.distance(from: edge.fix) >= max(25, $0.accuracy + edge.accuracy) }) {
+                    let atArrival = arriving && end == samples.endIndex
+                    let atDeparture = !arriving && start == samples.startIndex
+                    let movement = run[(atDeparture ? start + 1 : start)..<(atArrival ? end - 1 : end)]
+                    let segments = group(sortedPoints: Array(movement), inferModes: true,
+                                         leadingStayPoint: atDeparture ? edge : nil, trailingStayPoint: atArrival ? edge : nil)
+                    if segments.contains(where: { $0.distanceMeters > 0 }) { return true }
+                }
+                start = end
+            }
+            return false
+        }
+        return hasObservedLeg(points[first..<resume], arriving: true) && hasObservedLeg(points[resume..<end], arriving: false)
+    }
+
+    private static func settledBeforePause<ID>(in points: ArraySlice<LocationPoint<ID>>, after walk: Date) -> Bool {
+        guard let anchor = points.last else { return false }
+        let center = anchor.fix
+        var quiet: TimeInterval = 0
+        var stationaryFixes = 0
+        var previous = anchor
+        for point in points.reversed() {
+            guard point.timestamp >= walk, point.fix.distance(from: center) <= indoorRadius,
+                  point.mode != .automotive, point.mode != .cycling else { break }
+            if point.mode == .stationary { stationaryFixes += 1 }
+            if canBeAtPlace(point), canBeAtPlace(previous), previous.continuesObservation(after: point),
+               previous.fix.distance(from: point.fix) <= max(25, previous.accuracy + point.accuracy) {
+                quiet += previous.timestamp.timeIntervalSince(point.timestamp)
+            }
+            if stationaryFixes >= 2, quiet >= minimumVisitDuration / 2 { return true }
+            previous = point
+        }
+        return false
     }
 
     // An explicit stationary suspension and a nearby restart support a possible stop,
