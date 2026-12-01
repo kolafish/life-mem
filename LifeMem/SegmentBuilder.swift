@@ -290,13 +290,16 @@ enum SegmentBuilder {
         let incoming = points[first..<(resume - 1)]
         let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor) { localGap($0, $1, near: arrivalCenter) }
         let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next) { localGap($0, $1, near: departureCenter) }
-        if arriving.includesDriving && leaving.includesDriving &&
-            !ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: anchor.fix) {
-            // A venue can have separate entrances. Require both observed walks and
-            // independent time at rest before the suspension to distinguish slow traffic.
-            guard ArrivalMotion.retracesApproach(arriving: arriving, leaving: leaving), let walk = arriving.walkOrigin,
-                  next.fix.distance(from: anchor.fix) >= max(25, next.accuracy + anchor.accuracy),
-                  settledBeforePause(in: points[first..<resume], after: walk.timestamp) else { return false }
+        if arriving.includesDriving && leaving.includesDriving {
+            guard let entry = arriving.walkOrigin, let exit = leaving.walkOrigin, let departure = leaving.walkEnd else { return false }
+            // Only the measured departure can show a walk back to the parking place.
+            let towardParking = ArrivalMotion.returnsTowards(arriving.walkEnd, from: exit, to: departure) &&
+                ArrivalMotion.returnsTowards(arriving.walkEnd, from: anchor.fix, to: departure)
+            let differentEntrance = next.fix.distance(from: anchor.fix) >= max(25, next.accuracy + anchor.accuracy)
+            if differentEntrance {
+                guard ArrivalMotion.retracesApproach(arriving: arriving, leaving: leaving),
+                      towardParking || settledBeforePause(in: points[first..<resume], after: entry.timestamp) else { return false }
+            } else if !towardParking { return false }
         }
         // Displacement and a moving leg must come from the same uninterrupted run.
         // At the actual stay edge, count distance exactly as the timeline trip does.

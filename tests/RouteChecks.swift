@@ -2492,6 +2492,19 @@ struct RouteChecks {
                            betweenDrives(quietIntervals: 4, exit: 0.0008, direction: 1),
                            betweenDrives(quietIntervals: 4, exit: 0.0008, departure: .automotive)]
         for day in traffic { precondition(day.entries.allSatisfy { $0.kind != .visit }) }
+
+        // The location jumped backwards during sleep. Both observed walks continued east.
+        for restartMeters in [-80.0, -95.0] {
+            let meters: [Sample] = [(0, -300, .automotive, true), (30, -110, .automotive, false),
+                                    (55, -60, .walking, false), (85, -20, .walking, false), (190, 0, .stationary, false),
+                                    (1150, restartMeters, .unknown, true), (1170, restartMeters + 12, .walking, false),
+                                    (1200, restartMeters + 44, .walking, false), (1230, 10, .automotive, false)]
+            let samples: [Sample] = meters.map { ($0.seconds, $0.longitude / 111_195, $0.mode, $0.newSegment) }
+            let route = automaticRecording(in: context, session: session, offset: 0, samples: samples)
+            try context.save()
+            let entries = RouteReview(routes: [route], calendar: calendar).days[0].entries
+            precondition(entries.map(\.kind) == [.trip])
+        }
     }
 
     @MainActor
