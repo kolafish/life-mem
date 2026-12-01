@@ -30,6 +30,70 @@ struct HealthWorkout: Identifiable {
         case .basketball: return "篮球"
         case .dance, .cardioDance: return "舞蹈"
         case .coreTraining: return "核心训练"
+        case .americanFootball: return "美式橄榄球"
+        case .archery: return "射箭"
+        case .australianFootball: return "澳式橄榄球"
+        case .baseball: return "棒球"
+        case .bowling: return "保龄球"
+        case .boxing: return "拳击"
+        case .climbing: return "攀岩"
+        case .cricket: return "板球"
+        case .crossTraining: return "交叉训练"
+        case .curling: return "冰壶"
+        case .danceInspiredTraining: return "舞蹈训练"
+        case .equestrianSports: return "马术"
+        case .fencing: return "击剑"
+        case .fishing: return "钓鱼"
+        case .golf: return "高尔夫"
+        case .gymnastics: return "体操"
+        case .handball: return "手球"
+        case .hockey: return "曲棍球"
+        case .hunting: return "狩猎"
+        case .lacrosse: return "长曲棍球"
+        case .martialArts: return "武术"
+        case .mindAndBody: return "身心训练"
+        case .mixedMetabolicCardioTraining: return "混合有氧训练"
+        case .paddleSports: return "桨类运动"
+        case .play: return "体能游戏"
+        case .preparationAndRecovery: return "准备与恢复"
+        case .racquetball: return "美式壁球"
+        case .rugby: return "英式橄榄球"
+        case .sailing: return "帆船"
+        case .skatingSports: return "滑冰与轮滑"
+        case .snowSports: return "雪上运动"
+        case .softball: return "垒球"
+        case .squash: return "壁球"
+        case .stairClimbing: return "爬楼训练"
+        case .surfingSports: return "冲浪"
+        case .tableTennis: return "乒乓球"
+        case .trackAndField: return "田径"
+        case .volleyball: return "排球"
+        case .waterFitness: return "水中健身"
+        case .waterPolo: return "水球"
+        case .waterSports: return "水上运动"
+        case .wrestling: return "摔跤"
+        case .barre: return "芭杆训练"
+        case .crossCountrySkiing: return "越野滑雪"
+        case .downhillSkiing: return "高山滑雪"
+        case .flexibility: return "柔韧性训练"
+        case .jumpRope: return "跳绳"
+        case .kickboxing: return "踢拳"
+        case .snowboarding: return "单板滑雪"
+        case .stairs: return "楼梯"
+        case .stepTraining: return "踏板训练"
+        case .wheelchairWalkPace: return "轮椅步行配速"
+        case .wheelchairRunPace: return "轮椅跑步配速"
+        case .taiChi: return "太极"
+        case .mixedCardio: return "混合有氧"
+        case .handCycling: return "手摇自行车"
+        case .discSports: return "飞盘"
+        case .fitnessGaming: return "健身游戏"
+        case .socialDance: return "社交舞"
+        case .pickleball: return "匹克球"
+        case .cooldown: return "整理放松"
+        case .swimBikeRun: return "游泳骑行跑步"
+        case .transition: return "转换区"
+        case .underwaterDiving: return "水肺潜水"
         default: return "其他体能训练"
         }
     }
@@ -60,10 +124,21 @@ final class HealthWorkouts {
         connected = defaults.bool(forKey: connectionKey)
     }
 
-    private static let distances: [HKQuantityTypeIdentifier] = [
-        .distanceWalkingRunning, .distanceCycling, .distanceSwimming, .distanceWheelchair,
-        .distanceDownhillSnowSports
-    ]
+    private static let distances: [HKQuantityTypeIdentifier] = {
+        var types: [HKQuantityTypeIdentifier] = [.distanceWalkingRunning, .distanceCycling, .distanceSwimming,
+                                                  .distanceWheelchair, .distanceDownhillSnowSports]
+        if #available(iOS 18, *) {
+            types += [.distanceRowing, .distancePaddleSports, .distanceSkatingSports, .distanceCrossCountrySkiing]
+        }
+        return types
+    }()
+
+    private static func distance(of sample: HKWorkout) -> Double? {
+        let known = distances.compactMap {
+            sample.statistics(for: HKQuantityType($0))?.sumQuantity()?.doubleValue(for: .meter())
+        }
+        return known.isEmpty ? sample.totalDistance?.doubleValue(for: .meter()) : known.reduce(0, +)
+    }
 
     func connect() async {
         guard !busy, !connected else { return }
@@ -104,7 +179,7 @@ final class HealthWorkouts {
         do {
             let items: [HealthWorkout]
             #if DEBUG && targetEnvironment(simulator)
-            if usesFixture { items = fixtureWorkouts }
+            if usesFixture { items = try loadFixture() }
             else { items = try await query() }
             #else
             items = try await query()
@@ -115,7 +190,9 @@ final class HealthWorkouts {
         } catch {
             guard request == token else { return }
             workouts = []
-            message = "暂时无法读取训练。请解锁 iPhone 后再刷新。"
+            message = (error as? HKError)?.code == .errorDatabaseInaccessible
+                ? "请解锁 iPhone 后再刷新训练。"
+                : "暂时无法读取训练，请稍后再刷新。"
         }
     }
 
@@ -123,11 +200,8 @@ final class HealthWorkouts {
         let query = HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)])
         let samples = try await query.result(for: store)
         return samples.map { sample in
-            let meters = Self.distances.lazy.compactMap {
-                sample.statistics(for: HKQuantityType($0))?.sumQuantity()?.doubleValue(for: .meter())
-            }.reduce(0, +)
             return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
-                                 end: sample.endDate, duration: sample.duration, meters: meters > 0 ? meters : nil,
+                                 end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
                                  source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool)
         }
     }
@@ -146,9 +220,22 @@ final class HealthWorkouts {
         ReviewTestFixture.scenario?.hasPrefix("health-") == true
     }
 
-    private var fixtureWorkouts: [HealthWorkout] {
+    private var fixtureReads = 0
+
+    private func loadFixture() throws -> [HealthWorkout] {
+        fixtureReads += 1
+        if ReviewTestFixture.scenario == "health-retry", fixtureReads == 2 {
+            throw HKError(.errorHealthDataUnavailable)
+        }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
+        if ReviewTestFixture.scenario == "health-rowing" {
+            let end = start.addingTimeInterval(300)
+            let sample = HKWorkout(activityType: .rowing, start: start, end: end, duration: 300,
+                                   totalEnergyBurned: nil, totalDistance: HKQuantity(unit: .meter(), doubleValue: 1000), metadata: nil)
+            return [HealthWorkout(id: sample.uuid, activity: .rowing, start: start, end: end, duration: sample.duration,
+                                  meters: Self.distance(of: sample), source: "测试手表", indoor: false)]
+        }
         return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000001")!, activity: .running,
                               start: start, end: start.addingTimeInterval(180), duration: 180, meters: 560,
                               source: "测试手表", indoor: false)]

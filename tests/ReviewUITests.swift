@@ -29,6 +29,28 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["关联 Apple 健康"].exists)
     }
 
+    func testHealthRowingDistance() {
+        let app = launch(fixture: "health-rowing")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["划船"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1.00 公里")).firstMatch.exists)
+    }
+
+    func testHealthReadErrorAndForegroundRecovery() {
+        let app = launch(fixture: "health-retry")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["刷新训练"].tap()
+        XCTAssertTrue(app.staticTexts["暂时无法读取训练，请稍后再刷新。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["户外跑步"].exists)
+        XCTAssertFalse(app.staticTexts["暂无可读取的训练"].exists)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+    }
+
     func testHealthEmptyAccess() {
         let app = launch(fixture: "health-empty")
         openHealth(app)
