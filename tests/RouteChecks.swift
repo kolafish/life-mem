@@ -211,8 +211,15 @@ struct RouteChecks {
         precondition(resolve(0, 58) == nil)
         precondition(resolve(110, 200) == nil && resolve(2, 26, choice: .independent) == nil)
         precondition(resolve(2, 26, choices: [walk.entry, walk.entry]) == nil)
-        precondition(resolve(2, 26, choice: .entry("removed-observation")) == nil)
-        precondition(resolve(65, 85, choice: .entry(walk.entry.workoutTarget!))?.entry.id == walk.entry.id)
+        precondition(resolve(2, 26, choice: .entry("removed-observation", day)) == nil)
+        precondition(resolve(65, 85, choice: walk.entry.workoutLink(during: walk.observed[0]))?.entry.id == walk.entry.id)
+
+        // The first row keeps its journal key after resegmentation but no longer covers the chosen time.
+        let shortened = RouteReviewEntry(journalKey: walk.entry.journalKey, kind: .trip, followsGap: false,
+                                        segments: [walk.entry.segments[0]], endpoints: walk.entry.endpoints, stay: nil)
+        let late = DateInterval(start: start.addingTimeInterval(304), duration: 12)
+        let stale = WorkoutChoice.Link.entry(shortened.workoutTarget!, late)
+        precondition(resolve(304, 316, choices: [shortened], choice: stale) == nil)
 
         let gym = insertRoute(context: store.mainContext, start: start, samples: stop(start: 0, longitude: 0))
         try store.mainContext.save()
@@ -228,10 +235,28 @@ struct RouteChecks {
         defer { try? FileManager.default.removeItem(at: url) }
         let file = WorkoutChoiceFile(url: url)
         let id = UUID()
-        let saved = [id: WorkoutChoice(link: .entry(walk.entry.workoutTarget!), hidden: true)]
+        let previous = DateInterval(start: day.start.addingTimeInterval(-300), end: day.start)
+        let next = DateInterval(start: day.start, duration: 300)
+        var choice = WorkoutChoice(hidden: true)
+        let manual = walk.entry.workoutLink(during: walk.observed[0])!
+        choice.setLink(manual, during: previous)
+        choice.setLink(.independent, during: next)
+        precondition(choice.link(during: previous) == manual && choice.link(during: next) == .independent)
+        choice.setLink(nil, during: next)
+        precondition(choice.link(during: next) == nil && choice.link(during: previous) == manual)
+        let shifted = DateInterval(start: previous.start.addingTimeInterval(100), end: next.end)
+        precondition(choice.link(during: shifted) == .independent)
+        let secondTarget = stay.entry.workoutLink(during: next)!
+        choice.setLink(secondTarget, during: next)
+        let removed = UUID()
+        let saved = [id: choice, removed: WorkoutChoice(hidden: true)]
         try file.save(saved)
         let restored = try file.read()
         precondition(restored == saved)
+        precondition(restored[id]?.link(during: previous) == manual && restored[id]?.link(during: next) == secondTarget)
+        let retained = try file.read(removing: [removed])
+        let reopened = try file.read()
+        precondition(retained == [id: choice] && reopened == retained)
         try file.save([:])
         try file.save([:])
         let cleared = try file.read()
@@ -2230,6 +2255,13 @@ struct RouteChecks {
         let edited = review()
         let stop = edited.days[0].entries[0]
         precondition(stop.editableNoteKey == first.memoryKey && stop.stay?.visitName == "测试花园")
+        func trainingAt(_ seconds: Double) -> WorkoutPlacement? {
+            let from = start.addingTimeInterval(seconds)
+            let timing = WorkoutTiming(start: from, end: from.addingTimeInterval(20), duration: 20)
+            let window = calendar.dateInterval(of: .day, for: from)!
+            return WorkoutPlacement.resolve(timing: timing, day: window, motion: .atPlace, entries: [stop], choice: nil)
+        }
+        precondition(trainingAt(3695)?.entry.id == stop.id && trainingAt(3000) == nil)
         precondition(edited.days[0].entries.map(\.kind) == [.visit, .trip, .trip])
         precondition(edited.days[0].entries[1].endpoints?.startName == "测试花园")
         precondition(edited.days[0].entries.last?.memoryKey == today.entries.last?.memoryKey)

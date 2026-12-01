@@ -23,7 +23,7 @@ struct DayWorkoutPlacements {
 
     init(date: Date, entries: [RouteReviewEntry], health: HealthWorkouts, calendar: Calendar) {
         for var item in DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar) {
-            let choice = health.choices[item.id]?.link
+            let choice = health.choices[item.id]?.link(during: item.interval)
             if let match = WorkoutPlacement.resolve(timing: item.workout.timing, day: item.day,
                                                     motion: item.workout.motion, entries: entries, choice: choice) {
                 item.placement = match
@@ -100,8 +100,8 @@ struct WorkoutTimelineCard: View {
                 List {
                     if let routeDay {
                         ForEach(routeDay.entries) { entry in
-                            if let key = entry.workoutTarget {
-                                Button { choose(.entry(key)) } label: {
+                            if let target = entry.workoutLink(during: item.interval) {
+                                Button { choose(target) } label: {
                                     ReviewTextRow(title: routeDay.title(for: entry) { resolver.label(near: $0, names: names) },
                                                   detail: nil, time: clockRange(entry.startedAt, entry.endedAt))
                                 }
@@ -110,7 +110,7 @@ struct WorkoutTimelineCard: View {
                         }
                     }
                     Button("解除关联") { choose(.independent) }
-                    if health.choices[item.id]?.link != nil {
+                    if health.choices[item.id]?.link(during: item.interval) != nil {
                         Button("恢复自动匹配") { choose(nil) }
                     }
                 }
@@ -123,7 +123,7 @@ struct WorkoutTimelineCard: View {
 
     private func choose(_ link: WorkoutChoice.Link?) {
         do {
-            try health.updateChoice(for: item.id) { $0.link = link }
+            try health.updateChoice(for: item.id) { $0.setLink(link, during: item.interval) }
             choosesEntry = false
         } catch { saveFailed = true }
     }

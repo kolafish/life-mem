@@ -333,6 +333,17 @@ struct RouteReview {
             if case .pausedStay = slice { return RouteMemoryKey(owner: route.id, pauseAt: first.timestamp) }
             return RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined)
         }
+        func observedSpans(in points: ArraySlice<LocationPoint<PersistentIdentifier>>) -> [DateInterval] {
+            guard let first = points.first, let last = points.last else { return [] }
+            var start = first.timestamp
+            var spans: [DateInterval] = []
+            for (a, b) in zip(points, points.dropFirst()) where !b.continuesObservation(after: a) {
+                spans.append(DateInterval(start: start, end: a.timestamp))
+                start = b.timestamp
+            }
+            spans.append(DateInterval(start: start, end: last.timestamp))
+            return spans
+        }
         var refined = Set<PersistentIdentifier>()
         let runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), legacyJournal: legacyJournal,
@@ -378,9 +389,13 @@ struct RouteReview {
                         if first.timestamp == contribution.boundary?.start { contribution.boundary?.initialPause = visit }
                         if last.timestamp == contribution.boundary?.end { contribution.boundary?.finalPause = visit }
                     }
+                    let observed = visit.isConfirmed ? observedSpans(in: slice.points) : []
                     for (day, stay) in visit.dailyInferredStays(calendar: calendar) {
+                        let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         contribution.entriesByDay[day, default: []].append(RouteReviewEntry(
-                            journalKey: pauseKey.value, memoryKey: pauseKey, kind: .visit, followsGap: false,
+                            journalKey: pauseKey.value, memoryKey: pauseKey,
+                            observedPauseSpans: observed.compactMap { $0.intersection(with: window) },
+                            kind: .visit, followsGap: false,
                             segments: [], endpoints: nil, stay: stay
                         ))
                     }
@@ -392,14 +407,8 @@ struct RouteReview {
                     observation.hasMemory = annotated.contains(key.value)
                     // A compact indoor visit can span a short gap. Preserve its timeline row
                     // while keeping the unsampled time out of coverage, including across midnight.
-                    var spans: [DateInterval] = []
-                    var spanStart = first.timestamp
-                    for (a, b) in zip(slice.points, slice.points.dropFirst()) where !b.continuesObservation(after: a) {
-                        spans.append(DateInterval(start: spanStart, end: a.timestamp))
-                        spanStart = b.timestamp
-                    }
-                    if !spans.isEmpty { spans.append(DateInterval(start: spanStart, end: last.timestamp)) }
-                    observation.observedSpans = spans.isEmpty ? nil : spans
+                    let spans = observedSpans(in: slice.points)
+                    observation.observedSpans = spans.count > 1 ? spans : nil
                     contribution.visits.append(observation)
                     let pointsByDay = Dictionary(grouping: slice.points) { calendar.startOfDay(for: $0.timestamp) }
                     for (day, points) in pointsByDay {
@@ -407,7 +416,7 @@ struct RouteReview {
                         let dayEnd = calendar.dateInterval(of: .day, for: day)?.end ?? last.timestamp
                         var stay = StayEvent(id: segments[0].id, visitID: first.id, coordinate: visit,
                                              startedAt: max(day, first.timestamp), endedAt: min(dayEnd, last.timestamp))
-                        if !spans.isEmpty {
+                        if spans.count > 1 {
                             let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
                             stay.observedSpans = spans.compactMap { $0.intersection(with: window) }
                         }

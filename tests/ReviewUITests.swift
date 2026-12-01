@@ -110,6 +110,19 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(change.exists, app.debugDescription)
     }
 
+    func testHiddenWorkoutSurvivesTemporaryHealthVisibilityLoss() {
+        let app = launch(fixture: "health-visibility")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        app.buttons["从时间线隐藏"].tap()
+        app.buttons["刷新训练"].tap()
+        XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
+        app.buttons["刷新训练"].tap()
+        XCTAssertTrue(app.buttons["在时间线显示"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
+    }
+
     func testHideWorkoutAndClearChoiceOnDisconnect() {
         let app = launch(fixture: "health-training")
         openHealth(app)

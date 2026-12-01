@@ -207,25 +207,15 @@ final class HealthWorkouts {
         busy = true
         defer { if request == token { busy = false } }
         do {
-            let items: [HealthWorkout]
-            #if DEBUG && targetEnvironment(simulator)
-            if usesFixture { items = try loadFixture() }
-            else { items = try await query() }
-            #else
-            items = try await query()
-            #endif
+            let result = try await query()
             guard request == token else { return }
             do {
-                let saved = try choiceFile.read()
-                let visible = Set(items.map(\.id))
-                let relevant = saved.filter { visible.contains($0.key) }
-                if saved != relevant { try choiceFile.save(relevant) }
-                choices = relevant
+                choices = try choiceFile.read(removing: result.deleted)
                 choiceError = nil
             } catch {
                 choiceError = "暂时无法读取或更新运动关联，请稍后刷新。"
             }
-            workouts = items
+            workouts = result.workouts
             message = nil
         } catch {
             guard request == token else { return }
@@ -247,15 +237,20 @@ final class HealthWorkouts {
         }
     }
 
-    private func query() async throws -> [HealthWorkout] {
-        let query = HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)])
-        let samples = try await query.result(for: store)
-        return samples.map { sample in
+    private func query() async throws -> (workouts: [HealthWorkout], deleted: Set<UUID>) {
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture { return (try loadFixture(), []) }
+        #endif
+        // A fresh snapshot reflects permission changes. Only HealthKit deletion records remove saved choices.
+        let query = HKAnchoredObjectQueryDescriptor(predicates: [.workout()], anchor: nil)
+        let result = try await query.result(for: store)
+        let workouts = result.addedSamples.sorted { $0.startDate > $1.startDate }.map { sample in
             return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
                                  end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
                                  source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
                                  transitions: Self.transitions(of: sample))
         }
+        return (workouts, Set(result.deletedObjects.map(\.uuid)))
     }
 
     func updateChoice(for id: UUID, _ edit: (inout WorkoutChoice) -> Void) throws {
@@ -306,6 +301,7 @@ final class HealthWorkouts {
         if ReviewTestFixture.scenario == "health-retry", fixtureReads == 2 {
             throw HKError(.errorHealthDataUnavailable)
         }
+        if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
         if ReviewTestFixture.scenario == "health-rowing" {
