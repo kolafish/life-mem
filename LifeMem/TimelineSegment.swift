@@ -64,6 +64,10 @@ struct RouteReviewEntry: Identifiable {
 
 /// Kept separate from presentation rows so regrouping a trip does not change its gaps.
 struct TimelineGap: Identifiable {
+    /// Brief signal drops shorter than a visit belong inside the surrounding trip or stay,
+    /// not as standalone "轨迹空档" cards. Previously saved user accounts are still retained.
+    static let minimumDuration = AutomaticTrips.shortStop
+
     let key: RouteMemoryKey
     let interval: DateInterval
     let endpointDistance: CLLocationDistance?
@@ -103,7 +107,7 @@ struct TimelineGap: Identifiable {
         for next in ordered {
             if let previous = covered {
                 let start = previous.last.timestamp, end = next.first.timestamp
-                if start < end {
+                if end.timeIntervalSince(start) >= Self.minimumDuration {
                     while visitIndex < visits.count, visits[visitIndex].end <= start { visitIndex += 1 }
                     if visitIndex == visits.count || visits[visitIndex].start > start || visits[visitIndex].end < end {
                         let key = RouteMemoryKey(gapFrom: previous.route, to: next.route, resumingAt: end)

@@ -183,15 +183,15 @@ final class RouteReviewCache {
             let next = included[index]
             index += 1
             // A downstream stop can change the shared owner of an earlier driving leg.
-            if next.endedAtRest == true, let following = successors[next.id], let tail = boundary(next) {
+            if let following = successors[next.id], let tail = boundary(next) {
                 for (_, route) in following where !ids.contains(route.id) && boundary(route)?.continuesDrive(from: tail) == true {
                     ids.insert(route.id)
                     included.append(route)
                 }
             }
             guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
-                  previous.endedAtRest == true, let head = boundary(next), let tail = boundary(previous),
-                  head.continuesDrive(from: tail) || (head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
+                  let head = boundary(next), let tail = boundary(previous),
+                  head.continuesDrive(from: tail) || (previous.endedAtRest == true && head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
             else { continue }
             ids.insert(id)
             included.append(previous)
@@ -678,9 +678,13 @@ struct AutomaticVisitBoundary: Codable, Sendable {
     var name: String?
 
     func continuesDrive(from previous: Self) -> Bool {
-        self.previous == previous.routeID && session == previous.session && previous.endedAtRest &&
+        let gap = start.timeIntervalSince(previous.end)
+        let allowedGap = previous.endedAtRest
+            ? (0..<SegmentBuilder.minimumPausedVisitDuration).contains(gap)
+            : (0..<AutomaticTrips.shortStop).contains(gap)
+        return self.previous == previous.routeID && session == previous.session &&
             previous.endsDriving && startsDriving && !previous.endsWithVisit && !startsWithVisit &&
-            decision != "confirmed" && hasArrivalMemory != true && (0...ArrivalMotion.maximumResumption).contains(start.timeIntervalSince(previous.end)) &&
+            decision != "confirmed" && hasArrivalMemory != true && allowedGap &&
             previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
     }
 
@@ -690,11 +694,21 @@ struct AutomaticVisitBoundary: Codable, Sendable {
                   arrival.endedAtRest, arrival.session == departure.session,
                   departure.decision != "ignored" || arrival.finalPause != nil || departure.initialPause != nil,
                   departure.decision == "confirmed" || departure.hasArrivalMemory == true || ((!arrival.endsWithVisit || arrival.finalPause != nil) &&
-                      (!departure.startsWithVisit || departure.initialPause != nil)),
-                  departure.start.timeIntervalSince(arrival.end) >= AutomaticTrips.shortStop,
-                  departure.start.timeIntervalSince(arrival.end) <= 24 * 3600,
-                  arrival.destination.coordinate.location.distance(from: departure.origin.coordinate.location) <= RouteReview.placeRadius
+                      (!departure.startsWithVisit || departure.initialPause != nil))
             else { return nil }
+            let duration = departure.start.timeIntervalSince(arrival.end)
+            guard duration >= AutomaticTrips.shortStop, duration <= 24 * 3600 else { return nil }
+            let distance = arrival.destination.coordinate.location.distance(from: departure.origin.coordinate.location)
+            // Overnight GPS drift or leaving a large campus/mall from another entrance can exceed 100 m.
+            let allowedRadius: CLLocationDistance
+            if duration >= 3600 && (arrival.endsDriving || departure.startsDriving) {
+                allowedRadius = 220
+            } else if duration >= 3 * 3600 {
+                allowedRadius = 160
+            } else {
+                allowedRadius = RouteReview.placeRadius
+            }
+            guard distance <= allowedRadius else { return nil }
             if arrival.finalPause != nil || departure.initialPause != nil {
                 let from = arrival.finalPause?.coordinate ?? arrival.destination.coordinate
                 let to = departure.initialPause?.coordinate ?? departure.origin.coordinate

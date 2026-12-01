@@ -130,7 +130,9 @@ struct LocationSampling {
         if previousMode == .stationary { return .newSegment }
         let noiseAllowance = (location.horizontalAccuracy + previous.horizontalAccuracy) * 0.35
         if meters >= max(distanceFilter, noiseAllowance) { return .continuation(distance: meters) }
-        if mode == .unknown, seconds >= 30 { return .continuation(distance: 0) }
+        // Keep observation continuous while waiting in place (e.g. a long traffic light)
+        // so the next update past `maximumGap` does not split the timeline into a gap.
+        if seconds >= 30 { return .continuation(distance: 0) }
         return nil
     }
 }
@@ -251,6 +253,46 @@ struct ArrivalMotion {
             return returnsTowards(arriving.walkEnd, from: stop, to: departure)
         }
         return arriving.supportsVisit || leaving.supportsVisit
+    }
+
+    /// True when the departure leg drives back along the approach direction (> 120° reversal)
+    /// over at least 200 m on both sides within the adjacent continuous observations, ruling out
+    /// a same-direction traffic queue.
+    static func reversesTravel<ID>(arriving: ArraySlice<LocationPoint<ID>>, leaving: ArraySlice<LocationPoint<ID>>,
+                                   at stop: CLLocation) -> Bool {
+        let minimumTravel: CLLocationDistance = 200
+        let localGapLimit: TimeInterval = 120
+        func outwardPoint<S: Sequence>(in sequence: S) -> LocationPoint<ID>? where S.Element == LocationPoint<ID> {
+            var previous: LocationPoint<ID>?
+            for point in sequence {
+                if let previous {
+                    let earlier = point.timestamp < previous.timestamp ? point : previous
+                    let later = point.timestamp < previous.timestamp ? previous : point
+                    let gap = later.timestamp.timeIntervalSince(earlier.timestamp)
+                    let continues = later.continuesObservation(after: earlier) ||
+                        (later.startsRecordingRun != true && gap > 0 && gap <= localGapLimit &&
+                         later.fix.distance(from: earlier.fix) <= max(25, earlier.accuracy + later.accuracy))
+                    guard continues else { break }
+                }
+                if point.fix.distance(from: stop) >= minimumTravel { return point }
+                previous = point
+            }
+            return nil
+        }
+        guard let approach = outwardPoint(in: arriving.reversed()),
+              let departure = outwardPoint(in: leaving)
+        else { return false }
+        let radians = Double.pi / 180
+        func bearing(from start: CLLocation, to end: CLLocation) -> Double {
+            let a = start.coordinate.latitude * radians, b = end.coordinate.latitude * radians
+            let delta = (end.coordinate.longitude - start.coordinate.longitude) * radians
+            return atan2(sin(delta) * cos(b), cos(a) * sin(b) - sin(a) * cos(b) * cos(delta))
+        }
+        // Outward vectors from the stop point in the same direction (cos > 0.5, < 60° apart)
+        // when arrival came from X and departure heads back toward X.
+        let outwardApproach = bearing(from: stop, to: approach.fix)
+        let outwardDeparture = bearing(from: stop, to: departure.fix)
+        return cos(outwardApproach - outwardDeparture) > 0.5
     }
 
     /// Compare the measured walks on either side of a pause. Both observations
