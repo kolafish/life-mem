@@ -451,6 +451,7 @@ struct RouteDayReviewView: View {
                 .listRowBackground(Color.clear)
                 Section {
                     let entries = day.entries
+                    let gapRows = day.gapRows
                     let placements = currentReview.map { _ in
                         DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar,
                                              todayStays: todayStays) { placeResolver.label(near: $0, names: placeNames) }
@@ -462,11 +463,7 @@ struct RouteDayReviewView: View {
                             WorkoutTimelineCard(item: item, routeDay: day)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            if entry.followsGap {
-                                Label("记录中断", systemImage: "ellipsis")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
+                            ForEach(gapRows[index] ?? []) { gap in TimelineGapRow(gap: gap) }
                             TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
                                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                                     selection.focus(entry.id)
@@ -490,6 +487,9 @@ struct RouteDayReviewView: View {
                         .listRowInsets(rowInsets)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                    }
+                    ForEach(gapRows[entries.count] ?? []) { gap in
+                        TimelineGapRow(gap: gap).listRowInsets(rowInsets).listRowSeparator(.hidden)
                     }
                     ForEach(workouts.filter { item in entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
                         WorkoutTimelineCard(item: item, routeDay: day)

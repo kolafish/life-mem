@@ -359,6 +359,31 @@ enum ReviewTestFixture {
             }
             return
         }
+        if scenario == "auto-history-gap" {
+            let calendar = Calendar.current
+            let day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: .now))!
+            var previous: RecordedRoute?
+            for (offset, x) in [(3600, 0.0), (7200, 0.003)] {
+                let date = day.addingTimeInterval(Double(offset))
+                let route = RecordedRoute(startedAt: date)
+                route.isAutomatic = true
+                route.isFinished = true
+                route.endedAtRest = true
+                route.automaticSessionStart = day
+                route.previousAutomaticRouteID = previous?.id
+                context.insert(route)
+                for i in 0..<2 {
+                    let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x + Double(i) * 0.001),
+                                         altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                         timestamp: date.addingTimeInterval(Double(i * 60)))
+                    context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
+                    route.pointCount += 1
+                }
+                previous = route
+            }
+            try context.save()
+            return
+        }
         if ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) {
             let end = scenario == "health-overnight-court" ? Calendar.current.startOfDay(for: .now) : Date.now
             let start = end.addingTimeInterval(-30 * 60)

@@ -83,11 +83,13 @@ enum SegmentBuilder {
 
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
-        legacyJournal: Bool = false, refinedObservation: (ID) -> Void = { _ in },
+        legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
+        refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
         protects: (Slice<ID>, Bool) -> Bool = { _, _ in false }
     ) -> [[Slice<ID>]] {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
+            observeRun($0)
             let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
             guard automatic else { return slices }
             return slices.enumerated().flatMap { outerIndex, slice -> [Slice<ID>] in

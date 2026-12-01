@@ -19,9 +19,10 @@ struct DayMemories {
     }
 
     static func keys(for day: RouteReviewDay) -> [String] {
-        Set(day.entries.flatMap { entry in
+        let entryKeys = day.entries.flatMap { entry in
             ([entry] + entry.journalParts).compactMap { $0.memoryKey?.value }
-        }).sorted()
+        }
+        return Set(entryKeys + day.gaps.map { $0.key.value }).sorted()
     }
 
     static func notes(for keys: [String]) -> FetchDescriptor<RouteMemory> {

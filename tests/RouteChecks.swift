@@ -36,6 +36,8 @@ struct RouteChecks {
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
+        try checkTimelineGapAccount()
+        try checkScopedGapEndpoints()
         try checkInternalPauseVisits()
         try checkNeighbouringVenues()
         try checkIndoorVisitOwners()
@@ -2338,6 +2340,144 @@ struct RouteChecks {
         }
         try context.save()
         precondition(review().days.flatMap(\.entries).allSatisfy { $0.kind != .visit })
+    }
+
+    @MainActor
+    private static func checkTimelineGapAccount() throws {
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(7200)
+        let first = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let second = insertRoute(context: context, start: start.addingTimeInterval(3600),
+                                 samples: [(0, 0.003, .walking, true), (60, 0.004, .walking, false)])
+        for route in [first, second] { route.isAutomatic = true; route.automaticSessionStart = start }
+        first.endedAtRest = true
+        second.previousAutomaticRouteID = first.id
+        try context.save()
+
+        func projectedDay() -> RouteReviewDay { RouteReview(routes: [second, first], calendar: .current).days[0] }
+        let day = projectedDay()
+        let gap = day.gaps.first!
+        precondition(day.entries.count == 2 && gap.interval.duration == 3540)
+        precondition((200...230).contains(gap.endpointDistance ?? 0))
+        precondition(day.movingDuration == 120 && day.stays.isEmpty)
+        let overlapping = insertRoute(context: context, start: start.addingTimeInterval(10),
+                                      samples: [(0, 0, .walking, true), (15, 0.0003, .walking, false)])
+        try context.save()
+        let mixed = RouteReview(routes: [second, overlapping, first], calendar: .current).days[0]
+        precondition(mixed.entries.count == 3 && mixed.gaps.count == 1)
+        precondition(mixed.gaps.first?.key == gap.key && mixed.gaps.first?.interval == gap.interval)
+        let broken = insertRoute(context: context, start: start,
+                                 samples: [(0, 0, .automotive, true), (60, 0.003, .automotive, false),
+                                           (1860, 0.006, .automotive, false), (1920, 0.009, .automotive, false)])
+        broken.isAutomatic = true
+        try context.save()
+        let single = RouteReview(routes: [broken], calendar: .current).days[0]
+        precondition(single.entries.count == 1 && single.gaps.count == 1 && single.gaps[0].interval.duration == 1800)
+        precondition(single.movingDuration == 120)
+
+        let account = GapAccount(place: " 测试花园 ", details: "步行前往，停留后原路返回")
+        try account.save(for: gap, replacing: GapAccount(), in: container)
+        let repeatDay = projectedDay()
+        let reloaded = try DayMemories.load(keys: DayMemories.keys(for: repeatDay), in: container)
+        precondition(GapAccount(reloaded.notes[repeatDay.gaps.first!.key.value]) == account)
+        precondition(repeatDay.movingDistanceMeters == day.movingDistanceMeters && repeatDay.movingDuration == day.movingDuration)
+        // Another driving sample can merge the two cards after the account was saved.
+        let arrival = insertRoute(context: context, start: start,
+                                  samples: [(0, 0, .automotive, true), (30, 0.003, .automotive, false)])
+        let restart = insertRoute(context: context, start: start.addingTimeInterval(330),
+                                  samples: [(0, 0.0031, .unknown, true), (15, 0.0035, .unknown, false)])
+        for route in [arrival, restart] { route.isAutomatic = true; route.automaticSessionStart = start }
+        arrival.endedAtRest = true
+        restart.previousAutomaticRouteID = arrival.id
+        try context.save()
+        let beforeMerge = RouteReview(routes: [restart, arrival], calendar: .current).days[0]
+        precondition(beforeMerge.entries.count == 2 && beforeMerge.gaps.count == 1)
+        let drivingGap = beforeMerge.gaps[0]
+        try account.save(for: drivingGap, replacing: GapAccount(), in: container)
+        let fix = location(longitude: 0.005, at: restart.startedAt.addingTimeInterval(30))
+        context.insert(RoutePoint(location: fix, mode: .automotive, startsNewSegment: false, route: restart))
+        restart.pointCount += 1
+        try context.save()
+        let afterMerge = RouteReview(routes: [restart, arrival], calendar: .current).days[0]
+        precondition(afterMerge.entries.count == 1 && afterMerge.gaps.map(\.key) == [drivingGap.key])
+        let afterNotes = try DayMemories.load(keys: DayMemories.keys(for: afterMerge), in: container)
+        precondition(GapAccount(afterNotes.notes[drivingGap.key.value]) == account)
+        // Move midnight inside the gap. Both endpoint days must address the same account.
+        var shifted = Calendar(identifier: .gregorian)
+        let offset = 86400 - Int(gap.interval.start.timeIntervalSince1970 + 1200) % 86400
+        shifted.timeZone = TimeZone(secondsFromGMT: offset > 43200 ? offset - 86400 : offset)!
+        let split = RouteReview(routes: [second, first], calendar: shifted).days
+        precondition(split.count == 2 && split.allSatisfy { $0.gaps.map(\.key) == [gap.key] })
+        // A newly available route can fill the entire unobserved interval.
+        let bridge = insertRoute(context: context, start: start,
+                                 samples: (0...60).map { (Double($0 * 60), Double($0) * 0.00005, .walking, $0 == 0) })
+        try context.save()
+        let filled = RouteReview(routes: [first, bridge, second], calendar: .current).days[0]
+        precondition(filled.gaps.count == 1 && filled.gaps.first?.key == gap.key)
+        let restored = try DayMemories.load(keys: DayMemories.keys(for: filled), in: container)
+        precondition(GapAccount(restored.notes[gap.key.value]) == account)
+        do {
+            try GapAccount(place: "过期修改").save(for: gap, replacing: GapAccount(), in: container)
+            preconditionFailure("Stale gap editor overwrote a newer edit")
+        } catch GapAccount.Failure.changed {}
+        try GapAccount().save(for: gap, replacing: account, in: container)
+        var stored = try gap.key.existingMemory(in: ModelContext(container))
+        precondition(GapAccount(stored).isEmpty)
+        try account.save(for: gap, replacing: GapAccount(), in: container)
+        try RecordedRoute.deleteWithMemories(id: first.id, in: container)
+        stored = try gap.key.existingMemory(in: ModelContext(container))
+        precondition(stored == nil)
+    }
+
+    @MainActor
+    private static func checkScopedGapEndpoints() throws {
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: .now)
+        func route(_ minutes: Int, _ points: [Sample]) -> RecordedRoute {
+            insertRoute(context: context, start: day.addingTimeInterval(Double(minutes * 60)), samples: points)
+        }
+        let previous = route(-30, [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let delayed = route(-1, [(120, 0.002, .walking, true), (180, 0.003, .walking, false)])
+        let distant = [-5000, -3000].map { route($0, [(0, 0, .walking, true), (60, 0.001, .walking, false)]) }
+        try context.save()
+
+        func gaps(_ routes: [RecordedRoute], on date: Date) -> (TimelineGap, TimelineGap) {
+            let sorted = routes.sorted { $0.startedAt > $1.startedAt }
+            let history = RouteReview(routes: sorted, calendar: calendar).days.first { $0.date == date }!.gaps
+            let selected = RouteReviewCache().day(routes: sorted, containing: date, calendar: calendar)
+            precondition(!selected.days.contains { $0.date == calendar.startOfDay(for: distant[0].startedAt) })
+            let focused = selected.days.first { $0.date == date }!.gaps
+            precondition(history.map(\.key) == focused.map(\.key))
+            precondition(history.map(\.interval) == focused.map(\.interval))
+            precondition(history.map(\.endpointDistance) == focused.map(\.endpointDistance))
+            return (history.last!, focused.last!)
+        }
+        let late = gaps(distant + [previous, delayed], on: day)
+        precondition(late.0.interval.duration == 1800)
+        let slowFuture = route(1, [(600, 0.004, .walking, true), (660, 0.005, .walking, false)])
+        let earlyFix = route(3, [(0, 0.002, .walking, true), (60, 0.003, .walking, false)])
+        try context.save()
+        let priorDay = calendar.startOfDay(for: previous.startedAt)
+        let outgoing = gaps(distant + [previous, slowFuture, earlyFix], on: priorDay)
+        precondition(outgoing.0.interval.duration == 32 * 60)
+
+        let ongoing = route(-19, (0...17).map { (Double($0 * 60), Double($0) * 0.0001, .walking, $0 == 0) })
+        let nested = route(-15, [(0, 0.01, .walking, true), (60, 0.011, .walking, false)])
+        let next = route(5, [(0, 0.002, .walking, true), (60, 0.003, .walking, false)])
+        try context.save()
+        let history = distant + [ongoing, nested, next]
+        let overlap = gaps(history, on: day)
+        precondition(overlap.0.interval.duration == 420)
+        let account = GapAccount(place: "测试庭院")
+        try account.save(for: overlap.0, replacing: GapAccount(), in: container)
+        let reread = gaps(history, on: day)
+        let notes = try DayMemories.load(keys: [reread.1.key.value], in: container)
+        precondition(GapAccount(notes.notes[reread.1.key.value]) == account)
     }
 
     @MainActor
