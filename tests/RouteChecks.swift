@@ -2321,30 +2321,74 @@ struct RouteChecks {
 
         func projectedDay() -> RouteReviewDay { RouteReview(routes: [second, first], calendar: .current).days[0] }
         let day = projectedDay()
-        let gap = day.entries.last!.gapBefore!
+        let gap = day.gaps.first!
         precondition(day.entries.count == 2 && gap.interval.duration == 3540)
         precondition((200...230).contains(gap.endpointDistance ?? 0))
         precondition(day.movingDuration == 120 && day.stays.isEmpty)
         let overlapping = insertRoute(context: context, start: start.addingTimeInterval(10),
                                       samples: [(0, 0, .walking, true), (15, 0.0003, .walking, false)])
         try context.save()
-        let mixed = RouteReview(routes: [second, overlapping, first], calendar: .current).days[0].entries
-        precondition(mixed.count == 3 && mixed[1].gapBefore == nil)
-        precondition(mixed.last?.gapBefore?.key == gap.key && mixed.last?.gapBefore?.interval == gap.interval)
+        let mixed = RouteReview(routes: [second, overlapping, first], calendar: .current).days[0]
+        precondition(mixed.entries.count == 3 && mixed.gaps.count == 1)
+        precondition(mixed.gaps.first?.key == gap.key && mixed.gaps.first?.interval == gap.interval)
+        let broken = insertRoute(context: context, start: start,
+                                 samples: [(0, 0, .automotive, true), (60, 0.003, .automotive, false),
+                                           (1860, 0.006, .automotive, false), (1920, 0.009, .automotive, false)])
+        broken.isAutomatic = true
+        try context.save()
+        let single = RouteReview(routes: [broken], calendar: .current).days[0]
+        precondition(single.entries.count == 1 && single.gaps.count == 1 && single.gaps[0].interval.duration == 1800)
+        precondition(single.movingDuration == 120)
+
         let account = GapAccount(place: " 测试花园 ", details: "步行前往，停留后原路返回")
-        try account.save(for: gap.key, replacing: GapAccount(), in: container)
+        try account.save(for: gap, replacing: GapAccount(), in: container)
         let repeatDay = projectedDay()
         let reloaded = try DayMemories.load(keys: DayMemories.keys(for: repeatDay), in: container)
-        precondition(GapAccount(reloaded.notes[repeatDay.entries.last!.gapBefore!.key.value]) == account)
+        precondition(GapAccount(reloaded.notes[repeatDay.gaps.first!.key.value]) == account)
         precondition(repeatDay.movingDistanceMeters == day.movingDistanceMeters && repeatDay.movingDuration == day.movingDuration)
+        // Another driving sample can merge the two cards after the account was saved.
+        let arrival = insertRoute(context: context, start: start,
+                                  samples: [(0, 0, .automotive, true), (30, 0.003, .automotive, false)])
+        let restart = insertRoute(context: context, start: start.addingTimeInterval(330),
+                                  samples: [(0, 0.0031, .unknown, true), (15, 0.0035, .unknown, false)])
+        for route in [arrival, restart] { route.isAutomatic = true; route.automaticSessionStart = start }
+        arrival.endedAtRest = true
+        restart.previousAutomaticRouteID = arrival.id
+        try context.save()
+        let beforeMerge = RouteReview(routes: [restart, arrival], calendar: .current).days[0]
+        precondition(beforeMerge.entries.count == 2 && beforeMerge.gaps.count == 1)
+        let drivingGap = beforeMerge.gaps[0]
+        try account.save(for: drivingGap, replacing: GapAccount(), in: container)
+        let fix = location(longitude: 0.005, at: restart.startedAt.addingTimeInterval(30))
+        context.insert(RoutePoint(location: fix, mode: .automotive, startsNewSegment: false, route: restart))
+        restart.pointCount += 1
+        try context.save()
+        let afterMerge = RouteReview(routes: [restart, arrival], calendar: .current).days[0]
+        precondition(afterMerge.entries.count == 1 && afterMerge.gaps.map(\.key) == [drivingGap.key])
+        let afterNotes = try DayMemories.load(keys: DayMemories.keys(for: afterMerge), in: container)
+        precondition(GapAccount(afterNotes.notes[drivingGap.key.value]) == account)
+        // Move midnight inside the gap. Both endpoint days must address the same account.
+        var shifted = Calendar(identifier: .gregorian)
+        let offset = 86400 - Int(gap.interval.start.timeIntervalSince1970 + 1200) % 86400
+        shifted.timeZone = TimeZone(secondsFromGMT: offset > 43200 ? offset - 86400 : offset)!
+        let split = RouteReview(routes: [second, first], calendar: shifted).days
+        precondition(split.count == 2 && split.allSatisfy { $0.gaps.map(\.key) == [gap.key] })
+        // A newly available route can fill the entire unobserved interval.
+        let bridge = insertRoute(context: context, start: start,
+                                 samples: (0...60).map { (Double($0 * 60), Double($0) * 0.00005, .walking, $0 == 0) })
+        try context.save()
+        let filled = RouteReview(routes: [first, bridge, second], calendar: .current).days[0]
+        precondition(filled.gaps.count == 1 && filled.gaps.first?.key == gap.key)
+        let restored = try DayMemories.load(keys: DayMemories.keys(for: filled), in: container)
+        precondition(GapAccount(restored.notes[gap.key.value]) == account)
         do {
-            try GapAccount(place: "过期修改").save(for: gap.key, replacing: GapAccount(), in: container)
+            try GapAccount(place: "过期修改").save(for: gap, replacing: GapAccount(), in: container)
             preconditionFailure("Stale gap editor overwrote a newer edit")
         } catch GapAccount.Failure.changed {}
-        try GapAccount().save(for: gap.key, replacing: account, in: container)
+        try GapAccount().save(for: gap, replacing: account, in: container)
         var stored = try gap.key.existingMemory(in: ModelContext(container))
         precondition(GapAccount(stored).isEmpty)
-        try account.save(for: gap.key, replacing: GapAccount(), in: container)
+        try account.save(for: gap, replacing: GapAccount(), in: container)
         try RecordedRoute.deleteWithMemories(id: first.id, in: container)
         stored = try gap.key.existingMemory(in: ModelContext(container))
         precondition(stored == nil)

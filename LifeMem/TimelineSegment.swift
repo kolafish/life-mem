@@ -43,7 +43,6 @@ struct RouteReviewEntry: Identifiable {
     var foldedPauses: Set<PersistentIdentifier> = []
     let kind: Kind
     var followsGap: Bool
-    var gapBefore: TimelineGap? = nil
     let segments: [RouteActivitySegment]
     var endpoints: Endpoints?
     let stay: StayEvent?
@@ -62,20 +61,71 @@ struct RouteReviewEntry: Identifiable {
 
 }
 
-/// A break between two displayed observations. Its distance is never added to the route.
-struct TimelineGap {
+/// Kept separate from presentation rows so regrouping a trip does not change its gaps.
+struct TimelineGap: Identifiable {
     let key: RouteMemoryKey
     let interval: DateInterval
     let endpointDistance: CLLocationDistance?
+    var id: RouteMemoryKey { key }
 
-    init(after previous: RouteReviewEntry, before next: RouteReviewEntry, from: UUID, to: UUID) {
-        key = RouteMemoryKey(gapFrom: from, to: to, resumingAt: next.startedAt)
-        interval = DateInterval(start: previous.endedAt, end: next.startedAt)
-        if let last = previous.segments.last?.lastCoordinate, let first = next.segments.first?.firstCoordinate {
-            endpointDistance = last.location.distance(from: first.location)
-        } else {
-            endpointDistance = nil
+    struct Span {
+        let route: UUID
+        let first: LocationPoint<PersistentIdentifier>
+        let last: LocationPoint<PersistentIdentifier>
+
+        static func continuous(_ points: ArraySlice<LocationPoint<PersistentIdentifier>>, route: UUID) -> [Self] {
+            guard var first = points.first, let last = points.last else { return [] }
+            var result: [Self] = []
+            for (a, b) in zip(points, points.dropFirst()) where !b.continuesObservation(after: a) {
+                result.append(Self(route: route, first: first, last: a))
+                first = b
+            }
+            result.append(Self(route: route, first: first, last: last))
+            return result
         }
+    }
+
+    static func byDay(spans: [Span], stays: [DateInterval], saved: [Self], calendar: Calendar) -> [Date: [Self]] {
+        let ordered = spans.sorted {
+            if $0.first.timestamp != $1.first.timestamp { return $0.first.timestamp < $1.first.timestamp }
+            return $0.route.uuidString < $1.route.uuidString
+        }
+        var visits: [DateInterval] = []
+        for stay in stays.sorted(by: { $0.start < $1.start }) {
+            if let last = visits.last, stay.start <= last.end {
+                visits[visits.count - 1] = DateInterval(start: last.start, end: max(last.end, stay.end))
+            } else { visits.append(stay) }
+        }
+        var gaps: [RouteMemoryKey: Self] = [:]
+        var covered: Span?
+        var visitIndex = 0
+        for next in ordered {
+            if let previous = covered {
+                let start = previous.last.timestamp, end = next.first.timestamp
+                if start < end {
+                    while visitIndex < visits.count, visits[visitIndex].end <= start { visitIndex += 1 }
+                    if visitIndex == visits.count || visits[visitIndex].start > start || visits[visitIndex].end < end {
+                        let key = RouteMemoryKey(gapFrom: previous.route, to: next.route, resumingAt: end)
+                        gaps[key] = Self(key: key, interval: DateInterval(start: start, end: end),
+                                         endpointDistance: next.first.fix.distance(from: previous.last.fix))
+                    }
+                }
+                if next.last.timestamp <= previous.last.timestamp { continue }
+            }
+            covered = next
+        }
+        // Keep the original time range of an account even if later observations cover the gap.
+        for gap in saved { gaps[gap.key] = gap }
+        var days: [Date: [Self]] = [:]
+        for gap in gaps.values.sorted(by: {
+            $0.interval.start == $1.interval.start ? $0.key.value < $1.key.value : $0.interval.start < $1.interval.start
+        }) {
+            let startDay = calendar.startOfDay(for: gap.interval.start)
+            let endDay = calendar.startOfDay(for: gap.interval.end)
+            days[startDay, default: []].append(gap)
+            if startDay != endDay { days[endDay, default: []].append(gap) }
+        }
+        return days
     }
 }
 
@@ -84,9 +134,21 @@ struct RouteReviewDay: Identifiable {
 
     let date: Date
     let entries: [RouteReviewEntry]
+    var gaps: [TimelineGap] = []
     var legacyJournal: LegacyJournalTimeline?
     var legacyContentKeys: Set<RouteMemoryKey> = []
     var usesLegacyJournal = false
+
+    /// Bucket alongside the next chronological card, with an extra bucket after the last card.
+    var gapRows: [Int: [TimelineGap]] {
+        var result: [Int: [TimelineGap]] = [:]
+        var index = 0
+        for gap in gaps {
+            while index < entries.count, entries[index].startedAt <= gap.interval.start { index += 1 }
+            result[index, default: []].append(gap)
+        }
+        return result
+    }
 
     var legacyContent: RouteReviewDay? {
         guard !legacyContentKeys.isEmpty, let original = legacyJournal?.day(date) else { return nil }

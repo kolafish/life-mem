@@ -215,6 +215,8 @@ struct RouteReview {
         let routeID: UUID
         var legacyContentKeys: Set<RouteMemoryKey> = []
         var legacyJournal: (() -> Contribution)?
+        var spans: [TimelineGap.Span] = []
+        var savedGaps: [TimelineGap] = []
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
         var boundary: AutomaticVisitBoundary?
         var entriesByDay: [Date: [RouteReviewEntry]] = [:]
@@ -294,6 +296,13 @@ struct RouteReview {
             return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
         } : nil
         let legacyContentKeys = Set(contributions.flatMap(\.legacyContentKeys))
+        let stayIntervals = inferred.map { DateInterval(start: $0.startedAt, end: $0.endedAt) } +
+            entriesByDay.values.flatMap { rows in rows.compactMap { _, entry -> DateInterval? in
+                guard let stay = entry.stay else { return nil }
+                return DateInterval(start: stay.startedAt, end: stay.endedAt)
+            } }
+        let gaps = TimelineGap.byDay(spans: contributions.flatMap(\.spans), stays: stayIntervals,
+                                     saved: contributions.flatMap(\.savedGaps), calendar: calendar)
         days = entriesByDay.keys.sorted(by: >).map { date in
             var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
                 guard let from = first.endpoints, let to = next.endpoints else { return nil }
@@ -302,23 +311,15 @@ struct RouteReview {
                              kind: .trip, followsGap: first.followsGap, segments: first.segments + next.segments,
                              endpoints: from.continuing(to: to), stay: nil)
             }
-            var lastCoveredIndex = entries.startIndex
             for index in entries.indices.dropFirst() {
                 let previous = entries[index - 1]
-                let next = entries[index]
-                let lastCovered = entries[lastCoveredIndex]
-                if next.endedAt >= lastCovered.endedAt { lastCoveredIndex = index }
                 let previousID = previous.journalLegs.last?.id ?? previous.id
-                guard let left = owners[previousID]?.last, let right = owners[next.id]?.first else { continue }
-                if left != right && !resolved.continuesDrive(from: left, to: right) {
+                if let left = owners[previousID]?.last, let right = owners[entries[index].id]?.first,
+                   left != right && !resolved.continuesDrive(from: left, to: right) {
                     entries[index].followsGap = true
                 }
-                if entries[index].followsGap, lastCovered.endedAt < next.startedAt,
-                   let from = owners[lastCovered.journalLegs.last?.id ?? lastCovered.id]?.last {
-                    entries[index].gapBefore = TimelineGap(after: lastCovered, before: next, from: from, to: right)
-                }
             }
-            return RouteReviewDay(date: date, entries: entries, legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
+            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], legacyJournal: legacyJournal, legacyContentKeys: legacyContentKeys)
         }
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
@@ -336,7 +337,8 @@ struct RouteReview {
         if route.isAutomatic == true && !legacyJournal {
             contribution.legacyJournal = { Self.contribution(for: route, calendar: calendar, legacyJournal: true) }
         }
-        lazy var annotated = route.annotatedObservations()
+        let annotations = route.annotations()
+        contribution.savedGaps = annotations.gaps
         let points = route.points
         let edits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
             point.visitName.map { (point.persistentModelID, $0) }
@@ -350,25 +352,20 @@ struct RouteReview {
             return RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined)
         }
         func observedSpans(in points: ArraySlice<LocationPoint<PersistentIdentifier>>) -> [DateInterval] {
-            guard let first = points.first, let last = points.last else { return [] }
-            var start = first.timestamp
-            var spans: [DateInterval] = []
-            for (a, b) in zip(points, points.dropFirst()) where !b.continuesObservation(after: a) {
-                spans.append(DateInterval(start: start, end: a.timestamp))
-                start = b.timestamp
+            TimelineGap.Span.continuous(points, route: route.id).map {
+                DateInterval(start: $0.first.timestamp, end: $0.last.timestamp)
             }
-            spans.append(DateInterval(start: start, end: last.timestamp))
-            return spans
         }
         var refined = Set<PersistentIdentifier>()
         let runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), legacyJournal: legacyJournal,
+                                        observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.legacyContentKeys.insert(memoryKey(for: $0, refined: false)) }) { slice, refined in
             let id = slice.points.first!.id
             switch slice {
             case .pausedStay where pauseEdits[id] != nil, .stay where edits[id] != nil: return true
-            default: return annotated.contains(memoryKey(for: slice, refined: refined).value)
+            default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
             }
         }
         if keepsTodaySlices, route.isAutomatic == true { contribution.todaySlices = runs.flatMap { $0 } }
@@ -383,7 +380,7 @@ struct RouteReview {
                 endedAtRest: route.endedAtRest == true,
                 decision: route.arrivalDecision, name: route.arrivalName)
             if !legacyJournal, let previous = route.previousAutomaticRouteID {
-                contribution.boundary?.hasArrivalMemory = annotated.contains(RouteMemoryKey(arrival: previous, departure: route.id).value)
+                contribution.boundary?.hasArrivalMemory = annotations.keys.contains(RouteMemoryKey(arrival: previous, departure: route.id).value)
             }
         }
         for (index, slices) in runs.enumerated() {
@@ -401,7 +398,7 @@ struct RouteReview {
                     visit.visitName = pauseEdits[first.id]?.name
                     let pauseKey = RouteMemoryKey(owner: route.id, pauseAt: first.timestamp)
                     if visit.isConfirmed { contribution.visits.append(visit) }
-                    if !legacyJournal && !visit.isConfirmed && !annotated.contains(pauseKey.value) {
+                    if !legacyJournal && !visit.isConfirmed && !annotations.keys.contains(pauseKey.value) {
                         if first.timestamp == contribution.boundary?.start { contribution.boundary?.initialPause = visit }
                         if last.timestamp == contribution.boundary?.end { contribution.boundary?.finalPause = visit }
                     }
@@ -420,7 +417,7 @@ struct RouteReview {
                 if let visit = slice.visitCoordinate {
                     var observation = RouteVisit(id: first.id, date: firstDay, startedAt: first.timestamp, endedAt: last.timestamp, coordinate: visit)
                     observation.visitName = edits[first.id]
-                    observation.hasMemory = annotated.contains(key.value)
+                    observation.hasMemory = annotations.keys.contains(key.value)
                     // A compact indoor visit can span a short gap. Preserve its timeline row
                     // while keeping the unsampled time out of coverage, including across midnight.
                     let spans = observedSpans(in: slice.points)

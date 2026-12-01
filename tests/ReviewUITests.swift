@@ -372,6 +372,13 @@ final class ReviewUITests: XCTestCase {
     func testTimelineDisplaysRecordingBreak() {
         let app = launch(fixture: "interrupted-day")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        XCTAssertTrue(revealTimelineControl(app.buttons["edit-timeline-gap"].firstMatch, in: app))
+    }
+
+    func testHistoricalGapAccountSurvivesRelaunch() {
+        let app = launch(fixture: "auto-history-gap")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let edit = app.buttons["edit-timeline-gap"].firstMatch
         XCTAssertTrue(revealTimelineControl(edit, in: app))
         edit.tap()
@@ -387,7 +394,8 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Garden"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
         XCTAssertTrue(revealTimelineControl(edit, in: app))
         edit.tap()
         XCTAssertEqual(place.value as? String, "Garden")

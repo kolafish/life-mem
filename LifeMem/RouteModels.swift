@@ -57,13 +57,19 @@ final class RecordedRoute {
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
 
-    func annotatedObservations() -> Set<String> {
-        guard let container = modelContext?.container else { return [] }
+    func annotations() -> (keys: Set<String>, gaps: [TimelineGap]) {
+        guard let container = modelContext?.container else { return ([], []) }
         let reader = ModelContext(container)
         let routeID = id
         let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.owner?.id == routeID })
         let records = (try? reader.fetch(descriptor)) ?? memories ?? []
-        return Set(records.filter(\.isAnnotated).map(\.key))
+        let gaps = records.compactMap { memory -> TimelineGap? in
+            guard let start = memory.gapStart, let end = memory.gapEnd, start < end else { return nil }
+            let key = RouteMemoryKey(gapFrom: memory.previous?.id ?? routeID, to: routeID, resumingAt: end)
+            guard key.value == memory.key else { return nil }
+            return TimelineGap(key: key, interval: DateInterval(start: start, end: end), endpointDistance: memory.gapDistance)
+        }
+        return (Set(records.filter(\.isAnnotated).map(\.key)), gaps)
     }
 
 }
@@ -247,6 +253,9 @@ final class RouteMemory {
     var text: String
     var draft: String?
     var gapPlaceName: String?
+    var gapStart: Date?
+    var gapEnd: Date?
+    var gapDistance: Double?
     @Relationship(deleteRule: .cascade, inverse: \MemoryPhoto.memory)
     var photos: [MemoryPhoto]?
     var owner: RecordedRoute?
@@ -367,9 +376,12 @@ struct GapAccount: Equatable {
 
     enum Failure: Error { case changed }
 
-    @MainActor func save(for key: RouteMemoryKey, replacing original: Self, in container: ModelContainer) throws {
-        try key.update(in: container) { memory, _ in
+    @MainActor func save(for gap: TimelineGap, replacing original: Self, in container: ModelContainer) throws {
+        try gap.key.update(in: container) { memory, _ in
             guard GapAccount(memory) == original else { throw Failure.changed }
+            memory.gapStart = isEmpty ? nil : gap.interval.start
+            memory.gapEnd = isEmpty ? nil : gap.interval.end
+            memory.gapDistance = isEmpty ? nil : gap.endpointDistance
             memory.gapPlaceName = place.isEmpty ? nil : place
             memory.text = details
         }

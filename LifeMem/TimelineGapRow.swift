@@ -11,7 +11,7 @@ struct TimelineGapRow: View {
         VStack(alignment: .leading, spacing: 5) {
             Label(account.isEmpty ? "轨迹空档" : "手动补记", systemImage: account.isEmpty ? "ellipsis" : "square.and.pencil")
                 .font(.subheadline.weight(.semibold))
-            Text(clockRange(gap.interval.start, gap.interval.end))
+            Text(gap.timeRange)
                 .font(.footnote.monospacedDigit())
             if let distance = gap.endpointDistance {
                 Text("两端直线相距约 \(routeDistance(distance))")
@@ -46,7 +46,7 @@ private struct GapAccountEditor: View {
                 if original != nil {
                     Form {
                         Section {
-                            Text(clockRange(gap.interval.start, gap.interval.end))
+                            Text(gap.timeRange)
                                 .monospacedDigit()
                         } footer: {
                             Text("这段时间缺少连续定位。可以按回忆填写地点和经过，步行往返也可以一起记下。")
@@ -105,9 +105,16 @@ private struct GapAccountEditor: View {
     private func save(_ account: GapAccount) {
         guard let original else { return }
         do {
-            try account.save(for: gap.key, replacing: original, in: context.container)
+            try account.save(for: gap, replacing: original, in: context.container)
             dismiss()
         } catch GapAccount.Failure.changed { changed = true }
         catch { saveFailed = true }
+    }
+}
+
+private extension TimelineGap {
+    var timeRange: String {
+        if Calendar.current.isDate(interval.start, inSameDayAs: interval.end) { return clockRange(interval.start, interval.end) }
+        return (interval.start..<interval.end).formatted(.interval.month().day().hour().minute())
     }
 }
