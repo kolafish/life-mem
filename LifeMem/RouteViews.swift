@@ -13,6 +13,7 @@ struct RouteHistoryView: View {
     @State private var placeSearch = ""
     @State private var mode = BrowseMode.timeline
     @State private var showsArchive = false
+    @State private var showsHealth = false
     @State private var confirmsAutomaticLookup = false
     @State private var confirmsCacheRemoval = false
     @State private var cacheRemovalFailed = false
@@ -38,6 +39,7 @@ struct RouteHistoryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("健康与运动", systemImage: "figure.run") { showsHealth = true }
                     Button("管理记录", systemImage: "tray.full") { showsArchive = true }
                     if placeResolver.isAutomaticEnabled {
                         Button("关闭自动地名", systemImage: "mappin.slash") {
@@ -85,6 +87,9 @@ struct RouteHistoryView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text("请检查设备的可用存储空间后重试。")
+        }
+        .sheet(isPresented: $showsHealth) {
+            NavigationStack { HealthWorkoutSettings() }
         }
         .sheet(isPresented: $showsArchive) {
             NavigationStack { RouteArchiveView(recorder: recorder) }

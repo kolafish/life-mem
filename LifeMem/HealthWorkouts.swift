@@ -1,0 +1,287 @@
+import HealthKit
+import SwiftUI
+
+struct HealthWorkout: Identifiable {
+    let id: UUID
+    let activity: HKWorkoutActivityType
+    let start: Date
+    let end: Date
+    let duration: TimeInterval
+    let meters: Double?
+    let source: String
+    let indoor: Bool?
+
+    var title: String {
+        switch activity {
+        case .walking: return indoor == true ? "室内步行" : "步行训练"
+        case .running: return indoor.map { $0 ? "室内跑步" : "户外跑步" } ?? "跑步"
+        case .cycling: return indoor.map { $0 ? "室内骑行" : "户外骑行" } ?? "骑行训练"
+        case .traditionalStrengthTraining, .functionalStrengthTraining: return "力量训练"
+        case .swimming: return "游泳"
+        case .hiking: return "徒步"
+        case .yoga: return "瑜伽"
+        case .pilates: return "普拉提"
+        case .highIntensityIntervalTraining: return "高强度间歇训练"
+        case .elliptical: return "椭圆机训练"
+        case .rowing: return "划船"
+        case .badminton: return "羽毛球"
+        case .tennis: return "网球"
+        case .soccer: return "足球"
+        case .basketball: return "篮球"
+        case .dance, .cardioDance: return "舞蹈"
+        case .coreTraining: return "核心训练"
+        case .americanFootball: return "美式橄榄球"
+        case .archery: return "射箭"
+        case .australianFootball: return "澳式橄榄球"
+        case .baseball: return "棒球"
+        case .bowling: return "保龄球"
+        case .boxing: return "拳击"
+        case .climbing: return "攀岩"
+        case .cricket: return "板球"
+        case .crossTraining: return "交叉训练"
+        case .curling: return "冰壶"
+        case .danceInspiredTraining: return "舞蹈训练"
+        case .equestrianSports: return "马术"
+        case .fencing: return "击剑"
+        case .fishing: return "钓鱼"
+        case .golf: return "高尔夫"
+        case .gymnastics: return "体操"
+        case .handball: return "手球"
+        case .hockey: return "曲棍球"
+        case .hunting: return "狩猎"
+        case .lacrosse: return "长曲棍球"
+        case .martialArts: return "武术"
+        case .mindAndBody: return "身心训练"
+        case .mixedMetabolicCardioTraining: return "混合有氧训练"
+        case .paddleSports: return "桨类运动"
+        case .play: return "体能游戏"
+        case .preparationAndRecovery: return "准备与恢复"
+        case .racquetball: return "美式壁球"
+        case .rugby: return "英式橄榄球"
+        case .sailing: return "帆船"
+        case .skatingSports: return "滑冰与轮滑"
+        case .snowSports: return "雪上运动"
+        case .softball: return "垒球"
+        case .squash: return "壁球"
+        case .stairClimbing: return "爬楼训练"
+        case .surfingSports: return "冲浪"
+        case .tableTennis: return "乒乓球"
+        case .trackAndField: return "田径"
+        case .volleyball: return "排球"
+        case .waterFitness: return "水中健身"
+        case .waterPolo: return "水球"
+        case .waterSports: return "水上运动"
+        case .wrestling: return "摔跤"
+        case .barre: return "芭杆训练"
+        case .crossCountrySkiing: return "越野滑雪"
+        case .downhillSkiing: return "高山滑雪"
+        case .flexibility: return "柔韧性训练"
+        case .jumpRope: return "跳绳"
+        case .kickboxing: return "踢拳"
+        case .snowboarding: return "单板滑雪"
+        case .stairs: return "楼梯"
+        case .stepTraining: return "踏板训练"
+        case .wheelchairWalkPace: return "轮椅步行配速"
+        case .wheelchairRunPace: return "轮椅跑步配速"
+        case .taiChi: return "太极"
+        case .mixedCardio: return "混合有氧"
+        case .handCycling: return "手摇自行车"
+        case .discSports: return "飞盘"
+        case .fitnessGaming: return "健身游戏"
+        case .socialDance: return "社交舞"
+        case .pickleball: return "匹克球"
+        case .cooldown: return "整理放松"
+        case .swimBikeRun: return "游泳骑行跑步"
+        case .transition: return "转换区"
+        case .underwaterDiving: return "水肺潜水"
+        default: return "其他体能训练"
+        }
+    }
+
+    var metrics: String {
+        var text = routeDuration(duration)
+        if let meters {
+            text += " · \(routeDistance(meters))"
+        }
+        return text
+    }
+}
+
+@MainActor
+@Observable
+final class HealthWorkouts {
+    private let store = HKHealthStore()
+    private let defaults: UserDefaults
+    private let connectionKey = "readsHealthWorkouts"
+    private var request = UUID()
+    private(set) var connected: Bool
+    private(set) var busy = false
+    private(set) var message: String?
+    private(set) var workouts: [HealthWorkout] = []
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        connected = defaults.bool(forKey: connectionKey)
+    }
+
+    private static let distances: [HKQuantityTypeIdentifier] = {
+        var types: [HKQuantityTypeIdentifier] = [.distanceWalkingRunning, .distanceCycling, .distanceSwimming,
+                                                  .distanceWheelchair, .distanceDownhillSnowSports]
+        if #available(iOS 18, *) {
+            types += [.distanceRowing, .distancePaddleSports, .distanceSkatingSports, .distanceCrossCountrySkiing]
+        }
+        return types
+    }()
+
+    private static func distance(of sample: HKWorkout) -> Double? {
+        let known = distances.compactMap {
+            sample.statistics(for: HKQuantityType($0))?.sumQuantity()?.doubleValue(for: .meter())
+        }
+        return known.isEmpty ? sample.totalDistance?.doubleValue(for: .meter()) : known.reduce(0, +)
+    }
+
+    func connect() async {
+        guard !busy, !connected else { return }
+        let token = UUID()
+        request = token
+        busy = true
+        message = nil
+        defer { if request == token { busy = false } }
+        do {
+            #if DEBUG && targetEnvironment(simulator)
+            if !usesFixture { try await authorize() }
+            #else
+            try await authorize()
+            #endif
+            guard request == token else { return }
+            connected = true
+            defaults.set(true, forKey: connectionKey)
+            await refresh()
+        } catch {
+            guard request == token else { return }
+            message = "暂时无法关联。请检查 Apple 健康是否可用，再重试。"
+        }
+    }
+
+    private func authorize() async throws {
+        guard HKHealthStore.isHealthDataAvailable() else { throw HKError(.errorHealthDataUnavailable) }
+        var types: Set<HKObjectType> = [HKObjectType.workoutType()]
+        for distance in Self.distances { types.insert(HKQuantityType(distance)) }
+        try await store.requestAuthorization(toShare: [], read: types)
+    }
+
+    func refresh() async {
+        guard connected else { return }
+        let token = UUID()
+        request = token
+        busy = true
+        defer { if request == token { busy = false } }
+        do {
+            let items: [HealthWorkout]
+            #if DEBUG && targetEnvironment(simulator)
+            if usesFixture { items = try loadFixture() }
+            else { items = try await query() }
+            #else
+            items = try await query()
+            #endif
+            guard request == token else { return }
+            workouts = items
+            message = nil
+        } catch {
+            guard request == token else { return }
+            workouts = []
+            message = (error as? HKError)?.code == .errorDatabaseInaccessible
+                ? "请解锁 iPhone 后再刷新训练。"
+                : "暂时无法读取训练，请稍后再刷新。"
+        }
+    }
+
+    private func query() async throws -> [HealthWorkout] {
+        let query = HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)])
+        let samples = try await query.result(for: store)
+        return samples.map { sample in
+            return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
+                                 end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
+                                 source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool)
+        }
+    }
+
+    func disconnect() {
+        request = UUID()
+        defaults.removeObject(forKey: connectionKey)
+        connected = false
+        workouts = []
+        message = nil
+        busy = false
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var usesFixture: Bool {
+        ReviewTestFixture.scenario?.hasPrefix("health-") == true
+    }
+
+    private var fixtureReads = 0
+
+    private func loadFixture() throws -> [HealthWorkout] {
+        fixtureReads += 1
+        if ReviewTestFixture.scenario == "health-retry", fixtureReads == 2 {
+            throw HKError(.errorHealthDataUnavailable)
+        }
+        guard ReviewTestFixture.scenario != "health-empty" else { return [] }
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
+        if ReviewTestFixture.scenario == "health-rowing" {
+            let end = start.addingTimeInterval(300)
+            let sample = HKWorkout(activityType: .rowing, start: start, end: end, duration: 300,
+                                   totalEnergyBurned: nil, totalDistance: HKQuantity(unit: .meter(), doubleValue: 1000), metadata: nil)
+            return [HealthWorkout(id: sample.uuid, activity: .rowing, start: start, end: end, duration: sample.duration,
+                                  meters: Self.distance(of: sample), source: "测试手表", indoor: false)]
+        }
+        return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000001")!, activity: .running,
+                              start: start, end: start.addingTimeInterval(180), duration: 180, meters: 560,
+                              source: "测试手表", indoor: false)]
+    }
+    #endif
+}
+
+struct HealthWorkoutSettings: View {
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsDisconnect = false
+
+    var body: some View {
+        List {
+            Section {
+                if health.connected {
+                    Button("刷新训练") { Task { await health.refresh() } }.disabled(health.busy)
+                    Button("断开并清除运动数据", role: .destructive) { confirmsDisconnect = true }
+                } else {
+                    Button("关联 Apple 健康") { Task { await health.connect() } }.disabled(health.busy)
+                }
+                if health.busy { ProgressView() }
+                if let message = health.message { Text(message) }
+            } footer: {
+                Text("在本机回顾训练类型、时间和距离。Apple Watch 完成的训练同步到 iPhone 后即可读取。可在系统「健康」中调整访问权限。")
+            }
+            if health.connected {
+                Section("体能训练") {
+                    if health.workouts.isEmpty && !health.busy && health.message == nil {
+                        Text("暂无可读取的训练")
+                    }
+                    ForEach(health.workouts) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.title).font(.headline)
+                            Text(item.start, format: .dateTime.year().month().day().hour().minute())
+                            Text(item.metrics)
+                            Text(item.source).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("健康与运动")
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        .confirmationDialog("从 Life Mem 清除运动数据？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+            Button("断开并清除", role: .destructive) { health.disconnect() }
+        } message: { Text("原始训练仍保存在 Apple 健康中。") }
+    }
+}
