@@ -4,3 +4,6 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 .env.local
+
+# Real route data pulled from a device for replay evaluation. Never commit.
+tests/replay/private/

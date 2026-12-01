@@ -1,0 +1,11 @@
+{
+  "timeZone": "Asia/Shanghai",
+  "stays": [
+    {
+      "start": "2026-01-12 10:00",
+      "end": "2026-01-12 12:00",
+      "label": "Office"
+    }
+  ],
+  "unknown": []
+}
