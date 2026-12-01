@@ -5,7 +5,16 @@ private struct LiveRouteStartKey: EnvironmentKey {
     static let defaultValue: Date? = nil
 }
 
+private struct TodayPlaceStaysKey: EnvironmentKey {
+    static let defaultValue: [TodayPlaceStay] = []
+}
+
 extension EnvironmentValues {
+    var todayPlaceStays: [TodayPlaceStay] {
+        get { self[TodayPlaceStaysKey.self] }
+        set { self[TodayPlaceStaysKey.self] = newValue }
+    }
+
     var liveRouteStart: Date? {
         get { self[LiveRouteStartKey.self] }
         set { self[LiveRouteStartKey.self] = newValue }

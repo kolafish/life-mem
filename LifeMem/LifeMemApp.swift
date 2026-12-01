@@ -71,7 +71,7 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if shouldSeed {
                 try ReviewTestFixture.seed(context: container.mainContext, names: names, directory: Self.storageDirectory)
-                if ReviewTestFixture.scenario == "home-stay" {
+                if ["home-stay", "health-live-court"].contains(ReviewTestFixture.scenario) {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
                 }
@@ -174,6 +174,7 @@ private struct RootView: View {
             .tag(Tab.analytics)
         }
         .environment(\.liveRouteStart, liveRouteStart)
+        .environment(\.todayPlaceStays, todayStays)
         .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
@@ -191,7 +192,7 @@ private struct RootView: View {
         .tint(.indigo)
         .task(id: request) {
             guard !Task.isCancelled else { return }
-            if request.tab == .record {
+            if request.tab == .record || request.tab == .review {
                 let timeline = todayCache.today(routes: routes, now: .now, calendar: request.revision.calendar,
                                                 places: placeNames.snapshot, activeSession: request.activeSession)
                 todayReview = timeline.review
@@ -356,10 +357,10 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "home-stay" {
+        if scenario == "home-stay" || scenario == "health-live-court" {
             let start = Date.now.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
-            try names.save("测试之家", for: home)
+            try names.save(scenario == "health-live-court" ? "测试羽毛球馆" : "测试之家", for: home)
             for (offset, from, to) in [(0, 0.002, 0.0), (600, 0.0, 0.0003), (1200, 0.0002, 0.0)] {
                 let route = RecordedRoute(startedAt: start.addingTimeInterval(Double(offset)))
                 route.isAutomatic = true

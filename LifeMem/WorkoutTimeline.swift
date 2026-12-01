@@ -31,16 +31,8 @@ struct DayWorkoutPlacements {
 
     // Match against the full day first. Editing a journal may hide its owner or select only one leg.
     func journalItems(for entry: RouteReviewEntry, choices: [UUID: WorkoutChoice]) -> [DayWorkout] {
-        let parts = entry.journalParts
         let items = attached.values.joined().filter { item in
-            guard let owner = item.placement?.entry else { return false }
-            if owner.journalKey == entry.journalKey && owner.startedAt == entry.startedAt && owner.endedAt == entry.endedAt {
-                return true
-            }
-            guard owner.journalParts.count > 1,
-                  case let .entry(key, span) = choices[item.id]?.link(during: item.interval) ?? owner.workoutLink(during: item.interval)
-            else { return false }
-            return parts.contains { $0.workoutTarget == key && $0.startedAt <= span.start && span.end <= $0.endedAt }
+            item.placement?.appears(in: entry, choice: choices[item.id]?.link(during: item.interval)) == true
         }
         return items.sorted { $0.interval.start < $1.interval.start }
     }
@@ -56,13 +48,17 @@ struct DayWorkoutPlacements {
                 attached[match.entry.id, default: []].append(item)
             } else {
                 // Today can show a provisional stay before its departure creates a review entry.
-                if choice == nil, let sport = item.workout.courtSport, item.workout.duration > 0,
-                   item.interval.duration > 0, item.workout.timing.duration(on: item.day) != 0 {
+                if choice == nil, calendar.isDateInToday(date), !todayStays.isEmpty, let sport = item.workout.courtSport,
+                   let workout = CourtWorkoutWindow(timing: item.workout.timing, day: item.day) {
+                    let conflicting = entries.compactMap(\.stay).filter { stop in
+                        workout.overlaps(DateInterval(start: stop.startedAt, end: stop.endedAt))
+                    }
                     let nearby = todayStays.filter { stay in
-                        stay.startedAt <= item.interval.start && item.interval.end <= (stay.end ?? .now) &&
-                            !entries.contains { entry in
-                                guard let stop = entry.stay, stop.startedAt < item.interval.end, item.interval.start < stop.endedAt else { return false }
-                                return stop.coordinate.location.distance(from: stay.center.location) > RouteReview.placeRadius
+                        let end = stay.end ?? .now
+                        return stay.startedAt < end && workout.qualifies(DateInterval(start: stay.startedAt, end: end)) &&
+                            !conflicting.contains { stop in
+                                workout.qualifies(DateInterval(start: stop.startedAt, end: stop.endedAt)) ||
+                                    stop.coordinate.location.distance(from: stay.center.location) > RouteReview.placeRadius
                             }
                     }
                     if let stay = sport.uniqueVenue(among: nearby, named: { $0.name ?? named($0.center) }) {

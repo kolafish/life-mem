@@ -221,6 +221,18 @@ struct RouteChecks {
         let stale = WorkoutChoice.Link.entry(shortened.workoutTarget!, late)
         precondition(resolve(304, 316, choices: [shortened], choice: stale) == nil)
 
+        // Exercise ends before a long recording pause. A partial journal shows only the leg with the activity.
+        let car = insertRoute(context: store.mainContext, start: start.addingTimeInterval(300),
+                              samples: [(0, 0.01, .automotive, true), (60, 0.03, .automotive, false)])
+        try store.mainContext.save()
+        let carLeg = RouteReview(routes: [car], calendar: .current).days[0].entries[0]
+        let joined = RouteReviewEntry(journalKey: shortened.journalKey, journalLegs: [shortened, carLeg],
+                                     kind: .trip, followsGap: false, segments: shortened.segments + carLeg.segments, stay: nil)
+        let activeLeg = WorkoutPlacement(entry: joined, observed: walk.observed)
+        precondition(activeLeg.appears(in: shortened, choice: nil) && !activeLeg.appears(in: carLeg, choice: nil))
+        let manualCar = carLeg.workoutLink(during: late)
+        precondition(!activeLeg.appears(in: shortened, choice: manualCar) && activeLeg.appears(in: carLeg, choice: manualCar))
+
         let gym = insertRoute(context: store.mainContext, start: start, samples: stop(start: 0, longitude: 0))
         try store.mainContext.save()
         let visits = RouteReview(routes: [gym], calendar: .current).days.flatMap(\.entries)
@@ -231,7 +243,13 @@ struct RouteChecks {
         let possible = RouteReviewEntry(journalKey: stay.entry.journalKey, kind: .visit, followsGap: false, segments: [], stay: inferred)
         precondition(resolve(30, 240, motion: .atPlace, choices: [possible]) == nil)
 
+        let hour = WorkoutTiming(start: start, end: start.addingTimeInterval(3600), duration: 3600)
+        let courtWindow = CourtWorkoutWindow(timing: hour, day: day)!
+        precondition(courtWindow.qualifies(DateInterval(start: start.addingTimeInterval(300), end: hour.end)))
+        precondition(!courtWindow.qualifies(DateInterval(start: start.addingTimeInterval(780), end: hour.end)))
         let court = WorkoutMotion.court(.badminton)
+        let manualCandidate = possible.workoutLink(during: DateInterval(start: start.addingTimeInterval(30), duration: 210))
+        precondition(manualCandidate != nil && resolve(30, 240, motion: court, choices: [possible], choice: manualCandidate)?.entry.stay?.isCandidate == true)
         precondition(resolve(30, 240, motion: court, choices: [possible])?.entry.id == possible.id)
         precondition(resolve(30, 240, motion: court, choices: [possible], choice: .independent) == nil)
         precondition(resolve(30, 240, motion: court, choices: [possible, stay.entry]) == nil)

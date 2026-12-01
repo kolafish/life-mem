@@ -4,7 +4,6 @@ import SwiftUI
 struct JournalLink: View {
     let day: RouteReviewDay?
     var date = Date.now
-    var todayStays: [TodayPlaceStay] = []
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @State private var presented = false
@@ -15,9 +14,9 @@ struct JournalLink: View {
             .sheet(isPresented: $presented) {
                 NavigationStack {
                     Group {
-                        if let day { DailyJournal(day: day, todayStays: todayStays).id(day.date) }
+                        if let day { DailyJournal(day: day).id(day.date) }
                         else if !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty {
-                            DailyJournal(day: RouteReviewDay(date: calendar.startOfDay(for: date), entries: []), todayStays: todayStays)
+                            DailyJournal(day: RouteReviewDay(date: calendar.startOfDay(for: date), entries: []))
                         }
                         else {
                             ContentUnavailableView("今天的日记还是空白", systemImage: "book",
@@ -33,7 +32,7 @@ struct JournalLink: View {
 
 private struct DailyJournal: View {
     let day: RouteReviewDay
-    let todayStays: [TodayPlaceStay]
+    @Environment(\.todayPlaceStays) private var todayStays
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.currentRouteReview) private var review
     @Environment(RoutePlaceNames.self) private var names

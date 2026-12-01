@@ -70,7 +70,7 @@ struct RecordView: View {
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .navigationTitle("今天")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date, todayStays: stays).disabled(loading) }
+            ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date).disabled(loading) }
         }
         .sheet(item: $focusedEntry) { entry in
             NavigationStack {
