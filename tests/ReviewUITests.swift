@@ -1,3 +1,4 @@
+import notify
 import CoreLocation
 import XCTest
 
@@ -412,6 +413,99 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "可能停留")).firstMatch
         scrollTo(title, in: app)
         XCTAssertTrue(title.exists, app.debugDescription)
+    }
+
+    func testThreeDayStayUsesTheSameMapAndTimelineSelection() {
+        let app = launch(fixture: "three-day-stay")
+        app.buttons["open-journal"].tap()
+        XCTAssertTrue(app.buttons["编辑日记"].waitForExistence(timeout: 8))
+        app.buttons["完成"].tap()
+        let marker = app.buttons.matching(identifier: "stay-marker").firstMatch
+        let row = app.buttons.matching(identifier: "today-stop").firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 8))
+        marker.tap()
+        XCTAssertTrue(row.isSelected)
+        app.buttons["显示全天"].tap()
+        XCTAssertTrue(revealTimelineControl(row, in: app))
+        row.tap()
+        XCTAssertTrue(marker.isSelected)
+    }
+
+    func testNewLocationPreservesOpenJournalDraft() throws {
+        for history in [false, true] {
+            let app = launch(fixture: "midnight-attachment")
+            if history { app.tabBars.buttons["回顾"].tap() }
+            app.buttons.matching(identifier: "open-journal").firstMatch.tap()
+            app.buttons["编辑日记"].tap()
+            let title = app.textViews.firstMatch
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.55)).tap()
+            app.typeText("Keep")
+            app.buttons["清空选择"].tap()
+            let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
+            func appendPoint() {
+                let delivered = expectation(description: "完整归档已显示")
+                var token: Int32 = 0
+                XCTAssertEqual(notify_register_dispatch(signal + ".delivered", &token, .main) { _ in delivered.fulfill() },
+                               UInt32(NOTIFY_STATUS_OK))
+                defer { notify_cancel(token) }
+                notify_post(signal + ".append")
+                wait(for: [delivered], timeout: 12)
+            }
+            appendPoint()
+            XCTAssertEqual(title.value as? String, "Keep")
+            app.buttons["保存"].tap()
+            XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
+            app.buttons["选择行程"].tap()
+            XCTAssertEqual(title.value as? String, "Keep")
+            app.buttons["全选"].tap()
+            app.buttons["保存"].tap()
+            app.buttons["分享日记"].tap()
+            let share = app.buttons["journal-system-share"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
+            waitForExpectations(timeout: 20)
+            appendPoint()
+            XCTAssertTrue(share.isEnabled)
+            XCTAssertFalse(app.buttons["有声视频"].exists)
+            app.terminate()
+        }
+    }
+
+    func testMidnightAttachmentStaysOnYesterdayInJournalAndShare() {
+        // Today and History both open the current page. Yesterday is the positive control.
+        for historyIndex in [nil, 0, 1] as [Int?] {
+            let app = launch(fixture: "midnight-attachment")
+            if let historyIndex {
+                app.tabBars.buttons["回顾"].tap()
+                let day = app.buttons.matching(identifier: "review-day").element(boundBy: historyIndex)
+                XCTAssertTrue(day.waitForExistence(timeout: 8))
+                day.tap()
+            }
+            app.buttons["open-journal"].tap()
+            let share = app.buttons["分享日记"]
+            XCTAssertTrue(share.waitForExistence(timeout: 8))
+            let transcript = app.staticTexts["语音转写，午夜前的照片留言"]
+            if historyIndex == 1 { scrollTo(transcript, in: app) }
+            XCTAssertEqual(transcript.exists, historyIndex == 1)
+            share.tap()
+            let card = app.buttons["journal-system-share"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: card)
+            waitForExpectations(timeout: 20)
+            XCTAssertEqual(app.buttons["有声视频"].exists, historyIndex == 1)
+            app.terminate()
+        }
+    }
+
+    func testManagedRouteLoadsScopedHistory() {
+        let app = launch(fixture: "auto-history-gap")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["设置"].tap()
+        scrollTo(app.buttons["管理记录"], in: app)
+        app.buttons["管理记录"].tap()
+        let route = app.buttons.matching(identifier: "managed-route").firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 8))
+        route.tap()
+        XCTAssertTrue(app.buttons["当天选项"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "timeline-entry").firstMatch, in: app))
     }
 
     func testDeleteSystemVisitFromManagement() {

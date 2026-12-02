@@ -6,8 +6,10 @@ struct RecordView: View {
     let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
+    let liveTrack: RouteReviewDay?
     let loading: Bool
     let stays: [TodayPlaceStay]
+    let preparingArchive: Bool
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var selection: RouteReviewEntry.ID?
@@ -69,7 +71,7 @@ struct RecordView: View {
         })
         GeometryReader { area in
             VStack(spacing: 0) {
-                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest,
+                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
                                   photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
                     focus(id)
                     if drawer == .compact { changeDrawer(.half) }
@@ -101,6 +103,7 @@ struct RecordView: View {
                                             if drawer == .full { changeDrawer(.half) }
                                         } nameTarget: { namingTarget = $0 }
                                     }
+                                    .disabled(preparingArchive)
                                 }
                                 .padding(.horizontal, RouteStyle.pageMargin)
                                 .padding(.bottom, 12)
@@ -123,7 +126,7 @@ struct RecordView: View {
                             category: names.category(for: target.coordinate))
         }
         .environment(\.dayPhotoActions, photoActions)
-        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos))
+        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .onChange(of: date) { focus(nil); changeDrawer(.half) }
         .navigationTitle("今天")
@@ -213,7 +216,7 @@ struct RecordView: View {
             if recorder.state == .paused, let route = recorder.activeRoute {
                 Menu {
                     if route.pointCount > 0 {
-                        NavigationLink("回看当前路线") { RouteDetailView(route: route) }
+                        NavigationLink("回看当前路线") { RouteDetailView(routeID: route.id) }
                     }
                     Button("结束这次记录", action: recorder.finish).disabled(recorder.isDeletingRoute)
                     Button("丢弃这次记录", role: .destructive) { routeToDiscard = route }

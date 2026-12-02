@@ -445,12 +445,6 @@ struct RouteChecks {
         try context.save()
         precondition(archive([legacy], [legacyVisit]).places.flatMap(\.visits).count == 1)
 
-        let yesterday = try system(60, 900, 0.1)
-        let today = try system(3 * 86400, 3 * 86400 + 600, 0.1)
-        let recent = RouteReviewCache().archiveDay(routes: [], visits: [yesterday, today], date: today.arrivalDate!, calendar: .current)
-        let recall = RouteReviewCache().recall(beforeDay: today.arrivalDate!, routes: [], visits: [yesterday, today], including: recent, calendar: .current)
-        precondition(recall[today.persistentModelID]?.previous?.id == yesterday.persistentModelID)
-
         let midnight = Calendar.current.startOfDay(for: start).addingTimeInterval(86400)
         let midnightRecorder = AutomaticTrips(context: context)
         midnightRecorder.sessionStart = midnight.addingTimeInterval(-30)
@@ -558,7 +552,98 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkArchiveReader(at start: Date) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let writer = store.mainContext
+        let calendar = Calendar.current
+        let reader = AutomaticArchiveReader()
+        let first = insertRoute(context: writer, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let next = insertRoute(context: writer, start: start.addingTimeInterval(86400 * 4),
+                               samples: [(0, 0.02, .walking, true), (60, 0.021, .walking, false)])
+        for route in [first, next] { route.isAutomatic = true; route.automaticSessionStart = route.startedAt }
+        try writer.save()
+        let routes = [next, first]
+        let revision = RouteReviewRevision(calendar: calendar, routes: routes)
+        let baseline = RouteReview(archive: routes, visits: [], calendar: calendar)
+        let cold = try await reader.load(revision, visits: [], scope: .all, in: store)
+        precondition(cold.days.map(\.journalKeys) == baseline.days.map(\.journalKeys))
+        let detail = try await reader.detail(next.id, revision: revision, visits: [], in: store)
+        precondition(detail.days.map(\.journalKeys) == baseline.days(forShard: next).map(\.journalKeys))
+        let key = cold.days.last!.entries[0].memoryKey!
+        try key.update(in: store) { memory, _ in memory.text = "缓存修改" }
+        let fresh = ModelContext(store)
+        let all = try fresh.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+        let changed = try await reader.load(.init(calendar: calendar, routes: all), visits: [], scope: .all, in: store)
+        precondition(changed.days.last!.entries[0].memoryKeys.contains(key))
+        let manualA = insertRoute(context: writer, start: start.addingTimeInterval(3600),
+                                  samples: [(0, 0.11, .walking, true), (60, 0.111, .walking, false)])
+        let manualB = insertRoute(context: writer, start: start.addingTimeInterval(10800),
+                                  samples: [(0, 0.15, .walking, true), (60, 0.151, .walking, false)])
+        try writer.save()
+        let mixedContext = ModelContext(store)
+        let mixed = try mixedContext.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+        let mixedReview = try await reader.load(.init(calendar: calendar, routes: mixed), visits: [], scope: .day(start), in: store)
+        let original = RouteReview(archive: mixed, visits: [], calendar: calendar).days.last!
+        precondition(mixedReview.days.count == 1 && mixedReview.days[0].journalKeys == original.journalKeys)
+        precondition(mixedReview.days[0].gaps.map(\.key) == original.gaps.map(\.key))
+        precondition(mixedReview.days[0].entries.map(\.followsGap) == original.entries.map(\.followsGap))
+        writer.delete(manualA)
+        writer.delete(manualB)
+        writer.delete(next)
+        try writer.save()
+        let remaining = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
+        let after = try await reader.load(.init(calendar: calendar, routes: remaining), visits: [], scope: .all, in: store)
+        precondition(after.days.count == 1 && after.days[0].date == calendar.startOfDay(for: start))
+        func systemVisit(at date: Date) throws -> RecordedVisit {
+            let end = date.addingTimeInterval(900)
+            return try RecordedVisit.receive(arrival: date, departure: end, coordinate: .init(latitude: 0, longitude: 0.1),
+                                             accuracy: 10, receivedAt: end, sessionStart: date, in: writer)!
+        }
+        let midnight = calendar.startOfDay(for: start.addingTimeInterval(86400))
+        let arrival = midnight.addingTimeInterval(-3 * 3600)
+        let samples: [Sample] = (0...40).map { (Double($0 * 60), 0.02, .stationary, $0 == 0) }
+        let overnight = insertRoute(context: writer, start: arrival, samples: samples)
+        overnight.isAutomatic = true
+        overnight.automaticSessionStart = arrival
+        try writer.save()
+        let overnightRevision = RouteReviewRevision(calendar: calendar, routes: [overnight])
+        let preview = try await reader.load(overnightRevision, visits: [], scope: .recent(midnight), in: store)
+        let places = RoutePlaceNames(file: root.appending(path: "places")).snapshot
+        for paused in [true, false] {
+            overnight.automaticPauseAt = paused ? arrival.addingTimeInterval(2400) : nil
+            overnight.endedAtRest = paused
+            let stay = TodayPlaceStay.live(in: preview, routes: [overnight], now: midnight, places: places, activeSession: arrival)
+            precondition(stay.first?.startedAt == arrival)
+        }
+        writer.delete(overnight)
+        try writer.save()
+        let yesterday = try systemVisit(at: start.addingTimeInterval(2 * 86400))
+        let today = try systemVisit(at: start.addingTimeInterval(3 * 86400))
+        let latest = RouteReviewRevision(calendar: calendar, routes: remaining)
+        let versions = [yesterday, today].map(RouteReviewCache.VisitVersion.init)
+        let scoped = try await reader.load(latest, visits: versions, scope: .day(today.arrivalDate!), in: store)
+        precondition(scoped.days.first(where: { $0.date == calendar.startOfDay(for: today.arrivalDate!) })?.entries.first?.stay?.visitID == today.persistentModelID)
+        let recall = try await reader.summary(latest, visits: versions, in: store).recall
+        precondition(recall[today.persistentModelID]?.previous?.id == yesterday.persistentModelID)
+        today.longitude = 0.2
+        try writer.save()
+        let corrected = try await reader.summary(latest, visits: [yesterday, today].map(RouteReviewCache.VisitVersion.init), in: store)
+        precondition(corrected.recall[today.persistentModelID]?.previous == nil)
+        writer.delete(today)
+        try writer.save()
+        let removed = try await reader.load(latest, visits: [.init(yesterday)], scope: .all, in: store)
+        precondition(!removed.days.contains(where: { $0.date == calendar.startOfDay(for: start.addingTimeInterval(3 * 86400)) }))
+
+    }
+
+    @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--archive-benchmark" {
+            try await ArchiveBenchmark.run()
+            return
+        }
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()
@@ -645,6 +730,7 @@ struct RouteChecks {
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
         try checkArchiveEvidence(at: start)
+        try await checkArchiveReader(at: start)
         try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)

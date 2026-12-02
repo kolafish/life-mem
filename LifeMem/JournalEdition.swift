@@ -1,8 +1,8 @@
 import CoreLocation
 import Foundation
 
-struct MemoryAnchor: Codable, Hashable {
-    enum Kind: String, Codable { case stay, trip, gap }
+struct MemoryAnchor: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable { case stay, trip, gap }
     var start: Date
     var end: Date
     let kind: Kind
@@ -43,19 +43,29 @@ extension RouteReviewEntry {
 }
 
 
-enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate, archive }
+enum EarlierRouteLayout: CaseIterable, Sendable { case original, indoor, intermediate, archive }
 
 // Saved selections refer to the row boundaries in effect when they were made.
 // Rebuild those rows only when an existing custom journal is opened.
 final class LegacyJournalTimeline {
-    private let load: () -> [RouteReviewDay]
-    private lazy var days = Dictionary(uniqueKeysWithValues: load().map { ($0.date, $0) })
+    private var loadAll: (() -> [RouteReviewDay])?
+    private let loadDay: ((Date) -> RouteReviewDay)?
+    private var cached: [Date: RouteReviewDay] = [:]
 
-    init(load: @escaping () -> [RouteReviewDay]) { self.load = load }
+    init(load: @escaping () -> [RouteReviewDay]) { loadAll = load; loadDay = nil }
+    init(loadDay: @escaping (Date) -> RouteReviewDay) { self.loadDay = loadDay }
 
     func day(_ date: Date) -> RouteReviewDay {
-        days[date] ?? RouteReviewDay(date: date, entries: [])
+        if let loadAll {
+            cached = Dictionary(uniqueKeysWithValues: loadAll().map { ($0.date, $0) })
+            self.loadAll = nil
+        }
+        if let day = cached[date] { return day }
+        let day = loadDay?(date) ?? RouteReviewDay(date: date, entries: [])
+        cached[date] = day
+        return day
     }
+
 }
 
 struct JournalEdition: Codable, Equatable {

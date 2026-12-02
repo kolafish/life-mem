@@ -13,17 +13,22 @@ extension EnvironmentValues {
     }
 }
 
+private struct ArchiveRequestKey: EnvironmentKey {
+    static let defaultValue: ArchiveRequest? = nil
+}
+
+extension EnvironmentValues {
+    var archiveRequest: ArchiveRequest? {
+        get { self[ArchiveRequestKey.self] }
+        set { self[ArchiveRequestKey.self] = newValue }
+    }
+}
+
 struct RecordedVisitDestination: View {
     let visit: RouteVisit
-    private struct Revision: Equatable {
-        let routes: RouteReviewRevision
-        let visits: [RouteReviewCache.VisitVersion]
-    }
     @Environment(\.calendar) private var calendar
-    @Query(filter: #Predicate<RecordedRoute> { $0.pointCount > 0 }, sort: \RecordedRoute.startedAt, order: .reverse)
-    private var routes: [RecordedRoute]
-    @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
-    @State private var cache = RouteReviewCache()
+    @Environment(\.archiveRequest) private var request
+    @Environment(\.modelContext) private var context
     @State private var day: RouteReviewDay?
     @State private var loaded = false
 
@@ -37,8 +42,12 @@ struct RecordedVisitDestination: View {
                 ContentUnavailableView("这次到访已更新", systemImage: "calendar")
             } else { ProgressView() }
         }
-        .task(id: Revision(routes: RouteReviewRevision(calendar: calendar, routes: routes), visits: systemVisits.map(RouteReviewCache.VisitVersion.init))) {
-            day = cache.archive(routes: routes, visits: systemVisits, calendar: calendar).days.first { $0.date == date }
+        .task(id: request) {
+            guard let request else { return }
+            let result = try? await AutomaticArchiveReader.shared.load(request.routes, visits: request.visits,
+                                                                       scope: .day(date), in: context.container)
+            guard !Task.isCancelled else { return }
+            day = result?.days.first { $0.date == date }
             loaded = true
         }
     }
@@ -68,20 +77,31 @@ struct VisitMemoryLink: View {
 }
 
 struct RouteDetailView: View {
-    let route: RecordedRoute
+    let routeID: UUID
 
-    @Environment(\.calendar) private var calendar
-    @Query(sort: \RecordedRoute.startedAt, order: .reverse) private var routes: [RecordedRoute]
-    @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
-    @State private var cache = RouteReviewCache()
+    @Environment(\.archiveRequest) private var request
+    @Environment(\.modelContext) private var context
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
     @State private var selectedDate: Date?
 
+    @State private var result: (days: [RouteReviewDay], archive: RouteReview)?
+    @State private var loaded = false
+
     var body: some View {
-        let archive = cache.archive(routes: routes, visits: systemVisits, calendar: calendar)
-        let days = archive.days(forShard: route)
+        VStack(spacing: 0) { content }.task(id: request) {
+            guard let request else { return }
+            guard request.routes.routes.contains(where: { $0.id == routeID && $0.pointCount > 0 }) else { result = nil; loaded = true; return }
+            let value = try? await AutomaticArchiveReader.shared.detail(routeID, revision: request.routes, visits: request.visits, in: context.container)
+            guard !Task.isCancelled else { return }
+            result = value
+            loaded = true
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let days = result?.days ?? []
         if let day = days.first(where: { $0.date == selectedDate }) ?? days.first {
-            let fullDay = matchDayPhotos ? archive.days.first { $0.date == day.date } : nil
+            let fullDay = matchDayPhotos ? result?.archive.days.first { $0.date == day.date } : nil
             RouteDayReviewView(day: day, fullPhotoDay: fullDay)
                 .environment(\.currentRouteReview, nil)
                 .id(day.id)
@@ -95,7 +115,7 @@ struct RouteDetailView: View {
                         }
                     }
                 }
-        } else {
+        } else if !loaded { ProgressView() } else {
             ContentUnavailableView("这条路线没有定位记录", systemImage: "map")
                 .navigationTitle("路线回看")
         }
@@ -103,6 +123,17 @@ struct RouteDetailView: View {
 }
 
 struct RouteArchiveView: View {
+    let recorder: RouteRecorder
+    @State private var path: [UUID] = []
+    var body: some View {
+        NavigationStack(path: $path) {
+            ManagedRecordList(recorder: recorder)
+                .navigationDestination(for: UUID.self) { RouteDetailView(routeID: $0) }
+        }
+    }
+}
+
+private struct ManagedRecordList: View {
     let recorder: RouteRecorder
 
     @Environment(\.dismiss) private var dismiss
@@ -123,14 +154,13 @@ struct RouteArchiveView: View {
                     if !routes.isEmpty {
                         Section("路线") {
                             ForEach(routes) { route in
-                                NavigationLink {
-                                    RouteDetailView(route: route)
-                                } label: {
+                                NavigationLink(value: route.id) {
                                     ReviewTextRow(
                                         title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
                                         detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
                                     )
                                 }
+                                .accessibilityIdentifier("managed-route")
                                 .swipeActions(allowsFullSwipe: false) {
                                     if recorder.canDelete(route) {
                                         Button(role: .destructive) { routeToDelete = route } label: {

@@ -6,16 +6,32 @@ struct RouteHistoryView: View {
     let summary: RouteSummary?
     let recorder: RouteRecorder
     @State private var query = ""
+    private struct PresentedJournal: Identifiable {
+        let id: Date
+        let day: RouteReviewDay?
+        let review: RouteReview
+    }
+    @State private var journal: PresentedJournal?
     @State private var index: HistoryIndex?
 
     var body: some View {
         Group {
-            if let review, let index, index.reviewID == review.id {
-                HistoryFeedView(review: review, summary: summary, query: query, index: index)
+            if review != nil, let index {
+                HistoryFeedView(review: index.review, summary: summary, query: query, index: index) { day, date in
+                    journal = PresentedJournal(id: date, day: day, review: index.review)
+                }
             }
             else { ProgressView() }
         }
         .task(id: review?.id) { index = review.map(HistoryIndex.init) }
+        .sheet(item: $journal) { sheet in
+            NavigationStack {
+                JournalPresentation(day: sheet.day, date: sheet.id)
+                    .environment(\.journalArchive, .ready(sheet.review))
+                    .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("完成") { journal = nil } }
+            }
+        }
         .navigationTitle("回顾")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")
         .toolbar {
@@ -33,12 +49,12 @@ struct RouteHistoryView: View {
 }
 
 private struct HistoryIndex {
-    let reviewID: UUID
+    let review: RouteReview
     let days: [Date: RouteReviewDay]
     let keyDates: [String: [Date]]
 
     init(_ review: RouteReview) {
-        reviewID = review.id
+        self.review = review
         days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
         var datesByKey: [String: [Date]] = [:]
         for day in review.days {
@@ -55,6 +71,7 @@ private struct HistoryFeedView: View {
     let summary: RouteSummary?
     let query: String
     let index: HistoryIndex
+    let openJournal: (RouteReviewDay?, Date) -> Void
     @Environment(\.isSearching) private var searching
     @Environment(\.calendar) private var calendar
     @Environment(HealthWorkouts.self) private var health
@@ -125,7 +142,7 @@ private struct HistoryFeedView: View {
                         Spacer()
                         Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
                         Spacer()
-                        JournalLink(day: days[dates.first ?? .now], date: dates.first ?? .now)
+                        journalButton(for: dates.first ?? .now, days: days)
                     }
                     .buttonStyle(.borderless)
                     .font(.subheadline.weight(.medium))
@@ -145,9 +162,9 @@ private struct HistoryFeedView: View {
                             ForEach(dates, id: \.self) { date in
                                 VStack(alignment: .leading, spacing: 4) {
                                     if let day = days[date] {
-                                        dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day))
+                                        dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
                                     } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
-                                    JournalLink(day: days[date], date: date)
+                                    journalButton(for: date, days: days)
                                         .font(.caption).buttonStyle(.borderless)
                                 }
                                 .id(date)
@@ -164,6 +181,10 @@ private struct HistoryFeedView: View {
             case .report: AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review)
             }
         }
+    }
+
+    private func journalButton(for date: Date, days: [Date: RouteReviewDay]) -> some View {
+        Button("日记") { openJournal(days[date], date) }.accessibilityIdentifier("open-journal")
     }
 
     private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]], workouts: String?) -> some View {

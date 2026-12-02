@@ -5,6 +5,7 @@ struct RouteMapContainer: View {
     let entries: [RouteReviewEntry]
     let selected: RouteReviewEntry?
     let focusRequest: UUID
+    var liveTrack: [RouteReviewEntry]? = nil
     var photo: CLLocationCoordinate2D? = nil
     var groupCoordinate: CLLocationCoordinate2D? = nil
     var showsUserLocation = false
@@ -52,7 +53,7 @@ struct RouteMapContainer: View {
                     }
                     .annotationTitles(focused && name != nil ? .visible : .hidden)
                 }
-                ForEach(entries.filter { $0.stay == nil }) { entry in
+                ForEach((selected == nil ? (liveTrack ?? entries) : entries).filter { $0.stay == nil }) { entry in
                     ForEach(entry.segments) { segment in
                         let coordinates = segment.coordinates
                         if segment.mode != .stationary, coordinates.count > 1 {
