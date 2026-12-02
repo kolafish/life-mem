@@ -1353,20 +1353,21 @@ final class ReviewUITests: XCTestCase {
         app.buttons["分享日记"].tap()
         let longImage = app.images["日记长图"]
         XCTAssertTrue(longImage.waitForExistence(timeout: 20))
-        // The only magenta portrait belongs in the body below the map, outside the opening preview.
-        let preview = longImage.screenshot().image
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let top = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48), format: format).image { _ in
-            preview.draw(in: CGRect(x: 0, y: 0, width: 48, height: 48 * preview.size.height / preview.size.width))
+        // The fixture's only magenta pixels are the voiced portrait. Read both ends of the exported JPEG.
+        let scroll = app.scrollViews.firstMatch
+        func magentaCount(in preview: UIImage, topSquare: Bool) throws -> Int {
+            let pixel = try XCTUnwrap(preview.cgImage)
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 192,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            let height = topSquare ? 48 * preview.size.height / preview.size.width : 48
+            ctx.draw(pixel, in: CGRect(x: 0, y: 48 - height, width: 48, height: height))
+            let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            return (0..<2304).filter { bytes[4 * $0] > 200 && bytes[4 * $0 + 1] < 60 && bytes[4 * $0 + 2] > 200 }.count
         }
-        let pixel = try XCTUnwrap(top.cgImage)
-        let ctx = try XCTUnwrap(CGContext(data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 192,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 48, height: 48))
-        let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-        let magenta = (0..<2304).filter { bytes[4 * $0] > 200 && bytes[4 * $0 + 1] < 60 && bytes[4 * $0 + 2] > 200 }
-        XCTAssertLessThan(magenta.count, 5)
+        XCTAssertLessThan(try magentaCount(in: scroll.screenshot().image, topSquare: true), 5)
+        scroll.swipeUp()
+        scroll.swipeUp()
+        XCTAssertGreaterThan(try magentaCount(in: scroll.screenshot().image, topSquare: false), 50)
     }
 
     func testJournalCoverFitsAtAccessibilitySize() {

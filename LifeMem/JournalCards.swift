@@ -136,7 +136,7 @@ actor JournalCards {
         // Very long place names can span several strips. Let the normal text writer paginate them.
         try ensure(min(height, bottom))
         let card = CGRect(x: 24, y: y, width: textWidth, height: min(height, bottom - y))
-        let photo = CGRect(x: card.minX + inset, y: y + inset, width: imageWidth, height: imageHeight)
+        let photo = CGRect(x: card.midX - imageWidth / 2, y: y + inset, width: imageWidth, height: imageHeight)
         drawings.append { ctx in
             Self.paperCard(card, radius: 13)
             Self.drawPhoto(image, in: photo, fit: true, context: ctx)
