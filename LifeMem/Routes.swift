@@ -608,7 +608,7 @@ struct RouteReview {
         var gaps: [Date: [TimelineGap]] = [:]
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
-            let ordered = shards.flatMap(\.points).map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+            let ordered = SegmentBuilder.automaticPoints(shards.flatMap(\.points).map(\.locationPoint))
             let events = ordered.compactMap { point in
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
@@ -639,11 +639,10 @@ struct RouteReview {
                     continue
                 }
             }
-            let episodes = SegmentBuilder.segment(points: ordered, visits: sessionVisits, events: events)
             var sites = [TimelineGap.LocatedStay]()
             var spans: [TimelineGap.Span] = []
-            for route in shards {
-                spans += TimelineGap.Span.continuous(route.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)[...], route: route.id)
+            for (owner, points) in Dictionary(grouping: ordered, by: { owners[$0.id] }) {
+                if let owner { spans += TimelineGap.Span.continuous(points[...], route: owner) }
             }
             func routeSources(_ evidence: Evidence, _ samples: [LocationPoint<PersistentIdentifier>]) -> Set<UUID> {
                 Set(samples.compactMap { owners[$0.id] }).union(evidence.pointIDs.compactMap { owners[$0] })
@@ -682,6 +681,11 @@ struct RouteReview {
                 }
                 return best
             }
+            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events) { evidence, samples in
+                guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
+                decisions[evidence.id] = .ignored
+                return true
+            }
             for (index, episode) in episodes.enumerated() {
                 switch episode {
                 case let .stay(evidence, samples):
@@ -690,7 +694,6 @@ struct RouteReview {
                     sites.append(.init(interval: .init(start: evidence.start, end: evidence.end), coordinate: evidence.coordinate))
                     let existing = decision(for: evidence, samples: samples)
                     let choice = existing?.edit
-                    if choice?.value == "ignored" { decisions[evidence.id] = .ignored; continue }
                     var visit = RouteVisit(id: evidence.id, date: calendar.startOfDay(for: evidence.start),
                                            startedAt: evidence.start, endedAt: evidence.end, coordinate: evidence.coordinate)
                     visit.isConfirmed = !evidence.inferred || choice?.value == "confirmed"
