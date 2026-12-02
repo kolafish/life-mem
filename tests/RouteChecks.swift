@@ -55,6 +55,22 @@ struct RouteChecks {
         precondition(kept.entries.count == 1 && kept.entries[0].memoryKey?.owner == owner.id)
         let placement = JournalMediaPlacement(day: legacySelection.source(for: both), picked: kept)
         precondition(!placement.includes(parallel.memoryKey!, entry: kept.entries[0], taken: start.addingTimeInterval(30)))
+        var firstWindow = row.semanticAnchor
+        firstWindow.source = nil
+        firstWindow.end = start.addingTimeInterval(20)
+        var deletedWindow = firstWindow
+        deletedWindow.start = start.addingTimeInterval(30)
+        deletedWindow.end = start.addingTimeInterval(50)
+        let absent = RouteMemoryKey(owner: foreign, start: deletedWindow.start)
+        let deletedEdition = JournalEdition(selected: [row.journalKey, absent.value], selectedIntervals: [firstWindow, deletedWindow])
+        let recovered = deletedEdition.project(day)
+        precondition(recovered.entries.count == 1 && recovered.entries[0].endedAt == firstWindow.end)
+        let sharing = JournalMediaPlacement(day: deletedEdition.source(for: day), picked: recovered)
+        precondition(!sharing.includes(key, entry: recovered.entries[0], taken: start.addingTimeInterval(40)))
+        var simultaneous = row.semanticAnchor
+        simultaneous.source = nil
+        let pickedTogether = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [simultaneous]).project(both)
+        precondition(Set(pickedTogether.entries.compactMap { $0.memoryKey?.owner }) == [foreign, owner.id])
         var instant = chosenWindow
         instant.start = start
         instant.end = start
@@ -2554,9 +2570,9 @@ struct RouteChecks {
         let priorLayout = LegacyJournalTimeline { [RouteReviewDay(date: secondDate, entries: [oldArchiveTrip!])] }
         let firstDate = RouteReviewDay(date: archiveDay.date, entries: [oldArchiveTrip!])
         let second = RouteReviewDay(date: secondDate, entries: [], archiveFallback: priorLayout)
-        let linked = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
-        precondition(linked[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
-        precondition(linked[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
+        let retainedDays = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
+        precondition(retainedDays[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
+        precondition(retainedDays[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)

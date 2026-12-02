@@ -108,7 +108,18 @@ struct JournalEdition: Codable, Equatable {
     func resolvingSources(in day: RouteReviewDay) -> Self {
         guard let intervals = selectedIntervals, intervals.contains(where: { $0.source == nil }) else { return self }
         let keys = selected ?? []
-        let savedOwners = Set(keys.compactMap { $0.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) } })
+        func owner(of key: String) -> UUID? {
+            key.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) }
+        }
+        func savedStart(_ key: String) -> Date? {
+            let fields = key.split(separator: "/")
+            if let cut = fields.lastIndex(of: "interval"), fields.indices.contains(cut + 1), let bits = UInt64(fields[cut + 1]) {
+                return Date(timeIntervalSinceReferenceDate: Double(bitPattern: bits))
+            }
+            guard fields.count == 3, ["observation", "venue-observation", "pause", "intermediate-pause", "approach"].contains(String(fields[1])),
+                  let bits = UInt64(fields[2]) else { return nil }
+            return Date(timeIntervalSinceReferenceDate: Double(bitPattern: bits))
+        }
         var candidates = day.entries.flatMap(\.journalParts)
         if let former = day.archiveFallback?.day(day.date) {
             candidates += former.entries.flatMap(\.journalParts)
@@ -121,9 +132,19 @@ struct JournalEdition: Codable, Equatable {
             let matching = candidates.filter { interval.overlap(with: $0.semanticAnchor) != nil }
             let selectedRows = matching.filter { keys.contains($0.journalKey) }
             let exact = selectedRows.filter { $0.startedAt == interval.start && $0.endedAt == interval.end }
-            let known = Set((exact.isEmpty ? selectedRows : exact).compactMap { $0.semanticAnchor.source })
-            let sources = known.isEmpty ? savedOwners.intersection(matching.compactMap { $0.semanticAnchor.source }) : known
-            if sources.count == 1 { interval.source = sources.first; resolved.insert(interval) }
+            var sources = Set(exact.compactMap { $0.semanticAnchor.source })
+            let keyed = keys.filter { savedStart($0) == interval.start }
+            let candidatesForInterval = keyed.isEmpty && keys.count == 1 ? keys : keyed
+            for key in candidatesForInterval {
+                guard let source = owner(of: key), matching.contains(where: {
+                    $0.semanticAnchor.source == source || $0.sourceRoutes.contains(source)
+                }) else { continue }
+                sources.insert(source)
+            }
+            for source in sources {
+                interval.source = source
+                resolved.insert(interval)
+            }
         }
         var copy = self
         copy.selectedIntervals = resolved
