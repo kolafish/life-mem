@@ -125,6 +125,16 @@ struct RouteChecks {
         let stopKey = RouteMemoryKey(owner: owner.id, pauseAt: stop.startedAt)
         let stopRow = RouteReviewEntry(journalKey: stopKey.value, memoryKey: stopKey, kind: .visit, followsGap: false, segments: [], stay: stop)
         let departingDay = RouteReviewDay(date: day.date, entries: [stopRow, departing])
+        func nearbyStop(_ meters: Double, named name: String? = nil) -> StayEvent {
+            let coordinate = CLLocationCoordinate2D(latitude: stop.coordinate.latitude + meters / 111_000,
+                                                    longitude: stop.coordinate.longitude)
+            var visit = StayEvent(id: departing.id, visitID: departing.id, coordinate: coordinate, startedAt: start, endedAt: start)
+            visit.visitName = name
+            return visit
+        }
+        precondition(departingDay.journalPlaceCount(for: [stop, nearbyStop(30)]) == 1)
+        precondition(departingDay.journalPlaceCount(for: [stop, nearbyStop(80)]) == 2)
+        precondition(departingDay.journalPlaceCount(for: [stop, nearbyStop(30, named: "另一站")]) == 2)
         let selectedEdges = Set(departingDay.entries.map { row in var a = row.semanticAnchor; a.source = nil; return a })
         let bothEdges = JournalEdition(selected: departingDay.journalKeys, selectedIntervals: selectedEdges)
         precondition(bothEdges.project(departingDay).journalKeys == departingDay.journalKeys)

@@ -421,7 +421,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
         app.buttons["open-journal"].tap()
         let title = app.staticTexts.matching(identifier: "journal-entry-title").matching(garden)
-            .matching(NSPredicate(format: "label CONTAINS %@", "可能停留")).firstMatch
+            .matching(NSPredicate(format: "label == %@", "测试花园")).firstMatch
         scrollTo(title, in: app)
         XCTAssertTrue(title.exists, app.debugDescription)
     }
@@ -592,6 +592,12 @@ final class ReviewUITests: XCTestCase {
         let stop = app.buttons.matching(identifier: "timeline-entry")
             .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "测试花园", "待确认")).firstMatch
         XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let metric = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "收录地点")).firstMatch
+        XCTAssertTrue(metric.waitForExistence(timeout: 5), app.debugDescription)
+        let narrative = app.staticTexts["在测试花园留下足迹。"]
+        XCTAssertFalse(narrative.exists)
+        app.buttons["完成"].tap()
         stop.tap()
         XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
         let confirm = app.buttons["确认到访"]
@@ -599,6 +605,9 @@ final class ReviewUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
         XCTAssertFalse(stop.exists)
+        app.buttons["open-journal"].tap()
+        XCTAssertTrue(narrative.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "外出地点")).firstMatch.exists)
     }
 
     func testTodayGroupsNearbyRunsAtHome() {
@@ -1196,9 +1205,47 @@ final class ReviewUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        XCTAssertTrue(app.buttons["当天选项"].waitForExistence(timeout: 8))
         app.buttons["open-journal"].tap()
+        XCTAssertTrue(app.navigationBars["当日日记"].waitForExistence(timeout: 8), app.debugDescription)
         scrollTo(updated, in: app)
         XCTAssertTrue(updated.exists)
+    }
+
+    func testArrivalPhotoFollowsDestinationOnlyWhenTripIsIncluded() {
+        let app = launch(fixture: "arrival-photo")
+        app.buttons["open-journal"].tap()
+        XCTAssertTrue(app.staticTexts["08:10–08:35"].waitForExistence(timeout: 8))
+        let play = app.buttons["memo-play"].firstMatch
+        scrollTo(play, in: app)
+        XCTAssertTrue(play.isHittable)
+        let office = app.staticTexts.matching(identifier: "journal-entry-title")
+            .matching(NSPredicate(format: "label == %@", "测试办公室")).firstMatch
+        XCTAssertTrue(office.exists)
+        XCTAssertLessThan(office.frame.maxY, play.frame.minY)
+        app.buttons["编辑日记"].tap()
+        app.buttons["清空选择"].tap()
+        app.buttons.matching(identifier: "journal-pick-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS %@", "测试办公室", "→")).firstMatch.tap()
+        app.buttons["保存"].tap()
+        XCTAssertFalse(play.exists)
+        app.buttons["分享日记"].tap()
+        let share = app.buttons["journal-system-share"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
+        waitForExpectations(timeout: 15)
+        XCTAssertFalse(app.buttons["有声视频"].exists)
+    }
+
+    func testJournalPairsPhotosAfterVoice() {
+        let app = launch(fixture: "photo-day")
+        app.buttons["open-journal"].tap()
+        let photos = app.buttons.matching(identifier: "查看照片和语音留言")
+        let left = photos.element(boundBy: 1)
+        let right = photos.element(boundBy: 2)
+        scrollTo(right, in: app)
+        XCTAssertTrue(left.isHittable && right.isHittable)
+        XCTAssertEqual(left.frame.minY, right.frame.minY, accuracy: 1)
+        XCTAssertLessThan(left.frame.maxX, right.frame.minX)
     }
 
     func testJournalKeepsVoicesWhenSharedAssetIsUnavailable() {

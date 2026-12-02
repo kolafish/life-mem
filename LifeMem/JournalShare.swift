@@ -47,9 +47,9 @@ struct JournalShare: View {
     let picked: RouteReviewDay
     let title: String
     let dates: [RouteMemoryKey: [Date]]
-    let name: (RouteReviewEntry) -> String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var names
@@ -87,7 +87,11 @@ struct JournalShare: View {
                     } description: { Text("请确认可用空间充足，再试一次。") }
                     actions: { Button("重试") { retry += 1 } }
                 } else if wantsMovie, let player {
-                    VideoPlayer(player: player).accessibilityLabel("有声日记预览")
+                    VideoPlayer(player: player)
+                        .aspectRatio(JournalCards.size, contentMode: .fit)
+                        .clipShape(.rect(cornerRadius: 12))
+                        .frame(maxHeight: .infinity)
+                        .accessibilityLabel("有声日记预览")
                 } else if !wantsMovie && !pages.isEmpty {
                     TabView(selection: $pageIndex) {
                         ForEach(Array(pages.enumerated()), id: \.element.id) { i, page in
@@ -114,26 +118,21 @@ struct JournalShare: View {
                 if wantsMovie && previewAudioUnavailable {
                     Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
                 }
-                Text(wantsMovie ? "视频包含所选行程、照片、转写和对应原声。" : "卡片包含所选行程的时间、地点、照片和文字。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if !wantsMovie, pages.count > 1 {
-                    Button("只分享当前这张") { delivery = Delivery(urls: [pages[pageIndex].image]) }
-                        .frame(minHeight: 44)
-                }
-                Button {
-                    player?.pause()
-                    delivery = Delivery(urls: wantsMovie ? [movie].compactMap { $0 } : pages.map(\.image))
-                } label: {
-                    Label(wantsMovie ? "分享视频" : "分享图文卡片", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(failed || (wantsMovie ? movie == nil : pages.isEmpty))
-                .accessibilityIdentifier("journal-system-share")
-            }.padding()
+                Text(wantsMovie ? "含所选时段、地点、照片、文字与原声" : "含所选时段、地点、照片与文字")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !wantsMovie && pages.count > 1 {
+                    if typeSize.isAccessibilitySize {
+                        VStack(spacing: 4) { shareCurrent; shareAll }
+                    } else {
+                        HStack(spacing: 12) { shareCurrent; shareAll }
+                    }
+                } else { shareAll }
+            }
+            .padding().background(Color(uiColor: JournalPalette.readingPaper))
             .navigationTitle("分享预览").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
+        .tint(Color(uiColor: JournalPalette.readingAccent))
         .task(id: ShareRequest(movie: wantsMovie, retry: retry)) {
             failed = false
             player?.pause()
@@ -176,6 +175,25 @@ struct JournalShare: View {
         .sheet(item: $delivery) { JournalActivity(urls: $0.urls) }
     }
 
+    private var shareCurrent: some View {
+        Button("只分享当前这张") { delivery = Delivery(urls: [pages[pageIndex].image]) }
+            .font(.subheadline).frame(minHeight: 44)
+    }
+
+    private var shareAll: some View {
+        Button {
+            player?.pause()
+            delivery = Delivery(urls: wantsMovie ? [movie].compactMap { $0 } : pages.map(\.image))
+        } label: {
+            Label(wantsMovie ? "分享视频" : "分享图文卡片", systemImage: "square.and.arrow.up")
+                .foregroundStyle(Color(uiColor: JournalPalette.readingPaper))
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(failed || (wantsMovie ? movie == nil : pages.isEmpty))
+        .accessibilityIdentifier("journal-system-share")
+    }
+
     private struct ShareRequest: Equatable { let movie: Bool; let retry: Int }
 
     @MainActor private func prepare(in directory: URL) async throws -> [JournalCard] {
@@ -192,24 +210,24 @@ struct JournalShare: View {
         let source = DayLibraryContext(assets: library.assets, excluded: Set(decisions.compactMap(\.assetID)))
         let cards = JournalCards(directory: directory, day: day.date)
         try Task.checkCancellation()
-        try await cards.introduction(title, summary: picked.journalSummary { resolver.label(near: $0, names: names) }, day: picked)
-        let placement = JournalMediaPlacement(day: day, picked: picked, calendar: calendar)
-        for entry in picked.entries {
+        let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
+                                   library: source, names: names, resolver: resolver, calendar: calendar)
+        try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
+                                     metrics: layout.routeMetrics + [layout.photoMetric, layout.voiceMetric], day: picked)
+        for section in layout.sections {
             try Task.checkCancellation()
-            let entryName = name(entry)
-            let notes = entry.memoryKeys.filter { placement.includes($0, entry: entry) }.compactMap { memories.notes[$0.value]?.text }
-            try await cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: notes.filter { !$0.isEmpty }.joined(separator: "\n"))
-            for key in entry.memoryKeys {
-                let value = key.value
-                let photos = GalleryPhoto.forJournal(attachments: memories.photos[value] ?? [], key: key, library: source,
-                                                     date: day.date, dates: dates[key] ?? [day.date], calendar: calendar,
-                                                     placement: placement, entry: entry)
-                for photo in photos {
-                    try Task.checkCancellation()
-                    let image: UIImage?
-                    if let asset = photo.asset { image = await localImage(asset) }
-                    else { image = photo.saved?.image.flatMap { UIImage(data: $0) } }
-                    try await cards.photo(image, transcript: photo.saved?.voiceTranscript, audio: photo.saved?.voiceAudio, entryName: entryName)
+            try await cards.entry(section.title, time: section.time, detail: section.detail, weight: section.weight(), notes: section.notes)
+            for row in section.photoRows {
+                try Task.checkCancellation()
+                let first = await image(row.first.photo)
+                if row.halfWidth {
+                    let second: UIImage?
+                    if let item = row.second { second = await image(item.photo) } else { second = nil }
+                    try await cards.photoPair(first, second: second, hasSecond: row.second != nil, entryName: section.title)
+                } else {
+                    let saved = row.first.photo.saved
+                    try await cards.photo(first, transcript: saved?.voiceTranscript, duration: saved?.voiceDuration,
+                                          audio: saved?.voiceAudio, entryName: section.title)
                 }
             }
             await Task.yield()
@@ -218,8 +236,9 @@ struct JournalShare: View {
         return await cards.pages
     }
 
-    private func localImage(_ asset: PHAsset) async -> UIImage? {
-        await Task.detached {
+    private func image(_ photo: GalleryPhoto) async -> UIImage? {
+        guard let asset = photo.asset else { return photo.saved?.image.flatMap { UIImage(data: $0) } }
+        return await Task.detached {
             let options = PHImageRequestOptions()
             options.isSynchronous = true
             options.isNetworkAccessAllowed = false

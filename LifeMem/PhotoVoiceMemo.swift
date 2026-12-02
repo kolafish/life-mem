@@ -69,6 +69,7 @@ struct MemoPlayButton: View {
     let playback: MemoPlayback
     let id: String
     let duration: Double
+    var journal = false
     let audio: () -> Data?
 
     var body: some View {
@@ -79,11 +80,20 @@ struct MemoPlayButton: View {
                 Image(systemName: playback.playing == id ? "stop.circle.fill" : "play.circle.fill")
                     .font(.title2)
                 Text(playback.playing == id ? "停止播放" : "播放原声")
+                if journal {
+                    Spacer(minLength: 0)
+                    Image(systemName: "waveform").accessibilityHidden(true)
+                }
                 Text("\(max(1, Int(duration.rounded()))) 秒")
                     .font(.caption.monospacedDigit()).foregroundStyle(Color(uiColor: .secondaryLabel))
             }
-            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, journal ? 12 : 0).frame(minHeight: 44)
+            .background {
+                if journal { Capsule().fill(Color(uiColor: JournalPalette.readingAccent).opacity(0.09)) }
+            }
         }
+        .tint(journal ? Color(uiColor: JournalPalette.readingAccent) : nil)
         .accessibilityIdentifier("memo-play")
     }
 }
