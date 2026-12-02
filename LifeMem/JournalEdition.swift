@@ -387,3 +387,84 @@ extension RouteReviewDay {
         return instant
     }
 }
+
+// Build from the edition's projected rows, including its clipped observations.
+struct JournalRoute {
+    struct Path {
+        let section: String
+        let points: [StoredCoordinate]
+    }
+
+    struct Place {
+        let coordinate: StoredCoordinate
+        let name: String
+        var sections: Set<String>
+    }
+
+    let paths: [Path]
+    let places: [Place]
+
+    init(day: RouteReviewDay, named: (CLLocationCoordinate2D) -> String?) {
+        var lines: [Path] = [], pins: [Place] = []
+        func pin(_ coordinate: CLLocationCoordinate2D, _ name: String, section: String) {
+            if let index = pins.firstIndex(where: {
+                $0.name == name && $0.coordinate.coordinate.location.distance(from: coordinate.location) < SegmentBuilder.stayRadius
+            }) {
+                pins[index].sections.insert(section)
+            } else {
+                pins.append(Place(coordinate: StoredCoordinate(coordinate), name: name, sections: [section]))
+            }
+        }
+        for entry in day.entries {
+            if let stay = entry.stay {
+                pin(stay.coordinate, stay.visitName ?? named(stay.coordinate) ?? "途中一站", section: entry.journalKey)
+                continue
+            }
+            if entry.kind == .fragment && entry.moves.isEmpty {
+                for segment in entry.segments {
+                    let point = segment.firstCoordinate
+                    pin(point, named(point) ?? "记录点", section: entry.journalKey)
+                }
+                continue
+            }
+            for segment in entry.segments {
+                let points = segment.coordinates.map(StoredCoordinate.init)
+                if !points.isEmpty { lines.append(Path(section: entry.journalKey, points: points)) }
+            }
+            let parts = entry.journalParts
+            for (i, part) in parts.enumerated() {
+                if let start = part.endpoints?.start ?? part.segments.first?.firstCoordinate {
+                    let name = part.endpoints?.startName ?? named(start)
+                    if let name { pin(start, name, section: entry.journalKey) }
+                    else if i == 0 { pin(start, "起点", section: entry.journalKey) }
+                }
+                if let end = part.endpoints?.end ?? part.segments.last?.lastCoordinate {
+                    let name = part.endpoints?.endName ?? named(end)
+                    if let name { pin(end, name, section: entry.journalKey) }
+                    else if i == parts.count - 1 { pin(end, "终点", section: entry.journalKey) }
+                }
+            }
+        }
+        paths = lines
+        places = pins
+    }
+
+    struct Marker {
+        let point: CGPoint
+        var places: [Place]
+        var name: String { places.map(\.name).joined(separator: " / ") }
+    }
+
+    // Places too close for separate printed numbers share one marker and one legend entry.
+    func markers(at points: [CGPoint]) -> [Marker] {
+        var result: [Marker] = []
+        for (place, point) in zip(places, points) {
+            if let i = result.firstIndex(where: { abs($0.point.x - point.x) < 18 && abs($0.point.y - point.y) < 18 }) {
+                result[i].places.append(place)
+            } else {
+                result.append(Marker(point: point, places: [place]))
+            }
+        }
+        return result
+    }
+}

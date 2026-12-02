@@ -3,6 +3,26 @@ import UIKit
 import XCTest
 
 final class JournalMovieTests: XCTestCase {
+    @MainActor func testMissingMapCallbackFinishesOnTimeoutAndCancellation() async {
+        var cancelled = 0
+        var late: JournalMapSnapshot.Completion?
+        let request = JournalMapSnapshot(start: { late = $0 }, cancel: { cancelled += 1 })
+        let image = await request.load(timeout: .milliseconds(15))
+        XCTAssertNil(image)
+        XCTAssertEqual(cancelled, 1)
+        late?(nil)
+        XCTAssertEqual(cancelled, 1)
+
+        let started = expectation(description: "second map started")
+        let another = JournalMapSnapshot(start: { _ in started.fulfill() }, cancel: { cancelled += 1 })
+        let task = Task { await another.load(timeout: .seconds(30)) }
+        await fulfillment(of: [started], timeout: 2)
+        task.cancel()
+        let stopped = await task.value
+        XCTAssertNil(stopped)
+        XCTAssertEqual(cancelled, 2)
+    }
+
     func testVoiceAndSilenceCoverEveryCard() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
