@@ -787,10 +787,17 @@ struct RouteChecks {
         away.isAutomatic = true
         away.automaticSessionStart = arrival
         precondition(live([open], routes: [away]).isEmpty)
+        away.automaticSessionStart = nil
+        precondition(live([open], routes: [away]).isEmpty)
         let ambiguous = try makeOpen(openStart.addingTimeInterval(40), 0.07)
         precondition(live([open, ambiguous]).isEmpty)
         open.departureDate = midnight
         precondition(live([open, ambiguous]).isEmpty)
+        precondition(live([open], routes: [overnight]).isEmpty)
+        precondition(live([open], routes: [overnight], session: arrival, period: nil).isEmpty)
+        precondition(live([open], routes: [overnight], session: arrival, period: midnight).isEmpty)
+        open.recordingSessionStart = arrival.addingTimeInterval(-86400)
+        precondition(live([open], routes: [overnight], session: arrival, period: midnight).count == 1)
         for record in [open, ambiguous] { writer.delete(record) }
         for route in [manual, away] { writer.delete(route) }
         writer.delete(overnight)

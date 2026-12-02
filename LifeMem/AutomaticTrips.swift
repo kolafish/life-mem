@@ -49,7 +49,7 @@ final class AutomaticTrips {
     func restore(now: Date) throws {
         var candidate = try newestAutomaticRoute(in: sessionStart)
         if let sessionStart, let legacy = try newestAutomaticRoute(in: nil),
-           legacy.startedAt >= sessionStart, candidate.map({ legacy.startedAt > $0.startedAt }) ?? true {
+           legacy.belongsToAutomaticSession(sessionStart), candidate.map({ legacy.startedAt > $0.startedAt }) ?? true {
             candidate = legacy
         }
         guard let saved = candidate else { return }

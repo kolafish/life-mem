@@ -1482,13 +1482,14 @@ struct TodayPlaceStay: Identifiable {
 
         init(_ visits: [RouteReviewCache.VisitVersion] = [], session: Date? = nil, monitoring: Date? = nil, now: Date = .now) {
             let current = visits.filter { visit in
-                guard let session, let monitoring else { return false }
-                return visit.period == monitoring && (visit.recording == session || (visit.recording == nil && monitoring >= session))
+                guard let session else { return false }
+                return visit.recording == session || (visit.recording == nil && visit.period >= session)
             }
+            // A recorded departure remains evidence after a permission change ends that listening period.
             let departure = current.compactMap(\.departure).filter { $0 <= now }.max()
             lastDeparture = departure
             let pending = current.filter { visit in
-                guard visit.departure == nil, let start = visit.arrival, let session, let monitoring else { return false }
+                guard visit.departure == nil, let start = visit.arrival, let session, let monitoring, visit.period == monitoring else { return false }
                 return start >= max(session, monitoring) && start <= now && start >= (departure ?? .distantPast)
             }
             open = pending.count == 1 ? pending[0] : nil
@@ -1509,7 +1510,7 @@ struct TodayPlaceStay: Identifiable {
     static func live(in review: RouteReview, routes: [RecordedRoute], now: Date, places: RoutePlaceSnapshot,
                      activeSession: Date?, visits: SystemVisits = .init()) -> [Self] {
         guard let activeSession else { return [] }
-        let active = routes.filter { $0.isAutomatic == true && $0.automaticSessionStart == activeSession }
+        let active = routes.filter { $0.belongsToAutomaticSession(activeSession) }
         let route = active.first
         var gps: Self?
         if let route, let last = route.points.max(by: { $0.timestamp < $1.timestamp })?.locationPoint,

@@ -39,6 +39,10 @@ final class RecordedRoute {
         points = []
     }
 
+    func belongsToAutomaticSession(_ session: Date) -> Bool {
+        isAutomatic == true && (automaticSessionStart == session || (automaticSessionStart == nil && startedAt >= session))
+    }
+
     // A relationship already faulted in the recorder may omit notes saved by a different context on iOS 17.
     @MainActor static func deleteWithMemories(id routeID: UUID, in container: ModelContainer) throws {
         let context = ModelContext(container)
