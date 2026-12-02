@@ -27,6 +27,14 @@ struct MemoryAnchor: Codable, Hashable {
 extension RouteReviewEntry {
     var isJournalSlice: Bool { journalKey.contains("/interval/") }
 
+    func matchesJournalAnchor(_ saved: MemoryAnchor) -> Bool {
+        let current = semanticAnchor
+        guard saved.source == nil || saved.source == current.source || saved.source.map(sourceRoutes.contains) == true else { return false }
+        return saved.overlap(with: current) != nil || sourceAnchors.contains {
+            saved.source != nil && $0.source == saved.source && saved.overlap(with: $0) != nil
+        }
+    }
+
     var semanticAnchor: MemoryAnchor {
         .init(start: startedAt, end: endedAt, kind: stay == nil ? .trip : .stay,
               coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init),
@@ -78,9 +86,7 @@ struct JournalEdition: Codable, Equatable {
         if let selectedIntervals {
             let current = entry.semanticAnchor
             return selectedIntervals.contains { interval in
-                (interval.source == nil || interval.source == current.source || interval.source.map(entry.sourceRoutes.contains) == true) &&
-                    interval.start <= current.start && current.end <= interval.end &&
-                    interval.overlap(with: current) != nil
+                interval.start <= current.start && current.end <= interval.end && entry.matchesJournalAnchor(interval)
             }
         }
         return selected?.contains(entry.journalKey) ?? true
@@ -146,11 +152,7 @@ extension RouteReviewDay {
     fileprivate func splittingStays(at intervals: Set<MemoryAnchor>) -> Self {
         let parts = entries.flatMap { row -> [RouteReviewEntry] in
             guard let stay = row.stay else { return [row] }
-            let anchor = row.semanticAnchor
-            let selections = intervals.filter {
-                ($0.source == nil || $0.source == anchor.source || $0.source.map(row.sourceRoutes.contains) == true) &&
-                    anchor.overlap(with: $0) != nil
-            }
+            let selections = intervals.filter(row.matchesJournalAnchor)
             let cuts = Set(selections.flatMap { [$0.start, $0.end] }.filter { stay.startedAt < $0 && $0 < stay.endedAt })
             guard !cuts.isEmpty else { return [row] }
             let boundaries = [stay.startedAt] + cuts.sorted() + [stay.endedAt]

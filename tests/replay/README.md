@@ -42,7 +42,7 @@
 `tests/replay/fixtures/` 包含 10 组完全合成的轨迹与真值，包括系统停留覆盖室内和跨午夜断讯的用例，用于无真机数据时的回归评估：
 
 ```sh
-./tests/replay/eval-fixtures.sh
+./tests/replay/eval-fixtures.sh --max-errors 0
 ```
 
 ## 真实多日轨迹回归集
@@ -55,10 +55,10 @@
 运行评估命令：
 
 ```sh
-./tests/replay/run.sh eval tests/replay/real/2026-11-28_4day.trace.json tests/replay/real/2026-11-28_4day.truth.json
+./tests/replay/run.sh eval --max-errors 0 tests/replay/real/2026-11-28_4day.trace.json tests/replay/real/2026-11-28_4day.truth.json
 ```
 
-也可在修改算法时带上 `--max-errors` 作为回归门禁（当前 PR #70 后基线为 `ERRORS 6`，其余 3 天为 `0` 误差，剩余 6 处集中在首日无 `automaticSessionStart` 的旧版历史路线上）。
+也可在修改算法时带上 `--max-errors` 作为回归门禁（四天基线为 `ERRORS 0`，使用 `--max-errors 0` 验证）。
 
 ## 隐私说明
 

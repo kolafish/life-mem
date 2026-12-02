@@ -40,6 +40,7 @@ struct RouteReviewEntry: Identifiable {
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var sourceRoutes: Set<UUID> = []
+    var sourceAnchors: [MemoryAnchor] = []
     var additionalMemoryKeys: [RouteMemoryKey] = []
     var memoryKeys: [RouteMemoryKey] { [memoryKey].compactMap { $0 } + additionalMemoryKeys }
 
@@ -369,6 +370,7 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
+    var decisionAnchor: MemoryAnchor?
     var semanticOwner: UUID?
     var attachedMemoryValues: [String]?
     var fullAnchor: MemoryAnchor?

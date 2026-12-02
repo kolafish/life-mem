@@ -821,9 +821,11 @@ enum SegmentBuilder {
 extension SegmentBuilder {
     struct StayEvidence<ID: Hashable> {
         let id: ID
-        let start: Date
-        let end: Date
-        let coordinate: CLLocationCoordinate2D
+        var start: Date
+        var end: Date
+        var coordinate: CLLocationCoordinate2D
+        var accuracy: Double = 0
+        var pointIDs: Set<ID> = []
         var inferred = true
         var systemIDs: Set<ID> = []
     }
@@ -860,7 +862,7 @@ extension SegmentBuilder {
                 guard let site = slice.visitCoordinate, let a = slice.points.first, let b = slice.points.last else { continue }
                 let inferred: Bool
                 if case .pausedStay = slice { inferred = true } else { inferred = false }
-                candidates.append(.init(id: a.id, start: a.timestamp, end: b.timestamp, coordinate: site, inferred: inferred))
+                candidates.append(.init(id: a.id, start: a.timestamp, end: b.timestamp, coordinate: site, pointIDs: [a.id, b.id], inferred: inferred))
             }
         }
 
@@ -883,21 +885,55 @@ extension SegmentBuilder {
             let observedStop = resumed[right.id] != false &&
                 (pedestrianEdge || ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: left.fix) || returned)
             guard observedStop || seconds >= minimumPausedVisitDuration else { continue }
-            candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate))
+            candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate, pointIDs: [left.id, right.id]))
         }
-        // Closed system visits have explicit boundaries. GPS candidates at a different
-        // site cannot displace a system event through an earlier start time.
-        candidates.removeAll { candidate in
-            visits.contains { system in
-                system.start < candidate.end && candidate.start < system.end &&
-                    candidate.coordinate.location.distance(from: system.coordinate.location) > stayRadius
-            }
-        }
-        candidates += visits.map { visit in
+        // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
+        let gps = candidates
+        let systems = visits.map { visit in
             var system = visit
             system.systemIDs.insert(visit.id)
+            let matches = gps.filter { stop in
+                let overlap = min(stop.end, visit.end).timeIntervalSince(max(stop.start, visit.start))
+                let shorter = min(stop.end.timeIntervalSince(stop.start), visit.end.timeIntervalSince(visit.start))
+                guard overlap > 0, overlap >= shorter / 2,
+                      stop.coordinate.location.distance(from: visit.coordinate.location) <= max(stayRadius, visit.accuracy) else { return false }
+                let observed = points.filter {
+                    max(stop.start, visit.start) <= $0.timestamp && $0.timestamp <= min(stop.end, visit.end) &&
+                        $0.fix.distance(from: stop.coordinate.location) <= stayRadius
+                }
+                guard let first = observed.first, let last = observed.last else { return false }
+                return last.timestamp.timeIntervalSince(first.timestamp) >= min(60, overlap / 2)
+            }
+            if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
+               matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {
+                system.coordinate = best.coordinate
+                system.pointIDs.formUnion(matches.flatMap(\.pointIDs))
+            }
             return system
         }
+        // Explicit system intervals take precedence only inside their observed window.
+        candidates = gps.flatMap { stop -> [StayEvidence<ID>] in
+            var pieces = [stop]
+            for system in systems where system.coordinate.location.distance(from: stop.coordinate.location) > stayRadius &&
+                system.start < stop.end && stop.start < system.end {
+                pieces = pieces.flatMap { part -> [StayEvidence<ID>] in
+                    guard system.start < part.end && part.start < system.end else { return [part] }
+                    var result: [StayEvidence<ID>] = []
+                    if part.start < system.start {
+                        var before = part
+                        before.end = system.start
+                        result.append(before)
+                    }
+                    if system.end < part.end,
+                       let sample = points.first(where: { $0.timestamp >= system.end && $0.timestamp <= part.end }) {
+                        result.append(.init(id: sample.id, start: system.end, end: part.end, coordinate: part.coordinate,
+                                            pointIDs: part.pointIDs, inferred: part.inferred))
+                    }
+                    return result
+                }
+            }
+            return pieces
+        } + systems
         candidates.sort { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
         var stays: [StayEvidence<ID>] = []
         var probe = 0
@@ -917,11 +953,18 @@ extension SegmentBuilder {
                 let interruptedAtSite = last.inferred && candidate.inferred && interval < minimumPausedVisitDuration
                 if nearby, interval < minimumVisitDuration || interruptedAtSite {
                     stays[stays.count - 1] = .init(id: last.id, start: last.start, end: max(last.end, candidate.end),
-                                                  coordinate: last.coordinate, inferred: last.inferred && candidate.inferred,
+                                                  coordinate: last.coordinate, pointIDs: last.pointIDs.union(candidate.pointIDs),
+                                                  inferred: last.inferred && candidate.inferred,
                                                   systemIDs: last.systemIDs.union(candidate.systemIDs))
                     continue
                 }
-                if candidate.start < last.end { continue }
+                if candidate.start < last.end {
+                    guard candidate.end > last.end else { continue }
+                    var tail = candidate
+                    tail.start = last.end
+                    stays.append(tail)
+                    continue
+                }
             }
             stays.append(candidate)
         }
