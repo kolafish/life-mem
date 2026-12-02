@@ -239,6 +239,7 @@ struct RouteChecks {
 
         let inaccurate = try system(2, 2399, 0.00075)
         inaccurate.horizontalAccuracy = 120
+        try context.save()
         let old = archive([stationary]).days[0].entries.first { $0.stay != nil }!.memoryKey!
         try old.update(in: container) { memory, writer in
             memory.text = "保留笔记"
@@ -250,9 +251,7 @@ struct RouteChecks {
             memory.text = "原系统位置"
             _ = try memory.attachment(for: "sensor-photo", in: writer)
         }
-        try VisitCorrection.saveDecision(for: formerSystem.stay!, owner: nil, systemVisit: inaccurate, previous: nil,
-                                         name: "系统地点", decision: "confirmed", in: context)
-        try context.save()
+        try VisitCorrection.save(formerSystem.stay!, name: "系统地点", in: container)
         let fused = archive([stationary], [inaccurate]).days[0].entries.first { $0.stay != nil }!
         precondition(fused.stay!.coordinate.location.distance(from: location(longitude: 0, at: start)) < 10)
         precondition(fused.memoryKeys.contains(old) && fused.sourceRoutes.contains(stationary.id))
@@ -265,7 +264,7 @@ struct RouteChecks {
             .first { $0.startedAt == between.arrivalDate && $0.endedAt == between.departureDate }
         precondition(inside != nil && inside!.coordinate.location.distance(from: location(longitude: 0.0009, at: start)) < 1)
         let sensorDay = archive([], [inaccurate]).days[0]
-        let sensorEdition = JournalEdition(selected: sensorDay.journalKeys).anchored(in: sensorDay)
+        let sensorEdition = JournalEdition(selected: sensorDay.journalKeys).anchored(in: sensorDay, editing: sensorDay)
         let entire = archive([stationary], [inaccurate]).days[0]
         let clipped = sensorEdition.project(entire)
         precondition(clipped.entries.count == 1 && clipped.entries[0].startedAt == inaccurate.arrivalDate &&
@@ -314,9 +313,11 @@ struct RouteChecks {
             memory.text = "室内笔记"
             _ = try memory.attachment(for: "indoor-stop-photo", in: writer)
         }
-        let originalStay = StayEvent(id: interrupted.persistentModelID, visitID: interrupted.persistentModelID, coordinate: remembered.coordinate,
+        var originalStay = StayEvent(id: interrupted.persistentModelID, visitID: interrupted.persistentModelID, coordinate: remembered.coordinate,
                                      startedAt: interval.start, endedAt: interval.end)
-        try VisitCorrection.saveDecision(for: originalStay, owner: interrupted, previous: nil, name: "室内", decision: "confirmed", in: context)
+        originalStay.semanticOwner = interrupted.id
+        originalStay.fullAnchor = interval
+        try VisitCorrection.save(originalStay, name: "室内", in: container)
         indoor.horizontalAccuracy = 120
         try context.save()
         let restoredSite = archive([interrupted], [indoor]).days.flatMap(\.entries).first { $0.stay != nil }!
