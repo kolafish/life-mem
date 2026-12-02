@@ -1078,8 +1078,7 @@ final class ReviewUITests: XCTestCase {
             app.buttons["返回时间线"].tap()
             let walk = app.buttons.matching(identifier: "timeline-entry")
                 .matching(NSPredicate(format: "label CONTAINS %@", "步行")).firstMatch
-            scrollTo(walk, in: app, horizontalOffset: 0.98)
-            XCTAssertTrue(walk.isHittable, app.debugDescription)
+            XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
             walk.tap()
             XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
             app.navigationBars.buttons["回顾"].tap()
