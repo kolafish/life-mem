@@ -902,8 +902,8 @@ extension SegmentBuilder {
             guard left.fix.distance(from: right.fix) <= radius else { continue }
             let arriving = ArrivalMotion.adjacent(in: points[..<i].reversed(), from: left)
             let leaving = ArrivalMotion.adjacent(in: points[i...], from: right)
-            let returned = ArrivalMotion.reversesTravel(arriving: points[..<i], arrivalEdge: left,
-                                                       leaving: points[i...], departureEdge: right, at: left.fix)
+            let returned = ArrivalMotion.reversesTravel(arriving: points[..<(i - 1)], arrivalEdge: left,
+                                                       leaving: points[(i + 1)...], departureEdge: right, at: left.fix)
             let pedestrianEdge = (left.mode == .stationary || left.mode == .walking || right.mode == .walking) &&
                 !(arriving.includesDriving && leaving.includesDriving)
             let supported = ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: left.fix)

@@ -744,7 +744,8 @@ struct RouteReview {
                         let fix = departure ? content.last : content.first
                         let coordinate = site.coordinate
                         let connected = fix.map { departure ? sample.continuesObservation(after: $0) : $0.continuesObservation(after: sample) } ?? false
-                        guard connected || (!site.systemIDs.isEmpty && abs(sample.timestamp.timeIntervalSince(time)) <= LocationSampling.maximumGap &&
+                        let sharedEndpoint = fix?.id == sample.id && sample.timestamp == time
+                        guard sharedEndpoint || connected || (!site.systemIDs.isEmpty && abs(sample.timestamp.timeIntervalSince(time)) <= LocationSampling.maximumGap &&
                               coordinate.location.distance(from: sample.fix) <= Self.placeRadius) else { return nil }
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }

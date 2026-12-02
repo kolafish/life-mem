@@ -494,6 +494,44 @@ struct RouteChecks {
         let rejoined = archive([pedestrian]).days[0].entries
         precondition(rejoined.map(\.kind) == [.trip] && rejoined[0].segments.count >= 2)
 
+        let entrances = route(0, [(0, 0, .automotive, true), (60, 0.002, .automotive, false),
+                                  (7260, 0.0037, .automotive, true), (7320, 0.0057, .automotive, false)])
+        try context.save()
+        let inferred = archive([entrances]).days[0]
+        let candidate = inferred.entries.first { $0.stay?.isCandidate == true }!.stay!
+        precondition(inferred.gaps.isEmpty)
+        try VisitCorrection.save(candidate, name: nil, ignore: true, in: container)
+        let uncovered = archive([entrances]).days[0]
+        precondition(uncovered.entries.map(\.kind) == [.trip] && uncovered.gaps.count == 1)
+        let gapAccount = GapAccount(place: "园区", details: "从另一入口离开")
+        try gapAccount.save(for: uncovered.gaps[0], replacing: GapAccount(), in: container)
+        let saved = archive([entrances]).days[0]
+        let accountNotes = try DayMemories.load(keys: DayMemories.keys(for: saved), in: container)
+        precondition(saved.gaps.count == 1 && saved.gaps[0].isSaved && GapAccount(accountNotes.notes[saved.gaps[0].key.value]) == gapAccount)
+
+        for (direction, expectStop) in [(-1.0, true), (1.0, false)] {
+            let driving = route(0, [(0, -0.003, .automotive, true), (30, 0, .automotive, false),
+                                    (930, 0, .automotive, true), (960, 0.003 * direction, .automotive, false)])
+            let departed = driving.points.first { $0.timestamp == start.addingTimeInterval(930) }!
+            departed.startsRecordingRun = true
+            departed.resumedAfterStationaryPause = false
+            try context.save()
+            let parking = archive([driving]).days.flatMap(\.entries).contains { $0.stay?.isCandidate == true }
+            precondition(parking == expectStop)
+        }
+        let twoGPS = route(0, (0...41).map { i in (Double(i) * 30, i < 21 ? 0 : 0.003, .stationary, i == 0) })
+        try context.save()
+        let paired = archive([twoGPS]).days[0].entries.compactMap(\.stay)
+        precondition(paired.count == 2)
+        try VisitCorrection.save(paired[0], name: "甲站", in: container)
+        try VisitCorrection.save(paired[1], name: "乙站", in: container)
+        let linkedGPS = archive([twoGPS])
+        let measured = linkedGPS.days[0].entries.first { $0.kind == .trip }!
+        precondition(measured.endpoints?.startName == "甲站" && measured.endpoints?.endName == "乙站")
+        precondition(linkedGPS.journeys[0].departureStay?.time == paired[0].endedAt &&
+                     linkedGPS.journeys[0].arrivalStay?.time == paired[1].startedAt &&
+                     (330...340).contains(measured.segments.reduce(0) { $0 + $1.distanceMeters }))
+
         let flanking = route(0, [(60, 0, .automotive, true), (90, 0.002, .automotive, false)])
         let from = try system(0, 60, 0)
         let to = try system(90, 1200, 0.002)
@@ -509,7 +547,9 @@ struct RouteChecks {
         let bad = RoutePoint(location: location(longitude: 0.09, at: start.addingTimeInterval(900), accuracy: 100),
                              mode: .automotive, startsNewSegment: false, route: sparse)
         context.insert(bad)
-        sparse.pointCount += 1
+        context.insert(RoutePoint(location: location(longitude: 0.3, at: start.addingTimeInterval(65)),
+                                  mode: .automotive, startsNewSegment: false, route: sparse))
+        sparse.pointCount += 2
         try context.save()
         let gap = archive([sparse]).days.flatMap(\.gaps)
         precondition(gap.count == 1 && gap[0].interval.start == start.addingTimeInterval(60) && gap[0].interval.end == start.addingTimeInterval(3600))
