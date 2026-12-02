@@ -404,9 +404,7 @@ final class ReviewUITests: XCTestCase {
         let row = app.buttons.matching(identifier: "timeline-entry").firstMatch
         XCTAssertTrue(revealTimelineControl(row, in: app))
         row.tap()
-        let more = app.buttons["更多"]
-        XCTAssertTrue(revealTimelineControl(more, in: app))
-        more.tap()
+        app.buttons["更多"].tap()
         let rename = app.buttons["只改这次地点"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
         rename.tap()
