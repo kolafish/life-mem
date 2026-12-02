@@ -640,6 +640,10 @@ struct RouteChecks {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--archive-benchmark" {
+            try await ArchiveBenchmark.run()
+            return
+        }
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()

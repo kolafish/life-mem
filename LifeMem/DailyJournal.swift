@@ -18,9 +18,6 @@ struct JournalLink: View {
     let day: RouteReviewDay?
     var date = Date.now
     var title = "日记"
-    @Environment(HealthWorkouts.self) private var health
-    @Environment(\.calendar) private var calendar
-    @Environment(\.journalArchive) private var archive
     @State private var presented = false
 
     var body: some View {
@@ -28,21 +25,49 @@ struct JournalLink: View {
             .accessibilityIdentifier("open-journal")
             .sheet(isPresented: $presented) {
                 NavigationStack {
-                    Group {
-                        if case .loading = archive { ProgressView("正在读取日记") }
-                        else if let day { DailyJournal(day: day).id(day.date) }
-                        else if !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty {
-                            DailyJournal(day: RouteReviewDay(date: calendar.startOfDay(for: date), entries: []))
-                        }
-                        else {
-                            ContentUnavailableView("今天的日记还是空白", systemImage: "book",
-                                                   description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
-                        }
-                    }
-                    .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { presented = false } } }
+                    JournalPresentation(day: day, date: date)
+                        .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { presented = false } } }
                 }
             }
+    }
+}
+
+private struct JournalPresentation: View {
+    let day: RouteReviewDay?
+    let date: Date
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.calendar) private var calendar
+    @Environment(\.journalArchive) private var archive
+    @Environment(\.currentRouteReview) private var localReview
+
+    private struct Snapshot { let day: RouteReviewDay?; let review: RouteReview? }
+    @State private var opened: Snapshot?
+
+    var body: some View {
+        Group {
+            if let opened {
+                if let day = opened.day { DailyJournal(day: day, review: opened.review) }
+                else {
+                    ContentUnavailableView("今天的日记还是空白", systemImage: "book",
+                                           description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
+                }
+            } else { ProgressView("正在读取日记") }
+        }
+        .onAppear { capture() }
+        .onChange(of: ready) { capture() }
+    }
+
+    private var ready: Bool {
+        if case .ready = archive { return true }
+        return false
+    }
+
+    private func capture() {
+        guard opened == nil, case let .ready(full) = archive else { return }
+        let workout = !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty
+        let page = day ?? (workout ? RouteReviewDay(date: calendar.startOfDay(for: date), entries: []) : nil)
+        opened = Snapshot(day: page, review: full ?? localReview)
     }
 }
 
@@ -50,7 +75,7 @@ private struct DailyJournal: View {
     let day: RouteReviewDay
     @Environment(\.todayPlaceStays) private var todayStays
     @Environment(HealthWorkouts.self) private var health
-    @Environment(\.currentRouteReview) private var review
+    let review: RouteReview?
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var library = DayPhotoLibrary()
@@ -73,13 +98,6 @@ private struct DailyJournal: View {
     @State private var sharing = false
     private var file: JournalEditionFile { JournalEditionFile(directory: directory, day: day.date, calendar: calendar) }
 
-    @Environment(\.journalArchive) private var archive
-
-    private var attachmentDays: [RouteReviewDay] {
-        if case .ready(let full?) = archive { return full.days }
-        return review?.days ?? [day]
-    }
-
     private var source: RouteReviewDay { edition?.source(for: day) ?? day }
 
     private func load() {
@@ -95,7 +113,7 @@ private struct DailyJournal: View {
         Group {
             if let edition {
                 let picked = edition.project(day)
-                let dates = source.journalAttachmentDays(in: attachmentDays.map { edition.source(for: $0) })
+                let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
                 let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []
@@ -300,11 +318,11 @@ struct JournalPreviewMenu: ViewModifier {
             .contextMenu {
                 Button("打开日记", systemImage: "book.pages") { presentsJournal = true }
             } preview: {
-                DailyJournal(day: day).frame(width: 320, height: 420)
+                JournalPresentation(day: day, date: day.date).frame(width: 320, height: 420)
             }
             .sheet(isPresented: $presentsJournal) {
                 NavigationStack {
-                    DailyJournal(day: day)
+                    JournalPresentation(day: day, date: day.date)
                         .navigationTitle("当日日记")
                         .toolbar { Button("完成") { presentsJournal = false } }
                 }

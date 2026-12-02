@@ -57,7 +57,7 @@ struct SettingsView: View {
             } header: { Text("数据") } footer: { Text("路线保存在这台 iPhone，不参与 iCloud 备份。") }
         }
         .sheet(isPresented: $showsHealth) { NavigationStack { HealthWorkoutSettings() } }
-        .sheet(isPresented: $showsArchive) { NavigationStack { RouteArchiveView(recorder: recorder) } }
+        .sheet(isPresented: $showsArchive) { RouteArchiveView(recorder: recorder) }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .alert(placeResolver.isAutomaticEnabled ? "提前准备地名？" : "开启自动地名？", isPresented: $confirmsAutomaticLookup) {

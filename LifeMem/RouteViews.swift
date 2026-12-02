@@ -13,11 +13,6 @@ extension EnvironmentValues {
     }
 }
 
-struct ArchiveRequest: Equatable, Sendable {
-    let routes: RouteReviewRevision
-    let visits: [RouteReviewCache.VisitVersion]
-}
-
 private struct ArchiveRequestKey: EnvironmentKey {
     static let defaultValue: ArchiveRequest? = nil
 }
@@ -82,7 +77,7 @@ struct VisitMemoryLink: View {
 }
 
 struct RouteDetailView: View {
-    let route: RecordedRoute
+    let routeID: UUID
 
     @Environment(\.archiveRequest) private var request
     @Environment(\.modelContext) private var context
@@ -95,8 +90,8 @@ struct RouteDetailView: View {
     var body: some View {
         VStack(spacing: 0) { content }.task(id: request) {
             guard let request else { return }
-            guard route.pointCount > 0 else { result = nil; loaded = true; return }
-            let value = try? await AutomaticArchiveReader.shared.detail(route.id, revision: request.routes, visits: request.visits, in: context.container)
+            guard request.routes.routes.contains(where: { $0.id == routeID && $0.pointCount > 0 }) else { result = nil; loaded = true; return }
+            let value = try? await AutomaticArchiveReader.shared.detail(routeID, revision: request.routes, visits: request.visits, in: context.container)
             guard !Task.isCancelled else { return }
             result = value
             loaded = true
@@ -129,7 +124,17 @@ struct RouteDetailView: View {
 
 struct RouteArchiveView: View {
     let recorder: RouteRecorder
-    private struct Destination: Hashable { let routeID: UUID }
+    @State private var path: [UUID] = []
+    var body: some View {
+        NavigationStack(path: $path) {
+            ManagedRecordList(recorder: recorder)
+                .navigationDestination(for: UUID.self) { RouteDetailView(routeID: $0) }
+        }
+    }
+}
+
+private struct ManagedRecordList: View {
+    let recorder: RouteRecorder
 
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \RecordedRoute.startedAt, order: .reverse)
@@ -149,7 +154,7 @@ struct RouteArchiveView: View {
                     if !routes.isEmpty {
                         Section("路线") {
                             ForEach(routes) { route in
-                                NavigationLink(value: Destination(routeID: route.id)) {
+                                NavigationLink(value: route.id) {
                                     ReviewTextRow(
                                         title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
                                         detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
@@ -182,9 +187,6 @@ struct RouteArchiveView: View {
                 }
                 .listStyle(.insetGrouped)
             }
-        }
-        .navigationDestination(for: Destination.self) { destination in
-            if let route = routes.first(where: { $0.id == destination.routeID }) { RouteDetailView(route: route) }
         }
         .navigationTitle("管理记录")
         .navigationBarTitleDisplayMode(.inline)

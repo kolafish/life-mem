@@ -7,5 +7,5 @@ xcrun swiftc -parse-as-library -emit-library -static -emit-module -module-name H
     -emit-module-path "$build/HHTCore.swiftmodule" ThirdParty/HHTCore/Sources/HHTCore/*.swift -o "$build/libHHTCore.a"
 xcrun swiftc -parse-as-library -I "$build" -L "$build" -lHHTCore \
     LifeMem/{WorkoutTiming,WorkoutLinks,LocationPoint,RouteModels,RouteStore,DayMemories,MemorySearch,AutomaticTrips,SegmentBuilder,TimelineSegment,Routes,RouteSummary,SavedPlace,PlaceResolver,PlaceSuggestions,RouteAnalytics,RouteBehavior,RouteInsights,RouteMapProjection,NoteTranscript,JournalEdition}.swift \
-    tests/RouteChecks.swift -o "$build/route-checks"
-"$build/route-checks"
+    tests/ArchiveBenchmark.swift tests/RouteChecks.swift -o "$build/route-checks"
+"$build/route-checks" "$@"

@@ -1,3 +1,4 @@
+import notify
 import CoreLocation
 import XCTest
 
@@ -412,6 +413,29 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "可能停留")).firstMatch
         scrollTo(title, in: app)
         XCTAssertTrue(title.exists, app.debugDescription)
+    }
+
+    func testNewLocationPreservesOpenJournalDraft() throws {
+        let app = launch(fixture: "midnight-attachment")
+        app.buttons["open-journal"].tap()
+        app.buttons["编辑日记"].tap()
+        let title = app.descendants(matching: .any).matching(identifier: "默认使用日期").firstMatch
+        title.tap()
+        title.typeText("午夜草稿")
+        app.buttons["清空选择"].tap()
+
+        let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
+        let saved = expectation(description: "新定位点已保存")
+        var token: Int32 = 0
+        XCTAssertEqual(notify_register_dispatch(signal + ".saved", &token, .main) { _ in saved.fulfill() }, NOTIFY_STATUS_OK)
+        defer { notify_cancel(token) }
+        notify_post(signal + ".append")
+        wait(for: [saved], timeout: 8)
+        XCTAssertEqual(title.value as? String, "午夜草稿")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
+        app.buttons["选择行程"].tap()
+        XCTAssertEqual(title.value as? String, "午夜草稿")
     }
 
     func testMidnightAttachmentStaysOnYesterdayInJournalAndShare() {

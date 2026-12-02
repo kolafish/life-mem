@@ -5,7 +5,7 @@ import SwiftData
 struct RouteReviewRevision: Hashable, Sendable {
     struct RouteVersion: Hashable, Codable, Sendable {
         let id: UUID
-        let pointCount: Int
+        private(set) var pointCount: Int
         let visitRevision: UUID?
         let endedAtRest: Bool?
         let isAutomatic: Bool?
@@ -14,6 +14,13 @@ struct RouteReviewRevision: Hashable, Sendable {
         let arrivalName: String?
         let sessionStart: Date?
         let previousRoute: UUID?
+
+        func canDisplay(whileAppending newer: Self) -> Bool {
+            guard newer.pointCount >= pointCount else { return false }
+            var updated = self
+            updated.pointCount = newer.pointCount
+            return updated == newer
+        }
 
         init(_ route: RecordedRoute) {
             id = route.id
@@ -1706,13 +1713,6 @@ actor AutomaticArchiveReader {
             bounds[key] = result
             return result
         }
-        let periods = try ArchivePeriods(routes: routes.filter { $0.isAutomatic == true }, visits: visits) { try window($0).end }
-        let routeGroups = Dictionary(grouping: routes) { route -> Group in
-            route.isAutomatic == true ? .session(periods.session(for: route)) : .manual
-        }
-        let visitGroups = Dictionary(grouping: visits) { Group.session(periods.session(for: $0)) }
-        let keys = Set(routeGroups.keys).union(visitGroups.keys)
-        cache = cache.filter { keys.contains($0.key) }
         let range: DateInterval?
         switch scope {
         case .all: range = nil
@@ -1756,6 +1756,13 @@ actor AutomaticArchiveReader {
             recent = (range, local, result, ids)
             return (result, ids)
         }
+        let periods = try ArchivePeriods(routes: routes.filter { $0.isAutomatic == true }, visits: visits) { try window($0).end }
+        let routeGroups = Dictionary(grouping: routes) { route -> Group in
+            route.isAutomatic == true ? .session(periods.session(for: route)) : .manual
+        }
+        let visitGroups = Dictionary(grouping: visits) { Group.session(periods.session(for: $0)) }
+        let keys = Set(routeGroups.keys).union(visitGroups.keys)
+        cache = cache.filter { keys.contains($0.key) }
         var results: [RouteReview] = []
         var ids: [UUID] = []
         for key in keys {
@@ -1842,5 +1849,51 @@ actor AutomaticArchiveReader {
             }
             return day
         })
+    }
+}
+
+
+struct ArchiveRequest: Equatable, Sendable {
+    let routes: RouteReviewRevision
+    let visits: [RouteReviewCache.VisitVersion]
+
+    func canDisplay(whileAppending next: Self) -> Bool {
+        guard routes.calendar == next.routes.calendar, Set(visits).isSubset(of: Set(next.visits)) else { return false }
+        let latest = Dictionary(uniqueKeysWithValues: next.routes.routes.map { ($0.id, $0) })
+        return routes.routes.allSatisfy { older in latest[older.id].map { older.canDisplay(whileAppending: $0) } == true }
+    }
+}
+
+/// Finish the current snapshot and coalesce requests received during it to the newest revision.
+@MainActor @Observable final class AutomaticHistoryLoader {
+    struct Snapshot {
+        let request: ArchiveRequest
+        let review: RouteReview
+        let summary: RouteSummary
+    }
+    private(set) var snapshot: Snapshot?
+    @ObservationIgnored private var latest: ArchiveRequest?
+    @ObservationIgnored private var pending: ArchiveRequest?
+    @ObservationIgnored private var running = false
+    private let reader: AutomaticArchiveReader
+
+    init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
+
+    func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
+        latest = request
+        pending = request
+        if let snapshot, request.map({ snapshot.request.canDisplay(whileAppending: $0) }) != true { self.snapshot = nil }
+        guard request != nil, !running else { return }
+        running = true
+        Task {
+            defer { running = false }
+            while let request = pending {
+                pending = nil
+                guard let review = try? await reader.load(request.routes, visits: request.visits, scope: .all, in: store),
+                      let summary = try? await reader.summary(request.routes, visits: request.visits, in: store),
+                      let latest, request.canDisplay(whileAppending: latest) else { continue }
+                snapshot = Snapshot(request: request, review: review, summary: summary)
+            }
+        }
     }
 }
