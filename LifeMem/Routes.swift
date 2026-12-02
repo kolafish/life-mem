@@ -445,7 +445,8 @@ struct RouteReview {
     }
 
     /// Resolve once for the full observation, even when several days or drive legs share it.
-    static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], preserving existingOwners: Set<UUID> = []) -> [RouteReviewDay] {
+    static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], preserving existingOwners: Set<UUID> = [],
+                               retainingArchivedKeys: Set<String> = []) -> [RouteReviewDay] {
         let parts = days.flatMap(\.entries).flatMap(\.journalParts)
         var owners: [RouteMemoryKey: Set<UUID>] = [:]
         for part in parts {
@@ -516,10 +517,18 @@ struct RouteReview {
             return copy
         }
         let bound = Set(attached.values.flatMap { $0 }.map(\.value))
+        // Binding can replace a segment's original storage key with an anchored note.
+        // Check the final visible keys so an older, unanchored note remains reachable.
+        let archiveKeys = retainingArchivedKeys.subtracting(bound)
         return days.map { day in
-            RouteReviewDay(date: day.date, entries: day.entries.map(bind), gaps: day.gaps,
-                           archiveFallback: day.archiveFallback, earlierTimelines: day.earlierTimelines, retainedKeys: day.retainedKeys.mapValues { $0.subtracting(bound) },
-                           journalLayout: day.journalLayout)
+            let entries = day.entries.map(bind)
+            var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
+            if !archiveKeys.isEmpty {
+                let missing = archiveKeys.subtracting(entries.flatMap(\.memoryKeys).map(\.value))
+                for layout in EarlierRouteLayout.allCases { retained[layout, default: []].formUnion(missing) }
+            }
+            return RouteReviewDay(date: day.date, entries: entries, gaps: day.gaps, archiveFallback: day.archiveFallback,
+                                  earlierTimelines: day.earlierTimelines, retainedKeys: retained, journalLayout: day.journalLayout)
         }
     }
 
@@ -701,16 +710,13 @@ struct RouteReview {
         let archivedLayout = LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
         let projected = Set(rows.keys).union(gaps.keys).sorted(by: >).map { date in
             let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
-            var retained = manualDays[date]?.retainedKeys ?? [:]
-            if !annotatedKeys.isEmpty {
-                let missing = annotatedKeys.subtracting(rows[date, default: []].flatMap(\.memoryKeys).map(\.value))
-                for layout in EarlierRouteLayout.allCases { retained[layout, default: []].formUnion(missing) }
-            }
             return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
                                   gaps: (manualDays[date]?.gaps ?? []) + dayGaps,
-                                  archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:], retainedKeys: retained)
+                                  archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
+                                  retainedKeys: manualDays[date]?.retainedKeys ?? [:])
         }
-        days = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)))
+        days = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
+                                   retainingArchivedKeys: annotatedKeys)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions

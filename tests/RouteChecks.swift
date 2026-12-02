@@ -2384,6 +2384,10 @@ struct RouteChecks {
             photo.setVoice(audio: Data([1]), duration: 1, transcript: "旧日记的语音")
         }
         let coexist = day([outbound])
+        let archiveDay = RouteReview(archive: [outbound], visits: [], calendar: calendar).days[0]
+        let oldArchiveTrip = archiveDay.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
+        precondition(oldArchiveTrip?.endedAt == start.addingTimeInterval(990))
+        precondition(archiveDay.entries.first?.memoryKey == indoorKey)
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)
