@@ -266,6 +266,20 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
     }
 
+    func testManualRecordingControlsOnTodayMap() {
+        let app = launch(fixture: "empty")
+        app.buttons["开始记录"].tap()
+        let pause = app.buttons["暂停记录"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 8))
+        pause.tap()
+        app.buttons["继续记录"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        app.buttons["记录选项"].tap()
+        app.buttons["结束这次记录"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+    }
+
     func testAutomaticRecordingSwitchAndRestore() {
         let app = launch(fixture: "empty")
         let toggle = app.switches["自动记录（试用）"]
@@ -690,10 +704,10 @@ final class ReviewUITests: XCTestCase {
     func testEditingAfterDayReadFailurePreservesTheNoteAndDraft() {
         let app = launch(fixture: "photo-day", failDayRead: true)
         let entry = app.buttons.matching(identifier: "today-entry").firstMatch
-        entry.tap()
         let readFailure = app.alerts["暂时无法读取这一天的文字和照片"]
         XCTAssertTrue(readFailure.waitForExistence(timeout: 8))
         readFailure.buttons["关闭"].tap()
+        entry.tap()
         let note = app.buttons.matching(identifier: "entry-note").firstMatch
         XCTAssertTrue(revealTimelineControl(note, in: app))
         note.tap()
@@ -1003,7 +1017,8 @@ final class ReviewUITests: XCTestCase {
         let map = app.buttons["在地图上看这段记录"]
         XCTAssertTrue(map.waitForExistence(timeout: 5))
         map.tap()
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["today-drawer"].value as? String, "收起")
     }
 
     func testPhotoConsentAndReturn() {

@@ -108,6 +108,10 @@ struct RouteMapContainer: View {
                     position = .userLocation(fallback: .automatic)
                 } else { position = selected.map(camera(for:)) ?? .automatic }
             }
+            .onChange(of: showsUserLocation && entries.isEmpty) {
+                guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
+                position = showsUserLocation && entries.isEmpty ? .userLocation(fallback: .automatic) : .automatic
+            }
             .onChange(of: selected?.endedAt) {
                 if photo == nil, let selected, !position.positionedByUser { position = camera(for: selected) }
             }
