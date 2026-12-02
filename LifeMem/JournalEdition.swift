@@ -55,9 +55,9 @@ struct JournalEdition: Codable, Equatable {
 
     var selectedIntervals: Set<MemoryAnchor>?
 
-    func anchored(in day: RouteReviewDay) -> Self {
+    func anchored(in day: RouteReviewDay, editing displayed: RouteReviewDay? = nil) -> Self {
         guard selectedIntervals == nil, let selected else { return self }
-        let parts = source(for: day).entries.flatMap(\.journalParts)
+        let parts = (displayed ?? source(for: day)).entries.flatMap(\.journalParts)
         guard selected.isSubset(of: Set(parts.map(\.journalKey))) else { return self }
         var edition = self
         let chosen = parts.filter { selected.contains($0.journalKey) }

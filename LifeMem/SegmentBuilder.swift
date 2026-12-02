@@ -811,6 +811,7 @@ extension SegmentBuilder {
         let end: Date
         let coordinate: CLLocationCoordinate2D
         var inferred = true
+        var systemIDs: Set<ID> = []
     }
 
     struct ResumeEvent<ID: Hashable> {
@@ -878,7 +879,11 @@ extension SegmentBuilder {
                     candidate.coordinate.location.distance(from: system.coordinate.location) > stayRadius
             }
         }
-        candidates += visits
+        candidates += visits.map { visit in
+            var system = visit
+            system.systemIDs.insert(visit.id)
+            return system
+        }
         candidates.sort { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
         var stays: [StayEvidence<ID>] = []
         var probe = 0
@@ -898,7 +903,8 @@ extension SegmentBuilder {
                 let interruptedAtSite = last.inferred && candidate.inferred && interval < minimumPausedVisitDuration
                 if nearby, interval < minimumVisitDuration || interruptedAtSite {
                     stays[stays.count - 1] = .init(id: last.id, start: last.start, end: max(last.end, candidate.end),
-                                                  coordinate: last.coordinate, inferred: last.inferred && candidate.inferred)
+                                                  coordinate: last.coordinate, inferred: last.inferred && candidate.inferred,
+                                                  systemIDs: last.systemIDs.union(candidate.systemIDs))
                     continue
                 }
                 if candidate.start < last.end { continue }

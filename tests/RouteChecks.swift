@@ -124,6 +124,75 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkArchiveEvidence(at start: Date) throws {
+        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        func route(_ offset: Double, _ samples: [Sample]) -> RecordedRoute {
+            let result = insertRoute(context: context, start: start.addingTimeInterval(offset), samples: samples)
+            result.isAutomatic = true
+            return result
+        }
+        func system(_ from: Double, _ to: Double, _ lon: Double) throws -> RecordedVisit {
+            try RecordedVisit.receive(arrival: start.addingTimeInterval(from), departure: start.addingTimeInterval(to),
+                coordinate: .init(latitude: 0, longitude: lon), accuracy: 10, receivedAt: start.addingTimeInterval(to),
+                sessionStart: start, in: context)!
+        }
+        func archive(_ routes: [RecordedRoute], _ visits: [RecordedVisit] = []) -> RouteReview {
+            RouteReview(archive: routes, visits: visits, calendar: .current)
+        }
+        let a = route(300, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
+        try context.save()
+        let note = archive([a]).days[0].entries[0].memoryKey!
+        try note.update(in: container) { memory, _ in memory.text = "短途步行" }
+        let visit = try system(0, 3600, 0)
+        let systemDay = archive([], [visit]).days[0]
+        let edited = JournalEdition(selected: systemDay.journalKeys).anchored(in: systemDay, editing: systemDay)
+        precondition(edited.selectedIntervals?.count == 1 && edited.project(systemDay).journalKeys == systemDay.journalKeys)
+        let systemKey = systemDay.entries[0].memoryKey!
+        try systemKey.update(in: container) { memory, _ in memory.text = "商场" }
+        let combined = archive([a], [visit]).days[0].entries[0]
+        precondition(combined.kind == .visit && Set(combined.memoryKeys.map(\.value)) == [note.value, systemKey.value])
+
+        let b = route(3000, [(0, 0.0005, .walking, true), (60, 0.001, .walking, false)])
+        a.automaticSessionStart = start
+        b.automaticSessionStart = b.startedAt
+        try context.save()
+        let separate = archive([a, b])
+        precondition(separate.days.flatMap(\.entries).map(\.kind) == [.trip, .trip] && separate.days.flatMap(\.gaps).isEmpty)
+
+        let sampled = (0...40).map { (Double($0) * 60, 0.0, TravelMode.stationary, $0 == 0) }
+        let resumed = sampled.map { ($0.0 + 2580, $0.1, $0.2, $0.3) }
+        let stationary = route(0, sampled + resumed)
+        try context.save()
+        let coverage = archive([stationary]).places[0].visits[0]
+        precondition(coverage.observedSpans?.count == 2 && !coverage.observed(at: start.addingTimeInterval(2500)))
+
+        let recorder = AutomaticTrips(context: context)
+        recorder.sessionStart = start
+        func speedFix(_ seconds: Double, _ speed: Double, _ lon: Double) throws {
+            let time = start.addingTimeInterval(seconds)
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: lon), altitude: 0, horizontalAccuracy: 5,
+                                 verticalAccuracy: 5, course: -1, courseAccuracy: -1, speed: speed, speedAccuracy: 0.5, timestamp: time)
+            try recorder.receive(fix, stationary: false, receivedAt: time)
+        }
+        try speedFix(0, 10, 0)
+        try speedFix(5, 10, 0.0005)
+        try recorder.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(10))
+        try speedFix(20, 1.5, 0.0005)
+        try speedFix(25, 1.5, 0.00065)
+        precondition(recorder.route?.points.max(by: { $0.timestamp < $1.timestamp })?.mode == .walking)
+
+        let departure = try system(5000, 6000, 0)
+        let arrival = try system(6200, 7200, 0.01)
+        let travel = route(6010, [(0, 0, .automotive, true), (60, 0.003, .automotive, false),
+                                  (120, 0.007, .automotive, false), (180, 0.01, .automotive, false)])
+        try context.save()
+        let journey = archive([travel], [departure, arrival]).journeys[0]
+        precondition(journey.departureStay?.time == departure.departureDate && journey.arrivalStay?.time == arrival.arrivalDate)
+    }
+
+    @MainActor
     static func main() async throws {
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
@@ -210,6 +279,7 @@ struct RouteChecks {
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
+        try checkArchiveEvidence(at: start)
         try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
@@ -3694,6 +3764,10 @@ struct RouteChecks {
             try send(200, nil, paused: true)
             let firstRoute = recorder.route!
             precondition(firstRoute.isFinished && firstRoute.endedAtRest == false && firstRoute.automaticPauseAt != nil)
+            let names = RoutePlaceNames(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+            let pausedReview = RouteReview(archive: [firstRoute], visits: [], calendar: calendar)
+            precondition(TodayPlaceStay.live(in: pausedReview, routes: [firstRoute], now: start.addingTimeInterval(300),
+                                             places: names.snapshot, activeSession: start).isEmpty)
             // Simulate a fresh recorder in the same session starting a second leg 3 min after the last fix.
             recorder.forget()
             recorder.receiveMotion(.automotive, since: start)
@@ -3732,7 +3806,10 @@ struct RouteChecks {
         }, calendar: calendar)
         precondition(namedCampus.days[0].entries[0].endpoints?.endName == "测试校区")
         precondition(namedCampus.days[0].entries[2].endpoints?.startName == "测试校区")
-        for journeys in [namedCampus.journeys, campusSummary.journeys] {
+        let currentCampus = RouteReview(archive: [leaveCampus, arriveCampus], visits: [], calendar: calendar)
+        precondition(currentCampus.days[0].entries[0].endpoints?.endName == "测试校区")
+        precondition(currentCampus.days[0].entries[2].endpoints?.startName == "测试校区")
+        for journeys in [namedCampus.journeys, campusSummary.journeys, currentCampus.journeys] {
             precondition(journeys.count == 2)
             precondition(journeys[0].endpoints.endName == "测试校区" && journeys[0].arrivalStay != nil)
             precondition(journeys[1].endpoints.startName == "测试校区" && journeys[1].departureStay != nil)

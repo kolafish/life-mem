@@ -81,6 +81,7 @@ final class AutomaticTrips {
             }
             lastFix = nil
             speed = SpeedModeEstimate()
+            mode = .unknown
             latestUpdate = time
             return
         }

@@ -296,7 +296,10 @@ struct RouteMemoryKey: Hashable {
         let memory = try memory(in: writer)
         let wasAnnotated = memory.isAnnotated
         try edit(memory, writer)
-        if wasAnnotated != memory.isAnnotated { memory.owner?.visitRevision = UUID() }
+        if wasAnnotated != memory.isAnnotated {
+            memory.owner?.visitRevision = UUID()
+            memory.systemVisit?.editRevision = UUID()
+        }
         try writer.save()
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
