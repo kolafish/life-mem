@@ -135,23 +135,41 @@ struct GalleryPhoto: Identifiable {
             asset.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
     }
 
-    @MainActor func savedPreview(maxPixels: Int) async -> UIImage? {
-        guard let saved, let data = saved.image ?? saved.thumbnail else { return nil }
-        let key = "\(saved.id)-\(maxPixels)" as NSString
-        if let cached = Self.previews.object(forKey: key) { return cached }
-        let fallback = saved.thumbnail
-        let image = await Task.detached { Self.preview(data, maxPixels: maxPixels) ?? Self.preview(fallback, maxPixels: maxPixels) }.value
-        if let image, let cg = image.cgImage {
-            Self.previews.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+    struct PreviewSource: Hashable {
+        let image: Data?
+        let thumbnail: Data?
+        let pixels: Int
+
+        private final class Key: NSObject {
+            let source: PreviewSource
+            init(_ source: PreviewSource) { self.source = source }
+            override var hash: Int { source.hashValue }
+            override func isEqual(_ object: Any?) -> Bool { (object as? Key)?.source == source }
         }
-        return image
+
+        @MainActor private static let cache: NSCache<Key, UIImage> = {
+            let cache = NSCache<Key, UIImage>()
+            cache.totalCostLimit = 16 * 1024 * 1024
+            return cache
+        }()
+
+        @MainActor func load() async -> UIImage? {
+            guard image != nil || thumbnail != nil else { return nil }
+            let key = Key(self)
+            if let cached = Self.cache.object(forKey: key) { return cached }
+            let result = await Task.detached {
+                GalleryPhoto.preview(image, maxPixels: pixels) ?? GalleryPhoto.preview(thumbnail, maxPixels: pixels)
+            }.value
+            if let result, let cg = result.cgImage {
+                Self.cache.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height + (image?.count ?? 0) + (thumbnail?.count ?? 0))
+            }
+            return result
+        }
     }
 
-    @MainActor private static let previews: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 16 * 1024 * 1024
-        return cache
-    }()
+    func previewSource(maxPixels: Int) -> PreviewSource {
+        PreviewSource(image: saved?.image, thumbnail: saved?.thumbnail, pixels: maxPixels)
+    }
 
     @ViewBuilder func image(full: Bool, fitPreview: Bool = false) -> some View {
         if let data = full ? (saved?.image ?? saved?.thumbnail) : (saved?.thumbnail ?? saved?.image), let image = UIImage(data: data) {

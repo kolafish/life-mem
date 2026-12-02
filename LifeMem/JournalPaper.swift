@@ -212,7 +212,7 @@ private struct JournalPhotoSpread: View {
     }
 
     private func image(_ item: JournalPhoto, grid: Bool) -> some View {
-        JournalPaperPhoto(item: item, grid: grid, open: open)
+        JournalPaperPhoto(item: item, grid: grid, open: open).id(item.id)
     }
 }
 
@@ -221,11 +221,12 @@ private struct JournalPaperPhoto: View {
     let grid: Bool
     let open: (JournalPhoto) -> Void
     @Environment(\.displayScale) private var displayScale
-    @State private var preview: UIImage?
+    @State private var preview: (GalleryPhoto.PreviewSource, UIImage)?
 
     var body: some View {
         let photo = item.photo
         let pixels = Int((grid ? 310 : 620) * displayScale)
+        let source = photo.previewSource(maxPixels: pixels)
         let size = photo.journalSize
         return Button { open(item) } label: {
             Group {
@@ -234,8 +235,8 @@ private struct JournalPaperPhoto: View {
                     Color.clear.aspectRatio(grid ? 1.25 : ratio, contentMode: .fit)
                         .frame(maxWidth: grid ? .infinity : 300 * ratio)
                         .overlay {
-                            if let preview {
-                                Image(uiImage: preview).resizable().aspectRatio(contentMode: grid ? .fill : .fit)
+                            if let preview, preview.0 == source {
+                                Image(uiImage: preview.1).resizable().aspectRatio(contentMode: grid ? .fill : .fit)
                             } else if let asset = photo.asset {
                                 LibraryImage(asset: asset, fullSize: false, fitPreview: !grid, previewPixels: pixels)
                             } else {
@@ -259,9 +260,9 @@ private struct JournalPaperPhoto: View {
             .background(journalAccent.opacity(0.06))
             .photoFrame(radius: grid ? 8 : 10).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("查看照片和语音留言")
-        .task(id: pixels) {
-            let image = await photo.savedPreview(maxPixels: pixels)
-            if !Task.isCancelled { preview = image }
+        .task(id: source) {
+            let image = await source.load()
+            if !Task.isCancelled { preview = image.map { (source, $0) } }
         }
     }
 }
