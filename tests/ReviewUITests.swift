@@ -118,17 +118,22 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.navigationBars.buttons["回顾"].tap()
         app.tabBars.buttons["今天"].tap()
+        app.buttons["today-drawer"].tap()
         let card = app.buttons["workout-card"].firstMatch
         scrollTo(card, in: app)
         card.tap()
-        let venue = app.staticTexts["同期可能停留 · 测试羽毛球馆"]
+        let venue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "可能停留", "测试羽毛球馆")).firstMatch
         XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         app.buttons["open-journal"].tap()
         let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
         scrollTo(workout, in: app)
-        XCTAssertTrue(workout.label.contains("测试羽毛球馆"), app.debugDescription)
+        XCTAssertTrue(workout.label.contains("羽毛球"), app.debugDescription)
+        let venueTitle = app.staticTexts.matching(identifier: "journal-entry-title")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "测试羽毛球馆")).firstMatch
+        XCTAssertTrue(venueTitle.exists)
+        XCTAssertLessThanOrEqual(venueTitle.frame.maxY, workout.frame.minY)
     }
 
     func testOvernightCourtInWorkoutOnlyHistory() {
@@ -140,9 +145,11 @@ final class ReviewUITests: XCTestCase {
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let card = app.buttons["workout-card"].firstMatch
         card.tap()
-        let venue = app.staticTexts["同期可能停留 · 测试羽毛球馆"]
+        let venue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "可能停留", "测试羽毛球馆")).firstMatch
         XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["更改关联"].tap()
+        let change = app.buttons["更改关联"]
+        XCTAssertTrue(revealTimelineControl(change, in: app))
+        change.tap()
         app.buttons["解除关联"].tap()
         XCTAssertFalse(venue.exists)
         if !app.buttons["关联到…"].exists { card.tap() }
@@ -456,16 +463,21 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "home-stay")
         let groups = app.buttons.matching(identifier: "today-place-stay")
         let stay = groups.matching(NSPredicate(format: "label CONTAINS %@", "测试之家 · 可能仍在停留")).firstMatch
-        XCTAssertTrue(stay.waitForExistence(timeout: 8), app.debugDescription)
-        let entries = app.buttons.matching(identifier: "today-entry")
-        let collapsed = entries.count
+        app.buttons["today-drawer"].tap()
+        scrollTo(stay, in: app)
+        XCTAssertTrue(stay.isHittable, app.debugDescription)
         stay.tap()
-        XCTAssertTrue(entries.element(boundBy: collapsed).waitForExistence(timeout: 5), app.debugDescription)
-        entries.allElementsBoundByIndex.last?.tap()
+        XCTAssertEqual(stay.value as? String, "已展开")
+        let groupedStop = app.buttons.matching(identifier: "today-stop").allElementsBoundByIndex.last
+        guard let groupedStop else { return XCTFail("展开后应显示停留行") }
+        scrollTo(groupedStop, in: app)
+        groupedStop.tap()
         XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
-        XCTAssertTrue(stay.waitForExistence(timeout: 8))
+        app.buttons["today-drawer"].tap()
+        scrollTo(stay, in: app)
+        XCTAssertTrue(stay.isHittable)
         let toggle = app.switches["自动记录（试用）"]
         app.tabBars.buttons["回顾"].tap()
         if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
@@ -474,7 +486,7 @@ final class ReviewUITests: XCTestCase {
         app.navigationBars.buttons["回顾"].tap()
         app.tabBars.buttons["今天"].tap()
         XCTAssertFalse(stay.exists)
-        XCTAssertTrue(groups.matching(NSPredicate(format: "label CONTAINS %@", "测试之家 · 可能停留")).firstMatch.exists)
+        XCTAssertTrue(app.buttons.matching(identifier: "today-stop").matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch.exists)
     }
 
     func testHistoryFeedScrollAndSearchPlace() {
@@ -573,7 +585,7 @@ final class ReviewUITests: XCTestCase {
 
     func testTimelineDisplaysRecordingBreak() {
         let app = launch(fixture: "interrupted-day")
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        app.buttons["today-drawer"].tap()
         expandGap(in: app)
         XCTAssertTrue(revealTimelineControl(app.buttons["edit-timeline-gap"].firstMatch, in: app))
     }
@@ -811,9 +823,11 @@ final class ReviewUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
-        entry.tap()
-        XCTAssertTrue(revealTimelineControl(note, in: app))
-        note.tap()
+        app.buttons["today-drawer"].tap()
+        let draft = app.buttons["继续编辑草稿"].firstMatch
+        scrollTo(draft, in: app)
+        XCTAssertTrue(draft.isHittable, app.debugDescription)
+        draft.tap()
         XCTAssertEqual(field.value as? String, "last word")
         app.buttons["保存"].tap()
         XCTAssertTrue(note.label.contains("last word"))

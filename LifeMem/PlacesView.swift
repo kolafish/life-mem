@@ -84,7 +84,7 @@ struct PlacesView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .searchable(text: $placeSearch, prompt: "搜索地点名称或别名")
+            .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
         }
     }
 

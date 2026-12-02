@@ -186,11 +186,11 @@ struct RecordView: View {
     private var recordingControl: some View {
         HStack(spacing: 12) {
             if recorder.automaticEnabled {
-                Image(systemName: statusSymbol).font(.title2).foregroundStyle(.indigo)
+                Image(systemName: statusSymbol).font(.title2).foregroundStyle(RouteStyle.accent)
             } else {
                 Button(action: primaryAction) {
                     Image(systemName: primarySymbol).frame(width: 46, height: 46)
-                        .foregroundStyle(.white).background(Color.indigo, in: .circle)
+                        .foregroundStyle(.white).background(RouteStyle.accent, in: .circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(primaryTitle)

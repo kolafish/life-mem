@@ -88,18 +88,6 @@ extension PlaceCategory {
     }
 }
 
-extension TravelMode {
-    var mapColor: Color {
-        switch self {
-        case .walking: .green
-        case .cycling: .orange
-        case .automotive: .blue
-        case .stationary: .teal
-        case .unknown: .gray
-        }
-    }
-}
-
 func routeDuration(_ seconds: TimeInterval) -> String {
     if seconds == 0 { return "0 分钟" }
     if seconds < 60 { return "\(Int(seconds.rounded())) 秒" }

@@ -204,7 +204,7 @@ private struct HistoryFeedView: View {
                             VStack(spacing: 4) {
                                 Text(date, format: .dateTime.weekday(.narrow)).font(.caption)
                                 Text(date, format: .dateTime.day()).monospacedDigit()
-                                Circle().fill(dates.contains(date) ? Color.indigo.opacity(0.45 + min((days[date]?.movingDistanceMeters ?? 0) / 10000, 0.55)) : .clear)
+                                Circle().fill(dates.contains(date) ? RouteStyle.accent.opacity(0.45 + min((days[date]?.movingDistanceMeters ?? 0) / 10000, 0.55)) : .clear)
                                     .frame(width: 6, height: 6)
                             }.frame(maxWidth: .infinity, minHeight: 44)
                         }
