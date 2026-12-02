@@ -237,6 +237,23 @@ struct RouteChecks {
         let coverage = archive([stationary]).places[0].visits[0]
         precondition(coverage.observedSpans?.count == 2 && !coverage.observed(at: start.addingTimeInterval(2500)))
 
+        let inaccurate = try system(2, 2399, 0.00075)
+        inaccurate.horizontalAccuracy = 120
+        let old = archive([stationary]).days[0].entries.first { $0.stay != nil }!.memoryKey!
+        try old.update(in: container) { memory, writer in
+            memory.text = "保留笔记"
+            _ = try memory.attachment(for: "offset-site-photo", in: writer)
+        }
+        let fused = archive([stationary], [inaccurate]).days[0].entries.first { $0.stay != nil }!
+        precondition(fused.stay!.coordinate.location.distance(from: location(longitude: 0, at: start)) < 10)
+        precondition(fused.memoryKeys.contains(old) && fused.sourceRoutes.contains(stationary.id))
+        let other = try system(3599, 9000, 0.01)
+        let two = archive([], [visit, other]).days.flatMap(\.entries)
+        precondition(two.count == 2 && two[0].endedAt == two[1].startedAt && two[1].endedAt == other.departureDate)
+        let edge = try system(4979, 7500, 0.01)
+        let gpsTail = archive([stationary], [edge]).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(gpsTail.count >= 2 && gpsTail.first!.startedAt == start && gpsTail.last!.endedAt == edge.departureDate)
+
         let recorder = AutomaticTrips(context: context)
         recorder.sessionStart = start
         func speedFix(_ seconds: Double, _ speed: Double, _ lon: Double) throws {

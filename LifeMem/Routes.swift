@@ -568,7 +568,7 @@ struct RouteReview {
         let visits: [Evidence] = systemVisits.compactMap { visit in
             guard let start = visit.arrivalDate, let end = visit.departureDate, end > start else { return nil }
             return .init(id: visit.persistentModelID, start: start, end: end,
-                         coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), inferred: false)
+                         coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), accuracy: visit.horizontalAccuracy, inferred: false)
         }
         for visit in systemVisits {
             let records: [RouteMemory]
@@ -607,8 +607,11 @@ struct RouteReview {
             for route in shards {
                 spans += TimelineGap.Span.continuous(route.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)[...], route: route.id)
             }
+            func routeSources(_ evidence: Evidence, _ samples: [LocationPoint<PersistentIdentifier>]) -> Set<UUID> {
+                Set(samples.compactMap { owners[$0.id] }).union(evidence.pointIDs.compactMap { owners[$0] })
+            }
             func decision(for evidence: Evidence, samples: [LocationPoint<PersistentIdentifier>]) -> (owner: UUID, edit: RecordedRoute.StayDecision)? {
-                let sources = Set(samples.compactMap { owners[$0.id] } + evidence.systemIDs.compactMap { visitSources[$0]?.id })
+                let sources = routeSources(evidence, samples).union(evidence.systemIDs.compactMap { visitSources[$0]?.id })
                 let anchor = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay,
                                           coordinate: StoredCoordinate(evidence.coordinate))
                 return choices.filter { sources.contains($0.0) || $0.1.previous.map(sources.contains) == true }.compactMap { item in
@@ -655,7 +658,7 @@ struct RouteReview {
                         stay.semanticOwner = owner
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            memoryKey: key, sourceRoutes: Set(samples.compactMap { owners[$0.id] }).union(systemOwners), kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
+                            memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners), kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
                     }
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
