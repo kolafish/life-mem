@@ -87,8 +87,8 @@ struct LifeMemApp: App {
                 }
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
-            if ReviewTestFixture.scenario == "automatic-revocation" {
-                let recorder = ReviewTestFixture.replayRevocation(context: container.mainContext, index: index, preferences: preferences)
+            if ["automatic-revocation", "damaged-visit-key"].contains(ReviewTestFixture.scenario) {
+                let recorder = ReviewTestFixture.replayRecorderFailure(context: container.mainContext, index: index, preferences: preferences)
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
             #endif
@@ -302,16 +302,43 @@ enum ReviewTestFixture {
         override var authorizationStatus: CLAuthorizationStatus { access }
     }
 
-    @MainActor static func replayRevocation(context: ModelContext, index: RouteSummaryIndex, preferences: UserDefaults) -> RouteRecorder {
+    private final class SyntheticVisit: CLVisit {
+        var start = Date.now
+        override var arrivalDate: Date { start }
+        override var departureDate: Date { .distantFuture }
+        override var coordinate: CLLocationCoordinate2D { .init(latitude: 0, longitude: 0) }
+        override var horizontalAccuracy: CLLocationAccuracy { 5 }
+    }
+
+    @MainActor static func replayRecorderFailure(context: ModelContext, index: RouteSummaryIndex, preferences: UserDefaults) -> RouteRecorder {
         let manager = ReplayLocationManager()
         let start = Date.now.addingTimeInterval(-60)
         preferences.set(start, forKey: "automaticRecordingSince")
         preferences.set(true, forKey: "automaticRecordingEnabled")
+        if scenario == "damaged-visit-key" {
+            manager.access = .authorizedAlways
+            preferences.set(start, forKey: "visitMonitoringSince")
+        }
         return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager) { receive in
             for step in 0..<2 {
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(step) * 0.0004), altitude: 0,
                                      horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(step * 30)))
                 try receive(fix, false)
+            }
+            if scenario == "damaged-visit-key" {
+                let event = SyntheticVisit()
+                event.start = start
+                let saved = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: event.coordinate,
+                                                      accuracy: 5, receivedAt: start, sessionStart: start, in: context)!
+                try RecordedVisit.remove(id: saved.id, monitoringSince: start, from: context.container)
+                let keyURL = context.container.configurations.first!.url.appendingPathExtension("visit-period-key")
+                try FileManager.default.removeItem(at: keyURL)
+                manager.delegate?.locationManager?(manager, didVisit: event)
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0.001), altitude: 0, horizontalAccuracy: 5,
+                                     verticalAccuracy: 5, timestamp: start.addingTimeInterval(50))
+                try receive(fix, false)
+                while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
+                return
             }
             manager.access = .denied
             manager.delegate?.locationManagerDidChangeAuthorization?(manager)
@@ -342,6 +369,7 @@ enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        if scenario == "damaged-visit-key" { return }
         if scenario == "history-many" {
             let calendar = Calendar.current
             for offset in 0..<60 {

@@ -30,6 +30,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private(set) var requestedVisitPermission: Bool
     private var visits = VisitMonitoringPeriod()
     private var automaticStreamID = UUID()
+    private var lastReceiptFailure: RemovedVisitReceipt.ReadFailure?
     private var automaticTask: Task<Void, Never>?
     private var backgroundSession: CLBackgroundActivitySession?
 
@@ -92,6 +93,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func setVisitMonitoring(_ enabled: Bool) {
+        if !enabled { lastReceiptFailure = nil }
         visits.synchronize(enabled: enabled, preferences: preferences, now: .now,
                           start: locationManager.startMonitoringVisits, stop: locationManager.stopMonitoringVisits)
         do { try RemovedVisitReceipt.expire(except: visits.since, in: context.container) }
@@ -313,8 +315,16 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
                                                   receivedAt: .now, sessionStart: since,
-                                                  recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date, in: context)
+                                                  recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date,
+                                                  requiresCurrentArrival: visits.requiresCurrentArrival, in: context)
             if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
+        } catch let failure as RemovedVisitReceipt.ReadFailure {
+            if failure == .damaged { visits.markDamagedReceipts(in: preferences) }
+            guard lastReceiptFailure != failure else { return }
+            lastReceiptFailure = failure
+            notice = failure == .unavailable
+                ? "路线仍在记录。暂时无法读取系统停留的删除标记，请解锁 iPhone 后重试。"
+                : "路线仍在记录。系统停留的删除标记无法读取；关闭再开启自动记录，可从新的到达记录恢复。"
         } catch { automaticFailure() }
     }
 
