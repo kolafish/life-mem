@@ -4,6 +4,8 @@ struct SettingsView: View {
     let recorder: RouteRecorder
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.openURL) private var openURL
+    @State private var showsHealth = false
+    @State private var showsArchive = false
     @State private var confirmsAutomaticLookup = false
     @State private var confirmsCacheRemoval = false
     @State private var cacheRemovalFailed = false
@@ -48,12 +50,14 @@ struct SettingsView: View {
             }
             Section("照片") { PhotoAssociationSettings() }
             Section("健康") {
-                NavigationLink("健康与运动") { HealthWorkoutSettings() }
+                Button("健康与运动") { showsHealth = true }
             }
             Section {
-                NavigationLink("管理记录") { RouteArchiveView(recorder: recorder) }
+                Button("管理记录") { showsArchive = true }
             } header: { Text("数据") } footer: { Text("路线保存在这台 iPhone，不参与 iCloud 备份。") }
         }
+        .sheet(isPresented: $showsHealth) { NavigationStack { HealthWorkoutSettings() } }
+        .sheet(isPresented: $showsArchive) { NavigationStack { RouteArchiveView(recorder: recorder) } }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .alert(placeResolver.isAutomaticEnabled ? "提前准备地名？" : "开启自动地名？", isPresented: $confirmsAutomaticLookup) {
