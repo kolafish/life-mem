@@ -1067,7 +1067,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.switches["自动地名"].waitForExistence(timeout: 5))
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.alerts["开启自动地名？"].buttons["开启"].tap()
-        XCTAssertTrue(app.switches["提前准备地名"].exists)
+        XCTAssertTrue(app.switches["提前准备地名"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testMapsNamesTripsAndPossibleStopsByDefault() {
@@ -1081,7 +1081,7 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "花园路附近")).firstMatch
         XCTAssertTrue(marker.waitForExistence(timeout: 5))
         let stop = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label CONTAINS %@", "花园路附近")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "花园路附近", "待确认")).firstMatch
         XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
         stop.tap()
         let edit = app.buttons["编辑地名"]
