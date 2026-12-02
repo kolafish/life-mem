@@ -5,6 +5,8 @@ struct RouteMapContainer: View {
     let entries: [RouteReviewEntry]
     let selected: RouteReviewEntry?
     let focusRequest: UUID
+    enum Overview { case automatic, dayDetail, compact }
+    var overview = Overview.automatic
     var liveTrack: [RouteReviewEntry]? = nil
     var photo: CLLocationCoordinate2D? = nil
     var groupCoordinate: CLLocationCoordinate2D? = nil
@@ -12,6 +14,8 @@ struct RouteMapContainer: View {
     var openMap: ((CLLocationCoordinate2D?) -> Void)? = nil
     let selectEntry: (RouteReviewEntry.ID) -> Void
 
+    @Environment(\.currentRouteReview) private var review
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var position: MapCameraPosition = .automatic
@@ -41,6 +45,7 @@ struct RouteMapContainer: View {
 
     private var routeMap: some View {
         let stops = visibleStayMarkers
+        let padded = overview == .compact || (overview == .dayDetail && typeSize.isAccessibilitySize)
         return MapReader { proxy in
             Map(position: $position, interactionModes: openMap == nil ? [.pan, .zoom] : []) {
                 if showsUserLocation { UserAnnotation() }
@@ -105,13 +110,16 @@ struct RouteMapContainer: View {
                                                           latitudinalMeters: 240, longitudinalMeters: 240))
                 } else if let groupCoordinate {
                     position = stayCamera(at: groupCoordinate)
-                } else if entries.isEmpty && showsUserLocation {
-                    position = .userLocation(fallback: .automatic)
-                } else { position = selected.map(camera(for:)) ?? .automatic }
+                } else if let selected { position = camera(for: selected) }
+                else { position = overviewCamera(padded: padded) }
+            }
+            .onChange(of: padded ? (review?.id ?? focusRequest) : nil) {
+                guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
+                position = overviewCamera(padded: padded)
             }
             .onChange(of: showsUserLocation && entries.isEmpty) {
                 guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
-                position = showsUserLocation && entries.isEmpty ? .userLocation(fallback: .automatic) : .automatic
+                position = overviewCamera(padded: padded)
             }
             .onChange(of: selected?.endedAt) {
                 if photo == nil, let selected, !position.positionedByUser { position = camera(for: selected) }
@@ -221,6 +229,16 @@ struct RouteMapContainer: View {
             .contentShape(Rectangle())
     }
 
+    private func overviewCamera(padded: Bool) -> MapCameraPosition {
+        if entries.isEmpty && showsUserLocation { return .userLocation(fallback: .automatic) }
+        guard padded else { return .automatic }
+        // MapKit fits the coordinates but can clip wide stop labels at either edge.
+        let coordinates = entries.flatMap { entry in
+            entry.visitCoordinate.map { [$0] } ?? entry.segments.flatMap(\.coordinates)
+        }
+        return camera(fitting: coordinates, padding: 2.4)
+    }
+
     private func stayCamera(at coordinate: CLLocationCoordinate2D) -> MapCameraPosition {
         let center = RouteMapProjection.standard.coordinate(for: coordinate)
         return .region(MKCoordinateRegion(center: center, latitudinalMeters: 420, longitudinalMeters: 420))
@@ -228,7 +246,10 @@ struct RouteMapContainer: View {
 
     private func camera(for entry: RouteReviewEntry) -> MapCameraPosition {
         if let coordinate = entry.visitCoordinate { return stayCamera(at: coordinate) }
-        let coordinates = entry.segments.flatMap(\.coordinates)
+        return camera(fitting: entry.segments.flatMap(\.coordinates), padding: 1.55)
+    }
+
+    private func camera(fitting coordinates: [CLLocationCoordinate2D], padding: Double) -> MapCameraPosition {
         guard let firstCoordinate = coordinates.first else { return .automatic }
         let first = RouteMapProjection.standard.coordinate(for: firstCoordinate)
         var south = first.latitude
@@ -246,8 +267,8 @@ struct RouteMapContainer: View {
         let longitude = (first.longitude + (west + east) / 2 + 540).truncatingRemainder(dividingBy: 360) - 180
         return .region(MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: (north + south) / 2, longitude: longitude),
-            span: MKCoordinateSpan(latitudeDelta: min(180, max(0.004, (north - south) * 1.55)),
-                                   longitudeDelta: min(360, max(0.004, (east - west) * 1.55)))
+            span: MKCoordinateSpan(latitudeDelta: min(180, max(0.004, (north - south) * padding)),
+                                   longitudeDelta: min(360, max(0.004, (east - west) * padding)))
         ))
     }
 

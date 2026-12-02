@@ -71,7 +71,9 @@ struct RecordView: View {
         })
         GeometryReader { area in
             VStack(spacing: 0) {
-                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
+                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest,
+                                  overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
+                                  liveTrack: liveTrack?.entries,
                                   photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
                     focus(id)
                     if drawer == .compact { changeDrawer(.half) }

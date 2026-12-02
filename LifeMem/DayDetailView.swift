@@ -69,7 +69,7 @@ struct RouteDayReviewView: View {
         ScrollViewReader { proxy in
             GeometryReader { area in
                 VStack(spacing: 0) {
-                    RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
+                    RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request, overview: .dayDetail,
                                       openMap: { group in
                         if let group { selection.focus(nil, group: group) }
                         expandedMap = true
@@ -131,7 +131,7 @@ struct RouteDayReviewView: View {
             }) {
                 NavigationStack {
                     GeometryReader { area in
-                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
+                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request, overview: .dayDetail,
                                           photo: photoRequest?.coordinate, groupCoordinate: selection.groupCoordinate) { id in
                             photoRequest = nil
                             selection.focus(id)

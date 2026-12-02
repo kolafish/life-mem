@@ -742,6 +742,14 @@ final class ReviewUITests: XCTestCase {
         drawer.tap()
         XCTAssertEqual(drawer.value as? String, "收起")
         XCTAssertTrue(app.buttons["开始记录"].isHittable)
+        let officePin = app.buttons.matching(identifier: "stay-marker").matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
+        XCTAssertTrue(officePin.waitForExistence(timeout: 5))
+        officePin.tap()
+        XCTAssertEqual(drawer.value as? String, "半屏")
+        let selectedStop = app.buttons.matching(identifier: "today-stop")
+            .matching(NSPredicate(format: "isSelected == true AND label CONTAINS %@", "测试办公室")).firstMatch
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in selectedStop.isHittable }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
 
     }
 
