@@ -151,6 +151,7 @@ private struct RootView: View {
     @State private var archiveLoader = AutomaticHistoryLoader()
     @State private var previewReader = AutomaticArchiveReader()
     @State private var todayStays: [TodayPlaceStay] = []
+    @State private var previewRevision: ArchiveRequest?
     @State private var todayReview: RouteReview?
     @State private var review: RouteReview?
     @State private var reviewCache = RouteReviewCache()
@@ -176,7 +177,9 @@ private struct RootView: View {
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
         TabView(selection: $selection) {
             NavigationStack {
-                RecordView(date: midnight, recorder: recorder, day: currentDay, mapDay: todayReview?.days.first { $0.date == midnight }, loading: todayReview == nil && !routes.isEmpty, stays: todayStays, preparingArchive: preparingArchive)
+                RecordView(date: midnight, recorder: recorder, day: currentDay,
+                           liveTrack: automatic && previewRevision == archiveRequest && complete?.request != archiveRequest
+                               ? todayReview?.days.first { $0.date == midnight } : nil, loading: todayReview == nil && !routes.isEmpty, stays: todayStays, preparingArchive: preparingArchive)
             }
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
@@ -210,6 +213,14 @@ private struct RootView: View {
         .onChange(of: automatic ? archiveRequest : nil, initial: true) {
             archiveLoader.submit(automatic ? archiveRequest : nil, in: modelContext.container)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .onChange(of: complete?.request) {
+            if ReviewTestFixture.scenario == "midnight-attachment", let complete,
+               complete.request.routes.routes.contains(where: { $0.pointCount > 2 }) {
+                notify_post("dev.kolafish.lifemem.test." + ReviewTestFixture.storageID.uuidString + ".delivered")
+            }
+        }
+        #endif
         .tint(RouteStyle.accent)
         .task(id: request) {
             guard !Task.isCancelled else { return }
@@ -228,6 +239,7 @@ private struct RootView: View {
                       let preview = try? await previewReader.load(request.revision, visits: request.visitVersions,
                                                                   scope: .recent(today), in: modelContext.container),
                       !Task.isCancelled else { return }
+                previewRevision = archiveRequest
                 todayReview = preview
                 todayStays = TodayPlaceStay.live(in: preview, routes: routes, now: .now, places: placeNames.snapshot,
                                                  activeSession: request.activeSession)
@@ -340,6 +352,18 @@ enum ReviewTestFixture {
             }
             try names.save("测试办公室", category: .work, for: .init(latitude: 0, longitude: 0))
             try context.save()
+            return
+        }
+        if scenario == "three-day-stay" {
+            let midnight = Calendar.current.startOfDay(for: .now)
+            let session = Calendar.current.date(byAdding: .day, value: -2, to: midnight)!
+            let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: midnight)!
+            let site = CLLocationCoordinate2D(latitude: 0, longitude: 0.1)
+            for (a, b) in [(session, yesterday.addingTimeInterval(-60)), (yesterday, midnight.addingTimeInterval(-60)),
+                           (midnight, midnight.addingTimeInterval(900))] {
+                _ = try RecordedVisit.receive(arrival: a, departure: b, coordinate: site, accuracy: 8,
+                                              receivedAt: b, sessionStart: session, recordingSessionStart: session, in: context)
+            }
             return
         }
         if scenario == "system-only-visit" {
@@ -550,7 +574,7 @@ enum ReviewTestFixture {
                 notify_register_dispatch(signal + ".append", &token, .main) { _ in
                     let fix = CLLocation(coordinate: .init(latitude: 37.3317, longitude: -122.029),
                                          altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
-                                         timestamp: start.addingTimeInterval(60))
+                                         timestamp: start.addingTimeInterval(Double(route.pointCount * 30)))
                     context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: false, route: route))
                     route.pointCount += 1
                     if (try? context.save()) != nil { notify_post(signal + ".saved") }

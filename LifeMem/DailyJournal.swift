@@ -33,7 +33,7 @@ struct JournalLink: View {
     }
 }
 
-private struct JournalPresentation: View {
+struct JournalPresentation: View {
     let day: RouteReviewDay?
     let date: Date
     @Environment(HealthWorkouts.self) private var health
@@ -311,21 +311,13 @@ extension GalleryPhoto {
 
 struct JournalPreviewMenu: ViewModifier {
     let day: RouteReviewDay
-    @State private var presentsJournal = false
+    let open: () -> Void
 
     func body(content: Content) -> some View {
-        content
-            .contextMenu {
-                Button("打开日记", systemImage: "book.pages") { presentsJournal = true }
-            } preview: {
-                JournalPresentation(day: day, date: day.date).frame(width: 320, height: 420)
-            }
-            .sheet(isPresented: $presentsJournal) {
-                NavigationStack {
-                    JournalPresentation(day: day, date: day.date)
-                        .navigationTitle("当日日记")
-                        .toolbar { Button("完成") { presentsJournal = false } }
-                }
-            }
+        content.contextMenu {
+            Button("打开日记", systemImage: "book.pages", action: open)
+        } preview: {
+            JournalPresentation(day: day, date: day.date).frame(width: 320, height: 420)
+        }
     }
 }

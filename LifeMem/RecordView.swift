@@ -6,7 +6,7 @@ struct RecordView: View {
     let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
-    let mapDay: RouteReviewDay?
+    let liveTrack: RouteReviewDay?
     let loading: Bool
     let stays: [TodayPlaceStay]
     let preparingArchive: Bool
@@ -71,7 +71,7 @@ struct RecordView: View {
         GeometryReader { area in
             VStack(spacing: 0) {
                 if drawer != .full {
-                    RouteMapContainer(entries: mapDay?.entries ?? entries, selected: selected, focusRequest: focusRequest,
+                    RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
                                       photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
                         focus(id)
                         if drawer == .compact { changeDrawer(.half) }

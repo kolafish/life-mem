@@ -415,27 +415,59 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.exists, app.debugDescription)
     }
 
-    func testNewLocationPreservesOpenJournalDraft() throws {
-        let app = launch(fixture: "midnight-attachment")
+    func testThreeDayStayUsesTheSameMapAndTimelineSelection() {
+        let app = launch(fixture: "three-day-stay")
         app.buttons["open-journal"].tap()
-        app.buttons["编辑日记"].tap()
-        let title = app.descendants(matching: .any).matching(identifier: "默认使用日期").firstMatch
-        title.tap()
-        title.typeText("午夜草稿")
-        app.buttons["清空选择"].tap()
+        XCTAssertTrue(app.buttons["编辑日记"].waitForExistence(timeout: 8))
+        app.buttons["完成"].tap()
+        let marker = app.buttons.matching(identifier: "stay-marker").firstMatch
+        let row = app.buttons.matching(identifier: "today-stop").firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 8))
+        marker.tap()
+        XCTAssertTrue(row.isSelected)
+        app.buttons["显示全天"].tap()
+        XCTAssertTrue(revealTimelineControl(row, in: app))
+        row.tap()
+        XCTAssertTrue(marker.isSelected)
+    }
 
-        let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
-        let saved = expectation(description: "新定位点已保存")
-        var token: Int32 = 0
-        XCTAssertEqual(notify_register_dispatch(signal + ".saved", &token, .main) { _ in saved.fulfill() }, NOTIFY_STATUS_OK)
-        defer { notify_cancel(token) }
-        notify_post(signal + ".append")
-        wait(for: [saved], timeout: 8)
-        XCTAssertEqual(title.value as? String, "午夜草稿")
-        app.buttons["保存"].tap()
-        XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
-        app.buttons["选择行程"].tap()
-        XCTAssertEqual(title.value as? String, "午夜草稿")
+    func testNewLocationPreservesOpenJournalDraft() throws {
+        for history in [false, true] {
+            let app = launch(fixture: "midnight-attachment")
+            if history { app.tabBars.buttons["回顾"].tap() }
+            app.buttons.matching(identifier: "open-journal").firstMatch.tap()
+            app.buttons["编辑日记"].tap()
+            let title = app.textViews.firstMatch
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.55)).tap()
+            app.typeText("Keep")
+            app.buttons["清空选择"].tap()
+            let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
+            func appendPoint() {
+                let delivered = expectation(description: "完整归档已显示")
+                var token: Int32 = 0
+                XCTAssertEqual(notify_register_dispatch(signal + ".delivered", &token, .main) { _ in delivered.fulfill() },
+                               UInt32(NOTIFY_STATUS_OK))
+                defer { notify_cancel(token) }
+                notify_post(signal + ".append")
+                wait(for: [delivered], timeout: 12)
+            }
+            appendPoint()
+            XCTAssertEqual(title.value as? String, "Keep")
+            app.buttons["保存"].tap()
+            XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
+            app.buttons["选择行程"].tap()
+            XCTAssertEqual(title.value as? String, "Keep")
+            app.buttons["全选"].tap()
+            app.buttons["保存"].tap()
+            app.buttons["分享日记"].tap()
+            let share = app.buttons["journal-system-share"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
+            waitForExpectations(timeout: 20)
+            appendPoint()
+            XCTAssertTrue(share.isEnabled)
+            XCTAssertFalse(app.buttons["有声视频"].exists)
+            app.terminate()
+        }
     }
 
     func testMidnightAttachmentStaysOnYesterdayInJournalAndShare() {
