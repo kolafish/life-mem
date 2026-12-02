@@ -113,7 +113,7 @@ struct LifeMemApp: App {
 
 private struct RootView: View {
     private enum Tab {
-        case record, review, analytics
+        case record, review
     }
 
     private struct Request: Equatable {
@@ -171,11 +171,7 @@ private struct RootView: View {
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
 
-            NavigationStack {
-                AnalyticsView(summary: summary, isSelected: selection == .analytics)
-            }
-            .tabItem { Label("分析", systemImage: "chart.bar.xaxis") }
-            .tag(Tab.analytics)
+
         }
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, todayStays)
@@ -197,11 +193,9 @@ private struct RootView: View {
         .task(id: request) {
             guard !Task.isCancelled else { return }
             if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
-                if request.tab == .record || request.tab == .review {
-                    todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
-                    todayRecall = nil
-                    todayStays = []
-                }
+                todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
+                todayRecall = nil
+                todayStays = []
                 if request.tab == .review { review = reviewCache.review(routes: routes, calendar: calendar) }
                 if summaryRevision != request.revision,
                    let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index),

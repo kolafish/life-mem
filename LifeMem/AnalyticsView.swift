@@ -4,7 +4,8 @@ import SwiftUI
 
 struct AnalyticsView: View {
     let summary: RouteSummary?
-    let isSelected: Bool
+    let review: RouteReview
+    var anchor: Date? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.calendar) private var calendar
@@ -19,6 +20,7 @@ struct AnalyticsView: View {
     @State private var selectedPattern: PersistentIdentifier?
     @State private var worker = RouteAnalysisWorker()
     @State private var report: RouteAnalysisReport?
+    @State private var advanced = false
 
     private struct ClockRequest: Hashable {
         let calendar: Calendar
@@ -47,12 +49,14 @@ struct AnalyticsView: View {
         let scope = summary.map {
             RouteAnalysisRequest.Scope(summaryID: $0.id, placesRevision: places.revision, calendar: calendar, range: range)
         }
-        let isActive = isSelected && scenePhase == .active
+        let isActive = scenePhase == .active
         let request = isActive ? scope.map { RouteAnalysisRequest(scope: $0, now: now) } : nil
         let clock = isActive ? ClockRequest(calendar: calendar, range: range) : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 periodSelector
+                Text(range.lowerBound.formatted(.dateTime.year().month().day()) + " – " + range.upperBound.formatted(.dateTime.month().day()))
+                    .font(.subheadline).foregroundStyle(.secondary)
                 if let report, report.scope == scope {
                     let data = report.analytics
                     if data.time.isEmpty {
@@ -62,15 +66,20 @@ struct AnalyticsView: View {
                             description: Text("可以选择包含今天或过去日期的范围。")
                         )
                     } else {
-                        if period == .week, let weekly = report.weekly, !weekly.places.isEmpty {
-                            weeklyVisits(weekly)
-                        }
-                        timeAllocation(data, range: range)
+                        let days = review.days.filter { range.contains($0.date) }
+                        comparison(days, range: range)
                         if !data.places.isEmpty { topPlaces(report) }
-                        if let insights = report.insights {
-                            RouteInsightCards(insights: insights, title: { patternTitle($0, index: $1) })
+                        newPlaces(range)
+                        transport(days)
+                        if !days.isEmpty {
+                            analyticsCard("足迹分布") {
+                                FootprintSnapshot(drawing: FootprintDrawing(days: days), wide: true, density: true)
+                                    .frame(height: 180).clipShape(.rect(cornerRadius: 12))
+                                Text("颜色越深，经过次数越多").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
-                        if let behavior = report.behavior { behaviorCards(behavior) }
+                        if period == .week, let weekly = report.weekly, !weekly.places.isEmpty { weeklyVisits(weekly) }
+                        advancedAnalysis(report, range: range)
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
@@ -79,7 +88,9 @@ struct AnalyticsView: View {
             .padding(RouteStyle.pageMargin)
         }
         .background(RouteStyle.page)
-        .navigationTitle("分析")
+        .navigationTitle(period == .week ? "周报" : period == .month ? "月报" : "行程报告")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: range) { advanced = false }
         .task(id: request) {
             guard let request, let summary,
                   let result = await worker.report(for: request, summary: summary, places: places),
@@ -108,7 +119,7 @@ struct AnalyticsView: View {
     }
 
     private func dateRange(at now: Date) -> ClosedRange<Date> {
-        if let component = period.interval, let interval = calendar.dateInterval(of: component, for: now) {
+        if let component = period.interval, let interval = calendar.dateInterval(of: component, for: anchor ?? now) {
             return interval.start...calendar.startOfDay(for: interval.end.addingTimeInterval(-1))
         }
         return calendar.startOfDay(for: start)...calendar.startOfDay(for: max(start, end))
@@ -117,7 +128,9 @@ struct AnalyticsView: View {
     private var periodSelector: some View {
         VStack(spacing: 8) {
             Picker("统计周期", selection: $period) {
-                ForEach(Period.allCases) { item in Text(item.rawValue).tag(item) }
+                ForEach(Period.allCases) { item in
+                    Text(anchor == nil || item == .custom ? item.rawValue : item == .week ? "该周" : "当月").tag(item)
+                }
             }
             .pickerStyle(.segmented)
             if period == .custom {
@@ -178,7 +191,7 @@ struct AnalyticsView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("已记录 \(routeDuration(tracked))，覆盖 \(coverage)")
         .accessibilityIdentifier("analytics-coverage")
-        return analyticsCard("时间分配与记录覆盖") {
+        return analyticsCard("记录覆盖率") {
             if !centerFits { metric }
             Chart(data.time) { item in
                 SectorMark(angle: .value("记录时长", item.seconds),
@@ -237,9 +250,74 @@ struct AnalyticsView: View {
     }
 
     @ViewBuilder
-    private func behaviorCards(_ data: RouteBehavior) -> some View {
-        travelEfficiency(data.patterns)
-        homeRoutine(data.routine)
+    private func advancedAnalysis(_ report: RouteAnalysisReport, range: ClosedRange<Date>) -> some View {
+        let comparable = report.behavior?.patterns.filter { $0.shorterDepartureWindow != nil } ?? []
+        let routine = report.behavior?.routine ?? []
+        let hasCoverage = report.analytics.trackedDuration > 0 && report.analytics.elapsedDuration > 0
+        if hasCoverage || !comparable.isEmpty || !routine.isEmpty {
+            DisclosureGroup("更多分析", isExpanded: $advanced) {
+                if hasCoverage { timeAllocation(report.analytics, range: range) }
+                if !comparable.isEmpty { travelEfficiency(comparable) }
+                if !routine.isEmpty { homeRoutine(routine) }
+            }
+            .routeCard()
+        }
+    }
+
+    private func comparison(_ days: [RouteReviewDay], range: ClosedRange<Date>) -> some View {
+        let previousStart: Date
+        switch period {
+        case .week: previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: range.lowerBound) ?? range.lowerBound
+        case .month: previousStart = calendar.date(byAdding: .month, value: -1, to: range.lowerBound) ?? range.lowerBound
+        case .custom:
+            let count = (calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day ?? 0) + 1
+            previousStart = calendar.date(byAdding: .day, value: -count, to: range.lowerBound) ?? range.lowerBound
+        }
+        let previous = review.days.filter { previousStart <= $0.date && $0.date < range.lowerBound }
+        let priorLabel = period == .week ? "上周全周" : period == .month ? "上月全月" : "上一时段"
+        return analyticsCard("里程与移动时长") {
+            LabeledContent("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }))
+            LabeledContent("移动时长", value: routeDuration(days.reduce(0) { $0 + $1.movingDuration }))
+            if !previous.isEmpty {
+                Text(priorLabel + " · " + routeDistance(previous.reduce(0) { $0 + $1.movingDistanceMeters }) + " · " +
+                     routeDuration(previous.reduce(0) { $0 + $1.movingDuration }))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func newPlaces(_ range: ClosedRange<Date>) -> some View {
+        let end = min(now, calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? now)
+        let places = review.places.filter { place in
+            guard let start = place.visits.first?.startedAt else { return false }
+            return range.lowerBound <= start && start < end
+        }
+        return analyticsCard("新去的地点") {
+            if places.isEmpty { Text("本期没有新地点").foregroundStyle(.secondary) }
+            ForEach(places) { place in
+                NavigationLink {
+                    RoutePlaceReviewView(place: place, days: review.days)
+                } label: {
+                    Label(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点", systemImage: "mappin")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func transport(_ days: [RouteReviewDay]) -> some View {
+        let totals = days.flatMap(\.moves).reduce(into: [TravelMode: TimeInterval]()) { $0[$1.mode, default: 0] += $1.duration }
+        let modes = TravelMode.allCases.filter { $0 != .stationary && totals[$0, default: 0] > 0 }
+        let total = modes.reduce(0) { $0 + totals[$1, default: 0] }
+        if total > 0 {
+            analyticsCard("出行方式 · 按时长") {
+                ForEach(modes, id: \.self) { mode in
+                    LabeledContent {
+                        Text((totals[mode, default: 0] / total).formatted(.percent.precision(.fractionLength(0))))
+                    } label: { Label(mode.recordedTitle, systemImage: mode.symbol).foregroundStyle(mode.mapColor) }
+                }
+            }
+        }
     }
 
     private func travelEfficiency(_ patterns: [RouteBehavior.RoutePattern]) -> some View {
@@ -286,23 +364,13 @@ struct AnalyticsView: View {
                 if let shorter = pattern.shorterDepartureWindow {
                     Text("已记录中，\(clockHour(shorter.hour)) 时段耗时较短，通常约 \(routeDuration(shorter.median))。")
                         .font(.subheadline)
-                } else if hours.filter({ $0.count >= 2 }).count < 2 {
-                    Text("两个出发时段各有至少 2 次记录后，可以比较中位耗时。")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
-            } else {
-                Text("同一方向和主要出行方式的相近路线至少记录两次后，会显示耗时对比。")
-                    .font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
 
     private func homeRoutine(_ routine: [RouteBehavior.RoutinePoint]) -> some View {
         analyticsCard("离家与回家") {
-            if routine.isEmpty {
-                Text("把常住地点设为「家」，记录到从家出发或回家后，就会出现时间点。")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
                 Chart(routine) { item in
                     PointMark(
                         x: .value("日期", item.day, unit: .day),
@@ -330,7 +398,6 @@ struct AnalyticsView: View {
                     }
                 }
                 .frame(height: 200)
-            }
         }
     }
 
@@ -346,9 +413,11 @@ struct AnalyticsView: View {
     }
 
     private func topPlaces(_ report: RouteAnalysisReport) -> some View {
-        let top = rank == .visits ? report.placesByVisits : report.placesByDuration
+        let top = Array((rank == .visits ? report.placesByVisits : report.placesByDuration).prefix(5))
         let maximum = top.map { rank == .visits ? Double($0.visits) : $0.seconds }.max() ?? 1
         return analyticsCard("常去地点") {
+            FootprintSnapshot(drawing: FootprintDrawing(places: top.map(\.place)), wide: true)
+                .frame(height: 115).clipShape(.rect(cornerRadius: 10))
             Picker("排行方式", selection: $rank) {
                 ForEach(RouteAnalytics.PlaceRanking.allCases) { item in Text(item.rawValue).tag(item) }
             }
