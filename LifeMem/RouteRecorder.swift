@@ -26,7 +26,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private(set) var automaticNeedsSettings = false
     private(set) var canUpgradeVisitPermission = false
     private(set) var requestedVisitPermission: Bool
-    private var visitMonitoringSince: Date?
+    private var visits = VisitMonitoringPeriod()
     private var automaticStreamID = UUID()
     private var automaticTask: Task<Void, Never>?
     private var backgroundSession: CLBackgroundActivitySession?
@@ -63,7 +63,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         recoverUnfinishedRoute()
         if automaticEnabled && state == .idle {
             updateAutomaticAuthorization()
-        }
+        } else { setVisitMonitoring(false) }
     }
 
     func setAutomatic(_ enabled: Bool) {
@@ -90,11 +90,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func setVisitMonitoring(_ enabled: Bool) {
-        let wasMonitoring = visitMonitoringSince != nil
-        visitMonitoringSince = VisitMonitoringPeriod.update(enabled: enabled, preferences: preferences, now: .now)
-        guard enabled != wasMonitoring else { return }
-        if enabled { locationManager.startMonitoringVisits() }
-        else { locationManager.stopMonitoringVisits() }
+        visits.synchronize(enabled: enabled, preferences: preferences, now: .now,
+                          start: locationManager.startMonitoringVisits, stop: locationManager.stopMonitoringVisits)
     }
 
     private func updateAutomaticAuthorization() {
@@ -299,7 +296,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
-        guard automaticEnabled, manager.authorizationStatus == .authorizedAlways, let since = visitMonitoringSince else { return }
+        guard automaticEnabled, manager.authorizationStatus == .authorizedAlways, let since = visits.since else { return }
         do {
             let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,

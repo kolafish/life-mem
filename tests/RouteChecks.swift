@@ -34,6 +34,13 @@ struct RouteChecks {
         let restored = VisitMonitoringPeriod.update(enabled: true, preferences: UserDefaults(suiteName: suite)!,
                                                    now: end.addingTimeInterval(100))
         precondition(renewed == end && restored == renewed)
+        var relaunched = VisitMonitoringPeriod()
+        var calls: [String] = []
+        for enabled in [false, false, true, true, false] {
+            relaunched.synchronize(enabled: enabled, preferences: preferences, now: end,
+                                   start: { calls.append("start") }, stop: { calls.append("stop") })
+        }
+        precondition(calls == ["stop", "start", "stop"] && relaunched.since == nil)
         let staleDeparture = try RecordedVisit.receive(arrival: start, departure: start.addingTimeInterval(30),
                                                        coordinate: site, accuracy: 10, receivedAt: end,
                                                        sessionStart: renewed, in: context)
