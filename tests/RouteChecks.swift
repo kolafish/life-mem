@@ -25,6 +25,22 @@ struct RouteChecks {
         for status: CLAuthorizationStatus in [.denied, .notDetermined, .restricted] {
             precondition(!RecordedVisit.shouldMonitor(automatic: true, authorization: status))
         }
+        let suite = UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        _ = VisitMonitoringPeriod.update(enabled: true, preferences: preferences, now: start)
+        _ = VisitMonitoringPeriod.update(enabled: false, preferences: preferences, now: start.addingTimeInterval(60))
+        let renewed = VisitMonitoringPeriod.update(enabled: true, preferences: preferences, now: end)!
+        let restored = VisitMonitoringPeriod.update(enabled: true, preferences: UserDefaults(suiteName: suite)!,
+                                                   now: end.addingTimeInterval(100))
+        precondition(renewed == end && restored == renewed)
+        let staleDeparture = try RecordedVisit.receive(arrival: start, departure: start.addingTimeInterval(30),
+                                                       coordinate: site, accuracy: 10, receivedAt: end,
+                                                       sessionStart: renewed, in: context)
+        let crossing = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site,
+                                                 accuracy: 10, receivedAt: end.addingTimeInterval(100),
+                                                 sessionStart: renewed, in: context)
+        precondition(staleDeparture == nil && crossing?.arrivalDate == nil && crossing?.departureDate == end)
         precondition(!RecordedVisit.shouldMonitor(automatic: false, authorization: .authorizedAlways))
     }
 

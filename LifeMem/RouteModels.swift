@@ -397,6 +397,20 @@ struct GapAccount: Equatable {
     }
 }
 
+/// The visit authorization period can be shorter than the automatic GPS session.
+enum VisitMonitoringPeriod {
+    static func update(enabled: Bool, preferences: UserDefaults, now: Date) -> Date? {
+        let key = "visitMonitoringSince"
+        guard enabled else {
+            preferences.removeObject(forKey: key)
+            return nil
+        }
+        if let existing = preferences.object(forKey: key) as? Date { return existing }
+        preferences.set(now, forKey: key)
+        return now
+    }
+}
+
 @Model
 final class RecordedVisit {
     var id: UUID
