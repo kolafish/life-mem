@@ -135,7 +135,8 @@ struct JournalEdition: Codable, Equatable {
             let related = candidates.filter { $0.semanticAnchor.source == source || $0.sourceRoutes.contains(source) }
             guard !related.isEmpty else { continue }
             // The stored key predates reprojection. Its start may have been on the previous day.
-            let starts = savedStart(key).map { [max(day.date, $0)] } ?? keyedRows.map(\.startedAt)
+            // A trip may draw from its preceding stay point before its first keyed moving fix.
+            let starts = Set(keyedRows.map(\.startedAt) + (savedStart(key).map { [max(day.date, $0)] } ?? []))
             let possible = missing.filter { interval in
                 (starts.contains(interval.start) || keys.count == 1 && missing.count == 1) &&
                     related.contains { $0.semanticAnchor.kind == interval.kind }

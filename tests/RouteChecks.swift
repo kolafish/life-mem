@@ -119,6 +119,15 @@ struct RouteChecks {
         let newDay = RouteReview(routes: [overnightOwner, owner], calendar: .current).days.first { $0.date == midnight }!
         let restored = overnightEdition.project(newDay)
         precondition(restored.entries.count == 2 && restored.entries.first?.endedAt == oldTrip.endedAt)
+        var departing = row
+        departing.journalKey = RouteMemoryKey(owner: owner.id, start: start.addingTimeInterval(30)).value
+        let stop = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.start, startedAt: start.addingTimeInterval(-600), endedAt: start)
+        let stopKey = RouteMemoryKey(owner: owner.id, pauseAt: stop.startedAt)
+        let stopRow = RouteReviewEntry(journalKey: stopKey.value, memoryKey: stopKey, kind: .visit, followsGap: false, segments: [], stay: stop)
+        let departingDay = RouteReviewDay(date: day.date, entries: [stopRow, departing])
+        let selectedEdges = Set(departingDay.entries.map { row in var a = row.semanticAnchor; a.source = nil; return a })
+        let bothEdges = JournalEdition(selected: departingDay.journalKeys, selectedIntervals: selectedEdges)
+        precondition(bothEdges.project(departingDay).journalKeys == departingDay.journalKeys)
         var instant = chosenWindow
         instant.start = start
         instant.end = start
