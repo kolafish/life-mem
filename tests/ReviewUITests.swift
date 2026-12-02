@@ -418,8 +418,9 @@ final class ReviewUITests: XCTestCase {
         let row = app.buttons.matching(identifier: "timeline-entry").firstMatch
         XCTAssertTrue(revealTimelineControl(row, in: app))
         row.tap()
+        app.buttons["更多"].tap()
         let rename = app.buttons["只改这次地点"]
-        XCTAssertTrue(revealTimelineControl(rename, in: app))
+        XCTAssertTrue(rename.waitForExistence(timeout: 5))
         rename.tap()
         let alert = app.alerts["只改这次地点"]
         alert.textFields.firstMatch.tap()
