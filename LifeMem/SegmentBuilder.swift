@@ -946,12 +946,12 @@ extension SegmentBuilder {
                 pieces = pieces.flatMap { part -> [StayEvidence<ID>] in
                     guard system.start < part.end && part.start < system.end else { return [part] }
                     var result: [StayEvidence<ID>] = []
-                    if part.start < system.start {
+                    if system.start.timeIntervalSince(part.start) >= minimumVisitDuration {
                         var before = part
                         before.end = system.start
                         result.append(before)
                     }
-                    if system.end < part.end,
+                    if part.end.timeIntervalSince(system.end) >= minimumVisitDuration,
                        let sample = points.first(where: { $0.timestamp >= system.end && $0.timestamp <= part.end }) {
                         result.append(.init(id: sample.id, start: system.end, end: part.end, coordinate: part.coordinate,
                                             pointIDs: part.pointIDs, inferred: part.inferred))
@@ -986,7 +986,8 @@ extension SegmentBuilder {
                     continue
                 }
                 if candidate.start < last.end {
-                    guard candidate.end > last.end else { continue }
+                    let remaining = candidate.end.timeIntervalSince(last.end)
+                    guard remaining > 0, !candidate.systemIDs.isEmpty || remaining >= minimumVisitDuration else { continue }
                     var tail = candidate
                     tail.start = last.end
                     stays.append(tail)
