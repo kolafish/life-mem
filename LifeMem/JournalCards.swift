@@ -49,14 +49,15 @@ actor JournalCards {
             return entry.segments.map(\.coordinates)
         }.filter { !$0.isEmpty }
         let mapHeight: CGFloat = paths.isEmpty ? 0 : 92
-        let height = mapHeight + 55
+        guard !metrics.isEmpty || !paths.isEmpty else { return }
+        let height = mapHeight + (metrics.isEmpty ? 10 : 55)
         try ensure(height)
         let card = CGRect(x: 24, y: y, width: textWidth, height: height)
         drawings.append { _ in
             Self.paperCard(card, radius: 13)
             let map = CGRect(x: card.minX + 5, y: card.minY + 5, width: card.width - 10, height: mapHeight)
             if !paths.isEmpty { Self.drawRoute(paths, in: map) }
-            let column = card.width / CGFloat(metrics.count)
+            let column = card.width / CGFloat(max(1, metrics.count))
             for (i, metric) in metrics.enumerated() {
                 let x = card.minX + CGFloat(i) * column
                 let value = CGRect(x: x, y: map.maxY + 6, width: column, height: 18)
@@ -67,21 +68,29 @@ actor JournalCards {
         y += height + 14
     }
 
-    func entry(_ title: String, time: String, detail: String, weight: JournalSection.Weight, notes: [String]) throws {
-        switch weight {
+    func entry(_ section: JournalSection) throws {
+        let title = section.title, time = section.time
+        switch section.weight() {
         case .chapter:
             try ensure(83)
             y += 4
             try write(time, font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium), color: JournalPalette.accent)
             try write(title, font: Self.heading(size: 22))
-            for note in notes { try write(note, font: .systemFont(ofSize: 15)) }
+            for note in section.notes { try write(note, font: .systemFont(ofSize: 15)) }
         case .stop:
-            try ensure(55)
-            try write(title, font: Self.heading(size: 16))
-            try write(time, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular), color: JournalPalette.muted)
+            let text = [time, title].joined(separator: " · ")
+            let font = Self.heading(size: 15)
+            let height = ceil(Self.measure(text, font: font, width: textWidth - 20)) + 20
+            if height < bottom - 52 {
+                try ensure(height)
+                let rect = CGRect(x: 24, y: y, width: textWidth, height: height)
+                drawings.append { _ in Self.paperCard(rect, radius: 9) }
+                y += 6
+            }
+            try write(text, font: font, inset: 10)
+            y += 8
         case .passage:
-            let line = [time, title, detail].filter { !$0.isEmpty }.joined(separator: "   ·   ")
-            try write(line, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
+            try write(section.passageText, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
         }
     }
 

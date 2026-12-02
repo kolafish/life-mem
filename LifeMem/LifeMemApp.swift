@@ -654,13 +654,17 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "journal-large", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
         let officeOffset = 0.0105
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
+        if scenario == "journal-large" {
+            let journal = JournalEditionFile(directory: directory, day: today, calendar: calendar)
+            try journal.save(JournalEdition(title: "步行回家的这一天"))
+        }
         if scenario == "damaged-journal" {
             let journal = JournalEditionFile(directory: directory, day: today, calendar: calendar)
             try Data([0xff]).write(to: journal.url)

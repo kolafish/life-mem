@@ -35,7 +35,7 @@ struct JournalPaper: View {
         let attached = layout.sections.map { workouts.journalItems(for: $0.entry, choices: health.choices) }
         let included = attached.flatMap { $0 } + independent
         let training = JournalMetric(label: "运动训练", value: "\(Set(included.map(\.id)).count) 次")
-        let metrics = layout.routeMetrics + [training, layout.voiceMetric]
+        let metrics = layout.routeMetrics + (included.isEmpty ? [] : [training]) + layout.mediaMetrics
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -49,19 +49,23 @@ struct JournalPaper: View {
                     if !layout.summary.isEmpty {
                         Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
                     }
-                    if !day.entries.isEmpty {
+                    if !day.entries.isEmpty || !metrics.isEmpty {
                         VStack(spacing: 0) {
-                            RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
-                                .labelStyle(.iconOnly).allowsHitTesting(false).accessibilityHidden(true)
-                                .frame(height: 128).photoFrame(radius: 12)
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
-                                ForEach(metrics, id: \.label) { metric in
-                                    VStack(spacing: 3) {
-                                        Text(metric.value).font(.subheadline.weight(.semibold).monospacedDigit())
-                                        Text(metric.label).font(.caption2).foregroundStyle(.secondary)
-                                    }.accessibilityElement(children: .combine)
-                                }
-                            }.padding(.vertical, 10)
+                            if !day.entries.isEmpty {
+                                RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
+                                    .labelStyle(.iconOnly).allowsHitTesting(false).accessibilityHidden(true)
+                                    .frame(height: 128).photoFrame(radius: 12)
+                            }
+                            if !metrics.isEmpty {
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(metrics.count, typeSize.isAccessibilitySize ? 2 : 4)), spacing: 10) {
+                                    ForEach(metrics, id: \.label) { metric in
+                                        VStack(spacing: 3) {
+                                            Text(metric.value).font(.subheadline.weight(.semibold).monospacedDigit())
+                                            Text(metric.label).font(.caption2).foregroundStyle(.secondary)
+                                        }.accessibilityElement(children: .combine)
+                                    }
+                                }.padding(.vertical, 10)
+                            }
                         }.padding(6).background(journalSheet, in: .rect(cornerRadius: 18))
                             .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
                             .padding(.top, 4)
@@ -89,6 +93,7 @@ struct JournalPaper: View {
         Text(day.date.formatted(title.isEmpty ? .dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN")) :
                                     .dateTime.year().month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
             .font(.caption.weight(.semibold)).tracking(1).foregroundStyle(journalAccent)
+            .accessibilityIdentifier("journal-dateline")
     }
 
     private func span(_ layout: JournalLayout, _ included: [DayWorkout]) -> some View {
@@ -132,13 +137,9 @@ struct JournalPaper: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: section.home ? "house" : "arrow.turn.down.right")
                     .font(.caption2).foregroundStyle(journalAccent).accessibilityHidden(true)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 7) { time.fixedSize(); title.fixedSize(); Text(section.detail).fixedSize() }
-                    VStack(alignment: .leading, spacing: 3) {
-                        time; title
-                        if !section.detail.isEmpty { Text(section.detail) }
-                    }
-                }
+                Text(section.passageText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("journal-entry-title")
             }.font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)
         }
     }
