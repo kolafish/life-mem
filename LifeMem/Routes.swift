@@ -1472,20 +1472,85 @@ struct TodayPlaceStay: Identifiable {
     fileprivate var visitID: PersistentIdentifier?
     private let session: Date?
 
-    static func live(in review: RouteReview, routes: [RecordedRoute], now: Date, places: RoutePlaceSnapshot,
-                     activeSession: Date?) -> [Self] {
-        guard let activeSession, let route = routes.first, route.isAutomatic == true,
-              route.automaticSessionStart == activeSession,
-              let last = route.points.max(by: { $0.timestamp < $1.timestamp })?.locationPoint else { return [] }
-        let tail = review.days.first?.entries.last?.stay
-        let stopped = (route.automaticPauseAt != nil && route.endedAtRest == true) || (tail?.endedAt == last.timestamp && !route.isFinished)
-        guard var live = Self(run: [last][...], places: places, session: activeSession, stopped: stopped, legacyEnd: false) else { return [] }
-        if let tail, tail.endedAt >= last.timestamp, tail.startedAt <= now,
-           tail.coordinate.location.distance(from: last.fix) <= SegmentBuilder.stayRadius {
-            live.startedAt = tail.fullAnchor?.start ?? tail.startedAt
-            live.visitID = tail.visitID
+    private var liveRouteIDs: Set<UUID>?
+    private var systemArrival: RouteReviewCache.VisitVersion?
+    var isSystemOnly: Bool { systemArrival != nil }
+
+    struct SystemVisits {
+        let open: RouteReviewCache.VisitVersion?
+        let lastDeparture: Date?
+
+        init(_ visits: [RouteReviewCache.VisitVersion] = [], session: Date? = nil, monitoring: Date? = nil, now: Date = .now) {
+            let current = visits.filter { visit in
+                guard let session, let monitoring else { return false }
+                return visit.period == monitoring && (visit.recording == session || (visit.recording == nil && monitoring >= session))
+            }
+            let departure = current.compactMap(\.departure).filter { $0 <= now }.max()
+            lastDeparture = departure
+            let pending = current.filter { visit in
+                guard visit.departure == nil, let start = visit.arrival, let session, let monitoring else { return false }
+                return start >= max(session, monitoring) && start <= now && start >= (departure ?? .distantPast)
+            }
+            open = pending.count == 1 ? pending[0] : nil
         }
-        return [live]
+    }
+
+    func isCurrent(session active: Date?, visits: SystemVisits) -> Bool {
+        guard let active, session == active else { return false }
+        if let systemArrival { return systemArrival == visits.open }
+        return visits.lastDeparture.map { $0 < lastSeen } ?? true
+    }
+
+    func covers(_ entry: RouteReviewEntry) -> Bool {
+        !isSystemOnly && startedAt <= entry.startedAt && entry.endedAt <= (end ?? .distantFuture) &&
+            (liveRouteIDs.map { !$0.isDisjoint(with: entry.sourceRoutes) } ?? true)
+    }
+
+    static func live(in review: RouteReview, routes: [RecordedRoute], now: Date, places: RoutePlaceSnapshot,
+                     activeSession: Date?, visits: SystemVisits = .init()) -> [Self] {
+        guard let activeSession else { return [] }
+        let active = routes.filter { $0.isAutomatic == true && $0.automaticSessionStart == activeSession }
+        let route = active.first
+        var gps: Self?
+        if let route, let last = route.points.max(by: { $0.timestamp < $1.timestamp })?.locationPoint,
+           last.timestamp <= now, visits.lastDeparture.map({ $0 < last.timestamp }) ?? true {
+            let tail = review.days.lazy.flatMap(\.entries).first { entry in
+                guard let stop = entry.stay, entry.sourceRoutes.contains(route.id) else { return false }
+                return stop.startedAt <= last.timestamp && last.timestamp <= stop.endedAt &&
+                    stop.coordinate.location.distance(from: last.fix) <= SegmentBuilder.stayRadius
+            }?.stay
+            let stopped = (route.automaticPauseAt != nil && route.endedAtRest == true) || (tail?.endedAt == last.timestamp && !route.isFinished)
+            gps = Self(run: [last][...], places: places, session: activeSession, stopped: stopped, legacyEnd: false)
+            gps?.liveRouteIDs = Set(active.map(\.id))
+            if let tail {
+                gps?.startedAt = tail.fullAnchor?.start ?? tail.startedAt
+                gps?.visitID = tail.visitID
+            }
+        }
+        guard let open = visits.open, let arrival = open.arrival else { return gps.map { [$0] } ?? [] }
+        let site = CLLocationCoordinate2D(latitude: open.latitude, longitude: open.longitude)
+        if let gps, gps.center.location.distance(from: site.location) <= max(SegmentBuilder.stayRadius, open.accuracy) { return [gps] }
+        // Include the shard that began before arrival. Current automatic shards are chronological.
+        for route in active {
+            let away = route.points.contains { point in
+                guard (arrival...now).contains(point.timestamp), (0...LocationSampling.accuracyLimit).contains(point.accuracy) else { return false }
+                return point.coordinate.location.distance(from: site.location) > max(SegmentBuilder.stayRadius, open.accuracy + point.accuracy)
+            }
+            if away { return gps.map { [$0] } ?? [] }
+            if route.startedAt <= arrival { break }
+        }
+        return [Self(arrival: arrival, visit: open, site: site, places: places, session: activeSession)]
+    }
+
+    private init(arrival: Date, visit: RouteReviewCache.VisitVersion, site: CLLocationCoordinate2D,
+                 places: RoutePlaceSnapshot, session: Date) {
+        let place = places.savedPlace(near: site)
+        self.session = session
+        systemArrival = visit
+        startedAt = arrival
+        lastSeen = arrival
+        name = place?.name
+        center = place?.center ?? site
     }
 
     private func contains(_ point: LocationPoint<PersistentIdentifier>, places: RoutePlaceSnapshot) -> Bool {

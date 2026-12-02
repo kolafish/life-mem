@@ -95,12 +95,12 @@ struct RecordView: View {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 10) {
-                                    if !entries.isEmpty || !stays.isEmpty {
+                                    if !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly }) {
                                         Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stays.count) 处停留")
                                             .font(.subheadline.weight(.medium)).monospacedDigit()
                                             .accessibilityIdentifier("today-metrics")
                                     }
-                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays, loading: loading) { entry in
+                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays.filter { !$0.isSystemOnly }, loading: loading) { entry in
                                         TimelineSegmentRow(entry: entry, selected: selection == entry.id,
                                                            rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {
                                             focus(entry.id)
@@ -131,7 +131,7 @@ struct RecordView: View {
         }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
-        .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
+        .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }))
         .onChange(of: date) { focus(nil); changeDrawer(.half) }
         .navigationTitle("今天")
         .navigationBarTitleDisplayMode(.inline)
@@ -163,7 +163,7 @@ struct RecordView: View {
 
     private func focus(_ id: RouteReviewEntry.ID?) {
         if let id, let entry = day?.entries.first(where: { $0.id == id }),
-           let stay = stays.first(where: { $0.startedAt <= entry.startedAt && entry.endedAt <= ($0.end ?? .distantFuture) }) {
+           let stay = stays.first(where: { $0.covers(entry) }) {
             expandedStays.insert(stay.id)
         }
         selection = id

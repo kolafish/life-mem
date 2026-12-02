@@ -66,9 +66,9 @@ struct DayTimelineList<EntryRow: View>: View {
                             ForEach(entries) { entry in entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []) }
                                 .padding(.leading, 16)
                         }
-                    } else {
-                        stayLabel(stay)
-                    }
+                    } else if stay.isSystemOnly {
+                        stayLabel(stay).accessibilityIdentifier("today-open-system-visit")
+                    } else { stayLabel(stay) }
                     let closed = !expandedStays.contains(stay.id)
                     let workouts = (placements?.standalone ?? []).filter { $0.nearbyStay?.id == stay.id } +
                         (closed ? entries.flatMap { placements?.attached[$0.id] ?? [] } : [])
@@ -112,8 +112,7 @@ struct DayTimelineList<EntryRow: View>: View {
         var entries = day?.entries ?? []
         var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
         for stay in stays {
-            let end = stay.end ?? .distantFuture
-            let covered = entries.filter { stay.startedAt <= $0.startedAt && $0.endedAt <= end }
+            let covered = entries.filter(stay.covers)
             let ids = Set(covered.map(\.id))
             entries.removeAll { ids.contains($0.id) }
             rows.append(.stay(stay, covered))

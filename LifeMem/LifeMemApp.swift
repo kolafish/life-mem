@@ -74,6 +74,9 @@ struct LifeMemApp: App {
                 if ReviewTestFixture.usesStationaryRecording {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
+                    if ReviewTestFixture.scenario == "open-system-visit" {
+                        preferences.set(ReviewTestFixture.staySession, forKey: "visitMonitoringSince")
+                    }
                 }
             }
             #endif
@@ -81,8 +84,10 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if ReviewTestFixture.usesStationaryRecording {
                 // Keep the stored pause until the test resumes sampling or disables recording.
+                let manager = ReviewTestFixture.ReplayLocationManager()
+                if ReviewTestFixture.scenario == "open-system-visit" { manager.access = .authorizedAlways }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
-                                             locationManager: ReviewTestFixture.ReplayLocationManager()) { _ in
+                                             locationManager: manager) { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
                 }
                 return AppStorage(container: container, recorder: recorder, index: index)
@@ -130,6 +135,7 @@ private struct RootView: View {
         let revision: RouteReviewRevision
         let placesRevision: UUID
         let activeSession: Date?
+        let monitoringSince: Date?
         let latestFinished: Bool?
         let visitVersions: [RouteReviewCache.VisitVersion]
     }
@@ -164,8 +170,10 @@ private struct RootView: View {
         let request = Request(tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
                               placesRevision: placeNames.snapshot.revision,
                               activeSession: recorder.automaticEnabled && !recorder.automaticNeedsSettings ? recorder.automaticTrips.sessionStart : nil,
-                              latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
+                              monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
         let archiveRequest = ArchiveRequest(routes: request.revision, visits: request.visitVersions)
+        let liveVisits = TodayPlaceStay.SystemVisits(request.visitVersions, session: request.activeSession, monitoring: request.monitoringSince)
+        let currentStays = todayStays.filter { $0.isCurrent(session: request.activeSession, visits: liveVisits) }
         let automatic = routes.contains(where: { $0.isAutomatic == true }) || !systemVisits.isEmpty
         let complete = automatic ? archiveLoader.snapshot : nil
         let preparingArchive = automatic && complete == nil
@@ -179,7 +187,7 @@ private struct RootView: View {
             NavigationStack {
                 RecordView(date: midnight, recorder: recorder, day: currentDay,
                            liveTrack: automatic && previewRevision == archiveRequest && complete?.request != archiveRequest
-                               ? todayReview?.days.first { $0.date == midnight } : nil, loading: todayReview == nil && !routes.isEmpty, stays: todayStays, preparingArchive: preparingArchive)
+                               ? todayReview?.days.first { $0.date == midnight } : nil, loading: todayReview == nil && !routes.isEmpty, stays: currentStays, preparingArchive: preparingArchive)
             }
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
@@ -195,7 +203,7 @@ private struct RootView: View {
         .environment(\.archiveRequest, archiveRequest)
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
-        .environment(\.todayPlaceStays, todayStays)
+        .environment(\.todayPlaceStays, currentStays.filter { !$0.isSystemOnly })
         .environment(\.visitRecall, displayedSummary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? (complete?.review ?? todayReview) : displayedReview)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
@@ -251,7 +259,7 @@ private struct RootView: View {
                 previewRevision = archiveRequest
                 todayReview = preview
                 todayStays = TodayPlaceStay.live(in: preview, routes: routes, now: .now, places: placeNames.snapshot,
-                                                 activeSession: request.activeSession)
+                                                 activeSession: request.activeSession, visits: liveVisits)
             }
         }
         .task(id: prefetch) {
@@ -295,7 +303,7 @@ enum ReviewTestFixture {
         ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
         : Date.now.addingTimeInterval(-12 * 3600)
 
-    static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) }
+    static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
 
     fileprivate final class ReplayLocationManager: CLLocationManager {
         var access = CLAuthorizationStatus.authorizedWhenInUse
@@ -413,6 +421,19 @@ enum ReviewTestFixture {
                            (midnight, midnight.addingTimeInterval(900))] {
                 _ = try RecordedVisit.receive(arrival: a, departure: b, coordinate: site, accuracy: 8,
                                               receivedAt: b, sessionStart: session, recordingSessionStart: session, in: context)
+            }
+            return
+        }
+        if scenario == "open-system-visit" {
+            let arrival = Date.now.addingTimeInterval(-1800)
+            let site = CLLocationCoordinate2D(latitude: 0, longitude: 0.01)
+            try RecordedVisit.receive(arrival: arrival, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                      receivedAt: arrival, sessionStart: staySession, recordingSessionStart: staySession, in: context)
+            var token: Int32 = 0
+            notify_register_dispatch("dev.kolafish.lifemem.test." + storageID.uuidString + ".depart", &token, .main) { _ in
+                let now = Date.now
+                _ = try? RecordedVisit.receive(arrival: arrival, departure: now, coordinate: site, accuracy: 10,
+                                               receivedAt: now, sessionStart: staySession, recordingSessionStart: staySession, in: context)
             }
             return
         }
