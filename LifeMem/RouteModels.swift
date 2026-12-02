@@ -541,6 +541,7 @@ final class RecordedVisit {
     var horizontalAccuracy: Double
     var receivedAt: Date
     var sessionStart: Date
+    var recordingSessionStart: Date?
     var isAutomaticSession: Bool
 
     private init(arrival: Date?, departure: Date?, coordinate: CLLocationCoordinate2D,
@@ -563,7 +564,7 @@ final class RecordedVisit {
     // CLVisit uses distantPast / distantFuture for boundaries the system hasn't observed.
     @MainActor @discardableResult
     static func receive(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D,
-                        accuracy: Double, receivedAt: Date, sessionStart: Date,
+                        accuracy: Double, receivedAt: Date, sessionStart: Date, recordingSessionStart: Date? = nil,
                         in context: ModelContext) throws -> RecordedVisit? {
         guard CLLocationCoordinate2DIsValid(coordinate), (0...200).contains(accuracy) else { return nil }
         let start = arrival == .distantPast || arrival < sessionStart ? nil : arrival
@@ -598,6 +599,7 @@ final class RecordedVisit {
                                   accuracy: accuracy, receivedAt: receivedAt, sessionStart: sessionStart)
             context.insert(visit)
         }
+        if let recordingSessionStart { visit.recordingSessionStart = recordingSessionStart }
         do { try context.save() }
         catch { context.rollback(); throw error }
         return visit

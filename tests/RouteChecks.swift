@@ -154,6 +154,21 @@ struct RouteChecks {
         let combined = archive([a], [visit]).days[0].entries[0]
         precondition(combined.kind == .visit && Set(combined.memoryKeys.map(\.value)) == [note.value, systemKey.value])
 
+        let extensionVisit = try system(3900, 7200, 0)
+        let extended = archive([], [visit, extensionVisit]).days[0]
+        let picked = edited.project(extended)
+        precondition(picked.entries.count == 1 && picked.entries[0].startedAt == start && picked.entries[0].endedAt == visit.departureDate)
+        let placement = JournalMediaPlacement(day: edited.source(for: extended), picked: picked)
+        precondition(placement.includes(systemKey, entry: picked.entries[0], taken: start.addingTimeInterval(500)))
+        precondition(!placement.includes(systemKey, entry: picked.entries[0], taken: start.addingTimeInterval(5000)))
+        let nextSession = start.addingTimeInterval(3750)
+        extensionVisit.sessionStart = nextSession
+        try context.save()
+        precondition(archive([], [visit, extensionVisit]).days.flatMap(\.entries).count == 2)
+        extensionVisit.recordingSessionStart = start
+        try context.save()
+        precondition(archive([], [visit, extensionVisit]).days.flatMap(\.entries).count == 1)
+
         let b = route(3000, [(0, 0.0005, .walking, true), (60, 0.001, .walking, false)])
         a.automaticSessionStart = start
         b.automaticSessionStart = b.startedAt
@@ -181,6 +196,12 @@ struct RouteChecks {
         try recorder.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(10))
         try speedFix(20, 1.5, 0.0005)
         try speedFix(25, 1.5, 0.00065)
+        precondition(recorder.route?.points.max(by: { $0.timestamp < $1.timestamp })?.mode == .walking)
+
+        try speedFix(40, 10, 0.001)
+        try speedFix(45, 10, 0.0015)
+        try speedFix(230, 1.5, 0.0015)
+        try speedFix(235, 1.5, 0.00165)
         precondition(recorder.route?.points.max(by: { $0.timestamp < $1.timestamp })?.mode == .walking)
 
         let departure = try system(5000, 6000, 0)
@@ -3799,6 +3820,8 @@ struct RouteChecks {
         try context.save()
         let campusReview = RouteReview(routes: [leaveCampus, arriveCampus], calendar: calendar)
         precondition(campusReview.days[0].entries.map(\.kind) == [.trip, .visit, .trip] && campusReview.days[0].gaps.isEmpty)
+        let unconfirmed = RouteReview(archive: [leaveCampus, arriveCampus], visits: [], calendar: calendar)
+        precondition(unconfirmed.journeys.allSatisfy { $0.arrivalStay == nil && $0.departureStay == nil })
         try VisitCorrection.apply(campusReview.days[0].entries[1].stay!, name: "测试校区", in: context)
         let namedCampus = RouteReview(routes: [leaveCampus, arriveCampus], calendar: calendar)
         let campusSummary = RouteSummary(records: [leaveCampus, arriveCampus].map {

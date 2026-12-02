@@ -66,6 +66,7 @@ final class RouteReviewCache {
         }
     }
     private var visitVersions: [VisitVersion] = []
+    private var archiveWindow: DateInterval?
     private var archiveSnapshot: RouteReview?
 
     func archiveDay(routes: [RecordedRoute], visits: [RecordedVisit], date: Date, calendar: Calendar) -> RouteReview {
@@ -84,11 +85,12 @@ final class RouteReviewCache {
         return archive(routes: subset, visits: nearby, calendar: calendar)
     }
 
-    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar) -> RouteReview {
+    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar, within window: DateInterval? = nil) -> RouteReview {
         let key = RouteReviewRevision(calendar: calendar, routes: routes)
         let versions = visits.map(VisitVersion.init)
-        if archiveKey == key, versions == visitVersions, let archiveSnapshot { return archiveSnapshot }
-        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar)
+        if archiveKey == key, versions == visitVersions, archiveWindow == window, let archiveSnapshot { return archiveSnapshot }
+        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar, within: window)
+        archiveWindow = window
         archiveKey = key
         visitVersions = versions
         archiveSnapshot = result
@@ -512,11 +514,20 @@ struct RouteReview {
         }
     }
 
-    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar) {
+    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, within window: DateInterval? = nil) {
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
         let automatic = routes.filter { $0.isAutomatic == true }
-        let sessionStarts = Set(automatic.compactMap(\.automaticSessionStart)).sorted()
+        let legacyPeriods = Set(systemVisits.filter { $0.recordingSessionStart == nil && $0.sessionStart != .distantPast }.map(\.sessionStart))
+        var periods = Dictionary(uniqueKeysWithValues: legacyPeriods.map { ($0, $0) })
+        // Early databases only recorded the start of Always monitoring. A GPS shard spanning
+        // that grant identifies the already-running automatic recording.
+        for route in automatic {
+            guard let start = route.automaticSessionStart, let first = route.points.map(\.timestamp).min(),
+                  let last = route.points.map(\.timestamp).max() else { continue }
+            for period in legacyPeriods where first <= period && period <= last { periods[period] = start }
+        }
+        let sessionStarts = Set(automatic.compactMap(\.automaticSessionStart) + systemVisits.compactMap(\.recordingSessionStart) + periods.values).sorted()
         func session(at time: Date) -> Date { sessionStarts.last { $0 <= time } ?? .distantPast }
         let sessions = Dictionary(grouping: automatic) { $0.automaticSessionStart ?? session(at: $0.startedAt) }
         let points = automatic.flatMap(\.points)
@@ -536,7 +547,9 @@ struct RouteReview {
         }
         typealias Evidence = SegmentBuilder.StayEvidence<PersistentIdentifier>
         let visits: [Evidence] = systemVisits.compactMap { visit in
-            guard let start = visit.arrivalDate, let end = visit.departureDate, end > start else { return nil }
+            guard let arrival = visit.arrivalDate, let departure = visit.departureDate else { return nil }
+            let start = max(arrival, window?.start ?? arrival), end = min(departure, window?.end ?? departure)
+            guard end > start else { return nil }
             return .init(id: visit.persistentModelID, start: start, end: end,
                          coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), inferred: false)
         }
@@ -552,8 +565,13 @@ struct RouteReview {
                 } else if let key = memory.anchoredKey { annotations.append(key) }
             }
         }
-        let visitsBySession = Dictionary(grouping: visits) { session(at: $0.start) }
-        let visitSources = Dictionary(uniqueKeysWithValues: systemVisits.map { ($0.persistentModelID, $0) })
+        let visitSources = Dictionary(systemVisits.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first })
+        let visitsBySession = Dictionary(grouping: visits) { evidence -> Date in
+            guard let visit = visitSources[evidence.id] else { return session(at: evidence.start) }
+            if let recording = visit.recordingSessionStart { return recording }
+            // Older exports did not include the listening period.
+            return periods[visit.sessionStart] ?? session(at: evidence.start)
+        }
         let evidenceByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
         var allVisits = manual.places.flatMap(\.visits)
@@ -606,7 +624,10 @@ struct RouteReview {
                         visit.observedSpans = covered
                     }
                     if visit.isConfirmed { allVisits.append(visit) }
-                    let systemOwners = evidence.systemIDs.compactMap { visitSources[$0]?.id }.sorted { $0.uuidString < $1.uuidString }
+                    let systemOwners = evidence.systemIDs.compactMap { visitSources[$0] }.sorted {
+                        if $0.arrivalDate != $1.arrivalDate { return ($0.arrivalDate ?? .distantPast) < ($1.arrivalDate ?? .distantPast) }
+                        return $0.id.uuidString < $1.id.uuidString
+                    }.map(\.id)
                     let owner = existing?.owner ?? systemOwners.first ?? samples.first.flatMap { owners[$0.id] }
                     let key = owner.map { RouteMemoryKey(owner: $0, start: evidence.start) }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
@@ -622,7 +643,7 @@ struct RouteReview {
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
                     guard let first = samples.first, let owner = owners[first.id] else { continue }
-                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?)? {
+                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?, confirmed: Bool)? {
                         guard episodes.indices.contains(i), case let .stay(site, content) = episodes[i],
                               let sample = departure ? samples.first : samples.last else { return nil }
                         let time = departure ? site.end : site.start
@@ -633,7 +654,7 @@ struct RouteReview {
                               coordinate.location.distance(from: sample.fix) <= Self.placeRadius) else { return nil }
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
-                        return (connected ? fix : nil, .init(coordinate: coordinate, time: time), edit?.name)
+                        return (connected ? fix : nil, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.value == "confirmed")
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
@@ -651,8 +672,8 @@ struct RouteReview {
                             sourceRoutes: Set(samples.compactMap { owners[$0.id] }), kind: moving ? .trip : .fragment, followsGap: false, segments: pieces,
                             endpoints: endpoints, stay: nil))
                     }
-                    if let result = Self.journey(in: segments, points: samples[...], departure: leading?.stay.coordinate,
-                                                arrival: trailing?.stay) {
+                    if let result = Self.journey(in: segments, points: samples[...], departure: leading?.confirmed == true ? leading?.stay.coordinate : nil,
+                                                arrival: trailing?.confirmed == true ? trailing?.stay : nil) {
                         var journey = result.journey
                         if journey.departureStay != nil {
                             journey.departureStay = leading?.stay

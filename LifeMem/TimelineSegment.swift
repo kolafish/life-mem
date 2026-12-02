@@ -34,7 +34,7 @@ struct RouteReviewEntry: Identifiable {
     var endedAt: Date { stay?.endedAt ?? segments[segments.count - 1].endedAt }
 
     // Uses original observations, even when the photo owner is shared across drive legs.
-    let journalKey: String
+    var journalKey: String
     var previousTripKey: String?
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
@@ -348,8 +348,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var attachedMemoryValues: [String]?
     var fullAnchor: MemoryAnchor?
     private let position: StoredCoordinate
-    let startedAt: Date
-    let endedAt: Date
+    var startedAt: Date
+    var endedAt: Date
 
     var coordinate: CLLocationCoordinate2D { position.coordinate }
     var observedSpans: [DateInterval]?

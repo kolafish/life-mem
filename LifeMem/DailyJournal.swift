@@ -157,7 +157,7 @@ private struct DailyJournal: View {
                             .padding(.top, 2)
                     }
                 }.padding(.bottom, 24)
-                ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
+                ForEach(Array(day.entries.enumerated()), id: \.element.journalKey) { index, entry in
                     ForEach(independent.filter { $0.interval.start < entry.startedAt &&
                         (index == 0 || $0.interval.start >= day.entries[index - 1].startedAt) }) { item in
                         journalWorkout(item).padding(.bottom, 16)

@@ -88,6 +88,10 @@ final class AutomaticTrips {
         guard let location, CLLocationCoordinate2DIsValid(location.coordinate),
               (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy),
               time > (latestUpdate ?? .distantPast) else { return }
+        if let lastFix, time.timeIntervalSince(lastFix.timestamp) > LocationSampling.maximumGap {
+            mode = .unknown
+            speed = SpeedModeEstimate()
+        }
         let sampleMode = travelMode(for: location)
         let sampling = LocationSampling(mode: sampleMode)
         guard let step = sampling.assess(location, after: lastFix, mode: sampleMode, previousMode: lastMode) else { return }
