@@ -17,8 +17,7 @@ actor JournalStory {
     }
 
     func opening(title: String, summary: String) throws {
-        let text = [summary, map?.legend ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-        let captions = JournalCaptions.pages(for: text)
+        let captions = JournalCaptions.opening(summary: summary, legend: map?.legendEntries ?? [])
         let picture = map?.image()
         let heading = try leadingTitlePages(JournalCaptions.titles(for: title), time: date, picture: picture)
         try add(title: heading, time: date, picture: picture, captions: captions, seconds: max(2.8, Double(captions.count) * 3))

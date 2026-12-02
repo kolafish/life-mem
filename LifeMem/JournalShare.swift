@@ -251,7 +251,7 @@ struct JournalShare: View {
         try Task.checkCancellation()
         let legs = picked.entries.filter { $0.kind == .trip && !$0.moves.isEmpty }.count
         let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
-        routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
+        routeDescription = (["\(legs) 段行程"] + (map?.names ?? []) + ["\(voices) 段原声"]).joined(separator: "，")
         if requested.movie {
             let sources = directory.appending(path: "scenes", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: false,

@@ -128,6 +128,13 @@ final class JournalMovieTests: XCTestCase {
         XCTAssertTrue(pages.allSatisfy { !$0.isEmpty && $0.count <= 34 })
     }
 
+    func testOpeningKeepsNumberedPlacesTogether() {
+        let places = (1...18).map { "\($0)  沿河的第\($0)处休息点" }
+        let pages = JournalCaptions.opening(summary: "沿途", legend: places)
+        XCTAssertGreaterThan(pages.count, 1)
+        for place in places { XCTAssertTrue(pages.contains { $0.contains(place) }) }
+    }
+
     func testLongHeadingsCanBeReadAcrossShots() {
         for title in ["第一行标题\n第二行标题\n第三行标题\n第四行标题", String(repeating: "长街尽头的羽毛球馆", count: 12)] {
             let pages = JournalCaptions.titles(for: title)

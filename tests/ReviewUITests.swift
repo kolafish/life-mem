@@ -1150,7 +1150,12 @@ final class ReviewUITests: XCTestCase {
         app.buttons["分享日记"].tap()
         let map = app.images["日记长图"]
         XCTAssertTrue(map.waitForExistence(timeout: 20))
-        XCTAssertEqual(map.value as? String, "2 段行程，书店，球馆，公园，咖啡馆，1 段原声")
+        let selection = "2 段行程，书店，球馆，公园，咖啡馆，1 段原声"
+        XCTAssertEqual(map.value as? String, selection)
+        app.buttons["多张图片"].tap()
+        let page = app.images["日记第 1 张"]
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        XCTAssertEqual(page.value as? String, selection)
         app.buttons["视频"].tap()
         let send = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: send)
