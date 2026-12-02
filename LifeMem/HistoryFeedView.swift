@@ -6,12 +6,16 @@ struct RouteHistoryView: View {
     let summary: RouteSummary?
     let recorder: RouteRecorder
     @State private var query = ""
+    @State private var index: HistoryIndex?
 
     var body: some View {
         Group {
-            if let review { HistoryFeedView(review: review, summary: summary, query: query) }
+            if let review, let index, index.reviewID == review.id {
+                HistoryFeedView(review: review, summary: summary, query: query, index: index)
+            }
             else { ProgressView() }
         }
+        .task(id: review?.id) { index = review.map(HistoryIndex.init) }
         .navigationTitle("回顾")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")
         .toolbar {
@@ -28,10 +32,29 @@ struct RouteHistoryView: View {
     }
 }
 
+private struct HistoryIndex {
+    let reviewID: UUID
+    let days: [Date: RouteReviewDay]
+    let keyDates: [String: [Date]]
+
+    init(_ review: RouteReview) {
+        reviewID = review.id
+        days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
+        var datesByKey: [String: [Date]] = [:]
+        for day in review.days {
+            for key in Set(day.entries.flatMap(\.memoryKeys).map(\.value)) {
+                datesByKey[key, default: []].append(day.date)
+            }
+        }
+        keyDates = datesByKey
+    }
+}
+
 private struct HistoryFeedView: View {
     let review: RouteReview
     let summary: RouteSummary?
     let query: String
+    let index: HistoryIndex
     @Environment(\.isSearching) private var searching
     @Environment(\.calendar) private var calendar
     @Environment(HealthWorkouts.self) private var health
@@ -41,15 +64,19 @@ private struct HistoryFeedView: View {
     @State private var filter = MemorySearchFilter.all
 
     var body: some View {
-        let days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
-        let workoutDates = Set(health.visibleWorkouts.flatMap { $0.timing.days(in: calendar) })
-        let dates = Set(days.keys).union(workoutDates).sorted(by: >)
-        var datesByKey: [String: [Date]] = [:]
-        for day in review.days {
-            for key in Set(day.entries.flatMap(\.memoryKeys).map(\.value)) {
-                datesByKey[key, default: []].append(day.date)
-            }
+        let days = index.days
+        var starts: [Date: Int] = [:]
+        var continuations: Set<Date> = []
+        for workout in health.visibleWorkouts {
+            starts[calendar.startOfDay(for: workout.start), default: 0] += 1
+            continuations.formUnion(workout.timing.days(in: calendar).dropFirst())
         }
+        let workoutDates = Set(starts.keys).union(continuations)
+        let workoutLabels = Dictionary(uniqueKeysWithValues: workoutDates.map { date in
+            (date, [starts[date].map { "\($0) 次训练" }, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
+        })
+        let dates = Set(days.keys).union(workoutDates).sorted(by: >)
+        let datesByKey = index.keyDates
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScrollViewReader { proxy in
             List {
@@ -83,11 +110,11 @@ private struct HistoryFeedView: View {
                     }
                     if !matchingDates.isEmpty {
                         Section(term.isEmpty ? "那年今日" : "日期") {
-                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], keyDates: datesByKey) }
+                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], keyDates: datesByKey, workouts: workoutLabels[date]) }
                         }
                     }
-                    Section(term.isEmpty ? "最近的留言与照片" : "记忆") {
-                        MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty)
+                    Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
+                        MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
                     }
                 } else {
                     HStack {
@@ -106,8 +133,8 @@ private struct HistoryFeedView: View {
                         ForEach(dates, id: \.self) { date in
                             VStack(alignment: .leading, spacing: 4) {
                                 if let day = days[date] {
-                                    dayLink(date, day: day, keyDates: datesByKey).modifier(JournalPreviewMenu(day: day))
-                                } else { dayLink(date, day: nil, keyDates: datesByKey) }
+                                    dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day))
+                                } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
                                 JournalLink(day: days[date], date: date)
                                     .font(.caption).buttonStyle(.borderless)
                             }
@@ -120,15 +147,18 @@ private struct HistoryFeedView: View {
         }
     }
 
-    private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]]) -> some View {
+    private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]], workouts: String?) -> some View {
         NavigationLink {
             if let day { RouteDayReviewView(day: day) }
             else { WorkoutOnlyDay(date: date) }
         } label: {
             if let day {
-                HistoryDayCard(day: day, keyDates: keyDates)
+                VStack(alignment: .leading, spacing: 4) {
+                    HistoryDayCard(day: day, keyDates: keyDates)
+                    if let workouts { Label(workouts, systemImage: "figure.run").font(.caption) }
+                }
             } else {
-                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · 体能训练", systemImage: "figure.run")
+                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
             }
         }
         .buttonStyle(.plain)
