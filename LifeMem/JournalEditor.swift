@@ -22,6 +22,7 @@ struct JournalEditor: View {
 
     init(day: RouteReviewDay, edition: JournalEdition, name: @escaping (RouteReviewEntry) -> String,
          save: @escaping (JournalEdition) throws -> Void) {
+        let edition = edition.resolvingSources(in: day)
         currentDay = day
         self.day = edition.source(for: day)
         self.name = name

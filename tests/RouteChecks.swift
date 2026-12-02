@@ -22,6 +22,7 @@ struct RouteChecks {
         precondition(bound.memoryKeys.map(\.value) == ["old-A", "old-B"])
         var whole = shifted
         whole.end = start.addingTimeInterval(60)
+        whole.source = owner.id
         let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [whole])
         precondition(edition.project(day).entries.count == 1)
         var parallel = row
@@ -46,6 +47,24 @@ struct RouteChecks {
         precondition(safe.includes(key, entry: clip, taken: start.addingTimeInterval(30)))
         precondition(!safe.includes(key, entry: clip, taken: start) && !safe.includes(key, entry: clip, taken: row.endedAt))
         precondition(!safe.includes(key, entry: clip) && !safe.includes(parallel.memoryKey!, entry: clip))
+        var unowned = chosenWindow
+        unowned.source = nil
+        let encoded = try JSONEncoder().encode(JournalEdition(selected: [row.journalKey], selectedIntervals: [unowned]))
+        let legacySelection = try JSONDecoder().decode(JournalEdition.self, from: encoded)
+        let kept = legacySelection.project(both)
+        precondition(kept.entries.count == 1 && kept.entries[0].memoryKey?.owner == owner.id)
+        let placement = JournalMediaPlacement(day: legacySelection.source(for: both), picked: kept)
+        precondition(!placement.includes(parallel.memoryKey!, entry: kept.entries[0], taken: start.addingTimeInterval(30)))
+        var instant = chosenWindow
+        instant.start = start
+        instant.end = start
+        let pointEdition = JournalEdition(selected: [row.journalKey], selectedIntervals: [instant])
+        let point = pointEdition.project(both)
+        precondition(point.entries.count == 1 && point.entries[0].kind == .fragment && point.entries[0].endedAt == start &&
+                     point.entries[0].segments[0].distanceMeters == 0 && point.entries[0].segments[0].coordinates.count == 1)
+        let workoutSpan = DateInterval(start: start.addingTimeInterval(10), duration: 15)
+        precondition(clip.matchesWorkoutTarget(row.workoutTarget!, during: workoutSpan))
+        precondition(!clip.matchesWorkoutTarget(row.workoutTarget!, during: DateInterval(start: start, duration: 30)))
         let rebound = RouteReview.attachMemories([a], to: [both])[0]
         precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
         var oldKey = a
@@ -2531,6 +2550,13 @@ struct RouteChecks {
         precondition(multiday.first { $0.date != archiveDay.date }!.retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
         precondition(oldArchiveTrip?.endedAt == start.addingTimeInterval(990))
         precondition(archiveDay.entries.first?.memoryKey == indoorKey)
+        let secondDate = calendar.date(byAdding: .day, value: 1, to: archiveDay.date)!
+        let priorLayout = LegacyJournalTimeline { [RouteReviewDay(date: secondDate, entries: [oldArchiveTrip!])] }
+        let firstDate = RouteReviewDay(date: archiveDay.date, entries: [oldArchiveTrip!])
+        let second = RouteReviewDay(date: secondDate, entries: [], archiveFallback: priorLayout)
+        let linked = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
+        precondition(linked[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
+        precondition(linked[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)

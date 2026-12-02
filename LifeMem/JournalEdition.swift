@@ -104,7 +104,34 @@ struct JournalEdition: Codable, Equatable {
         return usesIndoorLayout == true ? .indoor : .original
     }
 
+    // Early editions retained the selected journal keys but omitted each interval's source.
+    func resolvingSources(in day: RouteReviewDay) -> Self {
+        guard let intervals = selectedIntervals, intervals.contains(where: { $0.source == nil }) else { return self }
+        let keys = selected ?? []
+        let savedOwners = Set(keys.compactMap { $0.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) } })
+        var candidates = day.entries.flatMap(\.journalParts)
+        if let former = day.archiveFallback?.day(day.date) {
+            candidates += former.entries.flatMap(\.journalParts)
+            for timeline in former.earlierTimelines.values { candidates += timeline.day(day.date).entries.flatMap(\.journalParts) }
+        }
+        for timeline in day.earlierTimelines.values { candidates += timeline.day(day.date).entries.flatMap(\.journalParts) }
+        var resolved = Set<MemoryAnchor>()
+        for var interval in intervals {
+            if interval.source != nil { resolved.insert(interval); continue }
+            let matching = candidates.filter { interval.overlap(with: $0.semanticAnchor) != nil }
+            let selectedRows = matching.filter { keys.contains($0.journalKey) }
+            let exact = selectedRows.filter { $0.startedAt == interval.start && $0.endedAt == interval.end }
+            let known = Set((exact.isEmpty ? selectedRows : exact).compactMap { $0.semanticAnchor.source })
+            let sources = known.isEmpty ? savedOwners.intersection(matching.compactMap { $0.semanticAnchor.source }) : known
+            if sources.count == 1 { interval.source = sources.first; resolved.insert(interval) }
+        }
+        var copy = self
+        copy.selectedIntervals = resolved
+        return copy
+    }
+
     func source(for day: RouteReviewDay) -> RouteReviewDay {
+        if selectedIntervals?.contains(where: { $0.source == nil }) == true { return resolvingSources(in: day).source(for: day) }
         if let archive = day.archiveFallback, let selected {
             if let selectedIntervals {
                 let parts = day.entries.flatMap(\.journalParts)
@@ -130,6 +157,7 @@ struct JournalEdition: Codable, Equatable {
     }
 
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
+        if selectedIntervals?.contains(where: { $0.source == nil }) == true { return resolvingSources(in: day).project(day) }
         guard selected != nil || selectedIntervals != nil else { return day }
         let entries = source(for: day).entries.flatMap { entry in
             let parts = entry.journalParts
@@ -153,17 +181,21 @@ extension RouteReviewDay {
         func split(_ row: RouteReviewEntry) -> [RouteReviewEntry] {
             let selections = intervals.filter(row.matchesJournalAnchor)
             let cuts = Set(selections.flatMap { [$0.start, $0.end] }.filter { row.startedAt < $0 && $0 < row.endedAt })
-            guard !cuts.isEmpty else { return [row] }
+            let instants = Set(selections.filter { $0.start == $0.end && row.startedAt < row.endedAt }.map(\.start))
+            guard !cuts.isEmpty || !instants.isEmpty else { return [row] }
             let boundaries = [row.startedAt] + cuts.sorted() + [row.endedAt]
-            return zip(boundaries, boundaries.dropFirst()).compactMap { start, end in
+            let windows = Array(zip(boundaries, boundaries.dropFirst())) + instants.map { ($0, $0) }
+            return windows.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.compactMap { start, end in
                 var part = row
                 part.journalKey += "/interval/" + String(start.timeIntervalSinceReferenceDate.bitPattern)
+                if start == end { part.journalKey += "/point" }
                 if let stay = row.stay {
                     part.stay?.startedAt = start
                     part.stay?.endedAt = end
                     part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: DateInterval(start: start, end: end)) }
                 } else {
                     part.segments = row.segments.compactMap { $0.clipped(from: start, to: end) }
+                    if start == end { part.kind = .fragment; part.segments = Array(part.segments.prefix(1)) }
                     guard let first = part.segments.first, let last = part.segments.last else { return nil }
                     var ends = RouteReviewEntry.Endpoints(start: first.firstCoordinate, end: last.lastCoordinate)
                     ends.startName = start == row.startedAt ? row.endpoints?.startName : nil
@@ -234,7 +266,7 @@ struct JournalMediaPlacement {
         }
         if !includesWholeDay, group.contains(where: \.isJournalSlice) {
             if let taken {
-                return group.contains { shows($0) && $0.startedAt <= taken && taken < $0.endedAt }
+                return group.contains { shows($0) && $0.startedAt <= taken && (taken < $0.endedAt || $0.startedAt == taken && taken == $0.endedAt) }
             }
             guard let anchor = key.anchor else { return false }
             return group.contains { shows($0) && $0.startedAt <= max(anchor.start, dayWindow.start) &&

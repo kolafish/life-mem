@@ -906,6 +906,10 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalSelectionPersistsAndRestrictsSharing() {
         let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
         app.buttons["open-journal"].tap()
         app.buttons["编辑日记"].tap()
         app.buttons["清空选择"].tap()

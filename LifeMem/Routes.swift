@@ -525,12 +525,11 @@ struct RouteReview {
         // Binding can replace a segment's original storage key with an anchored note.
         // Check the final visible keys so an older, unanchored note remains reachable.
         let visibleByDay = days.map { $0.entries.map(bind) }
-        let visible = Set(visibleByDay.flatMap { $0 }.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
-        let archiveKeys = retainingArchivedKeys.subtracting(bound).subtracting(visible)
         return zip(days, visibleByDay).map { day, entries in
+            let visible = Set(entries.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
             var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
-            if !archiveKeys.isEmpty, let former = day.archiveFallback?.day(day.date) {
-                var remaining = archiveKeys
+            var remaining = retainingArchivedKeys.subtracting(visible)
+            if !remaining.isEmpty, let former = day.archiveFallback?.day(day.date) {
                 for layout in EarlierRouteLayout.allCases where !remaining.isEmpty {
                     let historic = layout == .archive ? former : former.earlierTimelines[layout]?.day(day.date)
                     guard let historic else { continue }

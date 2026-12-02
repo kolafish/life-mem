@@ -48,6 +48,9 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
     /// Clip real observed edges and apportion each edge's recorded distance.
     func clipped(from start: Date, to end: Date) -> Self? {
         guard movementStartedAt <= end, start <= endedAt else { return nil }
+        if start == end, let point = coordinate(at: start) {
+            return projected([.init(timestamp: start, coordinate: point, distanceFromPrevious: 0)])
+        }
         if start <= movementStartedAt && endedAt <= end { return self }
         var kept: [TrackSample] = []
         for (a, b) in zip(samples, samples.dropFirst()) {
