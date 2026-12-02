@@ -420,6 +420,13 @@ struct JournalRoute {
                 pin(stay.coordinate, stay.visitName ?? named(stay.coordinate) ?? "途中一站", section: entry.journalKey)
                 continue
             }
+            if entry.kind == .fragment && entry.moves.isEmpty {
+                for segment in entry.segments {
+                    let point = segment.firstCoordinate
+                    pin(point, named(point) ?? "记录点", section: entry.journalKey)
+                }
+                continue
+            }
             for segment in entry.segments {
                 let points = segment.coordinates.map(StoredCoordinate.init)
                 if !points.isEmpty { lines.append(Path(section: entry.journalKey, points: points)) }
@@ -442,7 +449,22 @@ struct JournalRoute {
         places = pins
     }
 
-    var legend: String {
-        places.enumerated().map { "\($0.offset + 1)  \($0.element.name)" }.joined(separator: "　·　")
+    struct Marker {
+        let point: CGPoint
+        var places: [Place]
+        var name: String { places.map(\.name).joined(separator: " / ") }
+    }
+
+    // Places too close for separate printed numbers share one marker and one legend entry.
+    func markers(at points: [CGPoint]) -> [Marker] {
+        var result: [Marker] = []
+        for (place, point) in zip(places, points) {
+            if let i = result.firstIndex(where: { abs($0.point.x - point.x) < 18 && abs($0.point.y - point.y) < 18 }) {
+                result[i].places.append(place)
+            } else {
+                result.append(Marker(point: point, places: [place]))
+            }
+        }
+        return result
     }
 }

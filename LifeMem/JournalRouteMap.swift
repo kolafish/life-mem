@@ -7,14 +7,10 @@ struct JournalRouteMap {
         let section: String
         let points: [CGPoint]
     }
-    private struct Pin {
-        let place: JournalRoute.Place
-        let point: CGPoint
-    }
     static let size = CGSize(width: 348, height: 170)
     private let base: UIImage?
     private let lines: [Line]
-    private let pins: [Pin]
+    private let pins: [JournalRoute.Marker]
     let legend: String
 
     @MainActor static func prepare(_ route: JournalRoute) async throws -> Self? {
@@ -46,23 +42,17 @@ struct JournalRouteMap {
         options.scale = 3
         options.pointOfInterestFilter = .excludingAll
         options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
-        let renderer = MKMapSnapshotter(options: options)
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(2))
-            renderer.cancel()
-        }
-        defer { timeout.cancel() }
-        let snapshot = await withTaskCancellationHandler {
-            try? await renderer.start()
-        } onCancel: { Task { @MainActor in renderer.cancel() } }
+        let snapshot = await JournalMapSnapshot(options: options).load()
         try Task.checkCancellation()
         func pixel(_ point: CLLocationCoordinate2D) -> CGPoint {
             if let snapshot { return snapshot.point(for: point) }
             let p = mapPoint(point)
             return CGPoint(x: (p.x - rect.minX) / rect.width * size.width, y: (p.y - rect.minY) / rect.height * size.height)
         }
+        let pins = route.markers(at: stops.map(pixel))
+        let legend = pins.enumerated().map { "\($0.offset + 1)  \($0.element.name)" }.joined(separator: "　·　")
         return Self(base: snapshot?.image, lines: zip(route.paths, paths).map { Line(section: $0.section, points: $1.map(pixel)) },
-                    pins: zip(route.places, stops).map { Pin(place: $0, point: pixel($1)) }, legend: route.legend)
+                    pins: pins, legend: legend)
     }
 
     func image(highlighting section: String? = nil) -> UIImage {
@@ -95,7 +85,7 @@ struct JournalRouteMap {
             let markerRects = pins.map { CGRect(x: $0.point.x - 8, y: $0.point.y - 8, width: 16, height: 16) }
             for (index, pin) in pins.enumerated() {
                 let rect = markerRects[index]
-                let active = section.map { pin.place.sections.contains($0) } ?? true
+                let active = section.map { key in pin.places.contains { $0.sections.contains(key) } } ?? true
                 (active ? JournalPalette.accent : UIColor.darkGray).setFill()
                 let circle = UIBezierPath(ovalIn: rect)
                 circle.fill()
@@ -103,10 +93,10 @@ struct JournalRouteMap {
                 circle.lineWidth = 1
                 circle.stroke()
                 let number = String(index + 1) as NSString
-                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 9), .foregroundColor: UIColor.white]
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: index >= 99 ? 8 : 9), .foregroundColor: UIColor.white]
                 let s = number.size(withAttributes: attrs)
                 number.draw(at: CGPoint(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2), withAttributes: attrs)
-                let name = pin.place.name as NSString
+                let name = pin.name as NSString
                 let labelAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: JournalPalette.ink]
                 let width = ceil(name.size(withAttributes: labelAttrs).width) + 8
                 for x in [rect.maxX + 2, rect.minX - width - 2] {

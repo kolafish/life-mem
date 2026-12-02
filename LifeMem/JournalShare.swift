@@ -217,7 +217,7 @@ struct JournalShare: View {
         let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
         let map = try await JournalRouteMap.prepare(route)
         try Task.checkCancellation()
-        let legs = Set(route.paths.map(\.section)).count
+        let legs = picked.entries.filter { $0.kind == .trip && !$0.moves.isEmpty }.count
         let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
         routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),

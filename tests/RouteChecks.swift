@@ -70,6 +70,10 @@ struct RouteChecks {
         precondition(map.paths.map(\.section) == [legs[0].journalKey, legs[2].journalKey])
         precondition(map.paths.allSatisfy { $0.points.count == 3 })
         precondition(map.places.map(\.name) == stops)
+        let markers = map.markers(at: [.zero, CGPoint(x: 4, y: 3), CGPoint(x: 40, y: 30), CGPoint(x: 38, y: 31)])
+        precondition(markers.map(\.name) == ["书店 / 球馆", "公园 / 咖啡馆"])
+        let onePoint = JournalRoute(day: .init(date: day.date, entries: [fragment])) { _ in nil }
+        precondition(onePoint.paths.isEmpty && onePoint.places.map(\.name) == ["记录点"])
         var groupedTrip = legs[0]
         groupedTrip.journalLegs = legs
         groupedTrip.segments = legs.flatMap(\.segments)
