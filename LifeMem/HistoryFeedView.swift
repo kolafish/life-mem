@@ -212,8 +212,11 @@ private struct HistoryFeedView: View {
                 Button { moveWeek(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel("上一周")
                 Spacer()
-                DatePicker("跳到日期", selection: $week, displayedComponents: .date).labelsHidden()
-                    .onChange(of: week) { let date = calendar.startOfDay(for: week); if dates.contains(date) { select(date) } }
+                DatePicker("跳到日期", selection: Binding(get: { week }, set: { chosen in
+                    week = chosen
+                    let date = calendar.startOfDay(for: chosen)
+                    if dates.contains(date) { select(date) }
+                }), displayedComponents: .date).labelsHidden()
                 Spacer()
                 Button { moveWeek(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                     .accessibilityLabel("下一周")

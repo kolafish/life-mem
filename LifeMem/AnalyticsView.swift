@@ -229,7 +229,9 @@ struct AnalyticsView: View {
             previousStart = calendar.date(byAdding: .day, value: -count, to: range.lowerBound) ?? range.lowerBound
         }
         let previous = review.days.filter { previousStart <= $0.date && $0.date < range.lowerBound }
-        let priorLabel = period == .week ? "上周全周" : period == .month ? "上月全月" : "上一时段"
+        let previousEnd = calendar.date(byAdding: .day, value: -1, to: range.lowerBound) ?? previousStart
+        let format = Date.FormatStyle(calendar: calendar).year().month().day()
+        let priorLabel = anchor != nil ? previousStart.formatted(format) + " – " + previousEnd.formatted(format) : period == .week ? "上周全周" : period == .month ? "上月全月" : "上一时段"
         return analyticsCard("里程与移动时长") {
             LabeledContent("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }))
             LabeledContent("移动时长", value: routeDuration(days.reduce(0) { $0 + $1.movingDuration }))

@@ -13,6 +13,7 @@ struct RecordView: View {
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var selection: RouteReviewEntry.ID?
+    @State private var expandedStays: Set<Date> = []
     @State private var focusRequest = UUID()
     @State private var drawer = Drawer.half
     @State private var namingTarget: PlaceNamingTarget?
@@ -70,17 +71,20 @@ struct RecordView: View {
         })
         GeometryReader { area in
             VStack(spacing: 0) {
-                if drawer != .full {
-                    RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
-                                      photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
-                        focus(id)
-                        if drawer == .compact { changeDrawer(.half) }
-                    }
-                    .frame(maxHeight: .infinity)
-                    .overlay(alignment: .topLeading) {
-                        if selected != nil { Button("显示全天") { focus(nil) }.buttonStyle(.borderedProminent).padding(8) }
-                    }
+                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
+                                  photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
+                    focus(id)
+                    if drawer == .compact { changeDrawer(.half) }
                 }
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    if selected != nil { Button("显示全天") { focus(nil) }.buttonStyle(.borderedProminent).padding(8) }
+                }
+                .frame(minHeight: drawer == .full ? area.size.height * 0.47 : 0)
+                .frame(height: drawer == .full ? 0 : nil, alignment: .top)
+                .clipped()
+                .accessibilityHidden(drawer == .full)
+                .allowsHitTesting(drawer != .full)
                 VStack(spacing: 0) {
                     drawerHandle
                     recordingControl
@@ -92,7 +96,7 @@ struct RecordView: View {
                                     Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stays.count) 处停留")
                                         .font(.subheadline.weight(.medium)).monospacedDigit()
                                         .accessibilityIdentifier("today-metrics")
-                                    DayTimelineList(date: date, day: day, stays: stays, workoutStays: stays, loading: loading) { entry in
+                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays, loading: loading) { entry in
                                         TimelineSegmentRow(entry: entry, selected: selection == entry.id,
                                                            rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {
                                             focus(entry.id)
@@ -104,7 +108,7 @@ struct RecordView: View {
                                 .padding(.horizontal, RouteStyle.pageMargin)
                                 .padding(.bottom, 12)
                             }
-                            .onChange(of: selection) {
+                            .onChange(of: focusRequest, initial: true) {
                                 if let selection { proxy.scrollTo(selection, anchor: .top) }
                             }
                         }
@@ -154,6 +158,10 @@ struct RecordView: View {
     @State private var photoCoordinate: CLLocationCoordinate2D?
 
     private func focus(_ id: RouteReviewEntry.ID?) {
+        if let id, let entry = day?.entries.first(where: { $0.id == id }),
+           let stay = stays.first(where: { $0.startedAt <= entry.startedAt && entry.endedAt <= ($0.end ?? .distantFuture) }) {
+            expandedStays.insert(stay.id)
+        }
         selection = id
         photoCoordinate = nil
         focusRequest = UUID()
