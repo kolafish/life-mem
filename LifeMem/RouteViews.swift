@@ -182,8 +182,12 @@ struct RouteArchiveView: View {
                 catch { deleteFailed = true }
             }
             Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("同时删除保存在这次系统停留上的笔记、照片和语音。GPS 路线会保留。")
+        } message: { visit in
+            if recorder.isCurrentVisit(visit) {
+                Text("同时删除这次停留的笔记、照片和语音。为防止系统重复写入，本机会加密保留到离时间、位置和精度，直到关闭自动记录或结束本轮停留监听。GPS 路线会保留。")
+            } else {
+                Text("同时删除保存在这次系统停留上的笔记、照片和语音。GPS 路线会保留。")
+            }
         }
         .alert("暂时无法删除记录", isPresented: $deleteFailed) {
             Button("好", role: .cancel) {}

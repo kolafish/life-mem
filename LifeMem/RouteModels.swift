@@ -538,9 +538,17 @@ final class RemovedVisitReceipt {
     private struct Evidence: Codable {
         var arrival: Date?
         var departure: Date?
+        var fixes: [Fix]
+    }
+
+    private struct Fix: Codable {
         let latitude: Double
         let longitude: Double
         let accuracy: Double
+
+        func matches(_ location: CLLocation, accuracy incoming: Double) -> Bool {
+            location.distance(from: CLLocation(latitude: latitude, longitude: longitude)) <= max(60, accuracy + incoming)
+        }
     }
 
     @MainActor private static let memoryKey = SymmetricKey(size: .bits256)
@@ -567,7 +575,7 @@ final class RemovedVisitReceipt {
     @MainActor init(_ visit: RecordedVisit, container: ModelContainer) throws {
         sessionStart = visit.sessionStart
         sealed = try Self.seal(Evidence(arrival: visit.arrivalDate, departure: visit.departureDate,
-                                       latitude: visit.latitude, longitude: visit.longitude, accuracy: visit.horizontalAccuracy),
+                                       fixes: [Fix(latitude: visit.latitude, longitude: visit.longitude, accuracy: visit.horizontalAccuracy)]),
                                key: Self.key(container, create: true))
     }
 
@@ -592,14 +600,16 @@ final class RemovedVisitReceipt {
         for row in rows {
             let data = try AES.GCM.open(AES.GCM.SealedBox(combined: row.sealed), using: key)
             let evidence = try JSONDecoder().decode(Evidence.self, from: data)
-            guard location.distance(from: CLLocation(latitude: evidence.latitude, longitude: evidence.longitude)) <= max(60, accuracy + evidence.accuracy) else { continue }
+            guard evidence.fixes.contains(where: { $0.matches(location, accuracy: accuracy) }) else { continue }
             let a = start.flatMap { incoming in evidence.arrival.map { abs($0.timeIntervalSince(incoming)) <= 5 } }
             let d = end.flatMap { incoming in evidence.departure.map { $0 == incoming } }
             if a != false && d != false && (a == true || d == true) { matches.append((row, evidence)) }
         }
-        if matches.count == 1, let (row, old) = matches.first,
-           (old.arrival == nil && start != nil || old.departure == nil && end != nil) {
+        if matches.count == 1, let (row, old) = matches.first {
+            let improved = old.fixes.allSatisfy { accuracy < $0.accuracy }
+            guard improved || old.arrival == nil && start != nil || old.departure == nil && end != nil else { return true }
             var updated = old
+            if improved { updated.fixes.append(Fix(latitude: coordinate.latitude, longitude: coordinate.longitude, accuracy: accuracy)) }
             updated.arrival = old.arrival ?? start
             updated.departure = old.departure ?? end
             row.sealed = try seal(updated, key: key)

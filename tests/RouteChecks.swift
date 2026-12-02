@@ -134,6 +134,19 @@ struct RouteChecks {
         let ambiguous = try callback(150, .distantFuture)
         let repeated = try callback(150, .distantFuture)
         precondition(a != nil && b != nil && a?.id != b?.id && ambiguous == nil && repeated == nil)
+        let arrival = lateStart.addingTimeInterval(500)
+        func shifted(_ a: Date, _ d: Date, _ longitude: Double, _ accuracy: Double, in writer: ModelContext) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: a, departure: d, coordinate: .init(latitude: 0, longitude: longitude),
+                                      accuracy: accuracy, receivedAt: finish, sessionStart: start, in: writer)
+        }
+        let imprecise = try shifted(arrival, .distantFuture, 0, 200, in: context)!
+        try RecordedVisit.remove(id: imprecise.id, monitoringSince: start, from: context.container)
+        let learnedEnd = finish.addingTimeInterval(-1)
+        let precise = try shifted(arrival, learnedEnd, 0.0018, 10, in: context)
+        let fresh = ModelContext(try RouteStore.open(directory: directory))
+        let leaving = try shifted(.distantPast, learnedEnd, 0.0021, 10, in: fresh)
+        let original = try shifted(arrival, .distantFuture, 0, 200, in: fresh)
+        precondition(precise == nil && leaving == nil && original == nil)
         try RemovedVisitReceipt.expire(except: nil, in: context.container)
         try RecordedVisit.remove(id: far!.id, monitoringSince: nil, from: context.container)
         let receipts = try ModelContext(context.container).fetchCount(FetchDescriptor<RemovedVisitReceipt>())
