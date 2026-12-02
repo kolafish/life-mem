@@ -100,9 +100,9 @@ struct GalleryPhoto: Identifiable {
         let library = libraryContext.assets
         var result: [GalleryPhoto] = attachments.compactMap { item in
             guard !item.hidden else { return nil }
-            if item.thumbnail != nil || item.image != nil { return GalleryPhoto(saved: item) }
+            if item.thumbnail != nil { return GalleryPhoto(saved: item) }
             let asset = item.assetID.flatMap { library.available[$0] }
-            guard asset != nil || item.voiceDuration != nil else { return nil }
+            guard asset != nil || item.image != nil || item.voiceDuration != nil else { return nil }
             return GalleryPhoto(saved: item, asset: asset)
         }
         if let key, let assets = library.matches[key] {
@@ -111,26 +111,56 @@ struct GalleryPhoto: Identifiable {
         return result.sorted { ($0.taken ?? $0.saved?.added ?? .distantPast) < ($1.taken ?? $1.saved?.added ?? .distantPast) }
     }
 
-    func savedPreview(maxPixels: Int) -> UIImage? {
-        func decode(_ data: Data?) -> UIImage? {
-            guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                            kCGImageSourceCreateThumbnailWithTransform: true,
-                                            kCGImageSourceThumbnailMaxPixelSize: maxPixels]
-            return CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source),
-                                                       options as CFDictionary).map { UIImage(cgImage: $0) }
-        }
-        return decode(saved?.image) ?? decode(saved?.thumbnail)
+    static func preview(_ data: Data?, maxPixels: Int) -> UIImage? {
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixels]
+        return CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source),
+                                                   options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
+    private static func size(of data: Data?) -> CGSize? {
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? CGFloat, let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+              width > 0, height > 0 else { return nil }
+        let rotated = (5...8).contains(props[kCGImagePropertyOrientation] as? Int ?? 1)
+        return rotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
+    var journalSize: CGSize? {
+        Self.size(of: saved?.image) ?? Self.size(of: saved?.thumbnail) ??
+            asset.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
+    }
+
+    @MainActor func savedPreview(maxPixels: Int) async -> UIImage? {
+        guard let saved, let data = saved.image ?? saved.thumbnail else { return nil }
+        let key = "\(saved.id)-\(maxPixels)" as NSString
+        if let cached = Self.previews.object(forKey: key) { return cached }
+        let fallback = saved.thumbnail
+        let image = await Task.detached { Self.preview(data, maxPixels: maxPixels) ?? Self.preview(fallback, maxPixels: maxPixels) }.value
+        if let image, let cg = image.cgImage {
+            Self.previews.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+        }
+        return image
+    }
+
+    @MainActor private static let previews: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
     @ViewBuilder func image(full: Bool, fitPreview: Bool = false) -> some View {
-        if let asset { LibraryImage(asset: asset, fullSize: full, fitPreview: fitPreview) }
-        else if let data = full ? (saved?.image ?? saved?.thumbnail) : (saved?.thumbnail ?? saved?.image), let image = UIImage(data: data) {
+        if let data = full ? (saved?.image ?? saved?.thumbnail) : (saved?.thumbnail ?? saved?.image), let image = UIImage(data: data) {
             GeometryReader { area in
                 Image(uiImage: image).resizable().aspectRatio(contentMode: full || fitPreview ? .fit : .fill)
                     .frame(width: area.size.width, height: area.size.height).clipped()
             }
-        } else { ContentUnavailableView("照片不可用", systemImage: "photo") }
+        } else if let asset { LibraryImage(asset: asset, fullSize: full, fitPreview: fitPreview) }
+        else { ContentUnavailableView("照片不可用", systemImage: "photo") }
     }
 }
 

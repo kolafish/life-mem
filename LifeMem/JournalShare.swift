@@ -236,7 +236,8 @@ struct JournalShare: View {
     }
 
     private func image(_ photo: GalleryPhoto) async -> UIImage? {
-        guard let asset = photo.asset else { return photo.savedPreview(maxPixels: 1200) }
+        if let saved = await photo.savedPreview(maxPixels: 1200) { return saved }
+        guard let asset = photo.asset else { return nil }
         return await Task.detached {
             let options = PHImageRequestOptions()
             options.isSynchronous = true

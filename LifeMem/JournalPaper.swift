@@ -112,8 +112,10 @@ struct JournalPaper: View {
                 ForEach(Array(section.notes.enumerated()), id: \.offset) { _, note in
                     Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
                 }
-                ForEach(section.photoRows) { row in
-                    JournalPhotoSpread(row: row, playback: playback, open: open)
+                LazyVStack(spacing: 10) {
+                    ForEach(section.photoRows) { row in
+                        JournalPhotoSpread(row: row, playback: playback, open: open)
+                    }
                 }
             }.padding(.vertical, 10).padding(.bottom, 6)
         case .stop:
@@ -209,13 +211,22 @@ private struct JournalPhotoSpread: View {
         }
     }
 
-    @Environment(\.displayScale) private var displayScale
-
     private func image(_ item: JournalPhoto, grid: Bool) -> some View {
+        JournalPaperPhoto(item: item, grid: grid, open: open)
+    }
+}
+
+private struct JournalPaperPhoto: View {
+    let item: JournalPhoto
+    let grid: Bool
+    let open: (JournalPhoto) -> Void
+    @Environment(\.displayScale) private var displayScale
+    @State private var preview: UIImage?
+
+    var body: some View {
         let photo = item.photo
         let pixels = Int((grid ? 310 : 620) * displayScale)
-        let preview = photo.asset == nil ? photo.savedPreview(maxPixels: pixels) : nil
-        let size = photo.asset.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? preview?.size
+        let size = photo.journalSize
         return Button { open(item) } label: {
             Group {
                 if let size, size.width > 0, size.height > 0 {
@@ -223,10 +234,12 @@ private struct JournalPhotoSpread: View {
                     Color.clear.aspectRatio(grid ? 1.25 : ratio, contentMode: .fit)
                         .frame(maxWidth: grid ? .infinity : 300 * ratio)
                         .overlay {
-                            if let asset = photo.asset {
-                                LibraryImage(asset: asset, fullSize: false, fitPreview: !grid, previewPixels: pixels)
-                            } else if let preview {
+                            if let preview {
                                 Image(uiImage: preview).resizable().aspectRatio(contentMode: grid ? .fill : .fit)
+                            } else if let asset = photo.asset {
+                                LibraryImage(asset: asset, fullSize: false, fitPreview: !grid, previewPixels: pixels)
+                            } else {
+                                Image(systemName: "photo").foregroundStyle(.secondary)
                             }
                         }.clipped()
                         .overlay(alignment: .topTrailing) {
@@ -246,5 +259,9 @@ private struct JournalPhotoSpread: View {
             .background(journalAccent.opacity(0.06))
             .photoFrame(radius: grid ? 8 : 10).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("查看照片和语音留言")
+        .task(id: pixels) {
+            let image = await photo.savedPreview(maxPixels: pixels)
+            if !Task.isCancelled { preview = image }
+        }
     }
 }

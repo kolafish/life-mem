@@ -329,7 +329,7 @@ private struct HistoryPhotoSummary {
             let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
             for photo in photos where RouteReviewDay.journalDay(for: photo.taken, on: dates, calendar: request.calendar) == day.date {
                 if seen.insert(photo.id).inserted && previews.count < 3 {
-                    previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail))
+                    previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail ?? photo.saved?.image))
                 }
             }
         }
