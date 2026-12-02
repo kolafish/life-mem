@@ -700,7 +700,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "journal-large", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -764,6 +764,15 @@ enum ReviewTestFixture {
                            for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
         }
         try context.save()
+        if scenario == "long-share-day" {
+            let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
+            let day = RouteReview(routes: routes, calendar: calendar).days.first
+            if let key = day?.entries.first(where: { $0.kind == .trip })?.memoryKey {
+                let memory = try key.memory(in: context)
+                memory.text = (1...580).map { "第\($0)行合成行程记录。" }.joined(separator: "\n")
+                try context.save()
+            }
+        }
         if ["photo-day", "photo-composition", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []

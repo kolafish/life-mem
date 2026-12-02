@@ -24,14 +24,15 @@ private final class ShareFiles {
 
 private struct JournalActivity: UIViewControllerRepresentable {
     let urls: [URL]
+    let files: ShareFiles
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let providers = urls.map { url in
             let provider = NSItemProvider()
             let type: UTType = url.pathExtension == "mp4" ? .mpeg4Movie : .jpeg
             provider.suggestedName = url.deletingPathExtension().lastPathComponent
-            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { complete in
-                complete(url, false, nil)
+            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { [files] complete in
+                withExtendedLifetime(files) { complete(url, false, nil) }
                 return nil
             }
             return provider
@@ -60,7 +61,12 @@ struct JournalShare: View {
     @State private var movie: URL?
     @State private var player: AVPlayer?
     @State private var previewAudioUnavailable = false
+    @AppStorage("journalShareMultipleImages") private var multipleImages = false
     @State private var wantsMovie = false
+    @State private var hasVoice = false
+    @State private var tooTall = false
+    @State private var ready: ShareRequest?
+    private var request: ShareRequest { ShareRequest(movie: wantsMovie, multiple: multipleImages, retry: retry) }
     @State private var retry = 0
     @State private var failed = false
     @State private var delivery: Delivery?
@@ -68,6 +74,7 @@ struct JournalShare: View {
     private struct Delivery: Identifiable {
         let id = UUID()
         let urls: [URL]
+        let files: ShareFiles
     }
     @State private var routeDescription = ""
     @State private var pageIndex = 0
@@ -76,24 +83,39 @@ struct JournalShare: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                if !pages.isEmpty, pages.contains(where: { $0.voice != nil }) {
+                if hasVoice {
                     Picker("分享格式", selection: $wantsMovie) {
-                        Text("图文卡片").tag(false)
+                        Text("图片").tag(false)
                         Text("有声视频").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+                if !wantsMovie {
+                    Picker("图片排版", selection: $multipleImages) {
+                        Text("单张长图").tag(false)
+                        Text("多张图片").tag(true)
                     }.pickerStyle(.segmented)
                 }
                 if failed {
                     ContentUnavailableView {
                         Label("暂时无法生成分享内容", systemImage: "exclamationmark.circle")
-                    } description: { Text("请确认可用空间充足，再试一次。") }
-                    actions: { Button("重试") { retry += 1 } }
+                    } description: { Text(tooTall ? "这份日记超过长图尺寸上限。可以切换多张图片，或返回日记减少收录的行程。" : "请确认可用空间充足，再试一次。") }
+                    actions: {
+                        if tooTall { Button("改为多张图片") { multipleImages = true } }
+                        else { Button("重试") { retry += 1 } }
+                    }
                 } else if wantsMovie, let player {
                     VideoPlayer(player: player)
                         .aspectRatio(JournalCards.size, contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 12))
                         .frame(maxHeight: .infinity)
                         .accessibilityLabel("有声日记预览")
-                } else if !wantsMovie && !pages.isEmpty {
+                } else if !wantsMovie && !multipleImages && ready == request, let page = pages.first,
+                          let image = UIImage(contentsOfFile: page.image.path) {
+                    ScrollView {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .accessibilityLabel("日记长图").accessibilityValue(routeDescription)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !wantsMovie && ready == request && !pages.isEmpty {
                     TabView(selection: $pageIndex) {
                         ForEach(Array(pages.enumerated()), id: \.element.id) { i, page in
                             if abs(i - pageIndex) <= 1, let image = UIImage(contentsOfFile: page.image.path) {
@@ -122,7 +144,7 @@ struct JournalShare: View {
                 }
                 Text(wantsMovie ? "含所选时段、地点、照片、文字与原声" : "含所选时段、地点、照片与文字")
                     .font(.caption).foregroundStyle(.secondary)
-                if !wantsMovie && pages.count > 1 {
+                if ready == request && !wantsMovie && multipleImages && pages.count > 1 {
                     if typeSize.isAccessibilitySize {
                         VStack(spacing: 4) { shareCurrent; shareAll }
                     } else {
@@ -135,27 +157,29 @@ struct JournalShare: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
         .tint(Color(uiColor: JournalPalette.readingAccent))
-        .task(id: ShareRequest(movie: wantsMovie, retry: retry)) {
+        .task(id: request) {
+            let requested = request
             failed = false
+            tooTall = false
+            ready = nil
+            pageIndex = 0
             player?.pause()
             player = nil
+            movie = nil
+            pages = []
             previewAudioUnavailable = false
             do {
-                if pages.isEmpty {
-                    status = "正在排版…"
-                    let output = try ShareFiles()
-                    let cards = try await prepare(in: output.directory)
-                    try Task.checkCancellation()
-                    files = output
-                    pages = cards
-                }
-                if wantsMovie, let files {
+                status = "正在排版…"
+                let output = try ShareFiles()
+                let cards = try await prepare(in: output.directory, continuous: !requested.movie && !requested.multiple, includeAudio: requested.movie)
+                try Task.checkCancellation()
+                files = output
+                pages = cards
+                if requested.movie {
                     status = "正在合成原声…"
-                    if movie == nil {
-                        let url = try await JournalMovie.render(pages, in: files.directory)
-                        try Task.checkCancellation()
-                        movie = url
-                    }
+                    let url = try await JournalMovie.render(cards, in: output.directory)
+                    try Task.checkCancellation()
+                    movie = url
                     if let movie {
                         // A just-finished recording can leave the shared session in record-only mode.
                         do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
@@ -163,42 +187,45 @@ struct JournalShare: View {
                         player = AVPlayer(url: movie)
                     }
                 }
+                ready = requested
             } catch {
                 if !Task.isCancelled {
                     #if DEBUG
                     let problem = error as NSError
                     NSLog("Journal export error %@ (%d)", problem.domain, problem.code)
                     #endif
+                    tooTall = error is JournalImageError
                     failed = true
                 }
             }
         }
         .onDisappear { player?.pause() }
-        .sheet(item: $delivery) { JournalActivity(urls: $0.urls) }
+        .sheet(item: $delivery) { JournalActivity(urls: $0.urls, files: $0.files) }
     }
 
     private var shareCurrent: some View {
-        Button("只分享当前这张") { delivery = Delivery(urls: [pages[pageIndex].image]) }
+        Button("只分享当前这张") { if let files { delivery = Delivery(urls: [pages[pageIndex].image], files: files) } }
             .font(.subheadline).frame(minHeight: 44)
     }
 
     private var shareAll: some View {
         Button {
             player?.pause()
-            delivery = Delivery(urls: wantsMovie ? [movie].compactMap { $0 } : pages.map(\.image))
+            guard let files else { return }
+            delivery = Delivery(urls: wantsMovie ? [movie].compactMap { $0 } : pages.map(\.image), files: files)
         } label: {
-            Label(wantsMovie ? "分享视频" : "分享图文卡片", systemImage: "square.and.arrow.up")
+            Label(wantsMovie ? "分享视频" : (multipleImages ? "分享全部图片" : "分享长图"), systemImage: "square.and.arrow.up")
                 .foregroundStyle(Color(uiColor: JournalPalette.readingPaper))
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.borderedProminent)
-        .disabled(failed || (wantsMovie ? movie == nil : pages.isEmpty))
+        .disabled(ready != request || failed || (wantsMovie ? movie == nil : pages.isEmpty))
         .accessibilityIdentifier("journal-system-share")
     }
 
-    private struct ShareRequest: Equatable { let movie: Bool; let retry: Int }
+    private struct ShareRequest: Equatable { let movie: Bool; let multiple: Bool; let retry: Int }
 
-    @MainActor private func prepare(in directory: URL) async throws -> [JournalCard] {
+    @MainActor private func prepare(in directory: URL, continuous: Bool, includeAudio: Bool) async throws -> [JournalCard] {
         let reader = ModelContext(context.container)
         let keys = DayMemories.keys(for: picked)
         let photos = try reader.fetch(DayMemories.photos(for: keys))
@@ -210,10 +237,28 @@ struct JournalShare: View {
         await library.refresh(day, detail: nil, enabled: matchPhotos, assignedIDs: assigned)
         let decisions = try reader.fetch(DayMemories.decisions(for: Array(library.available.keys)))
         let source = DayLibraryContext(assets: library.assets, excluded: Set(decisions.compactMap(\.assetID)))
-        let cards = JournalCards(directory: directory, day: day.date)
+        let cards = JournalCards(directory: directory, day: day.date, continuous: continuous)
         try Task.checkCancellation()
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
+        let photosInOrder = layout.sections.flatMap(\.photos)
+        hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil }
+        let feature = photosInOrder.first(where: \.voiced) ?? photosInOrder.first
+        var lead: UIImage?
+        var excerpt: String?
+        var featureLabel: String?
+        if continuous {
+            if let feature { lead = await image(feature.photo) }
+            if lead != nil, let feature, let owner = layout.sections.first(where: { $0.photos.contains { $0.id == feature.id && $0.key == feature.key } }) {
+                var parts = [owner.title]
+                if let taken = feature.photo.taken { parts.append(taken.formatted(.dateTime.hour().minute())) }
+                if let seconds = feature.photo.saved?.voiceDuration { parts.append("原声 \(max(1, Int(seconds.rounded()))) 秒") }
+                featureLabel = parts.joined(separator: " · ")
+                if let text = feature.photo.saved?.voiceTranscript, !text.isEmpty {
+                    excerpt = String(text.prefix(52)) + (text.count > 52 ? "…" : "")
+                }
+            }
+        }
         let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
         let map = try await JournalRouteMap.prepare(route)
         try Task.checkCancellation()
@@ -221,11 +266,17 @@ struct JournalShare: View {
         let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
         routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
-                                     metrics: layout.routeMetrics + layout.mediaMetrics, map: map)
+                                     metrics: layout.routeMetrics + layout.mediaMetrics, map: map, lead: lead, excerpt: excerpt, featureLabel: featureLabel)
         for section in layout.sections {
             try Task.checkCancellation()
             try await cards.entry(section)
-            for row in section.photoRows {
+            var body = section
+            if lead != nil, let feature, body.photos.contains(where: { $0.id == feature.id && $0.key == feature.key }) {
+                body.photos.removeAll { $0.id == feature.id && $0.key == feature.key }
+                let fullText = feature.photo.saved?.voiceTranscript
+                try await cards.coverReference(fullText == excerpt ? nil : fullText)
+            }
+            for row in body.photoRows {
                 try Task.checkCancellation()
                 let first = await image(row.first.photo)
                 if let item = row.second {
@@ -234,13 +285,12 @@ struct JournalShare: View {
                 } else {
                     let saved = row.first.photo.saved
                     try await cards.photo(first, transcript: saved?.voiceTranscript, duration: saved?.voiceDuration,
-                                          audio: saved?.voiceAudio, entryName: section.title)
+                                          audio: includeAudio ? saved?.voiceAudio : nil, entryName: section.title)
                 }
             }
             await Task.yield()
         }
-        try await cards.finishPage()
-        return await cards.pages
+        return try await cards.finish()
     }
 
     private func image(_ photo: GalleryPhoto) async -> UIImage? {

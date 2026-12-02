@@ -1123,7 +1123,7 @@ final class ReviewUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
         XCTAssertFalse(app.buttons["有声视频"].exists)
-        XCTAssertTrue(app.images["日记第 1 张"].exists)
+        XCTAssertTrue(app.images["日记长图"].exists)
         share.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
@@ -1141,7 +1141,7 @@ final class ReviewUITests: XCTestCase {
         }
         app.buttons["保存"].tap()
         app.buttons["分享日记"].tap()
-        let map = app.images["日记第 1 张"]
+        let map = app.images["日记长图"]
         XCTAssertTrue(map.waitForExistence(timeout: 20))
         XCTAssertEqual(map.value as? String, "2 段行程，书店，球馆，公园，咖啡馆，1 段原声")
     }
@@ -1171,12 +1171,51 @@ final class ReviewUITests: XCTestCase {
         app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
         app.buttons["分享日记"].tap()
+        XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 15))
+        app.buttons["多张图片"].tap()
         let next = app.buttons["下一张"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         next.tap()
         XCTAssertTrue(app.images["日记第 2 张"].exists)
         app.buttons["只分享当前这张"].tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8))
+    }
+
+    func testOversizedJournalCanSwitchToCards() {
+        let app = launch(fixture: "long-share-day")
+        app.buttons["open-journal"].tap()
+        app.buttons["分享日记"].tap()
+        let change = app.buttons["改为多张图片"]
+        XCTAssertTrue(change.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["journal-system-share"].isEnabled)
+        change.tap()
+        XCTAssertTrue(app.buttons["下一张"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["journal-system-share"].isEnabled)
+    }
+
+    func testJournalRemembersImageFormatAndSharesOneLongImage() {
+        let app = launch(fixture: "photo-day")
+        func openShare() {
+            app.buttons["open-journal"].tap()
+            app.buttons["分享日记"].tap()
+        }
+        openShare()
+        let share = app.buttons["journal-system-share"]
+        XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 20))
+        XCTAssertEqual(share.label, "分享长图")
+        XCTAssertFalse(app.buttons["下一张"].exists)
+        share.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        openShare()
+        app.buttons["多张图片"].tap()
+        XCTAssertTrue(app.buttons["下一张"].waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        openShare()
+        XCTAssertTrue(app.buttons["下一张"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["多张图片"].isSelected)
     }
 
     func testJournalVoiceMoviePreviewAndShare() {

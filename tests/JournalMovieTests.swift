@@ -23,6 +23,38 @@ final class JournalMovieTests: XCTestCase {
         XCTAssertEqual(cancelled, 2)
     }
 
+    func testContinuousJPEGIncludesEveryStripAndBoundsItsSize() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let strips = try [UIColor.black, .white, .black].enumerated().map { i, color in
+            let url = directory.appending(path: "\(i).png")
+            let size = CGSize(width: 360, height: 900)
+            try UIGraphicsImageRenderer(size: size).pngData { ctx in
+                color.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }.write(to: url)
+            return (url: url, height: size.height)
+        }
+        let output = directory.appending(path: "journal.jpg")
+        try JournalLongImage.write(strips: strips, width: 360, background: .white, to: output)
+        let bytes = try Data(contentsOf: output)
+        XCTAssertEqual(Array(bytes.prefix(2)), [0xff, 0xd8])
+        let image = try XCTUnwrap(UIImage(data: bytes)?.cgImage)
+        XCTAssertEqual(image.width, 1080)
+        XCTAssertEqual(image.height, (2700 + 18) * 3)
+        for (i, bright) in [false, true, false].enumerated() {
+            let sample = try XCTUnwrap(image.cropping(to: CGRect(x: 50, y: (i * 900 + 350) * 3, width: 1, height: 1)))
+            guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return XCTFail("bitmap") }
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            XCTAssertEqual(ctx.data!.load(as: UInt8.self) > 128, bright)
+        }
+        XCTAssertEqual(JournalLongImage.scale(width: 360, height: 5500), 2)
+        XCTAssertThrowsError(try JournalLongImage.write(strips: [(output, 8100)], width: 360, background: .white, to: output))
+        XCTAssertEqual(try Data(contentsOf: output), bytes)
+    }
+
     func testVoiceAndSilenceCoverEveryCard() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
