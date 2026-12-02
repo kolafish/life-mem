@@ -1,0 +1,237 @@
+import SwiftUI
+
+private let journalAccent = Color(uiColor: JournalPalette.readingAccent)
+private let journalSheet = Color(uiColor: JournalPalette.readingSheet)
+
+struct JournalPaper: View {
+    let source: RouteReviewDay
+    let day: RouteReviewDay
+    let title: String
+    let dates: [RouteMemoryKey: [Date]]
+    let workouts: DayWorkoutPlacements
+    let independent: [DayWorkout]
+    let mapFocus: UUID
+    let playback: MemoPlayback
+    let open: (JournalPhoto) -> Void
+
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = JournalLayout(source: source, picked: day, title: title, dates: dates, memories: memories,
+                                   library: library, names: names, resolver: resolver, calendar: calendar)
+        let attached = layout.sections.map { workouts.journalItems(for: $0.entry, choices: health.choices) }
+        let included = attached.flatMap { $0 } + independent
+        let training = JournalMetric(label: "运动训练", value: "\(Set(included.map(\.id)).count) 次")
+        let metrics = layout.routeMetrics + [training, layout.voiceMetric]
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { dateline; Spacer(); span(layout, included) }
+                        VStack(alignment: .leading) { dateline; span(layout, included) }
+                    }
+                    Text(layout.coverTitle)
+                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if !layout.summary.isEmpty {
+                        Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
+                    }
+                    if !day.entries.isEmpty {
+                        VStack(spacing: 0) {
+                            RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
+                                .labelStyle(.iconOnly).allowsHitTesting(false).accessibilityHidden(true)
+                                .frame(height: 128).photoFrame(radius: 12)
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
+                                ForEach(metrics, id: \.label) { metric in
+                                    VStack(spacing: 3) {
+                                        Text(metric.value).font(.subheadline.weight(.semibold).monospacedDigit())
+                                        Text(metric.label).font(.caption2).foregroundStyle(.secondary)
+                                    }.accessibilityElement(children: .combine)
+                                }
+                            }.padding(.vertical, 10)
+                        }.padding(6).background(journalSheet, in: .rect(cornerRadius: 18))
+                            .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
+                            .padding(.top, 4)
+                    }
+                }.padding(.bottom, 22)
+
+                ForEach(Array(layout.sections.enumerated()), id: \.element.id) { index, section in
+                    ForEach(independent.filter { $0.interval.start < section.entry.startedAt &&
+                        (index == 0 || $0.interval.start >= layout.sections[index - 1].entry.startedAt) }) { item in
+                        JournalWorkoutTicket(item: item).padding(.bottom, 14)
+                    }
+                    sectionView(section, attached: attached[index])
+                }
+                ForEach(independent.filter { item in day.entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
+                    JournalWorkoutTicket(item: item).padding(.bottom, 14)
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 18)
+            .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: JournalPalette.readingPaper))
+    }
+
+    private var dateline: some View {
+        Text(day.date.formatted(title.isEmpty ? .dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN")) :
+                                    .dateTime.year().month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
+            .font(.caption.weight(.semibold)).tracking(1).foregroundStyle(journalAccent).fixedSize()
+    }
+
+    private func span(_ layout: JournalLayout, _ included: [DayWorkout]) -> some View {
+        Text(layout.span(workouts: included.map(\.interval)) ?? "")
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+    }
+
+    @ViewBuilder private func sectionView(_ section: JournalSection, attached: [DayWorkout]) -> some View {
+        let title = Text(section.title).accessibilityIdentifier("journal-entry-title")
+        let time = Text(section.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        switch section.weight(hasWorkout: !attached.isEmpty) {
+        case .chapter:
+            VStack(alignment: .leading, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        title.fixedSize(); Spacer(minLength: 8); time.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) { title; time }
+                }.font(.system(.title3, design: .serif, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                ForEach(attached) { JournalWorkoutTicket(item: $0) }
+                ForEach(Array(section.notes.enumerated()), id: \.offset) { _, note in
+                    Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
+                }
+                ForEach(section.photoRows) { row in
+                    JournalPhotoSpread(row: row, playback: playback, open: open)
+                }
+            }.padding(.vertical, 10).padding(.bottom, 6)
+        case .stop:
+            ViewThatFits(in: .horizontal) {
+                HStack { title.fixedSize(); Spacer(); time.fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { title; time }
+            }
+            .font(.system(.headline, design: .serif))
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(journalSheet.opacity(0.75), in: .rect(cornerRadius: 12))
+            .padding(.vertical, 6)
+        case .passage:
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: section.home ? "house" : "arrow.turn.down.right")
+                    .font(.caption2).foregroundStyle(journalAccent).accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { time.fixedSize(); title.fixedSize(); Text(section.detail).fixedSize() }
+                    VStack(alignment: .leading, spacing: 3) {
+                        time; title
+                        if !section.detail.isEmpty { Text(section.detail) }
+                    }
+                }
+            }.font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)
+        }
+    }
+}
+
+private struct JournalWorkoutTicket: View {
+    let item: DayWorkout
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { identity.fixedSize(); Spacer(minLength: 4); metrics.fixedSize() }
+            VStack(alignment: .leading, spacing: 8) { identity; metrics }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(journalSheet, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(journalAccent.opacity(0.22), lineWidth: 0.75) }
+        .accessibilityElement(children: .combine).accessibilityIdentifier("journal-workout")
+    }
+
+    private var identity: some View {
+        HStack(spacing: 10) {
+            Image(systemName: item.workout.symbol).foregroundStyle(journalAccent)
+                .font(.title3).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.workout.title).font(.system(.headline, design: .serif))
+                Text(clockRange(item.interval.start, item.interval.end))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let name = item.nearbyStay?.name {
+                    Text("同期地点 · \(name)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var metrics: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(item.durationLabel).font(.system(.title3, design: .serif, weight: .semibold))
+                .monospacedDigit().foregroundStyle(journalAccent)
+            if item.fullWorkout, let distance = item.workout.meters {
+                Text(routeDistance(distance)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct JournalPhotoSpread: View {
+    let row: JournalPhotoRow
+    let playback: MemoPlayback
+    let open: (JournalPhoto) -> Void
+
+    var body: some View {
+        if row.halfWidth {
+            HStack(alignment: .top, spacing: 8) {
+                image(row.first, grid: true)
+                if let second = row.second { image(second, grid: true) }
+                else { Color.clear.frame(maxWidth: .infinity) }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                image(row.first, grid: false)
+                if let saved = row.first.photo.saved, let duration = saved.voiceDuration {
+                    MemoPlayButton(playback: playback, id: saved.id.uuidString, duration: duration, journal: true) { saved.voiceAudio }
+                    if let words = saved.voiceTranscript, !words.isEmpty {
+                        Text("“\(words)”").font(.system(.body, design: .serif)).lineSpacing(4)
+                            .textSelection(.enabled).padding(.horizontal, 8).padding(.bottom, 6)
+                            .accessibilityLabel("语音转写，\(words)")
+                    }
+                }
+            }.padding(6).background(journalSheet, in: .rect(cornerRadius: 16))
+                .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
+        }
+    }
+
+    private func image(_ item: JournalPhoto, grid: Bool) -> some View {
+        let photo = item.photo
+        return Button { open(item) } label: {
+            Group {
+                if photo.asset == nil && photo.saved?.thumbnail == nil {
+                    Label("照片当前不可用", systemImage: "photo")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                } else {
+                    Color.clear.aspectRatio(grid ? 1.25 : 1.55, contentMode: .fit)
+                        .overlay {
+                            if let asset = photo.asset {
+                                LibraryImage(asset: asset, fullSize: false, previewPixels: grid ? 540 : 1000)
+                            } else if let data = grid ? photo.saved?.thumbnail : photo.saved?.image, let uiImage = UIImage(data: data) {
+                                Image(uiImage: uiImage).resizable().scaledToFill()
+                            }
+                        }.clipped()
+                        .overlay(alignment: .topTrailing) {
+                            if item.voiced, let time = photo.taken {
+                                Text(time, format: .dateTime.hour().minute())
+                                    .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(.black.opacity(0.54), in: .capsule).padding(8)
+                            }
+                        }
+                }
+            }
+            .background(journalAccent.opacity(0.06))
+            .photoFrame(radius: grid ? 8 : 10).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("查看照片和语音留言")
+    }
+}

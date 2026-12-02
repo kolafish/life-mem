@@ -36,6 +36,8 @@
 		AA0000000000000000000459 /* JournalEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000359 /* JournalEditor.swift */; };
 		AA0000000000000000000460 /* JournalShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000360 /* JournalShare.swift */; };
 		AA0000000000000000000461 /* JournalCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000361 /* JournalCards.swift */; };
+		AA0000000000000000000E81 /* JournalLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000D81 /* JournalLayout.swift */; };
+		AA0000000000000000000E82 /* JournalPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000D82 /* JournalPaper.swift */; };
 		AA0000000000000000000462 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA0000000000000000000456 /* DailyJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000356 /* DailyJournal.swift */; };
 		AA0000000000000000000457 /* PhotoVoiceMemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000357 /* PhotoVoiceMemo.swift */; };
@@ -109,6 +111,8 @@
 		AA0000000000000000000359 /* JournalEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000360 /* JournalShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalShare.swift; sourceTree = "<group>"; };
 		AA0000000000000000000361 /* JournalCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalCards.swift; sourceTree = "<group>"; };
+		AA0000000000000000000D81 /* JournalLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalLayout.swift; sourceTree = "<group>"; };
+		AA0000000000000000000D82 /* JournalPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalPaper.swift; sourceTree = "<group>"; };
 		AA0000000000000000000362 /* JournalMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalMovie.swift; sourceTree = "<group>"; };
 		AA0000000000000000000356 /* DailyJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyJournal.swift; sourceTree = "<group>"; };
 		AA0000000000000000000357 /* PhotoVoiceMemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoVoiceMemo.swift; sourceTree = "<group>"; };
@@ -207,6 +211,8 @@
 				AA0000000000000000000359 /* JournalEditor.swift */,
 				AA0000000000000000000360 /* JournalShare.swift */,
 				AA0000000000000000000361 /* JournalCards.swift */,
+				AA0000000000000000000D81 /* JournalLayout.swift */,
+				AA0000000000000000000D82 /* JournalPaper.swift */,
 				AA0000000000000000000362 /* JournalMovie.swift */,
 				AA0000000000000000000356 /* DailyJournal.swift */,
 				AA0000000000000000000357 /* PhotoVoiceMemo.swift */,
@@ -338,6 +344,8 @@
 				AA0000000000000000000459 /* JournalEditor.swift in Sources */,
 				AA0000000000000000000460 /* JournalShare.swift in Sources */,
 				AA0000000000000000000461 /* JournalCards.swift in Sources */,
+				AA0000000000000000000E81 /* JournalLayout.swift in Sources */,
+				AA0000000000000000000E82 /* JournalPaper.swift in Sources */,
 				AA0000000000000000000462 /* JournalMovie.swift in Sources */,
 				AA0000000000000000000456 /* DailyJournal.swift in Sources */,
 				AA0000000000000000000457 /* PhotoVoiceMemo.swift in Sources */,

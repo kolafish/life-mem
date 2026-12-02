@@ -9,11 +9,15 @@ struct DayWorkout: Identifiable {
     var placement: WorkoutPlacement?
     var nearbyStay: (id: Date, name: String?)?
 
-    var metrics: String {
-        if interval.start == workout.start && interval.end == workout.end { return workout.metrics }
+    var fullWorkout: Bool { interval.start == workout.start && interval.end == workout.end }
+
+    var durationLabel: String {
+        if fullWorkout { return routeDuration(workout.duration) }
         if let duration = workout.timing.duration(on: day) { return "当天训练 · \(routeDuration(duration))" }
         return "跨日训练 · 全程 \(routeDuration(workout.duration))"
     }
+
+    var metrics: String { fullWorkout ? workout.metrics : durationLabel }
 
     static func on(_ date: Date, among workouts: [HealthWorkout], calendar: Calendar) -> [Self] {
         guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
@@ -161,7 +165,6 @@ struct WorkoutTimelineCard: View {
 
 struct WorkoutHeadline: View {
     let item: DayWorkout
-    var journal = false
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 34
 
     var body: some View {
@@ -174,7 +177,7 @@ struct WorkoutHeadline: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.workout.title)
-                    .font(.system(.headline, design: journal ? .serif : .default))
+                    .font(.headline)
                 Text(item.metrics).font(.subheadline.weight(.medium)).monospacedDigit()
                 Text(clockRange(item.interval.start, item.interval.end))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)

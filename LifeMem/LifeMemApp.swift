@@ -654,7 +654,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "voice-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "voice-day", "arrival-photo", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -714,7 +714,7 @@ enum ReviewTestFixture {
                            for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
         }
         try context.save()
-        if scenario == "photo-day" || scenario == "voice-day" {
+        if ["photo-day", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []
             let audio = try sampleRecording(in: directory)
@@ -733,9 +733,19 @@ enum ReviewTestFixture {
                     UIColor.systemTeal.setFill()
                     frame.fill(CGRect(x: 0, y: 0, width: 180, height: 120))
                 }
+                if scenario == "arrival-photo" {
+                    let photo = MemoryPhoto(memory: memory, assetID: nil)
+                    photo.image = sample
+                    photo.thumbnail = sample
+                    photo.taken = entry.endedAt
+                    photo.setVoice(audio: audio, duration: 4, transcript: "抵达时的留言")
+                    context.insert(photo)
+                    try context.save()
+                    return
+                }
                 memory.text = "窗外的树影一路向后退。"
                 memory.draft = "未发布的草稿"
-                for offset in [0.0, 5.0] {
+                for offset in [0.0, 5.0, 10.0] {
                     let photo = MemoryPhoto(memory: memory, assetID: nil)
                     photo.image = sample
                     photo.thumbnail = sample
