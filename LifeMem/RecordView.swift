@@ -12,7 +12,6 @@ struct RecordView: View {
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
-    @Environment(\.openURL) private var openURL
     @State private var expandedStays = Set<Date>()
     @State private var focusedEntry: FocusedEntry?
     @State private var routeToDiscard: RecordedRoute?
@@ -62,7 +61,7 @@ struct RecordView: View {
                     itinerary
                 }
                 .routeCard()
-                settingsCard
+                LocationPermissionHint(recorder: recorder)
             }
             .padding(RouteStyle.pageMargin)
         }
@@ -196,42 +195,6 @@ struct RecordView: View {
         }
     }
 
-    private var settingsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("自动记录（试用）", isOn: Binding(
-                get: { recorder.automaticEnabled }, set: { recorder.setAutomatic($0) }
-            ))
-            .disabled(recorder.state != .idle || recorder.isDeletingRoute)
-            Text(recorder.state == .idle
-                 ? "允许「使用 App 期间」定位后，可以锁屏自动记录。"
-                 : "结束当前手动记录后可以开启。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            if recorder.automaticEnabled && recorder.canUpgradeVisitPermission {
-                Text("允许「始终」定位后，iPhone 也能在后台记录停留和离开。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button(recorder.requestedVisitPermission ? "在设置中允许始终定位" : "允许始终定位") {
-                    if recorder.requestedVisitPermission {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    } else { recorder.requestVisitPermission() }
-                }
-            }
-            if recorder.automaticNeedsSettings || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
-                Divider()
-                Label(recorder.automaticNeedsSettings ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button("打开系统设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
-                .frame(minHeight: 44)
-            }
-        }
-        .routeCard()
-    }
-
     private enum Row: Identifiable {
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
@@ -305,20 +268,20 @@ struct RecordView: View {
     private var statusDetail: String {
         if recorder.automaticEnabled {
             if recorder.automaticNeedsSettings { return "授权后将自动开始监听。" }
-            if recorder.locationUnavailable { return "正在等待可用的定位信号。" }
+            if recorder.locationUnavailable { return "正在等待定位信号。" }
             if recorder.automaticTrips.route?.isFinished == false { return "路线正在保存到这台 iPhone 上。" }
             return "可以锁屏。检测到移动后会保存路线。"
         }
         return switch recorder.state {
-        case .idle: "开始后可以锁屏。路线保存在这台 iPhone 上。"
+        case .idle: "锁屏后也能继续记录。"
         case .requestingPermission: "允许使用期间访问位置后，记录会自动开始。"
         case .recording:
-            if recorder.locationUnavailable { "正在等待可用的定位信号。" }
+            if recorder.locationUnavailable { "正在等待定位信号。" }
             else if recorder.activeRoute?.pointCount == 0 { "正在寻找第一个定位点。" }
             else { "当前活动 · \(recorder.mode.title)" }
         case .paused:
-            if recorder.recoveredUnfinishedRoute { "这条记录尚未结束。继续后会从新的位置开始一段路线。" }
-            else { "已采集的定位点已保存。继续后会从新的位置开始一段路线。" }
+            if recorder.recoveredUnfinishedRoute { "这条记录尚未结束，继续可接着记录。" }
+            else { "路线已保存，继续可记录新段。" }
         }
     }
 

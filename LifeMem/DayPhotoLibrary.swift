@@ -140,41 +140,47 @@ extension EnvironmentValues {
     }
 }
 
-struct DayPhotoControls: View {
-    @Environment(\.openURL) private var openURL
+struct PendingDayPhotosButton: View {
     @Environment(\.dayLibrary) private var libraryContext
-    @Binding var enabled: Bool
-    let library: DayPhotoLibrary
     @State private var choose = false
+
+    var body: some View {
+        let count = libraryContext.pending().count
+        if count > 0 {
+            Button("待选照片（\(count)）") { choose = true }
+                .sheet(isPresented: $choose) { PendingPhotoPicker(destination: nil) }
+        }
+    }
+}
+
+struct PhotoAssociationSettings: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("matchDayPhotos") private var enabled = false
+    @State private var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var permission = false
     @State private var denied = false
 
     var body: some View {
-        let pending = libraryContext.pending()
-        HStack {
-            if enabled && (library.authorization == .authorized || library.authorization == .limited) {
-                Menu {
-                    Button("关闭自动关联") { enabled = false }
-                    if library.authorization == .limited {
-                        Button("管理可见照片") { settings() }
-                    }
-                } label: {
-                    Label(library.authorization == .limited ? "已关联可见照片" : "已关联当天照片", systemImage: "photo.on.rectangle")
-                }
-                Spacer()
-                if !pending.isEmpty { Button("待选照片（\(pending.count)）") { choose = true } }
-            } else {
-                Button { permission = true } label: { Label("显示当天照片", systemImage: "photo.on.rectangle") }
+        Group {
+            Toggle("自动关联当天照片", isOn: Binding(get: {
+                enabled && (status == .authorized || status == .limited)
+            }, set: { value in
+                if value { permission = true } else { enabled = false }
+            }))
+            if status == .limited {
+                Button("管理可见照片") { settings() }
             }
         }
-        .font(.subheadline)
-        .frame(minHeight: 44)
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { status = PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+        }
         .alert("关联当天拍摄的照片？", isPresented: $permission) {
             Button("取消", role: .cancel) {}
             Button("继续") {
                 Task {
-                    let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-                    if status == .authorized || status == .limited { enabled = true; library.revision &+= 1 }
+                    status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                    if status == .authorized || status == .limited { enabled = true }
                     else { denied = true }
                 }
             }
@@ -183,9 +189,7 @@ struct DayPhotoControls: View {
             Button("好", role: .cancel) {}
             Button("打开设置") { settings() }
         } message: { Text("仍可在停留或行程中手选照片。") }
-        .sheet(isPresented: $choose) {
-            PendingPhotoPicker(destination: nil)
-        }
+
     }
 
     private func settings() {

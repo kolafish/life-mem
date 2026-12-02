@@ -16,6 +16,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private(set) var activeRoute: RecordedRoute?
     private(set) var recoveredUnfinishedRoute = false
     private(set) var isDeletingRoute = false
+    private(set) var locationAccessDenied = false
     private(set) var needsPreciseLocation = false
     private(set) var locationUnavailable = false
     var notice: String?
@@ -276,6 +277,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        locationAccessDenied = manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
         if automaticEnabled {
             updateAutomaticAuthorization()
             return

@@ -13,6 +13,7 @@
 		AA0000000000000000000013 /* RouteRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* RouteRecorder.swift */; };
 		AA0000000000000000000B13 /* AutomaticTrips.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B03 /* AutomaticTrips.swift */; };
 		AA0000000000000000000014 /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* RecordView.swift */; };
+		D9A2C7289D6D496193DA60E0 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */; };
 		AA0000000000000000000015 /* RouteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* RouteViews.swift */; };
 		AA0000000000000000000018 /* PlaceNamingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* PlaceNamingView.swift */; };
 		AA0000000000000000000019 /* PlaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* PlaceResolver.swift */; };
@@ -78,6 +79,7 @@
 		AA0000000000000000000003 /* RouteRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRecorder.swift; sourceTree = "<group>"; };
 		AA0000000000000000000B03 /* AutomaticTrips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticTrips.swift; sourceTree = "<group>"; };
 		AA0000000000000000000004 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
+		41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* RouteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteViews.swift; sourceTree = "<group>"; };
 		AA0000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* LifeMem.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LifeMem.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -164,6 +166,7 @@
 				AA0000000000000000000003 /* RouteRecorder.swift */,
 				AA0000000000000000000B03 /* AutomaticTrips.swift */,
 				AA0000000000000000000004 /* RecordView.swift */,
+				41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */,
 				AA0000000000000000000005 /* RouteViews.swift */,
 				AA0000000000000000000341 /* RouteInsightCards.swift */,
 				AA0000000000000000000340 /* RouteInsights.swift */,
@@ -290,6 +293,7 @@
 				AA0000000000000000000013 /* RouteRecorder.swift in Sources */,
 				AA0000000000000000000B13 /* AutomaticTrips.swift in Sources */,
 				AA0000000000000000000014 /* RecordView.swift in Sources */,
+				D9A2C7289D6D496193DA60E0 /* SettingsView.swift in Sources */,
 				AA0000000000000000000015 /* RouteViews.swift in Sources */,
 				AA0000000000000000000441 /* RouteInsightCards.swift in Sources */,
 				AA0000000000000000000440 /* RouteInsights.swift in Sources */,
@@ -387,7 +391,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 72;
+				CURRENT_PROJECT_VERSION = 76;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -407,7 +411,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 72;
+				CURRENT_PROJECT_VERSION = 76;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
