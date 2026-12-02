@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreLocation
 import Foundation
 import SwiftData
@@ -528,6 +529,55 @@ struct VisitMonitoringPeriod {
     }
 }
 
+// Recognize a redelivery without keeping the deleted coordinates or visit times.
+@Model
+final class RemovedVisitReceipt {
+    var sessionStart: Date
+    private var salt: String
+    private var arrival: String?
+    private var departure: String?
+    private var site: String
+
+    private static func digest(_ value: String, salt: String) -> String {
+        Data(SHA256.hash(data: Data((salt + "/" + value).utf8))).base64EncodedString()
+    }
+
+    // Earth-centered cells also work near the date line and at the poles.
+    private static func cell(_ coordinate: CLLocationCoordinate2D) -> [Int] {
+        let lat = coordinate.latitude * .pi / 180, lon = coordinate.longitude * .pi / 180
+        return [cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat)].map { Int(floor($0 * 6_371_000 / 400)) }
+    }
+
+    private static func edge(_ time: Date, _ salt: String) -> String {
+        digest(String(Int64(time.timeIntervalSinceReferenceDate.rounded())), salt: salt)
+    }
+
+    init(_ visit: RecordedVisit) {
+        let salt = UUID().uuidString
+        self.salt = salt
+        sessionStart = visit.sessionStart
+        arrival = visit.arrivalDate.map { Self.edge($0, salt) }
+        departure = visit.departureDate.map { Self.edge($0, salt) }
+        let c = Self.cell(.init(latitude: visit.latitude, longitude: visit.longitude))
+        site = Self.digest("\(c[0]),\(c[1]),\(c[2])", salt: salt)
+    }
+
+    func matches(start: Date?, end: Date?, coordinate: CLLocationCoordinate2D) -> Bool {
+        func matches(_ date: Date?, _ token: String?) -> Bool {
+            guard let date, let token else { return false }
+            return (-5...5).contains { Self.edge(date.addingTimeInterval(Double($0)), salt) == token }
+        }
+        guard matches(start, arrival) || matches(end, departure) else { return false }
+        let c = Self.cell(coordinate)
+        for x in -1...1 {
+            for y in -1...1 {
+                for z in -1...1 where Self.digest("\(c[0]+x),\(c[1]+y),\(c[2]+z)", salt: salt) == site { return true }
+            }
+        }
+        return false
+    }
+}
+
 @Model
 final class RecordedVisit {
     var editRevision: UUID?
@@ -561,6 +611,16 @@ final class RecordedVisit {
         automatic && authorization == .authorizedAlways
     }
 
+    @MainActor static func remove(id: UUID, from container: ModelContainer) throws {
+        let writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return }
+        writer.insert(RemovedVisitReceipt(visit))
+        writer.delete(visit)
+        try writer.save()
+        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+    }
+
     // CLVisit uses distantPast / distantFuture for boundaries the system hasn't observed.
     @MainActor @discardableResult
     static func receive(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D,
@@ -569,22 +629,38 @@ final class RecordedVisit {
         guard CLLocationCoordinate2DIsValid(coordinate), (0...200).contains(accuracy) else { return nil }
         let start = arrival == .distantPast || arrival < sessionStart ? nil : arrival
         let end = departure == .distantFuture ? nil : departure
-        guard let latest = end ?? start, latest >= sessionStart, latest <= receivedAt,
+        guard let latest = end ?? start, latest >= sessionStart, latest <= receivedAt.addingTimeInterval(5),
               arrival <= departure else { return nil }
 
-        let descriptor = FetchDescriptor<RecordedVisit>(predicate: #Predicate {
-            $0.sessionStart == sessionStart && ($0.arrivalDate == start || $0.departureDate == end)
+        let lower = start?.addingTimeInterval(-5) ?? .distantFuture
+        let upper = start?.addingTimeInterval(5) ?? .distantFuture
+        let descriptor = FetchDescriptor<RecordedVisit>(predicate: #Predicate { row in
+            row.sessionStart == sessionStart &&
+                ((row.arrivalDate.flatMap { lower <= $0 && $0 <= upper } ?? false) || (end != nil && row.departureDate == end))
         })
-        let nearby = try context.fetch(descriptor).filter { visit in
-            let site = CLLocation(latitude: visit.latitude, longitude: visit.longitude)
-            return site.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
-                <= max(60, accuracy + visit.horizontalAccuracy)
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let nearby = try context.fetch(descriptor).filter {
+            location.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) <= max(60, accuracy + $0.horizontalAccuracy)
         }
-        let existing = nearby.first {
-            (start != nil && $0.arrivalDate == start) || (end != nil && $0.departureDate == end)
+        func compatibleArrival(_ row: RecordedVisit) -> Bool {
+            guard let start, let original = row.arrivalDate else { return true }
+            return abs(original.timeIntervalSince(start)) <= 5
         }
+        let exact = nearby.filter { row in
+            if let end, row.departureDate == end { return compatibleArrival(row) }
+            return start != nil && row.arrivalDate == start && (end == nil || row.departureDate == nil)
+        }
+        let approximate = nearby.filter { row in
+            guard let start, row.arrivalDate != nil, compatibleArrival(row) else { return false }
+            if end != nil { return row.departureDate == nil }
+            return row.departureDate.map { start < $0 } ?? false
+        }
+        let existing = exact.count == 1 ? exact.first : nil
+        let receipts = try context.fetch(FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == sessionStart }))
+        if existing == nil, receipts.contains(where: { $0.matches(start: start, end: end, coordinate: coordinate) }) { return nil }
+        let match = existing ?? (exact.isEmpty && approximate.count == 1 ? approximate.first : nil)
         let visit: RecordedVisit
-        if let existing {
+        if let existing = match {
             visit = existing
             if existing.arrivalDate == nil { existing.arrivalDate = start }
             if let end { existing.departureDate = end }

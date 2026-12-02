@@ -97,6 +97,28 @@ struct RouteChecks {
         for status: CLAuthorizationStatus in [.denied, .notDetermined, .restricted] {
             precondition(!RecordedVisit.shouldMonitor(automatic: true, authorization: status))
         }
+        let lateStart = end.addingTimeInterval(300)
+        func callback(_ offset: Double, _ departure: Date, coordinate: CLLocationCoordinate2D = .init(latitude: 0, longitude: 0)) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: lateStart.addingTimeInterval(offset), departure: departure, coordinate: coordinate,
+                                      accuracy: 10, receivedAt: lateStart.addingTimeInterval(590), sessionStart: start, in: context)
+        }
+        let arrivalOnly = try callback(0, .distantFuture)!
+        let finish = lateStart.addingTimeInterval(594)
+        let completion = try callback(2, finish)
+        precondition(completion?.id == arrivalOnly.id && completion?.departureDate == finish)
+        let key = RouteMemoryKey(owner: arrivalOnly.id, start: lateStart)
+        try key.update(in: context.container) { memory, writer in
+            memory.text = "停留笔记"
+            _ = try memory.attachment(for: "synthetic-asset", in: writer)
+        }
+        try RecordedVisit.remove(id: arrivalOnly.id, from: context.container)
+        let reader = ModelContext(context.container)
+        let value = key.value
+        let notes = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value }))
+        let photos = try reader.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.assetID == "synthetic-asset" }))
+        let replayed = try callback(3, finish)
+        let distinct = try callback(30, .distantFuture)
+        precondition(notes.isEmpty && photos.isEmpty && replayed == nil && distinct != nil)
         let suite = UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -125,7 +147,7 @@ struct RouteChecks {
 
     @MainActor
     private static func checkArchiveEvidence(at start: Date) throws {
-        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self,
+        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         func route(_ offset: Double, _ samples: [Sample]) -> RecordedRoute {

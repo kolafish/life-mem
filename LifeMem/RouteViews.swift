@@ -108,27 +108,46 @@ struct RouteArchiveView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \RecordedRoute.startedAt, order: .reverse)
     private var routes: [RecordedRoute]
+    @Environment(\.modelContext) private var context
+    @Query(sort: \RecordedVisit.receivedAt, order: .reverse) private var visits: [RecordedVisit]
+    @State private var visitToDelete: RecordedVisit?
     @State private var routeToDelete: RecordedRoute?
     @State private var deleteFailed = false
 
     var body: some View {
         Group {
-            if routes.isEmpty {
+            if routes.isEmpty && visits.isEmpty {
                 ContentUnavailableView("没有可管理的记录", systemImage: "tray")
             } else {
-                List(routes) { route in
-                    NavigationLink {
-                        RouteDetailView(route: route)
-                    } label: {
-                        ReviewTextRow(
-                            title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
-                            detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
-                        )
+                List {
+                    Section("路线") {
+                        ForEach(routes) { route in
+                            NavigationLink {
+                                RouteDetailView(route: route)
+                            } label: {
+                                ReviewTextRow(
+                                    title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
+                                    detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
+                                )
+                            }
+                            .swipeActions(allowsFullSwipe: false) {
+                                if recorder.canDelete(route) {
+                                    Button(role: .destructive) { routeToDelete = route } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
                     }
-                    .swipeActions(allowsFullSwipe: false) {
-                        if recorder.canDelete(route) {
-                            Button(role: .destructive) { routeToDelete = route } label: {
-                                Label("删除", systemImage: "trash")
+                    if !visits.isEmpty {
+                        Section("系统停留") {
+                            ForEach(visits) { visit in
+                                ReviewTextRow(title: (visit.arrivalDate ?? visit.departureDate ?? visit.receivedAt).formatted(date: .abbreviated, time: .shortened),
+                                              detail: visit.departureDate.map { "离开 · " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "尚未收到离开时间")
+                                    .accessibilityIdentifier("managed-system-visit")
+                                    .swipeActions(allowsFullSwipe: false) {
+                                        Button(role: .destructive) { visitToDelete = visit } label: { Label("删除", systemImage: "trash") }
+                                    }
                             }
                         }
                     }
@@ -152,7 +171,18 @@ struct RouteArchiveView: View {
         } message: { _ in
             Text("这条路线及其所有日期的定位点将从手机中删除。")
         }
-        .alert("暂时无法删除路线", isPresented: $deleteFailed) {
+        .confirmationDialog("删除这次系统停留？", isPresented: Binding(
+            get: { visitToDelete != nil }, set: { if !$0 { visitToDelete = nil } }
+        ), titleVisibility: .visible, presenting: visitToDelete) { visit in
+            Button("删除系统停留", role: .destructive) {
+                do { try RecordedVisit.remove(id: visit.id, from: context.container) }
+                catch { deleteFailed = true }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("同时删除保存在这次系统停留上的笔记、照片和语音。GPS 路线会保留。")
+        }
+        .alert("暂时无法删除记录", isPresented: $deleteFailed) {
             Button("好", role: .cancel) {}
         } message: {
             Text("请检查设备的可用存储空间后重试。")

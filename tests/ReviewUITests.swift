@@ -414,6 +414,22 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.exists, app.debugDescription)
     }
 
+    func testDeleteSystemVisitFromManagement() {
+        let app = launch(fixture: "system-only-visit")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["设置"].tap()
+        scrollTo(app.buttons["管理记录"], in: app)
+        app.buttons["管理记录"].tap()
+        app.cells.firstMatch.swipeLeft()
+        app.buttons["删除"].tap()
+        app.buttons["删除系统停留"].tap()
+        XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5), app.debugDescription)
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
+    }
+
     func testSystemVisitWithoutGPSCanBeNamedAndReopened() {
         let app = launch(fixture: "system-only-visit")
         func openDay() {
