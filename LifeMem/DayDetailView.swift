@@ -94,16 +94,21 @@ struct RouteDayReviewView: View {
                         if drag.translation.height > 60 { expandedMap = true }
                     })
                     List {
-                        DailySummaryCard(day: day)
-                        PendingDayPhotosButton()
-                        DayTimelineList(date: day.date, day: day, expandedStays: .constant([]), workoutStays: todayStays, includeWorkouts: currentReview != nil) { entry in
-                            TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
-                            } nameTarget: { namingTarget = $0 }
+                        Group {
+                            DailySummaryCard(day: day)
+                            PendingDayPhotosButton()
+                            DayTimelineList(date: day.date, day: day, expandedStays: .constant([]), workoutStays: todayStays, includeWorkouts: currentReview != nil) { entry in
+                                TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
+                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
+                                } nameTarget: { namingTarget = $0 }
+                            }
                         }
+                        .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .buttonStyle(.borderless)
                     .environment(\.defaultMinListRowHeight, 0)
                 }
@@ -190,7 +195,7 @@ struct RouteDayReviewView: View {
         }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(RouteStyle.page)
         .toolbar {
             if currentReview != nil {
                 ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day) }

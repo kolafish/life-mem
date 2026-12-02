@@ -79,9 +79,9 @@ struct DayTimelineList<EntryRow: View>: View {
             }
             ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap) }
         } else if loading {
-            ProgressView("正在读取今天的行程")
+            ProgressView(calendar.isDateInToday(date) ? "正在读取今天的行程" : "正在读取当天的行程")
         } else {
-            Label("今天还没有行程", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            Label(calendar.isDateInToday(date) ? "今天还没有行程" : "这一天没有行程", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
     }

@@ -280,7 +280,7 @@ struct AnalyticsView: View {
 
     private func travelEfficiency(_ patterns: [RouteBehavior.RoutePattern]) -> some View {
         let pattern = patterns.first { $0.id == selectedPattern } ?? patterns.first
-        return analyticsCard("通行效率") {
+        return analyticsSection("通行效率") {
             if let pattern {
                 if patterns.count > 1 {
                     Picker("路线", selection: Binding(get: { pattern.id }, set: { selectedPattern = $0 })) {
@@ -298,10 +298,10 @@ struct AnalyticsView: View {
                     RuleMark(x: .value("出发小时", item.hour),
                              yStart: .value("最短耗时", item.fastest / 60),
                              yEnd: .value("最长耗时", item.slowest / 60))
-                        .foregroundStyle(.indigo.opacity(0.5))
+                        .foregroundStyle(RouteStyle.accent.opacity(0.5))
                         .accessibilityHidden(true)
                     PointMark(x: .value("出发小时", item.hour), y: .value("中位耗时", item.median / 60))
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(RouteStyle.accent)
                         .symbolSize(40)
                         .accessibilityLabel("\(clockHour(item.hour)) 出发，\(item.count) 次")
                         .accessibilityValue(routeDuration(item.median))
@@ -328,7 +328,7 @@ struct AnalyticsView: View {
     }
 
     private func homeRoutine(_ routine: [RouteBehavior.RoutinePoint]) -> some View {
-        analyticsCard("离家与回家") {
+        analyticsSection("离家与回家") {
             Chart(routine) { item in
                 PointMark(
                     x: .value("日期", item.day, unit: .day),
@@ -339,7 +339,7 @@ struct AnalyticsView: View {
                 .accessibilityLabel("\(item.day.formatted(date: .abbreviated, time: .omitted))，\(item.kind.rawValue)")
                 .accessibilityValue(item.time.formatted(date: .omitted, time: .shortened))
             }
-            .chartForegroundStyleScale(["首次离家": Color.teal, "末次回家": Color.indigo])
+            .chartForegroundStyleScale(["首次离家": RouteStyle.stay, "末次回家": RouteStyle.accent])
             .chartYScale(domain: 0...24)
             .chartYAxis {
                 AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 24.0]) { value in
@@ -406,7 +406,7 @@ struct AnalyticsView: View {
                     GeometryReader { geometry in
                         Capsule().fill(Color.primary.opacity(0.09))
                             .overlay(alignment: .leading) {
-                                Capsule().fill(names.category(for: coordinate)?.mapColor ?? .teal)
+                                Capsule().fill(names.category(for: coordinate)?.mapColor ?? RouteStyle.stay)
                                     .frame(width: maximum > 0 ? geometry.size.width * value / maximum : 0)
                             }
                     }
@@ -424,9 +424,12 @@ struct AnalyticsView: View {
 }
 
 func analyticsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    analyticsSection(title, content: content).routeCard()
+}
+
+private func analyticsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 12) {
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
         content()
     }
-    .routeCard()
 }

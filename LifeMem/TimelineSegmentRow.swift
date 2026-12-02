@@ -38,11 +38,14 @@ struct TimelineSegmentRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(title(for: entry)).font(.body.weight(.medium))
+                                Text(title(for: entry)).font(.body.weight(.medium)).fixedSize()
                                 Spacer(minLength: 6)
+                                entryTime.fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(title(for: entry)).font(.body.weight(.medium))
                                 entryTime
-                            }.fixedSize(horizontal: true, vertical: false)
-                            VStack(alignment: .leading) { Text(title(for: entry)); entryTime }
+                            }
                         }
                         HStack {
                             if let stay = entry.stay {
@@ -54,7 +57,7 @@ struct TimelineSegmentRow: View {
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
