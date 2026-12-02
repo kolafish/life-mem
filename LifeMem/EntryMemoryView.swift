@@ -64,7 +64,7 @@ struct EntryMemoryView: View {
     let key: RouteMemoryKey
     let title: String
     let time: String
-    let selected: Bool
+    var compact = false
     @Environment(\.dayMemories) private var memories
     @Environment(\.modelContext) private var context
     @State private var readFailed = false
@@ -73,17 +73,17 @@ struct EntryMemoryView: View {
     var body: some View {
         let memory = memories.notes[key.value]
         let note = memory?.text ?? ""
-        EntryPhotosView(entry: entry, key: key, selected: selected)
-        if selected || !note.isEmpty || memory?.draft != nil {
+        if compact || !note.isEmpty || memory?.draft != nil {
             Button(action: openEditor) {
-                Label(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
+                Label(compact ? "留言" : note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
                       systemImage: note.isEmpty ? "square.and.pencil" : "quote.opening")
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(3)
+                    .lineLimit(1)
                     .frame(minHeight: 44, alignment: .leading)
             }
-            .accessibilityIdentifier("entry-note")
+            .accessibilityLabel(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note)
+            .accessibilityIdentifier(compact && !note.isEmpty ? "edit-entry-note" : "entry-note")
             .alert("暂时无法读取这段文字", isPresented: $readFailed) {
                 Button("重试", action: openEditor)
                 Button("关闭", role: .cancel) {}

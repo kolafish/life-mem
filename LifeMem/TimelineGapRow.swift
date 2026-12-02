@@ -8,9 +8,7 @@ struct TimelineGapRow: View {
 
     var body: some View {
         let account = GapAccount(memories.notes[gap.key.value])
-        VStack(alignment: .leading, spacing: 5) {
-            Label(account.isEmpty ? "轨迹空档" : "手动补记", systemImage: account.isEmpty ? "ellipsis" : "square.and.pencil")
-                .font(.subheadline.weight(.semibold))
+        DisclosureGroup {
             Text(gap.timeRange)
                 .font(.footnote.monospacedDigit())
             if let distance = gap.endpointDistance {
@@ -22,7 +20,19 @@ struct TimelineGapRow: View {
             Button(account.isEmpty ? "补记地点与经过" : "编辑补记") { editing = true }
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("edit-timeline-gap")
+        } label: {
+            HStack {
+                Text((account.isEmpty ? "空档 " : "手动补记 · ") + routeDuration(gap.interval.duration))
+                    .font(.footnote)
+                Path { path in
+                    path.move(to: .zero)
+                    path.addLine(to: CGPoint(x: 120, y: 0))
+                }
+                .stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 4])).frame(height: 1).clipped()
+            }
+            .foregroundStyle(.secondary)
         }
+        .accessibilityIdentifier("timeline-gap")
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
         .sheet(isPresented: $editing) { GapAccountEditor(gap: gap) }

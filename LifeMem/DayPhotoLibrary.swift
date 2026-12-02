@@ -143,11 +143,18 @@ extension EnvironmentValues {
 struct PendingDayPhotosButton: View {
     @Environment(\.dayLibrary) private var libraryContext
     @State private var choose = false
+    @State private var dismissedIDs: Set<String> = []
 
     var body: some View {
-        let count = libraryContext.pending().count
-        if count > 0 {
-            Button("待选照片（\(count)）") { choose = true }
+        let ids = Set(libraryContext.pending().map(\.localIdentifier))
+        if !ids.isEmpty && ids != dismissedIDs {
+            HStack {
+                Button("有 \(ids.count) 张照片待归档") { choose = true }
+                Spacer()
+                Button { dismissedIDs = ids } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("关闭提示")
+                    .frame(width: 44, height: 44)
+            }
                 .sheet(isPresented: $choose) { PendingPhotoPicker(destination: nil) }
         }
     }

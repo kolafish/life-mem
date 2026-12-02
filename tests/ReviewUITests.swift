@@ -454,6 +454,7 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         scrollTo(office, in: app)
         office.tap()
+        app.buttons["更多"].tap()
         let last = app.buttons.matching(identifier: "visit-memory").matching(NSPredicate(format: "label CONTAINS %@", "上次")).firstMatch
         XCTAssertTrue(revealTimelineControl(last, in: app), app.debugDescription)
         last.tap()
@@ -477,6 +478,7 @@ final class ReviewUITests: XCTestCase {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
         let source = app.descendants(matching: .any).matching(identifier: "memory-source-\(Int(yesterday.timeIntervalSince1970))").firstMatch
         XCTAssertFalse(source.exists)
+        app.buttons["更多"].tap()
         let first = app.buttons.matching(identifier: "visit-memory").matching(NSPredicate(format: "label CONTAINS %@", "首次")).firstMatch
         XCTAssertTrue(revealTimelineControl(first, in: app), app.debugDescription)
         first.tap()
@@ -498,6 +500,7 @@ final class ReviewUITests: XCTestCase {
     func testTimelineDisplaysRecordingBreak() {
         let app = launch(fixture: "interrupted-day")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        expandGap(in: app)
         XCTAssertTrue(revealTimelineControl(app.buttons["edit-timeline-gap"].firstMatch, in: app))
     }
 
@@ -506,6 +509,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let edit = app.buttons["edit-timeline-gap"].firstMatch
+        expandGap(in: app)
         XCTAssertTrue(revealTimelineControl(edit, in: app))
         edit.tap()
         let place = app.textFields["地点名称"]
@@ -522,13 +526,14 @@ final class ReviewUITests: XCTestCase {
         app.launch()
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        expandGap(in: app)
         XCTAssertTrue(revealTimelineControl(edit, in: app))
         edit.tap()
         XCTAssertEqual(place.value as? String, "Garden")
         XCTAssertEqual(detail.value as? String, "Walked there and back")
         app.buttons["移除补记"].tap()
         app.buttons["确认移除"].tap()
-        XCTAssertTrue(app.staticTexts["轨迹空档"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(identifier: "timeline-gap").firstMatch.waitForExistence(timeout: 5))
     }
 
     func testDailyMapAndTimelineSelection() {
@@ -537,7 +542,7 @@ final class ReviewUITests: XCTestCase {
         let day = app.descendants(matching: .any).matching(identifier: "review-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10))
         day.tap()
-        XCTAssertTrue(app.staticTexts["当日概览"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["day-metrics"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
 
         let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
@@ -668,6 +673,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        app.buttons["当天选项"].tap()
         let legacy = app.buttons["旧版行程的留言与照片"]
         XCTAssertTrue(legacy.waitForExistence(timeout: 5))
         legacy.tap()
@@ -1258,6 +1264,12 @@ final class ReviewUITests: XCTestCase {
         let restored = app.buttons.matching(identifier: "timeline-entry")
             .matching(NSPredicate(format: "label CONTAINS %@", "Restored")).firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
+    }
+
+    private func expandGap(in app: XCUIApplication) {
+        let gap = app.buttons.matching(identifier: "timeline-gap").firstMatch
+        XCTAssertTrue(revealTimelineControl(gap, in: app))
+        gap.tap()
     }
 
     private func revealTimelineControl(_ element: XCUIElement, in app: XCUIApplication) -> Bool {

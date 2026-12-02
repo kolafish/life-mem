@@ -5,6 +5,9 @@ import SwiftUI
 struct TimelineSegmentRow: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var photoActions
+    @State private var showsMoves = false
+    @State private var choosingPending = false
+    @Environment(\.dayLibrary) private var libraryContext
     @State private var editVisit = false
     @State private var confirmIgnore = false
     @State private var saveError = false
@@ -31,11 +34,25 @@ struct TimelineSegmentRow: View {
                         .foregroundStyle(color)
                         .frame(width: 29)
                         .accessibilityHidden(true)
-                    ReviewTextRow(
-                        title: title(for: entry),
-                        detail: entry.stay.map { $0.isCandidate == true ? "待确认" : routeDuration($0.duration) } ?? moveDetail(moves),
-                        time: clockRange(entry.startedAt, entry.endedAt)
-                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(title(for: entry)).font(.body.weight(.medium))
+                                Spacer(minLength: 6)
+                                entryTime
+                            }.fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading) { Text(title(for: entry)); entryTime }
+                        }
+                        HStack {
+                            if let stay = entry.stay {
+                                Text(routeDuration(stay.duration))
+                                if stay.isCandidate == true {
+                                    Text("待确认").font(.caption.weight(.medium)).foregroundStyle(.teal)
+                                }
+                            } else if let detail = moveDetail(moves) { Text(detail) }
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: 4)
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
@@ -51,47 +68,65 @@ struct TimelineSegmentRow: View {
             .accessibilityIdentifier("timeline-entry")
             .accessibilityAddTraits(selected ? .isSelected : [])
             if selected { Divider().padding(.vertical, 4) }
+            if let key = entry.memoryKey {
+                EntryPhotosView(entry: entry, key: key)
+            }
             if let key = entry.editableNoteKey {
-                EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), selected: selected || showMemoryActions)
-            } else if let key = entry.memoryKey {
-                EntryPhotosView(entry: entry, key: key, selected: selected || showMemoryActions)
+                noteButton(key, compact: false)
             }
             ForEach(entry.additionalMemoryKeys, id: \.self) { key in
+                EntryPhotosView(entry: entry.displaying(key), key: key)
                 EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
-                                time: clockRange(entry.startedAt, entry.endedAt), selected: false)
+                                time: clockRange(entry.startedAt, entry.endedAt))
             }
-            if selected {
-                if moves.count > 1 {
-                    DisclosureGroup("移动片段") {
-                        ForEach(moves) { move in
-                            ReviewTextRow(
-                                title: move.mode.recordedTitle,
-                                detail: moveDetail([move]),
-                                time: clockRange(move.startedAt, move.endedAt)
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+            if selected || showMemoryActions {
+                HStack(spacing: 12) {
+                    if let key = entry.editableNoteKey { noteButton(key, compact: true) }
+                    if let key = entry.memoryKey {
+                        Button { photoActions.pick(key) } label: { Label("照片", systemImage: "photo.badge.plus") }
+                            .disabled(photoActions.importing)
+                            .accessibilityLabel("添加照片")
                     }
-                    .font(.subheadline)
-                    .padding(.vertical, 6)
-                }
-                if let stay = entry.stay {
-                    VisitMemoryLink(stay: stay)
-                    HStack {
-                        if stay.isCandidate == true {
-                            Button("确认到访") { save(stay, name: nil) }
-                            Button("忽略") { save(stay, name: nil, ignore: true) }.disabled(photoActions.importing)
-                        }
-                        Button("只改这次地点") {
-                            draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
-                            editVisit = true
-                        }
+                    if selected {
+                        namingAction(for: entry)
+                        Menu {
+                            if let stay = entry.stay {
+                                VisitMemoryLink(stay: stay)
+                                Button("只改这次地点") {
+                                    draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
+                                    editVisit = true
+                                }
+                                if !libraryContext.pending(during: entry).isEmpty {
+                                    Button("待选照片") { choosingPending = true }
+                                }
+                            }
+                            if !moves.isEmpty {
+                                Button(showsMoves ? "收起移动片段" : "移动片段") { showsMoves.toggle() }
+                            }
+                        } label: { Label("更多", systemImage: "ellipsis.circle") }
+                        .disabled(entry.stay == nil && moves.isEmpty)
                     }
-                    .buttonStyle(.bordered)
                 }
-                namingAction(for: entry)
+                .font(.subheadline)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+            }
+            if selected, let stay = entry.stay, stay.isCandidate == true {
+                HStack {
+                    Button("确认到访") { save(stay, name: nil) }
+                    Button("忽略") { save(stay, name: nil, ignore: true) }.disabled(photoActions.importing)
+                }
+                .buttonStyle(.bordered)
+            }
+            if selected && showsMoves {
+                ForEach(moves) { move in
+                    ReviewTextRow(title: move.mode.recordedTitle, detail: moveDetail([move], includesSpeed: true),
+                                  time: clockRange(move.startedAt, move.endedAt))
+                }
             }
         }
+        .sheet(isPresented: $choosingPending) { PendingPhotoPicker(destination: entry) }
         .alert("只改这次地点", isPresented: $editVisit) {
             TextField("地点名称", text: $draftName)
             Button("保存") { if let stay = entry.stay { save(stay, name: draftName) } }
@@ -110,12 +145,21 @@ struct TimelineSegmentRow: View {
         .padding(.vertical, 8)
         .background(showMemoryActions ? Color.clear : RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
         .overlay {
-            if selected {
+            if selected || entry.stay?.isCandidate == true {
                 RoundedRectangle(cornerRadius: RouteStyle.cardRadius)
-                    .strokeBorder(.indigo.opacity(0.65), lineWidth: 1.5)
+                    .strokeBorder(selected ? Color.indigo : .teal, style: StrokeStyle(lineWidth: 1, dash: entry.stay?.isCandidate == true ? [4, 4] : []))
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    private var entryTime: some View {
+        Text(clockRange(entry.startedAt, entry.endedAt))
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+
+    private func noteButton(_ key: RouteMemoryKey, compact: Bool) -> some View {
+        EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), compact: compact)
     }
 
     private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {
@@ -163,20 +207,17 @@ struct TimelineSegmentRow: View {
         return entry.title
     }
 
-    private func moveDetail(_ moves: [MoveEvent]) -> String? {
+    private func moveDetail(_ moves: [MoveEvent], includesSpeed: Bool = false) -> String? {
         guard !moves.isEmpty else { return nil }
         let meters = moves.reduce(0) { $0 + $1.distanceMeters }
         let seconds = moves.reduce(0) { $0 + $1.duration }
         let distance = routeDistance(meters)
         let duration = routeDuration(seconds)
-        let modes = Set(moves.map(\.mode))
-        if modes.count == 1 {
-            guard seconds.isFinite, seconds > 0 else { return distance }
+        if includesSpeed, seconds.isFinite, seconds > 0 {
             let speed = (meters / seconds * 3.6).formatted(.number.precision(.fractionLength(1)))
             return "\(distance) · \(duration) · \(speed) 公里/小时"
         }
-        let modeNames = TravelMode.allCases.filter { modes.contains($0) }.map(\.recordedTitle).joined(separator: "、")
-        return "\(modeNames) · \(distance) · \(duration)"
+        return "\(distance) · \(duration)"
     }
 }
 

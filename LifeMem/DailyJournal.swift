@@ -4,12 +4,13 @@ import SwiftUI
 struct JournalLink: View {
     let day: RouteReviewDay?
     var date = Date.now
+    var title = "日记"
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @State private var presented = false
 
     var body: some View {
-        Button { presented = true } label: { Label("当日日记", systemImage: "book.pages") }
+        Button { presented = true } label: { Text(title) }
             .accessibilityIdentifier("open-journal")
             .sheet(isPresented: $presented) {
                 NavigationStack {

@@ -6,44 +6,19 @@ struct DailySummaryCard: View {
     @Environment(RoutePlaceNames.self) private var placeNames
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("当日概览").font(.headline).accessibilityAddTraits(.isHeader)
-                if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
-                    Label("记录跨度 · \(clockRange(start, end))", systemImage: "clock")
-                        .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(.primary)
-                }
-                Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
-                        metrics.fixedSize(horizontal: true, vertical: false)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    VStack(alignment: .leading, spacing: 10) { metrics }
-                }
-            }
-            .routeCard()
+        DisclosureGroup {
             stayDistribution
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
+                    Text(clockRange(start, end)).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("\(routeDistance(day.movingDistanceMeters)) · \(routeDuration(day.movingDuration)) · \(day.stays.count) 处停留")
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+            }
+            .frame(minHeight: 44)
         }
-        .padding(.top, 8)
-    }
-
-    @ViewBuilder
-    private var metrics: some View {
-        metric("移动里程", routeDistance(day.movingDistanceMeters), symbol: "point.topleft.down.to.point.bottomright.curvepath")
-        metric("移动耗时", routeDuration(day.movingDuration), symbol: "timer")
-    }
-
-    private func metric(_ title: String, _ value: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(title, systemImage: symbol)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.semibold).monospacedDigit())
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("day-metrics")
     }
 
     private var stayDistribution: some View {
@@ -84,6 +59,6 @@ struct DailySummaryCard: View {
                 }
             }
         }
-        .routeCard()
+        .padding(.vertical, 6)
     }
 }
