@@ -681,7 +681,18 @@ struct RouteReview {
                 }
                 return best
             }
-            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events) { evidence, samples in
+            // An explicit edit is evidence for the old card, even when its GPS interval is short.
+            let savedShortStays = choices.filter { $0.1.value == "confirmed" }.map { ($0.0, $0.1.anchor) }
+                + annotations.compactMap { key in annotatedKeys.contains(key.value) ? key.anchor.map { (key.owner, $0) } : nil }
+            func keepsShortStay(_ evidence: Evidence) -> Bool {
+                let sources = routeSources(evidence, [])
+                let fragment = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay, coordinate: StoredCoordinate(evidence.coordinate))
+                return savedShortStays.contains { owner, anchor in
+                    guard sources.contains(owner), let overlap = anchor.overlap(with: fragment) else { return false }
+                    return overlap > 0 && overlap >= anchor.end.timeIntervalSince(anchor.start) / 2
+                }
+            }
+            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events, keepsShortStay: keepsShortStay) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
                 return true

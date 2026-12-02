@@ -869,7 +869,8 @@ extension SegmentBuilder {
     }
 
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
-                            events: [ResumeEvent<ID>], ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
+                            events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
+                            ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
         var candidates: [StayEvidence<ID>] = []
         let clusters = timelineSlices(points, automatic: true, namedVisitStarts: [], usesStopgapRules: true,
@@ -938,6 +939,9 @@ extension SegmentBuilder {
             }
             return system
         }
+        func keepsFragment(_ fragment: StayEvidence<ID>) -> Bool {
+            !fragment.systemIDs.isEmpty || fragment.end.timeIntervalSince(fragment.start) >= minimumVisitDuration || keepsShortStay(fragment)
+        }
         // Explicit system intervals take precedence only inside their observed window.
         candidates = gps.flatMap { stop -> [StayEvidence<ID>] in
             var pieces = [stop]
@@ -959,7 +963,7 @@ extension SegmentBuilder {
                     return result
                 }
             }
-            return pieces
+            return pieces.filter { ($0.start == stop.start && $0.end == stop.end) || keepsFragment($0) }
         } + systems
         candidates.sort { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
         var stays: [StayEvidence<ID>] = []
@@ -989,7 +993,7 @@ extension SegmentBuilder {
                     guard candidate.end > last.end else { continue }
                     var tail = candidate
                     tail.start = last.end
-                    stays.append(tail)
+                    if keepsFragment(tail) { stays.append(tail) }
                     continue
                 }
             }
