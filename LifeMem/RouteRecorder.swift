@@ -100,6 +100,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         catch { notice = "暂时无法清理系统停留的删除标记。请重新打开 App 重试。" }
     }
 
+    var visitMonitoringSince: Date? { visits.since }
+
     func isCurrentVisit(_ visit: RecordedVisit) -> Bool { visit.sessionStart == visits.since }
 
     private func didReadVisitReceipts() {

@@ -759,6 +759,47 @@ struct RouteChecks {
             let stay = TodayPlaceStay.live(in: preview, routes: [overnight], now: midnight, places: places, activeSession: arrival)
             precondition(stay.first?.startedAt == arrival)
         }
+        let manual = insertRoute(context: writer, start: midnight.addingTimeInterval(-120),
+                                 samples: [(0, 0.05, .walking, true), (30, 0.051, .walking, false)])
+        let mixedDay = RouteReview(archive: [manual, overnight], visits: [], calendar: calendar)
+        let currentGPS = TodayPlaceStay.live(in: mixedDay, routes: [manual, overnight], now: midnight, places: places, activeSession: arrival)
+        let manualRow = mixedDay.days.flatMap(\.entries).first { $0.sourceRoutes.contains(manual.id) }!
+        precondition(currentGPS.count == 1 && currentGPS[0].startedAt == arrival && !currentGPS[0].covers(manualRow))
+        let openStart = midnight.addingTimeInterval(-120)
+        func makeOpen(_ date: Date, _ longitude: Double) throws -> RecordedVisit {
+            try RecordedVisit.receive(arrival: date, departure: .distantFuture, coordinate: .init(latitude: 0, longitude: longitude),
+                                      accuracy: 10, receivedAt: date, sessionStart: arrival, recordingSessionStart: arrival, in: writer)!
+        }
+        let open = try makeOpen(openStart, 0.05)
+        func live(_ visits: [RecordedVisit], routes: [RecordedRoute] = [], session: Date?, period: Date?) -> [TodayPlaceStay] {
+            TodayPlaceStay.live(in: mixedDay, routes: routes, now: midnight, places: places, activeSession: session,
+                                visits: .init(visits.map(RouteReviewCache.VisitVersion.init), session: session, monitoring: period, now: midnight))
+        }
+        func live(_ visits: [RecordedVisit], routes: [RecordedRoute] = []) -> [TodayPlaceStay] {
+            live(visits, routes: routes, session: arrival, period: arrival)
+        }
+        precondition(live([open]).first?.isSystemOnly == true && live([open]).first?.startedAt == openStart)
+        precondition(live([open], routes: [manual, overnight]).first?.isSystemOnly == true)
+        precondition(live([open], session: arrival, period: nil).isEmpty && live([open], session: nil, period: arrival).isEmpty)
+        precondition(live([open], session: openStart, period: arrival).isEmpty && live([open], session: arrival, period: openStart).isEmpty)
+        precondition(RouteReview(archive: [], visits: [open], calendar: calendar).days.isEmpty)
+        let away = insertRoute(context: writer, start: openStart, samples: [(0, 0.05, .walking, true), (30, 0.06, .walking, false), (60, 0.05, .walking, false)])
+        away.isAutomatic = true
+        away.automaticSessionStart = arrival
+        precondition(live([open], routes: [away]).isEmpty)
+        away.automaticSessionStart = nil
+        precondition(live([open], routes: [away]).isEmpty)
+        let ambiguous = try makeOpen(openStart.addingTimeInterval(40), 0.07)
+        precondition(live([open, ambiguous]).isEmpty)
+        open.departureDate = midnight
+        precondition(live([open, ambiguous]).isEmpty)
+        precondition(live([open], routes: [overnight]).isEmpty)
+        precondition(live([open], routes: [overnight], session: arrival, period: nil).isEmpty)
+        precondition(live([open], routes: [overnight], session: arrival, period: midnight).isEmpty)
+        open.recordingSessionStart = arrival.addingTimeInterval(-86400)
+        precondition(live([open], routes: [overnight], session: arrival, period: midnight).count == 1)
+        for record in [open, ambiguous] { writer.delete(record) }
+        for route in [manual, away] { writer.delete(route) }
         writer.delete(overnight)
         try writer.save()
         let yesterday = try systemVisit(at: start.addingTimeInterval(2 * 86400))

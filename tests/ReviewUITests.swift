@@ -541,6 +541,21 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
     }
 
+    func testOpenSystemArrivalWithoutGPSClosesOnToday() throws {
+        let app = launch(fixture: "open-system-visit")
+        app.buttons["today-drawer"].tap()
+        let live = app.descendants(matching: .any).matching(identifier: "today-open-system-visit").firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["today-metrics"].exists)
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
+        app.tabBars.buttons["今天"].tap()
+        let id = try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"])
+        notify_post("dev.kolafish.lifemem.test." + id + ".depart")
+        XCTAssertTrue(app.buttons.matching(identifier: "today-stop").firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(live.exists)
+    }
+
     func testSystemVisitWithoutGPSCanBeNamedAndReopened() {
         let app = launch(fixture: "system-only-visit")
         func openDay() {
