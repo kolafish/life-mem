@@ -210,6 +210,48 @@ struct RouteChecks {
         let missing = archive([interrupted], [indoor]).days.flatMap(\.gaps)
         precondition(missing.count == 2 && missing[0].interval.end == indoor.arrivalDate && missing[1].interval.start == indoor.departureDate)
 
+        precondition(abs(missing[0].endpointDistance! - location(longitude: 0.002, at: start).distance(from: location(longitude: 0.03, at: start))) < 1)
+        precondition(abs(missing[1].endpointDistance! - location(longitude: 0.03, at: start).distance(from: location(longitude: 0.06, at: start))) < 1)
+
+        let legacy = route(5, sampled)
+        legacy.automaticSessionStart = start
+        let legacyVisit = try system(1, 2410, 0)
+        legacyVisit.sessionStart = start.addingTimeInterval(1)
+        try context.save()
+        precondition(archive([legacy], [legacyVisit]).places.flatMap(\.visits).count == 1)
+
+        let yesterday = try system(60, 900, 0.1)
+        let today = try system(3 * 86400, 3 * 86400 + 600, 0.1)
+        let recent = RouteReviewCache().archiveDay(routes: [], visits: [yesterday, today], date: today.arrivalDate!, calendar: .current)
+        let recall = RouteReviewCache().recall(beforeDay: today.arrivalDate!, routes: [], visits: [yesterday, today], including: recent, calendar: .current)
+        precondition(recall[today.persistentModelID]?.previous?.id == yesterday.persistentModelID)
+
+        let midnight = Calendar.current.startOfDay(for: start).addingTimeInterval(86400)
+        let midnightRecorder = AutomaticTrips(context: context)
+        midnightRecorder.sessionStart = midnight.addingTimeInterval(-30)
+        for (seconds, lon, paused) in [(-15.0, 0.0, false), (-5.0, 0.0001, false), (10.0, 0.0004, true)] {
+            let fix = location(longitude: lon, at: midnight.addingTimeInterval(seconds))
+            try midnightRecorder.receive(fix, stationary: paused, receivedAt: fix.timestamp)
+        }
+        let newDay = midnightRecorder.route!
+        precondition(newDay.startedAt >= midnight && newDay.points.count == 1 && newDay.automaticPauseAt != nil)
+        let restored = AutomaticTrips(context: context)
+        restored.sessionStart = midnightRecorder.sessionStart
+        try restored.restore(now: midnight.addingTimeInterval(20))
+        precondition(restored.route?.id == newDay.id && restored.route?.isFinished == true)
+
+        let beforeMidnight = midnight.timeIntervalSince(start) - 80
+        let left = route(beforeMidnight, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
+        let right = route(beforeMidnight + 100, [(0, 0.001, .walking, false), (60, 0.0015, .walking, false)])
+        try context.save()
+        let full = archive([left, right])
+        let day2 = full.days.first { $0.date == midnight }!
+        let shard = full.days(forShard: right)
+        precondition(shard.count == 1 && shard[0].date == midnight)
+        precondition(shard[0].entries[0].memoryKey == day2.entries[0].memoryKey && shard[0].entries[0].memoryKey?.owner == left.id)
+        let photoTime = right.startedAt.addingTimeInterval(30)
+        precondition(day2.placement(forPhotoAt: photoTime, coordinate: nil, in: shard[0]) == .record(day2.entries[0].memoryKey!))
+
         let departure = try system(5000, 6000, 0)
         let arrival = try system(6200, 7200, 0.01)
         let travel = route(6010, [(0, 0, .automotive, true), (60, 0.003, .automotive, false),

@@ -140,6 +140,8 @@ private struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var historyReader = ArchiveSummaryReader()
     @State private var todayCache = RouteReviewCache()
+    @State private var olderVisitCache = RouteReviewCache()
+    @State private var todayRecall: VisitRecallIndex?
     @State private var todayStays: [TodayPlaceStay] = []
     @State private var todayReview: RouteReview?
     @State private var review: RouteReview?
@@ -177,7 +179,7 @@ private struct RootView: View {
         }
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, todayStays)
-        .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
+        .environment(\.visitRecall, (selection == .record ? todayRecall : nil) ?? summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
         .onChange(of: selection) {
@@ -197,6 +199,7 @@ private struct RootView: View {
             if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
                 if request.tab == .record || request.tab == .review {
                     todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
+                    todayRecall = nil
                     todayStays = []
                 }
                 if request.tab == .review { review = reviewCache.review(routes: routes, calendar: calendar) }
@@ -210,7 +213,9 @@ private struct RootView: View {
                 todayReview = snapshot
                 todayStays = TodayPlaceStay.live(in: snapshot, routes: routes, now: .now, places: placeNames.snapshot,
                                                  activeSession: request.activeSession)
-                if request.tab != .record {
+                if request.tab == .record {
+                    todayRecall = olderVisitCache.recall(beforeDay: today, routes: routes, visits: systemVisits, including: snapshot, calendar: calendar)
+                } else {
                     review = snapshot
                     summary = RouteSummary(review: snapshot)
                 }

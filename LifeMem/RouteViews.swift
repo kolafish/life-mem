@@ -608,21 +608,14 @@ struct RouteDetailView: View {
     @Query(sort: \RecordedRoute.startedAt, order: .reverse) private var routes: [RecordedRoute]
     @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var cache = RouteReviewCache()
-    @State private var archiveCache = RouteReviewCache()
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
     @State private var selectedDate: Date?
 
     var body: some View {
-        let times = route.points.map(\.timestamp)
-        let window = times.min().flatMap { start in times.max().map { DateInterval(start: start, end: $0) } }
-        let visits = systemVisits.filter { visit in
-            guard route.isAutomatic == true, let window, let arrival = visit.arrivalDate, let departure = visit.departureDate else { return false }
-            return (visit.recordingSessionStart == nil || route.automaticSessionStart == nil || visit.recordingSessionStart == route.automaticSessionStart) &&
-                arrival <= window.end && window.start <= departure
-        }
-        let days = cache.archive(routes: [route], visits: visits, calendar: calendar, within: window).days
+        let archive = cache.archive(routes: routes, visits: systemVisits, calendar: calendar)
+        let days = archive.days(forShard: route)
         if let day = days.first(where: { $0.date == selectedDate }) ?? days.first {
-            let fullDay = matchDayPhotos ? archiveCache.archive(routes: routes, visits: systemVisits, calendar: calendar).days.first { $0.date == day.date } : nil
+            let fullDay = matchDayPhotos ? archive.days.first { $0.date == day.date } : nil
             RouteDayReviewView(day: day, fullPhotoDay: fullDay)
                 .environment(\.currentRouteReview, nil)
                 .id(day.id)

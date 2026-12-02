@@ -44,6 +44,18 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
         return .init(latitude: start.coordinate.latitude + t * (end.coordinate.latitude - start.coordinate.latitude), longitude: longitude)
     }
 
+    func restricted(to times: Set<Date>) -> Self? {
+        var retained: [TrackSample] = []
+        var previousIncluded = false
+        for sample in samples {
+            let included = times.contains(sample.timestamp)
+            if included { retained.append(previousIncluded ? sample : sample.withDistance(0)) }
+            previousIncluded = included
+        }
+        guard !retained.isEmpty else { return nil }
+        return projected(retained)
+    }
+
     fileprivate func projected(_ samples: [TrackSample]) -> Self {
         let first = samples[0]
         let last = samples[samples.count - 1]

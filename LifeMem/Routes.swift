@@ -66,7 +66,6 @@ final class RouteReviewCache {
         }
     }
     private var visitVersions: [VisitVersion] = []
-    private var archiveWindow: DateInterval?
     private var archiveSnapshot: RouteReview?
 
     func archiveDay(routes: [RecordedRoute], visits: [RecordedVisit], date: Date, calendar: Calendar) -> RouteReview {
@@ -85,12 +84,21 @@ final class RouteReviewCache {
         return archive(routes: subset, visits: nearby, calendar: calendar)
     }
 
-    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar, within window: DateInterval? = nil) -> RouteReview {
+    func recall(beforeDay date: Date, routes: [RecordedRoute], visits: [RecordedVisit], including recent: RouteReview, calendar: Calendar) -> VisitRecallIndex {
+        let cutoff = calendar.startOfDay(for: date).addingTimeInterval(-ArrivalMotion.maximumResumption)
+        let older = archive(routes: routes.filter { $0.startedAt < cutoff },
+                            visits: visits.filter { ($0.arrivalDate ?? $0.receivedAt) < cutoff }, calendar: calendar)
+        let recentVisits = recent.places.flatMap(\.visits)
+        let currentIDs = Set(recentVisits.map(\.id))
+        let past = older.places.flatMap(\.visits).filter { $0.endedAt < cutoff && !currentIDs.contains($0.id) }
+        return VisitRecallIndex(places: RoutePlace.group(past + recentVisits, within: SegmentBuilder.stayRadius))
+    }
+
+    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar) -> RouteReview {
         let key = RouteReviewRevision(calendar: calendar, routes: routes)
         let versions = visits.map(VisitVersion.init)
-        if archiveKey == key, versions == visitVersions, archiveWindow == window, let archiveSnapshot { return archiveSnapshot }
-        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar, within: window)
-        archiveWindow = window
+        if archiveKey == key, versions == visitVersions, let archiveSnapshot { return archiveSnapshot }
+        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar)
         archiveKey = key
         visitVersions = versions
         archiveSnapshot = result
@@ -514,7 +522,7 @@ struct RouteReview {
         }
     }
 
-    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, within window: DateInterval? = nil) {
+    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar) {
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
         let automatic = routes.filter { $0.isAutomatic == true }
@@ -523,9 +531,10 @@ struct RouteReview {
         // Early databases only recorded the start of Always monitoring. A GPS shard spanning
         // that grant identifies the already-running automatic recording.
         for route in automatic {
-            guard let start = route.automaticSessionStart, let first = route.points.map(\.timestamp).min(),
-                  let last = route.points.map(\.timestamp).max() else { continue }
-            for period in legacyPeriods where first <= period && period <= last { periods[period] = start }
+            guard let start = route.automaticSessionStart, let last = route.points.map(\.timestamp).max() else { continue }
+            for period in legacyPeriods where start <= period && period <= last {
+                periods[period] = max(periods[period] == period ? start : periods[period] ?? start, start)
+            }
         }
         let sessionStarts = Set(automatic.compactMap(\.automaticSessionStart) + systemVisits.compactMap(\.recordingSessionStart) + periods.values).sorted()
         func session(at time: Date) -> Date { sessionStarts.last { $0 <= time } ?? .distantPast }
@@ -547,9 +556,7 @@ struct RouteReview {
         }
         typealias Evidence = SegmentBuilder.StayEvidence<PersistentIdentifier>
         let visits: [Evidence] = systemVisits.compactMap { visit in
-            guard let arrival = visit.arrivalDate, let departure = visit.departureDate else { return nil }
-            let start = max(arrival, window?.start ?? arrival), end = min(departure, window?.end ?? departure)
-            guard end > start else { return nil }
+            guard let start = visit.arrivalDate, let end = visit.departureDate, end > start else { return nil }
             return .init(id: visit.persistentModelID, start: start, end: end,
                          coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), inferred: false)
         }
@@ -706,6 +713,38 @@ struct RouteReview {
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions
+    }
+
+    func days(forShard route: RecordedRoute) -> [RouteReviewDay] {
+        let times = Set(route.points.map(\.timestamp))
+        guard let start = times.min(), let end = times.max() else { return [] }
+        return days.compactMap { day in
+            let rows = day.entries.compactMap { row -> RouteReviewEntry? in
+                guard row.sourceRoutes.contains(route.id) || (row.sourceRoutes.isEmpty && row.memoryKey?.owner == route.id),
+                      row.endedAt >= start, row.startedAt <= end else { return nil }
+                var part = row
+                if row.stay != nil {
+                    part.stay?.startedAt = max(start, row.startedAt)
+                    part.stay?.endedAt = min(end, row.endedAt)
+                    if let stay = part.stay {
+                        let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
+                        part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: window) }
+                    }
+                }
+                part.segments = row.segments.compactMap { $0.restricted(to: times) }
+                guard part.stay != nil || !part.segments.isEmpty else { return nil }
+                if part.stay == nil, let first = part.segments.first, let last = part.segments.last,
+                   part.startedAt != row.startedAt || part.endedAt != row.endedAt {
+                    var ends = RouteReviewEntry.Endpoints(start: first.firstCoordinate, end: last.lastCoordinate)
+                    ends.startName = part.startedAt == row.startedAt ? row.endpoints?.startName : nil
+                    ends.endName = part.endedAt == row.endedAt ? row.endpoints?.endName : nil
+                    part.endpoints = ends
+                }
+                return part
+            }
+            guard !rows.isEmpty else { return nil }
+            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { $0.key.owner == route.id || $0.key.previous == route.id })
+        }
     }
 
     static func summaryRecord(for route: RecordedRoute, calendar: Calendar) -> RouteSummaryRecord {

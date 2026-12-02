@@ -70,8 +70,9 @@ final class AutomaticTrips {
         let time = location?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
         if stationary {
-            if let route, !route.isFinished {
+            if var route, !route.isFinished {
                 if let location, let step = LocationSampling(mode: .stationary).assess(location, after: lastFix, mode: .stationary, previousMode: lastMode) {
+                    route = shard(at: time)
                     append(location, mode: .stationary, to: route, step: step)
                 }
                 route.automaticPauseAt = time
@@ -95,26 +96,27 @@ final class AutomaticTrips {
         let sampleMode = travelMode(for: location)
         let sampling = LocationSampling(mode: sampleMode)
         guard let step = sampling.assess(location, after: lastFix, mode: sampleMode, previousMode: lastMode) else { return }
-        let current: RecordedRoute
         let gap = lastFix.map { time.timeIntervalSince($0.timestamp) >= Self.shortStop } ?? false
         let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : (gap ? false : nil)
-        if let route, Calendar.current.isDate(route.startedAt, inSameDayAs: time) {
-            current = route
-        } else {
-            route?.isFinished = true
-            route?.automaticPauseAt = nil
-            current = RecordedRoute(startedAt: time)
-            current.isAutomatic = true
-            current.automaticSessionStart = sessionStart
-            context.insert(current)
-            route = current
-        }
+        let current = shard(at: time)
         append(location, mode: sampleMode, to: current, step: step, resumedAfterRest: resumed)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil
         latestUpdate = time
         try save()
+    }
+
+    private func shard(at time: Date) -> RecordedRoute {
+        if let route, Calendar.current.isDate(route.startedAt, inSameDayAs: time) { return route }
+        route?.isFinished = true
+        route?.automaticPauseAt = nil
+        let current = RecordedRoute(startedAt: time)
+        current.isAutomatic = true
+        current.automaticSessionStart = sessionStart
+        context.insert(current)
+        route = current
+        return current
     }
 
     func end() throws {

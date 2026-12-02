@@ -285,6 +285,12 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(automatic.waitForExistence(timeout: 8))
         #if targetEnvironment(simulator)
         defer { XCUIDevice.shared.location = nil }
+        func pointCount(_ status: XCUIElement) -> Int {
+            let text = status.value as? String ?? ""
+            return Int(text.filter(\.isNumber)) ?? -1
+        }
+        let beforeBackground = pointCount(automatic)
+        XCTAssertGreaterThanOrEqual(beforeBackground, 0)
         let recording = app.staticTexts["正在自动记录"]
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
@@ -296,6 +302,7 @@ final class ReviewUITests: XCTestCase {
         }
         app.activate()
         XCTAssertTrue(recording.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThan(pointCount(recording), beforeBackground + 1)
         #endif
         app.tabBars.buttons["回顾"].tap()
         if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
