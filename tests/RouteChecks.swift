@@ -4553,7 +4553,35 @@ struct RouteChecks {
             try memory.attachment(for: "midnight-leg-photo", in: writer).taken = afterMidnightLeg.startedAt.addingTimeInterval(30)
         }
         let nightRoutes = [afterMidnightLeg, unrelatedBeforeMidnight, beforeMidnightLeg, firstNightLeg]
-        let archiveDayTwo = RouteReview(archive: nightRoutes, visits: [], calendar: calendar).days.first { $0.date == nextMidnight }!
+        // New shards may still belong to the old chain's recording session weeks later.
+        let newer = automaticRecording(in: context, session: nightSession, offset: 14 * 86400, samples: [
+            (0, 0.4, .walking, true), (60, 0.401, .walking, false)
+        ])
+        let earlierLeg = automaticRecording(in: context, session: nightSession, offset: 600, samples: [
+            (0, 0.7, .walking, true), (60, 0.701, .walking, false)
+        ])
+        firstNightLeg.previousAutomaticRouteID = earlierLeg.id
+        try context.save()
+        let sameDayChain = [newer, beforeMidnightLeg, firstNightLeg, earlierLeg]
+        var fullReads = 0
+        let fallback = LegacyJournalTimeline {
+            fullReads += 1
+            return RouteReview(routes: sameDayChain, calendar: calendar).days
+        }
+        let current = RouteReview(archive: sameDayChain, visits: [], calendar: calendar, archiveFallback: fallback)
+        precondition(current.days.flatMap(\.entries).flatMap(\.journalParts).contains { $0.memoryKeys.contains(sharedNightKey) })
+        precondition(fullReads == 0, "A visible note on an old chain must not rebuild the old layout for an unrelated date")
+
+        let allRoutes = [newer] + nightRoutes + [earlierLeg]
+        var requestedDates = Set<Date>()
+        let legacy = LegacyJournalTimeline { RouteReview(routes: allRoutes, calendar: calendar).days }
+        let perDay = LegacyJournalTimeline(loadDay: { date in
+            requestedDates.insert(date)
+            return legacy.day(date)
+        })
+        let archive = RouteReview(archive: allRoutes, visits: [], calendar: calendar, archiveFallback: perDay)
+        precondition(requestedDates.contains(nextMidnight) && !requestedDates.contains(calendar.startOfDay(for: newer.startedAt)))
+        let archiveDayTwo = archive.days.first { $0.date == nextMidnight }!
         let oldRows = EarlierRouteLayout.allCases.compactMap { archiveDayTwo.retainedContent(for: $0)?.day }.flatMap(\.entries)
         precondition(oldRows.flatMap(\.journalParts).contains { $0.memoryKeys.contains(sharedNightKey) })
         let dayTwoReview = RouteReviewCache().day(routes: nightRoutes, containing: nextMidnight, calendar: calendar)

@@ -51,6 +51,35 @@ struct RouteReviewRevision: Hashable, Sendable {
     }
 }
 
+// Historical layouts can share a row key in either direction along these explicit links.
+private struct LegacyRouteLinks {
+    private let known: [UUID: RecordedRoute]
+    private var neighbors: [UUID: [UUID]] = [:]
+
+    init(_ routes: [RecordedRoute]) {
+        known = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
+        for route in routes {
+            if let previous = route.previousAutomaticRouteID {
+                neighbors[route.id, default: []].append(previous)
+                neighbors[previous, default: []].append(route.id)
+            }
+        }
+    }
+
+    func owners(of selected: [RecordedRoute]) -> [RecordedRoute] {
+        var result = selected
+        var seen = Set(selected.map(\.id))
+        var i = 0
+        while i < result.count {
+            for id in neighbors[result[i].id, default: []] where seen.insert(id).inserted {
+                if let route = known[id] { result.append(route) }
+            }
+            i += 1
+        }
+        return result
+    }
+}
+
 @MainActor
 final class RouteReviewCache {
     private var keepsTodaySlices = false
@@ -114,7 +143,7 @@ final class RouteReviewCache {
         let included = Set(subset.map(\.id))
         let linked = Set(subset.compactMap(\.previousAutomaticRouteID)).subtracting(included)
         subset += outside.filter { linked.contains($0.id) }
-        return review(routes: legacyOwners(of: subset, among: routes), calendar: calendar)
+        return review(routes: LegacyRouteLinks(routes).owners(of: subset), calendar: calendar)
     }
 
     /// A route can start well before its first usable fix. Bound the lookup with actual
@@ -188,33 +217,10 @@ final class RouteReviewCache {
 
     func detail(for route: RecordedRoute, among routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
         let source = RouteReview.contribution(for: route, calendar: calendar)
-        let related = legacyOwners(of: [route], among: routes)
+        let related = LegacyRouteLinks(routes).owners(of: [route])
         guard related.count > 1 else { return RouteReview(contributions: [source], calendar: calendar) }
         let context = related.map { $0.id == route.id ? source : RouteReview.contribution(for: $0, calendar: calendar) }
         return RouteReview(contributions: [source], calendar: calendar, keyContext: context)
-    }
-
-    // Only the frozen layout reader uses historical ownership links. Load its connected
-    // records once and let the historical projection resolve all versions of the rows.
-    private func legacyOwners(of selected: [RecordedRoute], among routes: [RecordedRoute]) -> [RecordedRoute] {
-        let known = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
-        var neighbors: [UUID: [UUID]] = [:]
-        for route in routes {
-            if let previous = route.previousAutomaticRouteID {
-                neighbors[route.id, default: []].append(previous)
-                neighbors[previous, default: []].append(route.id)
-            }
-        }
-        var result = selected
-        var seen = Set(selected.map(\.id))
-        var i = 0
-        while i < result.count {
-            for id in neighbors[result[i].id, default: []] where seen.insert(id).inserted {
-                if let route = known[id] { result.append(route) }
-            }
-            i += 1
-        }
-        return result
     }
 
     func summaries(
@@ -567,7 +573,8 @@ struct RouteReview {
         }
     }
 
-    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, knownSession: Date? = nil, prepared: [UUID: ShardInput] = [:]) {
+    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, knownSession: Date? = nil,
+         prepared: [UUID: ShardInput] = [:], archiveFallback: LegacyJournalTimeline? = nil) {
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
         let automatic = routes.filter { $0.isAutomatic == true }
@@ -576,26 +583,29 @@ struct RouteReview {
         let inputs = Dictionary(uniqueKeysWithValues: automatic.map { ($0.id, prepared[$0.id] ?? ShardInput($0)) })
         let owners = Dictionary(uniqueKeysWithValues: inputs.flatMap { route, input in input.points.map { ($0.id, route) } })
         var annotations = [RouteMemoryKey]()
-        var annotatedKeys = Set<String>()
-        var archiveDayRanges: [String: ClosedRange<Date>] = [:]
-        let linkedOwners = Set(routes.compactMap(\.previousAutomaticRouteID))
+        var pendingKeys: [UUID: Set<String>] = [:]
         var choices = [(UUID, RecordedRoute.StayDecision)]()
         var savedGaps = [TimelineGap]()
         for route in automatic {
             let data = inputs[route.id]!.annotations
             annotations += data.anchored
             let keys = data.keys.subtracting(data.gaps.map { $0.key.value })
-            annotatedKeys.formUnion(keys)
-            // Without an old inter-route link, every row in the former layout lies within this shard.
-            if !keys.isEmpty, route.previousAutomaticRouteID == nil, !linkedOwners.contains(route.id) {
-                let times = inputs[route.id]!.points.map(\.timestamp)
-                if let first = times.min(), let last = times.max() {
-                    let range = calendar.startOfDay(for: first)...calendar.startOfDay(for: last)
-                    for key in keys { archiveDayRanges[key] = range }
-                }
-            }
+            if !keys.isEmpty { pendingKeys[route.id] = keys }
             choices += data.decisions.map { (route.id, $0) }
             savedGaps += data.gaps
+        }
+        let annotatedKeys = Set(pendingKeys.values.joined())
+        var archiveDayRanges: [String: ClosedRange<Date>] = [:]
+        if !pendingKeys.isEmpty {
+            let links = LegacyRouteLinks(automatic)
+            for route in automatic where pendingKeys[route.id] != nil {
+                let component = links.owners(of: [route])
+                let keys = component.compactMap { pendingKeys.removeValue(forKey: $0.id) }.joined()
+                let times = component.lazy.flatMap { inputs[$0.id]!.points.lazy.map(\.timestamp) }
+                guard let first = times.min(), let last = times.max() else { continue }
+                let range = calendar.startOfDay(for: first)...calendar.startOfDay(for: last)
+                for key in keys { archiveDayRanges[key] = range }
+            }
         }
         typealias Evidence = SegmentBuilder.StayEvidence<PersistentIdentifier>
         let visits: [Evidence] = systemVisits.compactMap { visit in
@@ -815,7 +825,7 @@ struct RouteReview {
             gaps.merge(sessionGaps, uniquingKeysWith: +)
         }
         let manualDays = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0) })
-        let archivedLayout = LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
+        let archivedLayout = archiveFallback ?? LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
         let projected = Set(rows.keys).union(gaps.keys).sorted(by: >).map { date in
             let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
             return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
