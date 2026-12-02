@@ -129,8 +129,9 @@ actor JournalCards {
         }
     }
 
-    func coverReference(_ transcript: String?) throws {
-        try write("见封面照片", font: .systemFont(ofSize: 11), color: JournalPalette.muted)
+    func coverReference(_ transcript: String?, at time: Date?) throws {
+        let label = [time?.formatted(.dateTime.hour().minute()), "见封面照片"].compactMap { $0 }.joined(separator: " · ")
+        try write(label, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
         if let transcript { try write("“" + transcript + "”", font: Self.heading(size: 15, weight: .regular), inset: 8) }
     }
 

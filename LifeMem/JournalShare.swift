@@ -167,6 +167,7 @@ struct JournalShare: View {
             player = nil
             movie = nil
             pages = []
+            files = nil
             previewAudioUnavailable = false
             do {
                 status = "正在排版…"
@@ -243,13 +244,21 @@ struct JournalShare: View {
                                    library: source, names: names, resolver: resolver, calendar: calendar)
         let photosInOrder = layout.sections.flatMap(\.photos)
         hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil }
-        let feature = photosInOrder.first(where: \.voiced) ?? photosInOrder.first
+        var feature: JournalPhoto?
         var lead: UIImage?
         var excerpt: String?
         var featureLabel: String?
         if continuous {
-            if let feature { lead = await image(feature.photo) }
-            if lead != nil, let feature, let owner = layout.sections.first(where: { $0.photos.contains { $0.id == feature.id && $0.key == feature.key } }) {
+            let candidates = photosInOrder.filter(\.voiced) + photosInOrder.filter { !$0.voiced }
+            for item in candidates {
+                try Task.checkCancellation()
+                if let picture = await image(item.photo) {
+                    feature = item
+                    lead = picture
+                    break
+                }
+            }
+            if let feature, let owner = layout.sections.first(where: { $0.photos.contains { $0.matches(feature) } }) {
                 var parts = [owner.title]
                 if let taken = feature.photo.taken { parts.append(taken.formatted(.dateTime.hour().minute())) }
                 if let seconds = feature.photo.saved?.voiceDuration { parts.append("原声 \(max(1, Int(seconds.rounded()))) 秒") }
@@ -270,14 +279,13 @@ struct JournalShare: View {
         for section in layout.sections {
             try Task.checkCancellation()
             try await cards.entry(section)
-            var body = section
-            if lead != nil, let feature, body.photos.contains(where: { $0.id == feature.id && $0.key == feature.key }) {
-                body.photos.removeAll { $0.id == feature.id && $0.key == feature.key }
-                let fullText = feature.photo.saved?.voiceTranscript
-                try await cards.coverReference(fullText == excerpt ? nil : fullText)
-            }
-            for row in body.photoRows {
+            for row in section.photoRows(cover: feature) {
                 try Task.checkCancellation()
+                if row.first.matches(feature) {
+                    let fullText = row.first.photo.saved?.voiceTranscript
+                    try await cards.coverReference(fullText == excerpt ? nil : fullText, at: row.first.photo.taken)
+                    continue
+                }
                 let first = await image(row.first.photo)
                 if let item = row.second {
                     let second = await image(item.photo)

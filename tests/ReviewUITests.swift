@@ -1181,6 +1181,24 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8))
     }
 
+    func testLongImageUsesNextReadableVoicedPhotoOnCover() throws {
+        let app = launch(fixture: "journal-cover-order")
+        app.buttons["open-journal"].tap()
+        app.buttons["分享日记"].tap()
+        let poster = app.images["日记长图"]
+        XCTAssertTrue(poster.waitForExistence(timeout: 20))
+        // Only the second voiced photo is solid red. Its predecessor has audio but no readable image.
+        let sample = try XCTUnwrap(poster.screenshot().image.cgImage)
+        let width = 48, height = 64
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.draw(sample, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+        let red = (0..<(width * height)).filter { bytes[4 * $0] > 200 && bytes[4 * $0 + 1] < 45 && bytes[4 * $0 + 2] < 45 }
+        XCTAssertGreaterThan(red.count, 60)
+    }
+
     func testOversizedJournalCanSwitchToCards() {
         let app = launch(fixture: "long-share-day")
         app.buttons["open-journal"].tap()

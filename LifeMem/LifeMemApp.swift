@@ -700,7 +700,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -773,7 +773,7 @@ enum ReviewTestFixture {
                 try context.save()
             }
         }
-        if ["photo-day", "photo-composition", "voice-day", "arrival-photo"].contains(scenario) {
+        if ["photo-day", "photo-composition", "journal-cover-order", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []
             let audio = try sampleRecording(in: directory)
@@ -805,7 +805,8 @@ enum ReviewTestFixture {
                 memory.text = "窗外的树影一路向后退。"
                 memory.draft = "未发布的草稿"
                 let composition = scenario == "photo-composition"
-                for offset in composition ? [0.0, 5, 10, 15] : [0.0, 5, 10] {
+                let coverOrder = scenario == "journal-cover-order"
+                for offset in composition || coverOrder ? [0.0, 5, 10, 15] : [0.0, 5, 10] {
                     let photo = MemoryPhoto(memory: memory, assetID: nil)
                     photo.image = sample
                     photo.thumbnail = sample
@@ -826,6 +827,21 @@ enum ReviewTestFixture {
                         photo.setVoice(audio: audio, duration: 4, transcript: "转过街角的时候，风停了。")
                         photo.latitude = entry.segments.first?.firstCoordinate.latitude
                         photo.longitude = entry.segments.first?.firstCoordinate.longitude
+                    }
+                    if coverOrder {
+                        photo.thumbnail = nil
+                        if offset == 0 { photo.image = nil }
+                        else {
+                            let color: UIColor = offset == 5 ? .green : offset == 10 ? .red : .blue
+                            let size = CGSize(width: 180, height: 120)
+                            photo.image = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 1) { page in
+                                color.setFill()
+                                page.fill(CGRect(origin: .zero, size: size))
+                            }
+                            if offset == 10 {
+                                photo.setVoice(audio: audio, duration: 4, transcript: String(repeating: "走到这里才听见掌声。", count: 8))
+                            }
+                        }
                     }
                     context.insert(photo)
                 }
