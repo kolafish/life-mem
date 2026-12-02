@@ -176,19 +176,14 @@ struct JournalShare: View {
                 files = output
                 switch result {
                 case .images(let cards): pages = cards
-                case .story(let scenes):
-                    status = "正在合成视频…"
-                    let url = try await JournalMovie.render(scenes, in: output.directory)
-                    try Task.checkCancellation()
+                case .movie(let url):
                     movie = url
-                    if let movie {
-                        // A just-finished recording can leave the shared session in record-only mode.
-                        if hasVoice {
-                            do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
-                            catch { previewAudioUnavailable = true }
-                        }
-                        player = AVPlayer(url: movie)
+                    // A just-finished recording can leave the shared session in record-only mode.
+                    if hasVoice {
+                        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+                        catch { previewAudioUnavailable = true }
                     }
+                    player = AVPlayer(url: url)
                 }
                 ready = requested
             } catch {
@@ -230,7 +225,7 @@ struct JournalShare: View {
 
     private enum Output {
         case images([JournalCard])
-        case story([JournalMovie.Scene])
+        case movie(URL)
     }
 
     @MainActor private func prepare(in directory: URL, requested: ShareRequest) async throws -> Output {
@@ -258,21 +253,24 @@ struct JournalShare: View {
         let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
         routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
         if requested.movie {
-            let story = JournalStory(directory: directory, date: day.date, map: map)
+            let sources = directory.appending(path: "scenes", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: false,
+                                                    attributes: [.protectionKey: FileProtectionType.complete])
+            defer { try? FileManager.default.removeItem(at: sources) }
+            let story = JournalStory(directory: sources, date: day.date, map: map)
             try await story.opening(title: layout.coverTitle, summary: layout.summary)
             for section in layout.sections {
                 try await story.passage(section)
                 for item in section.photos {
                     try Task.checkCancellation()
                     let picture = await image(item.photo)
-                    let owner = layout.sections.first { row in
-                        row.entry.memoryKeys.contains(item.key) && item.photo.taken.map { row.entry.startedAt <= $0 && $0 <= row.entry.endedAt } == true
-                    }
                     try await story.memory(section: section, picture: picture, transcript: item.photo.saved?.voiceTranscript,
-                                           audio: item.photo.saved?.voiceAudio, time: item.photo.taken, routeSection: owner?.id ?? section.id)
+                                           audio: item.photo.saved?.voiceAudio, time: item.photo.taken, routeSection: item.sectionID)
                 }
             }
-            return .story(await story.scenes)
+            try Task.checkCancellation()
+            status = "正在合成视频…"
+            return .movie(try await JournalMovie.render(await story.scenes, in: directory))
         }
         let cards = JournalCards(directory: directory, day: day.date, continuous: continuous)
         var feature: JournalPhoto?

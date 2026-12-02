@@ -128,6 +128,45 @@ final class JournalMovieTests: XCTestCase {
         XCTAssertTrue(pages.allSatisfy { !$0.isEmpty && $0.count <= 34 })
     }
 
+    func testLongHeadingsCanBeReadAcrossShots() {
+        for title in ["第一行标题\n第二行标题\n第三行标题\n第四行标题", String(repeating: "长街尽头的羽毛球馆", count: 12)] {
+            let pages = JournalCaptions.titles(for: title)
+            XCTAssertEqual(pages.joined(), title)
+            XCTAssertGreaterThan(pages.count, 1)
+            XCTAssertTrue(pages.allSatisfy { !$0.isEmpty })
+        }
+    }
+
+    func testFinalOneCharacterCaptionReachesTheMovie() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "voice.caf")
+        try makeTone(at: url)
+        let weights = JournalCaptions.pages(for: String(repeating: "字", count: 69), spoken: true).map(\.count)
+        XCTAssertEqual(weights, [34, 34, 1])
+        let frames = try weights.enumerated().map { i, weight in
+            let file = directory.appending(path: "\(i).jpg")
+            let rect = CGRect(x: 0, y: 0, width: 36, height: 64)
+            try UIGraphicsImageRenderer(size: rect.size).jpegData(withCompressionQuality: 1) { context in
+                (i == 2 ? UIColor.white : .black).setFill()
+                context.fill(rect)
+            }.write(to: file)
+            return JournalMovie.Frame(image: file, weight: weight)
+        }
+        let scenes = [JournalMovie.Scene(frames: [frames[0]], seconds: 4.5, voice: nil),
+                      JournalMovie.Scene(frames: frames, seconds: 2, voice: url)]
+        let movie = try await JournalMovie.render(scenes, in: directory)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: movie))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let last = try await generator.image(at: CMTime(value: 155, timescale: 24)).image
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        ctx.draw(last, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertGreaterThan(ctx.data!.load(as: UInt8.self), 220)
+    }
+
     func testSilentStoryChangesFramesInsideScene() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

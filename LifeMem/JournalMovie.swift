@@ -50,11 +50,20 @@ enum JournalMovie {
                 duration = range.duration
                 voiceEnd = cursor + duration
             }
+            // Assign whole 24 fps samples. Even a one-character tail needs a frame of its own.
+            let count = Int64(scene.frames.count)
+            let first = CMTimeConvertScale(cursor, timescale: 24, method: .roundTowardPositiveInfinity).value
+            let end = CMTimeConvertScale(cursor + duration, timescale: 24, method: .roundTowardPositiveInfinity).value
+            let ticks = max(count, end - first)
+            if end - first < count { duration = CMTime(value: first + ticks, timescale: 24) - cursor }
+            let minimum = min(12, ticks / count)
+            let extra = ticks - minimum * count
             let total = scene.frames.reduce(0) { $0 + max(1, $1.weight) }
             var weight = 0
-            for frame in scene.frames {
-                let start = cursor + CMTimeMultiplyByFloat64(duration, multiplier: Double(weight) / Double(total))
-                timeline.append(TimedFrame(image: frame.image, start: start, dissolve: scene.voice == nil && weight == 0))
+            for (i, frame) in scene.frames.enumerated() {
+                let offset = Int64(i) * minimum + Int64(Double(extra) * Double(weight) / Double(total))
+                let start = i == 0 ? cursor : CMTime(value: first + offset, timescale: 24)
+                timeline.append(TimedFrame(image: frame.image, start: start, dissolve: scene.voice == nil && i == 0))
                 weight += max(1, frame.weight)
             }
             cursor = cursor + duration
