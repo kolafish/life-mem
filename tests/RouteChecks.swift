@@ -377,6 +377,19 @@ struct RouteChecks {
             let expected = (leading >= 480 ? [leading] : []) + [7200 - leading - trailing] + (trailing >= 480 ? [trailing] : [])
             precondition(stops.map { $0.endedAt.timeIntervalSince($0.startedAt) } == expected)
         }
+        between.arrivalDate = start.addingTimeInterval(120)
+        between.departureDate = start.addingTimeInterval(7080)
+        let savedFragment = RouteMemory(key: "decision/" + UUID().uuidString, owner: silentRoute, previous: nil)
+        savedFragment.anchor = MemoryAnchor(start: start, end: start.addingTimeInterval(120), kind: .stay,
+                                            coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
+        savedFragment.stayDecision = "confirmed"
+        savedFragment.customName = "停车处"
+        context.insert(savedFragment)
+        try context.save()
+        let restoredVisit = archive([silentRoute], [between])
+        let restoredStops = restoredVisit.days.flatMap(\.entries).compactMap(\.stay)
+        precondition(restoredStops.count == 2 && restoredStops.first?.visitName == "停车处")
+        precondition(restoredVisit.places.flatMap(\.visits).contains { $0.visitName == "停车处" })
         let shortSystem = try system(3590, 3700, 0.01)
         let shortTail = archive([], [visit, shortSystem]).days.flatMap(\.entries).compactMap(\.stay)
         precondition(shortTail.count == 2 && shortTail.last!.startedAt == visit.departureDate &&
