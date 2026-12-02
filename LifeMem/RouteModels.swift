@@ -514,6 +514,12 @@ struct VisitMonitoringPeriod {
         if let since { preferences.set(since, forKey: "damagedVisitReceiptPeriod") }
     }
 
+    func markReadableReceipts(in preferences: UserDefaults) {
+        if let since, preferences.object(forKey: "damagedVisitReceiptPeriod") as? Date == since {
+            preferences.removeObject(forKey: "damagedVisitReceiptPeriod")
+        }
+    }
+
     mutating func synchronize(enabled: Bool, preferences: UserDefaults, now: Date,
                               start: () -> Void, stop: () -> Void) {
         guard enabled != lastEnabled else { return }
@@ -565,7 +571,16 @@ final class RemovedVisitReceipt {
 
     @MainActor private static let memoryKey = SymmetricKey(size: .bits256)
 
-    enum ReadFailure: Error { case unavailable, damaged }
+    enum ReadFailure: Error {
+        case unavailable, damaged
+
+        var recoveryMessage: String {
+            switch self {
+            case .unavailable: "暂时无法读取系统停留的删除标记，请解锁 iPhone 后重试。"
+            case .damaged: "系统停留的删除标记无法读取。关闭再开启自动记录，可从新的到达记录恢复。"
+            }
+        }
+    }
 
     private static func keyURL(_ container: ModelContainer) -> URL? {
         guard let config = container.configurations.first, !config.isStoredInMemoryOnly else { return nil }
@@ -595,15 +610,23 @@ final class RemovedVisitReceipt {
         try AES.GCM.seal(JSONEncoder().encode(evidence), using: key).combined!
     }
 
+    private func evidence(using key: SymmetricKey) throws -> Evidence {
+        do {
+            let data = try AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key)
+            return try JSONDecoder().decode(Evidence.self, from: data)
+        } catch { throw ReadFailure.damaged }
+    }
+
     @MainActor init(_ visit: RecordedVisit, container: ModelContainer) throws {
         let period = visit.sessionStart
         sessionStart = period
-        var query = FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == period })
-        query.fetchLimit = 1
-        let canCreateKey = try ModelContext(container).fetch(query).isEmpty
+        let query = FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == period })
+        let existing = try ModelContext(container).fetch(query)
+        let key = try Self.key(container, create: existing.isEmpty)
+        for receipt in existing { _ = try receipt.evidence(using: key) }
         sealed = try Self.seal(Evidence(arrival: visit.arrivalDate, departure: visit.departureDate,
                                        fixes: [Fix(latitude: visit.latitude, longitude: visit.longitude, accuracy: visit.horizontalAccuracy)]),
-                               key: Self.key(container, create: canCreateKey))
+                               key: key)
     }
 
     @MainActor static func expire(except period: Date?, in container: ModelContainer) throws {
@@ -625,11 +648,7 @@ final class RemovedVisitReceipt {
         var matches: [(RemovedVisitReceipt, Evidence)] = []
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         for row in rows {
-            let evidence: Evidence
-            do {
-                let data = try AES.GCM.open(AES.GCM.SealedBox(combined: row.sealed), using: key)
-                evidence = try JSONDecoder().decode(Evidence.self, from: data)
-            } catch { throw ReadFailure.damaged }
+            let evidence = try row.evidence(using: key)
             guard evidence.fixes.contains(where: { $0.matches(location, accuracy: accuracy) }) else { continue }
             let a = start.flatMap { incoming in evidence.arrival.map { abs($0.timeIntervalSince(incoming)) <= 5 } }
             let d = end.flatMap { incoming in evidence.departure.map { $0 == incoming } }
@@ -696,7 +715,8 @@ final class RecordedVisit {
     @MainActor @discardableResult
     static func receive(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D,
                         accuracy: Double, receivedAt: Date, sessionStart: Date, recordingSessionStart: Date? = nil,
-                        requiresCurrentArrival: Bool = false, in context: ModelContext) throws -> RecordedVisit? {
+                        requiresCurrentArrival: Bool = false, didReadReceipts: () -> Void = {},
+                        in context: ModelContext) throws -> RecordedVisit? {
         guard CLLocationCoordinate2DIsValid(coordinate), (0...200).contains(accuracy) else { return nil }
         let start = arrival == .distantPast || arrival < sessionStart ? nil : arrival
         let end = departure == .distantFuture ? nil : departure
@@ -730,8 +750,12 @@ final class RecordedVisit {
         if complete.count > 1 || (complete.isEmpty && exact.count > 1) { return nil }
         let existing = complete.first ?? exact.first
         if requiresCurrentArrival, start == nil, existing == nil { return nil }
-        if existing == nil, try RemovedVisitReceipt.suppresses(start: start, end: end, coordinate: coordinate,
-                                                               accuracy: accuracy, sessionStart: sessionStart, in: context) { return nil }
+        if existing == nil {
+            let suppressed = try RemovedVisitReceipt.suppresses(start: start, end: end, coordinate: coordinate,
+                                                                accuracy: accuracy, sessionStart: sessionStart, in: context)
+            didReadReceipts()
+            if suppressed { return nil }
+        }
         let match = existing ?? (approximate.count == 1 ? approximate.first : nil)
         let visit: RecordedVisit
         if let existing = match {

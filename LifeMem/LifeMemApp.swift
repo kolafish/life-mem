@@ -330,9 +330,18 @@ enum ReviewTestFixture {
                 event.start = start
                 let saved = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: event.coordinate,
                                                       accuracy: 5, receivedAt: start, sessionStart: start, in: context)!
+                // A management deletion may encounter the damaged key before any visit callback.
+                let other = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
+                                                      coordinate: .init(latitude: 0, longitude: 0.01),
+                                                      accuracy: 5, receivedAt: start, sessionStart: start, in: context)
                 try RecordedVisit.remove(id: saved.id, monitoringSince: start, from: context.container)
                 let keyURL = context.container.configurations.first!.url.appendingPathExtension("visit-period-key")
                 try FileManager.default.removeItem(at: keyURL)
+                guard let recorder = manager.delegate as? RouteRecorder, let other else { preconditionFailure() }
+                do { try recorder.deleteVisit(id: other.id); preconditionFailure() }
+                catch RemovedVisitReceipt.ReadFailure.damaged {
+                    precondition(preferences.object(forKey: "damagedVisitReceiptPeriod") as? Date == start)
+                }
                 manager.delegate?.locationManager?(manager, didVisit: event)
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0.001), altitude: 0, horizontalAccuracy: 5,
                                      verticalAccuracy: 5, timestamp: start.addingTimeInterval(50))

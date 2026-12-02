@@ -270,6 +270,10 @@ struct RouteChecks {
         for bytes in [Data([1]), Data(repeating: 0, count: 32)] {
             try bytes.write(to: keyURL)
             try expectFailure(.damaged)
+            do {
+                try RecordedVisit.remove(id: far!.id, monitoringSince: start, from: context.container)
+                preconditionFailure("A wrong key must leave the second visit intact")
+            } catch RemovedVisitReceipt.ReadFailure.damaged {}
         }
         try FileManager.default.removeItem(at: keyURL)
         try FileManager.default.createDirectory(at: keyURL, withIntermediateDirectories: false)

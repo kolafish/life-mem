@@ -103,7 +103,11 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     func isCurrentVisit(_ visit: RecordedVisit) -> Bool { visit.sessionStart == visits.since }
 
     func deleteVisit(id: UUID) throws {
-        try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container)
+        do { try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container) }
+        catch RemovedVisitReceipt.ReadFailure.damaged {
+            visits.markDamagedReceipts(in: preferences)
+            throw RemovedVisitReceipt.ReadFailure.damaged
+        }
     }
 
     private func updateAutomaticAuthorization() {
@@ -316,15 +320,16 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
                                                   receivedAt: .now, sessionStart: since,
                                                   recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date,
-                                                  requiresCurrentArrival: visits.requiresCurrentArrival, in: context)
+                                                  requiresCurrentArrival: visits.requiresCurrentArrival, didReadReceipts: {
+                                                      lastReceiptFailure = nil
+                                                      visits.markReadableReceipts(in: preferences)
+                                                  }, in: context)
             if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
         } catch let failure as RemovedVisitReceipt.ReadFailure {
             if failure == .damaged { visits.markDamagedReceipts(in: preferences) }
             guard lastReceiptFailure != failure else { return }
             lastReceiptFailure = failure
-            notice = failure == .unavailable
-                ? "路线仍在记录。暂时无法读取系统停留的删除标记，请解锁 iPhone 后重试。"
-                : "路线仍在记录。系统停留的删除标记无法读取；关闭再开启自动记录，可从新的到达记录恢复。"
+            notice = "路线仍在记录。" + failure.recoveryMessage
         } catch { automaticFailure() }
     }
 
