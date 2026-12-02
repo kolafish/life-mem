@@ -2,42 +2,11 @@ import Photos
 import SwiftData
 import SwiftUI
 
-struct MemorySearchView: View {
-    let days: [RouteReviewDay]
-    @State private var query = ""
-    @State private var filter = MemorySearchFilter.all
-
-    var body: some View {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        VStack {
-            Picker("筛选记忆", selection: $filter) {
-                ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            if term.isEmpty && filter == .all {
-                ContentUnavailableView("搜索记忆", systemImage: "text.magnifyingglass",
-                                       description: Text("输入留过的话或照片语音转写，也可以按已保存的照片、语音筛选。"))
-            } else {
-                MemoryResults(days: days, term: term, filter: filter)
-            }
-        }
-        .searchable(text: $query, prompt: "搜索一句话或照片语音")
-        .navigationDestination(for: MemorySearchResult.self) { result in
-            if let full = result.fullPhotoDay {
-                RouteDayReviewView(day: result.day, focus: result.entry.id, fullPhotoDay: full)
-                    .environment(\.currentRouteReview, nil)
-            } else {
-                RouteDayReviewView(day: result.day, focus: result.entry.id)
-            }
-        }
-    }
-}
-
-private struct MemoryResults: View {
+struct MemoryResults: View {
     let days: [RouteReviewDay]
     let term: String
     let filter: MemorySearchFilter
+    var recent = false
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
@@ -112,9 +81,9 @@ private struct MemoryResults: View {
 
     @ViewBuilder private func resultList(_ results: [MemorySearchResult]) -> some View {
         if results.isEmpty {
-            ContentUnavailableView("没有找到记忆", systemImage: "magnifyingglass", description: Text("可以换个词，或调整照片和语音筛选。"))
+            Text(recent ? "还没有保存的留言或照片" : "没有找到记忆").foregroundStyle(.secondary)
         } else {
-            List(results) { result in
+            ForEach(recent ? Array(results.prefix(8)) : results) { result in
                 NavigationLink(value: result) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(result.day.date, format: .dateTime.year().month().day()).font(.caption).foregroundStyle(.secondary)
@@ -124,7 +93,6 @@ private struct MemoryResults: View {
                 }
                 .accessibilityIdentifier("memory-search-result")
             }
-            .listStyle(.plain)
         }
     }
 }
