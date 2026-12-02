@@ -507,6 +507,20 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "today-stop").matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch.exists)
     }
 
+    func testPagingHistoryWeekKeepsCalendarVisible() {
+        let app = launch(fixture: "history-many")
+        app.tabBars.buttons["回顾"].tap()
+        let previous = app.buttons["上一周"]
+        let next = app.buttons["下一周"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 8))
+        previous.tap()
+        XCTAssertTrue(previous.isHittable)
+        previous.tap()
+        XCTAssertTrue(next.isHittable)
+        next.tap()
+        XCTAssertTrue(previous.isHittable)
+    }
+
     func testHistoryFeedScrollAndSearchPlace() {
         let app = launch(fixture: "history-many")
         app.tabBars.buttons["回顾"].tap()

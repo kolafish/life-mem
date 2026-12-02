@@ -63,17 +63,24 @@ struct FootprintSnapshot: View {
         }
         .clipped()
         .accessibilityHidden(true)
-        .task(id: key) { await load(key) }
+        .task(id: key) {
+            var delay = 5
+            while !Task.isCancelled {
+                if await load(key) { return }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 60)
+            }
+        }
     }
 
-    @MainActor private func load(_ key: Key) async {
+    @MainActor private func load(_ key: Key) async -> Bool {
         let cacheKey = CacheKey(key)
-        if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return }
+        if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return true }
         let project = RouteMapProjection.standard.coordinate(for:)
         let paths = drawing.paths.map { ($0.mode, $0.points.map { project($0.coordinate) }) }
         let stops = drawing.stops.map { project($0.coordinate) }
         let coordinates = paths.flatMap(\.1) + stops
-        guard let first = coordinates.first else { return }
+        guard let first = coordinates.first else { return true }
         let size = CGSize(width: wide ? 420 : 104, height: wide ? 190 : 100)
         let anchor = MKMapPoint(first)
         var rect = MKMapRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
@@ -94,7 +101,7 @@ struct FootprintSnapshot: View {
         let snapshot = await withTaskCancellationHandler {
             try? await snapshotter.start()
         } onCancel: { Task { @MainActor in snapshotter.cancel() } }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return true }
         // Offline maps still show the route on a neutral background.
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
@@ -134,7 +141,8 @@ struct FootprintSnapshot: View {
                 context.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
             }
         }
-        if let cg = bitmap.cgImage { Self.images.setObject(bitmap, forKey: cacheKey, cost: cg.bytesPerRow * cg.height) }
+        if snapshot != nil, let cg = bitmap.cgImage { Self.images.setObject(bitmap, forKey: cacheKey, cost: cg.bytesPerRow * cg.height) }
         result = (key, bitmap)
+        return snapshot != nil
     }
 }

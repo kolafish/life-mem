@@ -4,6 +4,7 @@ struct DayTimelineList<EntryRow: View>: View {
     let date: Date
     let day: RouteReviewDay?
     var stays: [TodayPlaceStay] = []
+    @Binding var expandedStays: Set<Date>
     var workoutStays: [TodayPlaceStay] = []
     var loading = false
     var includeWorkouts = true
@@ -14,7 +15,6 @@ struct DayTimelineList<EntryRow: View>: View {
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
-    @State private var expandedStays = Set<Date>()
 
     @ViewBuilder
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
