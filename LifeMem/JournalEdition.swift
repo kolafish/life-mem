@@ -43,7 +43,7 @@ extension RouteReviewEntry {
 }
 
 
-enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate }
+enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate, archive }
 
 // Saved selections refer to the row boundaries in effect when they were made.
 // Rebuild those rows only when an existing custom journal is opened.
@@ -116,13 +116,14 @@ struct JournalEdition: Codable, Equatable {
                        selectedIntervals.allSatisfy({ anchor in former.entries.flatMap(\.journalParts).contains { $0.semanticAnchor == anchor } }) {
                         return former
                     }
-                    return day.splittingStays(at: selectedIntervals)
+                    return day.splittingEntries(at: selectedIntervals)
                 }
             } else {
                 let former = archive.day(day.date)
                 return source(for: former)
             }
         }
+        if let selectedIntervals { return day.splittingEntries(at: selectedIntervals) }
         guard let layout = earlierLayout else { return day }
         let timeline = day.earlierTimelines[layout] ?? day.earlierTimelines[.intermediate]
         return timeline?.day(day.date) ?? day
@@ -147,23 +148,34 @@ struct JournalEdition: Codable, Equatable {
 }
 
 extension RouteReviewDay {
-    /// Reconstruct the selected portion when later evidence lengthens a stay.
-    /// Keep the complement in the source so photos and notes still see the full sharing boundary.
-    fileprivate func splittingStays(at intervals: Set<MemoryAnchor>) -> Self {
-        let parts = entries.flatMap { row -> [RouteReviewEntry] in
-            guard let stay = row.stay else { return [row] }
+    /// Keep the unselected portions in the source so they continue to bound shared notes and photos.
+    fileprivate func splittingEntries(at intervals: Set<MemoryAnchor>) -> Self {
+        func split(_ row: RouteReviewEntry) -> [RouteReviewEntry] {
             let selections = intervals.filter(row.matchesJournalAnchor)
-            let cuts = Set(selections.flatMap { [$0.start, $0.end] }.filter { stay.startedAt < $0 && $0 < stay.endedAt })
+            let cuts = Set(selections.flatMap { [$0.start, $0.end] }.filter { row.startedAt < $0 && $0 < row.endedAt })
             guard !cuts.isEmpty else { return [row] }
-            let boundaries = [stay.startedAt] + cuts.sorted() + [stay.endedAt]
-            return zip(boundaries, boundaries.dropFirst()).map { start, end in
+            let boundaries = [row.startedAt] + cuts.sorted() + [row.endedAt]
+            return zip(boundaries, boundaries.dropFirst()).compactMap { start, end in
                 var part = row
                 part.journalKey += "/interval/" + String(start.timeIntervalSinceReferenceDate.bitPattern)
-                part.stay?.startedAt = start
-                part.stay?.endedAt = end
-                part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: DateInterval(start: start, end: end)) }
+                if let stay = row.stay {
+                    part.stay?.startedAt = start
+                    part.stay?.endedAt = end
+                    part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: DateInterval(start: start, end: end)) }
+                } else {
+                    part.segments = row.segments.compactMap { $0.clipped(from: start, to: end) }
+                    guard let first = part.segments.first, let last = part.segments.last else { return nil }
+                    var ends = RouteReviewEntry.Endpoints(start: first.firstCoordinate, end: last.lastCoordinate)
+                    ends.startName = start == row.startedAt ? row.endpoints?.startName : nil
+                    ends.endName = end == row.endedAt ? row.endpoints?.endName : nil
+                    part.endpoints = ends
+                }
                 return part
             }
+        }
+        let parts = entries.flatMap { row -> [RouteReviewEntry] in
+            let legs = row.journalParts.flatMap(split)
+            return legs.contains(where: \.isJournalSlice) ? legs : [row]
         }
         return RouteReviewDay(date: date, entries: parts, gaps: gaps, journalLayout: journalLayout)
     }

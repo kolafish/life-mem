@@ -32,6 +32,20 @@ struct RouteChecks {
         let both = RouteReviewDay(date: day.date, entries: [parallel, row])
         let custom = JournalEdition(selected: [row.journalKey]).anchored(in: both)
         precondition(custom.project(both).entries.map(\.journalKey) == [row.journalKey])
+        var chosenWindow = row.semanticAnchor
+        chosenWindow.start = chosenWindow.start.addingTimeInterval(1)
+        chosenWindow.end = chosenWindow.end.addingTimeInterval(-1)
+        let clippedEdition = JournalEdition(selected: [row.journalKey], selectedIntervals: [chosenWindow])
+        let result = clippedEdition.project(both)
+        precondition(result.entries.count == 1)
+        let clip = result.entries[0]
+        precondition(clip.startedAt == chosenWindow.start && clip.endedAt == chosenWindow.end)
+        precondition(clip.segments[0].distanceMeters < row.segments[0].distanceMeters && clip.segments[0].distanceMeters > 0)
+        precondition(clip.endpoints!.start.longitude > row.endpoints!.start.longitude && clip.endpoints!.end.longitude < row.endpoints!.end.longitude)
+        let safe = JournalMediaPlacement(day: clippedEdition.source(for: both), picked: result)
+        precondition(safe.includes(key, entry: clip, taken: start.addingTimeInterval(30)))
+        precondition(!safe.includes(key, entry: clip, taken: start) && !safe.includes(key, entry: clip, taken: row.endedAt))
+        precondition(!safe.includes(key, entry: clip) && !safe.includes(parallel.memoryKey!, entry: clip))
         let rebound = RouteReview.attachMemories([a], to: [both])[0]
         precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
         var oldKey = a
@@ -2505,6 +2519,16 @@ struct RouteChecks {
         let coexist = day([outbound])
         let archiveDay = RouteReview(archive: [outbound], visits: [], calendar: calendar).days[0]
         let oldArchiveTrip = archiveDay.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
+        let distantDay = insertRoute(context: context, start: start.addingTimeInterval(86400 * 3),
+                                     samples: [(0, 0, .walking, true), (30, 0.0003, .walking, false)])
+        distantDay.isAutomatic = true
+        try context.save()
+        let multiday = RouteReview(archive: [outbound, distantDay], visits: [], calendar: calendar).days
+        let visibleLayouts = multiday.flatMap { day in EarlierRouteLayout.allCases.compactMap { layout in
+            day.retainedContent(for: layout)?.day.entries.contains { $0.memoryKeys.contains(oldKey) } == true ? day.date : nil
+        } }
+        precondition(visibleLayouts == [archiveDay.date])
+        precondition(multiday.first { $0.date != archiveDay.date }!.retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
         precondition(oldArchiveTrip?.endedAt == start.addingTimeInterval(990))
         precondition(archiveDay.entries.first?.memoryKey == indoorKey)
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }

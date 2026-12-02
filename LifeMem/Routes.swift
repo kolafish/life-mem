@@ -524,13 +524,20 @@ struct RouteReview {
         let bound = Set(attached.values.flatMap { $0 }.map(\.value))
         // Binding can replace a segment's original storage key with an anchored note.
         // Check the final visible keys so an older, unanchored note remains reachable.
-        let archiveKeys = retainingArchivedKeys.subtracting(bound)
-        return days.map { day in
-            let entries = day.entries.map(bind)
+        let visibleByDay = days.map { $0.entries.map(bind) }
+        let visible = Set(visibleByDay.flatMap { $0 }.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
+        let archiveKeys = retainingArchivedKeys.subtracting(bound).subtracting(visible)
+        return zip(days, visibleByDay).map { day, entries in
             var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
-            if !archiveKeys.isEmpty {
-                let missing = archiveKeys.subtracting(entries.flatMap(\.memoryKeys).map(\.value))
-                for layout in EarlierRouteLayout.allCases { retained[layout, default: []].formUnion(missing) }
+            if !archiveKeys.isEmpty, let former = day.archiveFallback?.day(day.date) {
+                var remaining = archiveKeys
+                for layout in EarlierRouteLayout.allCases where !remaining.isEmpty {
+                    let historic = layout == .archive ? former : former.earlierTimelines[layout]?.day(day.date)
+                    guard let historic else { continue }
+                    let actual = Set(historic.entries.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
+                    let found = remaining.intersection(actual)
+                    if !found.isEmpty { retained[layout, default: []].formUnion(found); remaining.subtract(found) }
+                }
             }
             return RouteReviewDay(date: day.date, entries: entries, gaps: day.gaps, archiveFallback: day.archiveFallback,
                                   earlierTimelines: day.earlierTimelines, retainedKeys: retained, journalLayout: day.journalLayout)
