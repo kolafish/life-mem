@@ -862,9 +862,12 @@ extension SegmentBuilder {
     }
 
     /// Storage containers carry ownership only. All evidence uses one ordered time axis.
-    static func segment<ID>(points raw: [LocationPoint<ID>], visits: [StayEvidence<ID>],
-                            events: [ResumeEvent<ID>]) -> [Episode<ID>] {
-        let points = cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
+    static func automaticPoints<ID>(_ raw: [LocationPoint<ID>]) -> [LocationPoint<ID>] {
+        cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
+    }
+
+    static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
+                            events: [ResumeEvent<ID>], ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
         var candidates: [StayEvidence<ID>] = []
         let clusters = timelineSlices(points, automatic: true, namedVisitStarts: [], usesStopgapRules: true,
@@ -899,12 +902,13 @@ extension SegmentBuilder {
             guard left.fix.distance(from: right.fix) <= radius else { continue }
             let arriving = ArrivalMotion.adjacent(in: points[..<i].reversed(), from: left)
             let leaving = ArrivalMotion.adjacent(in: points[i...], from: right)
-            let returned = ArrivalMotion.reversesTravel(arriving: points[..<i], arrivalEdge: left,
-                                                       leaving: points[i...], departureEdge: right, at: left.fix)
+            let returned = ArrivalMotion.reversesTravel(arriving: points[..<(i - 1)], arrivalEdge: left,
+                                                       leaving: points[(i + 1)...], departureEdge: right, at: left.fix)
             let pedestrianEdge = (left.mode == .stationary || left.mode == .walking || right.mode == .walking) &&
                 !(arriving.includesDriving && leaving.includesDriving)
-            let observedStop = resumed[right.id] != false &&
-                (pedestrianEdge || ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: left.fix) || returned)
+            let supported = ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: left.fix)
+            let bilateral = arriving.supportsVisit && leaving.supportsVisit && supported
+            let observedStop = returned || bilateral || (resumed[right.id] != false && (pedestrianEdge || supported))
             guard observedStop || seconds >= minimumPausedVisitDuration else { continue }
             candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate, pointIDs: [left.id, right.id]))
         }
@@ -990,16 +994,36 @@ extension SegmentBuilder {
             stays.append(candidate)
         }
         var episodes: [Episode<ID>] = []
+        var movementStart = 0
         var index = 0
+        var lastStayEnd: Date?
         for stay in stays {
-            let before = index
             while index < points.count && points[index].timestamp < stay.start { index += 1 }
-            if before < index { episodes.append(.move(Array(points[before..<index]))) }
             let first = index
             while index < points.count && points[index].timestamp <= stay.end { index += 1 }
-            episodes.append(.stay(stay, Array(points[first..<index])))
+            let samples = Array(points[first..<index])
+            guard !ignore(stay, samples) else { continue }
+            if movementStart < first {
+                episodes.append(.move(Array(points[movementStart..<first])))
+            } else if first > 0, first < points.count, let lastStayEnd,
+                      points[first - 1].timestamp == lastStayEnd && points[first].timestamp == stay.start &&
+                      points[first].continuesObservation(after: points[first - 1]) &&
+                      measuredDistance(from: points[first - 1], to: points[first]) > 0 {
+                // Both measured endpoints belong to stops. Their connecting edge is also a trip.
+                let a = points[first - 1], b = points[first]
+                let speed = a.fix.distance(from: b.fix) / b.timestamp.timeIntervalSince(a.timestamp)
+                let mode = b.mode == .stationary ? TravelMode.estimated(metersPerSecond: speed) : b.mode
+                let left = LocationPoint(id: a.id, timestamp: a.timestamp, coordinate: a.coordinate, accuracy: a.accuracy,
+                                         mode: mode, startsNewSegment: true, startsRecordingRun: a.startsRecordingRun)
+                let right = LocationPoint(id: b.id, timestamp: b.timestamp, coordinate: b.coordinate, accuracy: b.accuracy,
+                                          mode: mode, startsNewSegment: false, startsRecordingRun: false)
+                episodes.append(.move([left, right]))
+            }
+            episodes.append(.stay(stay, samples))
+            movementStart = index
+            lastStayEnd = stay.end
         }
-        if index < points.count { episodes.append(.move(Array(points[index...]))) }
+        if movementStart < points.count { episodes.append(.move(Array(points[movementStart...]))) }
         return episodes
     }
 }
