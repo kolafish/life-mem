@@ -423,8 +423,7 @@ struct RouteReview {
 
     /// Resolve once for the full observation, even when several days or drive legs share it.
     static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], preserving existingOwners: Set<UUID> = [],
-                               retainingArchivedKeys: Set<String> = [], archiveDayRanges: [String: ClosedRange<Date>] = [:],
-                               calendar: Calendar = .current) -> [RouteReviewDay] {
+                               retainingArchivedKeys: Set<String> = [], archiveDayRanges: [String: ClosedRange<Date>] = [:]) -> [RouteReviewDay] {
         let parts = days.flatMap(\.entries).flatMap(\.journalParts)
         var owners: [RouteMemoryKey: Set<UUID>] = [:]
         for part in parts {
@@ -502,29 +501,20 @@ struct RouteReview {
         let bound = Set(attached.values.flatMap { $0 }.map(\.value))
         // Binding can replace a segment's original storage key with an anchored note.
         // Check the final visible keys so an older, unanchored note remains reachable.
-        let visibleByDay = days.map { $0.entries.map(bind) }
-        let visibleKeys = visibleByDay.map { Set($0.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value)) }
-        let allVisible = visibleKeys.reduce(into: Set<String>()) { $0.formUnion($1) }
-        var ranges = archiveDayRanges
-        for memory in memories where bound.contains(memory.value) && allVisible.contains(memory.value) {
-            // A rebound note belongs to the saved observation, including both dates if it crossed midnight.
-            if let anchor = memory.anchor {
-                ranges[memory.value] = calendar.startOfDay(for: anchor.start)...calendar.startOfDay(for: anchor.end)
-            }
-        }
-        let unscoped = retainingArchivedKeys.subtracting(ranges.keys)
+        let unscoped = retainingArchivedKeys.subtracting(archiveDayRanges.keys)
         var keysByDay: [Date: Set<String>] = [:]
-        for (key, range) in ranges where retainingArchivedKeys.contains(key) {
+        for (key, range) in archiveDayRanges {
             if range.lowerBound == range.upperBound {
                 keysByDay[range.lowerBound, default: []].insert(key)
             } else {
                 for day in days where range.contains(day.date) { keysByDay[day.date, default: []].insert(key) }
             }
         }
-        return days.indices.map { index in
-            let day = days[index], entries = visibleByDay[index]
+        return days.map { day in
+            let entries = day.entries.map(bind)
+            let visible = Set(entries.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
             var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
-            var remaining = unscoped.union(keysByDay[day.date] ?? []).subtracting(visibleKeys[index])
+            var remaining = unscoped.union(keysByDay[day.date] ?? []).subtracting(visible)
             if !remaining.isEmpty, let former = day.archiveFallback?.day(day.date) {
                 for layout in EarlierRouteLayout.allCases where !remaining.isEmpty {
                     let historic = layout == .archive ? former : former.earlierTimelines[layout]?.day(day.date)
@@ -834,7 +824,7 @@ struct RouteReview {
                                   retainedKeys: manualDays[date]?.retainedKeys ?? [:])
         }
         days = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
-                                   retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges, calendar: calendar)
+                                   retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions

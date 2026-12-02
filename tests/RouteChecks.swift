@@ -4394,10 +4394,14 @@ struct RouteChecks {
         precondition(firstNightDay.entries.map(\.kind) == [.trip, .visit])
         let sharedNightKey = RouteMemoryKey(owner: firstNightLeg.id, start: firstNightLeg.startedAt)
         try sharedNightKey.update(in: container) { memory, writer in
+            memory.anchor = firstNightDay.entries[0].semanticAnchor
             memory.text = "Overnight drive note"
             try memory.attachment(for: "midnight-leg-photo", in: writer).taken = afterMidnightLeg.startedAt.addingTimeInterval(30)
         }
         let nightRoutes = [afterMidnightLeg, unrelatedBeforeMidnight, beforeMidnightLeg, firstNightLeg]
+        let archiveDayTwo = RouteReview(archive: nightRoutes, visits: [], calendar: calendar).days.first { $0.date == nextMidnight }!
+        let oldRows = EarlierRouteLayout.allCases.compactMap { archiveDayTwo.retainedContent(for: $0)?.day }.flatMap(\.entries)
+        precondition(oldRows.flatMap(\.journalParts).contains { $0.memoryKeys.contains(sharedNightKey) })
         let dayTwoReview = RouteReviewCache().day(routes: nightRoutes, containing: nextMidnight, calendar: calendar)
         let dayTwo = dayTwoReview.days.first { $0.date == nextMidnight }!
         precondition(dayTwo.entries.map(\.kind) == [.visit, .trip])
