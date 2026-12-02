@@ -171,29 +171,57 @@ final class RouteReviewCache {
         let successors = Dictionary(grouping: routes.compactMap { route in route.previousAutomaticRouteID.map { ($0, route) } }, by: { $0.0 })
         var ids = Set(included.map(\.id))
         selectCalendar(calendar)
-        func boundary(_ route: RecordedRoute) -> AutomaticVisitBoundary? {
+        func contribution(_ route: RecordedRoute) -> RouteReview.Contribution {
             let version = RouteReviewRevision.RouteVersion(route)
-            if let existing = contributions[version] { return existing.boundary }
+            if let existing = contributions[version] { return existing }
             let result = RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
             contributions[version] = result
-            return result.boundary
+            return result
+        }
+        var earlierBoundaries: [UUID: [EarlierRouteLayout: AutomaticVisitBoundary?]] = [:]
+        func earlierBoundary(_ route: RecordedRoute, layout: EarlierRouteLayout) -> AutomaticVisitBoundary? {
+            let source = contribution(route)
+            let effective: EarlierRouteLayout = source.earlierLayouts[layout] != nil ? layout : .intermediate
+            if let cached = earlierBoundaries[route.id]?[effective] { return cached }
+            let boundary = source.earlierLayouts[effective]?().boundary ?? source.boundary
+            earlierBoundaries[route.id, default: [:]][effective] = boundary
+            return boundary
+        }
+        func continues(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
+            guard let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary else { return false }
+            if headBoundary.continuesDrive(from: tailBoundary) { return true }
+            guard headBoundary.couldContinueDrive(from: tailBoundary) else { return false }
+            return EarlierRouteLayout.allCases.contains { layout in
+                guard let earlierHead = earlierBoundary(head, layout: layout),
+                      let earlierTail = earlierBoundary(tail, layout: layout) else { return false }
+                return earlierHead.continuesDrive(from: earlierTail, usesStopgapRules: false)
+            }
+        }
+        func linksPausedBoundary(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
+            guard tail.endedAtRest == true,
+                  let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary,
+                  headBoundary.session == tailBoundary.session else { return false }
+            if headBoundary.initialPause != nil || tailBoundary.finalPause != nil { return true }
+            guard (0...ArrivalMotion.maximumResumption).contains(headBoundary.start.timeIntervalSince(tailBoundary.end)),
+                  headBoundary.startsWithVisit || tailBoundary.endsWithVisit else { return false }
+            return EarlierRouteLayout.allCases.contains { layout in
+                earlierBoundary(head, layout: layout)?.initialPause != nil ||
+                    earlierBoundary(tail, layout: layout)?.finalPause != nil
+            }
         }
         var index = included.startIndex
         while index < included.endIndex {
             let next = included[index]
             index += 1
             // A downstream stop can change the shared owner of an earlier driving leg.
-            if let following = successors[next.id], let tail = boundary(next) {
-                for (_, route) in following where !ids.contains(route.id) &&
-                    boundary(route).map({ $0.continuesDrive(from: tail) || $0.continuesDrive(from: tail, usesStopgapRules: false) }) == true {
+            if let following = successors[next.id] {
+                for (_, route) in following where !ids.contains(route.id) && continues(route, after: next) {
                     ids.insert(route.id)
                     included.append(route)
                 }
             }
             guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
-                  let head = boundary(next), let tail = boundary(previous),
-                  head.continuesDrive(from: tail) || head.continuesDrive(from: tail, usesStopgapRules: false) ||
-                      (previous.endedAtRest == true && head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
+                  continues(next, after: previous) || linksPausedBoundary(next, after: previous)
             else { continue }
             ids.insert(id)
             included.append(previous)
@@ -707,6 +735,17 @@ struct AutomaticVisitBoundary: Codable, Sendable {
         return self.previous == previous.routeID && session == previous.session &&
             previous.endsDriving && startsDriving && !previous.endsWithVisit && !startsWithVisit &&
             decision != "confirmed" && hasArrivalMemory != true && allowedGap &&
+            previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
+    }
+
+    /// True when layout-invariant session, timing, and distance bounds allow joining under current or earlier layouts.
+    func couldContinueDrive(from previous: Self) -> Bool {
+        let gap = start.timeIntervalSince(previous.end)
+        let allowedGap = previous.endedAtRest
+            ? (0...ArrivalMotion.maximumResumption).contains(gap)
+            : (0..<AutomaticTrips.shortStop).contains(gap)
+        return self.previous == previous.routeID && session == previous.session &&
+            decision != "confirmed" && allowedGap &&
             previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
     }
 

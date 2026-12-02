@@ -3631,12 +3631,18 @@ struct RouteChecks {
         precondition(firstID != nil && trips.route?.id != firstID && trips.route?.previousAutomaticRouteID == firstID)
 
         // 9. Legacy custom journal on the second day of a midnight-crossing driving chain separated by
-        // 44-45 minutes still pulls linked earlier legs and resolves the shared memoryKey (and its note/photo).
+        // 44-45 minutes still pulls linked earlier legs—even when the first leg ends with a 35-minute
+        // stationary stretch that current stopgap rules classify as a `.stay`—and resolves the shared
+        // memoryKey (and its note/photo).
         let nextMidnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: start))!
         let nightSession = nextMidnight.addingTimeInterval(-7200)
-        let firstNightLeg = automaticRecording(in: context, session: nightSession, offset: 3540, samples: [
+        var firstLegSamples: [(TimeInterval, Double, TravelMode, Bool)] = [
             (0, 0, .automotive, true), (60, 0.02, .automotive, false)
-        ]) // 22:59-23:00
+        ]
+        for minute in 2...36 {
+            firstLegSamples.append((TimeInterval(minute * 60), 0.02, .stationary, false))
+        }
+        let firstNightLeg = automaticRecording(in: context, session: nightSession, offset: 1440, samples: firstLegSamples) // 22:24-23:00
         firstNightLeg.endedAtRest = true
         let beforeMidnightLeg = automaticRecording(in: context, session: nightSession, offset: 6240, samples: [
             (0, 0.0201, .automotive, true), (60, 0.04, .automotive, false)
@@ -3651,6 +3657,8 @@ struct RouteChecks {
         ]) // 00:30-00:31 (45 min later)
         afterMidnightLeg.previousAutomaticRouteID = beforeMidnightLeg.id
         try context.save()
+        let firstNightDay = RouteReview(routes: [firstNightLeg], calendar: calendar).days[0]
+        precondition(firstNightDay.entries.map(\.kind) == [.trip, .visit])
         let sharedNightKey = RouteMemoryKey(owner: firstNightLeg.id, start: firstNightLeg.startedAt)
         try sharedNightKey.update(in: container) { memory, writer in
             memory.text = "Overnight drive note"
