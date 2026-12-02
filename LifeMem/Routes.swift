@@ -344,8 +344,12 @@ struct RouteReview {
         var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
         for layout in EarlierRouteLayout.allCases where contributions.contains(where: { $0.earlierLayouts[layout] != nil }) {
             timelines[layout] = LegacyJournalTimeline {
-                let original = contributions.map { $0.earlierLayouts[layout]?() ?? $0 }
-                let context = keyContext?.map { $0.earlierLayouts[layout]?() ?? $0 }
+                let original = contributions.map {
+                    ($0.earlierLayouts[layout] ?? $0.earlierLayouts[.intermediate])?() ?? $0
+                }
+                let context = keyContext?.map {
+                    ($0.earlierLayouts[layout] ?? $0.earlierLayouts[.intermediate])?() ?? $0
+                }
                 return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
             }
             retainedKeys[layout] = Set(contributions.flatMap { $0.retainedKeys[layout] ?? [] })
@@ -401,8 +405,9 @@ struct RouteReview {
                                          keepsTodaySlices: Bool = false, layout: EarlierRouteLayout? = nil) -> Contribution {
         let legacyJournal = layout == .original
         var contribution = Contribution(routeID: route.id)
-        if route.isAutomatic == true && !legacyJournal {
+        if route.isAutomatic == true, layout == nil {
             contribution.earlierLayouts[.original] = { Self.contribution(for: route, calendar: calendar, layout: .original) }
+            contribution.earlierLayouts[.intermediate] = { Self.contribution(for: route, calendar: calendar, layout: .intermediate) }
         }
         let annotations = route.annotations()
         contribution.savedGaps = annotations.gaps
@@ -437,12 +442,13 @@ struct RouteReview {
             }
         }
         let usesIntermediateStops = layout == nil || layout == .intermediate
+        let usesStopgapRules = layout == nil
         var refined = Set<PersistentIdentifier>()
         var coalescedStays = false
         var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), savedPauseStarts: usesIntermediateStops ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
                                         preserveIntermediateLegs: usesIntermediateStops,
-                                        coalesceStays: layout == nil, legacyJournal: legacyJournal,
+                                        usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         didCoalesceStays: { coalescedStays = true },
                                         refinedObservation: { refined.insert($0) },
@@ -462,7 +468,7 @@ struct RouteReview {
             runs = runs.map { run in
                 run.flatMap { slice -> [SegmentBuilder.Slice<PersistentIdentifier>] in
                     guard case let .move(points) = slice else { return [slice] }
-                    let parts = SegmentBuilder.intermediateStops(in: points) { anchor in
+                    let parts = SegmentBuilder.intermediateStops(in: points, usesStopgapRules: usesStopgapRules) { anchor in
                         savedIntermediate.contains(anchor.id)
                     }
                     guard parts.count > 1, let first = points.first else { return [slice] }
@@ -472,13 +478,13 @@ struct RouteReview {
                         if case let .move(leg) = part, let start = leg.first { previousTrips[start.id] = oldKey }
                         if case let .pausedStay(visit) = part, let start = visit.first { intermediatePauses.insert(start.id) }
                     }
-                    if annotations.keys.contains(oldKey.value) {
+                    if layout == nil, annotations.keys.contains(oldKey.value) {
                         contribution.retainedKeys[.indoor, default: []].insert(oldKey.value)
                     }
                     return parts
                 }
             }
-            if !previousTrips.isEmpty {
+            if layout == nil, !previousTrips.isEmpty {
                 contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }

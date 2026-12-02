@@ -3426,15 +3426,23 @@ struct RouteChecks {
         precondition(coalesced.stays[0].observedSpans?.count ?? 0 > 1)
 
         // Legacy custom journals (both v3 and older v1/v2 without layout flags) picking only
-        // the second stay still project it via `.intermediate`.
+        // the second stay still project it via `.intermediate`, including on a day that mixes
+        // this manual route with an automatic route registering `.original`.
         let secondStart = officeRoute.points.first { $0.timestamp == start.addingTimeInterval(27 * 60) }!
         let secondKey = RouteMemoryKey(owner: officeRoute.id, start: secondStart.timestamp)
-        for edition in [
-            JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
-            JournalEdition(selected: [secondKey.value])
-        ] {
-            let projectedLegacy = edition.project(coalesced)
-            precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
+        let sameDayAuto = automaticRecording(in: context, session: start, offset: 3600, samples: [
+            (0, 0.05, .walking, true), (30, 0.0504, .walking, false)
+        ])
+        try context.save()
+        let mixedDay = RouteReview(routes: [officeRoute, sameDayAuto], calendar: calendar).days[0]
+        for dayToProject in [coalesced, mixedDay] {
+            for edition in [
+                JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
+                JournalEdition(selected: [secondKey.value])
+            ] {
+                let projectedLegacy = edition.project(dayToProject)
+                precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
+            }
         }
 
         // Naming the second stationary block pins it as a separate visit.
@@ -3457,7 +3465,8 @@ struct RouteChecks {
         let preservedWalk = RouteReview(routes: [officeRoute], calendar: calendar).days[0]
         precondition(preservedWalk.entries.contains { $0.kind == .trip && $0.memoryKey == walkKey })
 
-        // A sustained 30-minute indoor loop walk within 60 m radius is NOT absorbed into a stay.
+        // A sustained 30-minute indoor loop walk within 60 m radius is NOT absorbed into a stay,
+        // on both manual routes (`coalesceSamePlaceStays`) and automatic routes (`indoorStays`).
         var indoorLoop: [Sample] = []
         for m in 0...12 { indoorLoop.append((Double(m * 60), 0, .stationary, m == 0)) }
         for m in 13...42 {
@@ -3469,6 +3478,18 @@ struct RouteChecks {
         try context.save()
         let loopDay = RouteReview(routes: [loopRoute], calendar: calendar).days[0]
         precondition(loopDay.entries.map(\.kind) == [.visit, .trip, .visit] && loopDay.movingDistanceMeters > 1000)
+
+        var autoPacing: [Sample] = []
+        for m in 0...10 { autoPacing.append((Double(m * 60), 0, .stationary, m == 0)) }
+        for m in 11...40 {
+            let x = (m % 2 == 0) ? 0.00014 : 0.0 // 15 m back-and-forth (< 25 m ArrivalMotion net displacement)
+            autoPacing.append((Double(m * 60), x, .walking, m == 11))
+        }
+        for m in 41...51 { autoPacing.append((Double(m * 60), 0, .stationary, m == 41)) }
+        let autoPacingRoute = automaticRecording(in: context, session: start, offset: 18000, samples: autoPacing)
+        try context.save()
+        let autoPacingDay = RouteReview(routes: [autoPacingRoute], calendar: calendar).days[0]
+        precondition(autoPacingDay.entries.contains { $0.kind == .trip } && autoPacingDay.movingDistanceMeters > 350)
 
         // 3. Stale v10 RouteSummaryIndex cache on disk is invalidated so ArchiveSummaryReader rebuilds.
         do {
@@ -3495,13 +3516,21 @@ struct RouteChecks {
             precondition(rebuilt?.days.flatMap(\.stays).count == 1)
         }
 
-        // 4. Long (>= 30 min) observed stationary dwell between two drives is recognized without walking evidence.
+        // 4. Long (>= 30 min) observed stationary dwell between two drives is recognized without walking evidence,
+        // while a legacy custom journal selecting the original unsplit trip still recovers its full start..end span.
         var longDwell: [Sample] = [(0, 0, .automotive, true), (60, 0.01, .automotive, false), (120, 0.02, .automotive, false)]
         for m in 3...38 { longDwell.append((Double(m * 60), 0.02, .stationary, m == 3)) }
         longDwell += [(39 * 60, 0.03, .automotive, false), (40 * 60, 0.04, .automotive, false)]
         let longRoute = automaticRecording(in: context, session: start, offset: 0, samples: longDwell)
         try context.save()
-        precondition(RouteReview(routes: [longRoute], calendar: calendar).days[0].entries.map(\.kind) == [.trip, .visit, .trip])
+        let longDay = RouteReview(routes: [longRoute], calendar: calendar).days[0]
+        precondition(longDay.entries.map(\.kind) == [.trip, .visit, .trip])
+        let wholeLongKey = RouteMemoryKey(owner: longRoute.id, start: start).value
+        let legacyLongJournal = JournalEdition(selected: [wholeLongKey], usesIndoorLayout: true, includesIntermediateStops: true)
+        let projectedLong = legacyLongJournal.project(longDay)
+        precondition(projectedLong.entries.count == 1 &&
+                     projectedLong.entries[0].startedAt == start &&
+                     projectedLong.entries[0].endedAt == start.addingTimeInterval(40 * 60))
 
         // 5. Driving out, pausing 15 min, and reversing back along the approach is recognized as a stop,
         // whereas isolated driving points separated by a 10-min gap on either side of the stay are NOT.
