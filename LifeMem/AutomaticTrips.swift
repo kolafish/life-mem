@@ -95,6 +95,10 @@ final class AutomaticTrips {
         route.departureProbeAt = departureProbe?.timestamp
     }
 
+    func ownsRecordingState(for id: UUID) -> Bool {
+        route?.id == id || expiredPause?.id == id
+    }
+
     func acceptsUpdate(at time: Date, receivedAt: Date) -> Bool {
         time >= (sessionStart ?? .distantPast) && time <= receivedAt.addingTimeInterval(Self.timestampTolerance) &&
             time >= (latestUpdate ?? .distantPast)

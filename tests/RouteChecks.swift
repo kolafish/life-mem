@@ -575,6 +575,20 @@ struct RouteChecks {
         try overnightFix(afterTwoDays, 2 * 86400 + 20, 0.01046)
         precondition(afterTwoDays.showsMovement)
 
+        try overnightFix(afterTwoDays, 2 * 86400 + 30, 0.01046, paused: true)
+        let deleting = AutomaticTrips(context: ModelContext(container))
+        deleting.sessionStart = late.sessionStart
+        let deletion = midnight.addingTimeInterval(4 * 86400)
+        try deleting.restore(now: deletion)
+        let removedID = afterTwoDays.route!.id
+        precondition(deleting.route == nil && deleting.ownsRecordingState(for: removedID))
+        try RecordedRoute.deleteWithMemories(id: removedID, in: container)
+        deleting.forget(deletedAt: deletion)
+        try overnightFix(deleting, 4 * 86400 - 1, 0.011)
+        precondition(!deleting.ownsRecordingState(for: removedID) && deleting.route == nil)
+        try overnightFix(deleting, 4 * 86400 + 1, 0.012)
+        precondition(deleting.route?.pointCount == 1 && deleting.route?.automaticSessionStart == deletion)
+
         let beforeMidnight = midnight.timeIntervalSince(start) - 80
         let left = route(beforeMidnight, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
         let right = route(beforeMidnight + 100, [(0, 0.001, .walking, false), (60, 0.0015, .walking, false)])
