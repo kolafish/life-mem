@@ -94,21 +94,24 @@ actor JournalCards {
         }
     }
 
-    func photoPair(_ first: UIImage?, second: UIImage?, hasSecond: Bool, entryName: String) throws {
+    func photoPair(_ first: UIImage?, second: UIImage?, entryName: String) throws {
         let width = (textWidth - 8) / 2
         let height = width / 1.45
         try photoSpace(height, entryName: entryName)
         let rect = CGRect(x: 24, y: y, width: width, height: height)
         drawings.append { ctx in
             Self.drawPhoto(first, in: rect, context: ctx)
-            if hasSecond { Self.drawPhoto(second, in: rect.offsetBy(dx: width + 8, dy: 0), context: ctx) }
+            Self.drawPhoto(second, in: rect.offsetBy(dx: width + 8, dy: 0), context: ctx)
         }
         y += height + 8
     }
 
     func photo(_ image: UIImage?, transcript: String?, duration: Double?, audio: Data?, entryName: String) throws {
         let inset: CGFloat = 6
-        let imageHeight: CGFloat = image == nil ? 48 : 153
+        let availableWidth = textWidth - 2 * inset
+        let ratio = image.map { $0.size.width / max(1, $0.size.height) }
+        let imageHeight = ratio.map { min(210, availableWidth / $0) } ?? 48
+        let imageWidth = ratio.map { imageHeight * $0 } ?? availableWidth
         let bandHeight: CGFloat = duration == nil ? 0 : 28
         let quote = transcript.flatMap { $0.isEmpty ? nil : "“" + $0 + "”" }
         let font = Self.heading(size: 15, weight: .regular)
@@ -119,10 +122,10 @@ actor JournalCards {
         let rect = CGRect(x: 24, y: top, width: textWidth, height: min(base + quoteHeight, bottom - top))
         drawings.append { ctx in
             Self.paperCard(rect, radius: 12)
-            let picture = CGRect(x: rect.minX + inset, y: top + inset, width: rect.width - 2 * inset, height: imageHeight)
+            let picture = CGRect(x: rect.midX - imageWidth / 2, y: top + inset, width: imageWidth, height: imageHeight)
             Self.drawPhoto(image, in: picture, fit: true, context: ctx)
             if let duration {
-                let band = CGRect(x: picture.minX, y: picture.maxY + 4, width: picture.width, height: 22)
+                let band = CGRect(x: rect.minX + inset, y: picture.maxY + 4, width: availableWidth, height: 22)
                 JournalPalette.tint.setFill()
                 UIBezierPath(roundedRect: band, cornerRadius: 11).fill()
                 let configuration = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
@@ -183,6 +186,7 @@ actor JournalCards {
     }
 
     private static func heading(size: CGFloat, weight: UIFont.Weight = .semibold) -> UIFont {
+        if let font = UIFont(name: weight == .regular ? "Songti SC Regular" : "Songti SC Bold", size: size) { return font }
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         guard let serif = base.fontDescriptor.withDesign(.serif) else { return base }
         return UIFont(descriptor: serif, size: size)

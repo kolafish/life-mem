@@ -28,7 +28,7 @@ struct JournalLink: View {
                     JournalPresentation(day: day, date: date)
                         .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { presented = false } } }
-                }
+                }.tint(Color(uiColor: JournalPalette.readingAccent))
             }
     }
 }

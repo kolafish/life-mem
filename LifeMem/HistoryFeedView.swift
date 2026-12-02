@@ -31,7 +31,7 @@ struct RouteHistoryView: View {
                     .environment(\.journalArchive, .ready(sheet.review))
                     .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("完成") { journal = nil } }
-            }
+            }.tint(Color(uiColor: JournalPalette.readingAccent))
         }
         .navigationTitle("回顾")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")

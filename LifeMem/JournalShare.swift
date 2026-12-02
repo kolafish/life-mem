@@ -220,10 +220,9 @@ struct JournalShare: View {
             for row in section.photoRows {
                 try Task.checkCancellation()
                 let first = await image(row.first.photo)
-                if row.halfWidth {
-                    let second: UIImage?
-                    if let item = row.second { second = await image(item.photo) } else { second = nil }
-                    try await cards.photoPair(first, second: second, hasSecond: row.second != nil, entryName: section.title)
+                if let item = row.second {
+                    let second = await image(item.photo)
+                    try await cards.photoPair(first, second: second, entryName: section.title)
                 } else {
                     let saved = row.first.photo.saved
                     try await cards.photo(first, transcript: saved?.voiceTranscript, duration: saved?.voiceDuration,
@@ -237,7 +236,7 @@ struct JournalShare: View {
     }
 
     private func image(_ photo: GalleryPhoto) async -> UIImage? {
-        guard let asset = photo.asset else { return photo.saved?.image.flatMap { UIImage(data: $0) } }
+        guard let asset = photo.asset else { return photo.savedPreview(maxPixels: 1200) }
         return await Task.detached {
             let options = PHImageRequestOptions()
             options.isSynchronous = true

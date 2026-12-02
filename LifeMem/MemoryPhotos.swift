@@ -100,7 +100,7 @@ struct GalleryPhoto: Identifiable {
         let library = libraryContext.assets
         var result: [GalleryPhoto] = attachments.compactMap { item in
             guard !item.hidden else { return nil }
-            if item.thumbnail != nil { return GalleryPhoto(saved: item) }
+            if item.thumbnail != nil || item.image != nil { return GalleryPhoto(saved: item) }
             let asset = item.assetID.flatMap { library.available[$0] }
             guard asset != nil || item.voiceDuration != nil else { return nil }
             return GalleryPhoto(saved: item, asset: asset)
@@ -111,9 +111,21 @@ struct GalleryPhoto: Identifiable {
         return result.sorted { ($0.taken ?? $0.saved?.added ?? .distantPast) < ($1.taken ?? $1.saved?.added ?? .distantPast) }
     }
 
+    func savedPreview(maxPixels: Int) -> UIImage? {
+        func decode(_ data: Data?) -> UIImage? {
+            guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                            kCGImageSourceCreateThumbnailWithTransform: true,
+                                            kCGImageSourceThumbnailMaxPixelSize: maxPixels]
+            return CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source),
+                                                       options as CFDictionary).map { UIImage(cgImage: $0) }
+        }
+        return decode(saved?.image) ?? decode(saved?.thumbnail)
+    }
+
     @ViewBuilder func image(full: Bool, fitPreview: Bool = false) -> some View {
         if let asset { LibraryImage(asset: asset, fullSize: full, fitPreview: fitPreview) }
-        else if let data = full ? saved?.image : saved?.thumbnail, let image = UIImage(data: data) {
+        else if let data = full ? (saved?.image ?? saved?.thumbnail) : (saved?.thumbnail ?? saved?.image), let image = UIImage(data: data) {
             GeometryReader { area in
                 Image(uiImage: image).resizable().aspectRatio(contentMode: full || fitPreview ? .fit : .fill)
                     .frame(width: area.size.width, height: area.size.height).clipped()

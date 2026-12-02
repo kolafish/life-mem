@@ -1,7 +1,14 @@
+import Photos
 import SwiftUI
 
 private let journalAccent = Color(uiColor: JournalPalette.readingAccent)
 private let journalSheet = Color(uiColor: JournalPalette.readingSheet)
+
+private func journalHeading(_ style: Font.TextStyle, size: CGFloat, bold: Bool = true) -> Font {
+    let name = bold ? "Songti SC Bold" : "Songti SC Regular"
+    if let font = UIFont(name: name, size: size) { return .custom(font.fontName, size: size, relativeTo: style) }
+    return .system(style, design: .serif, weight: bold ? .semibold : .regular)
+}
 
 struct JournalPaper: View {
     let source: RouteReviewDay
@@ -33,11 +40,11 @@ struct JournalPaper: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     ViewThatFits(in: .horizontal) {
-                        HStack { dateline; Spacer(); span(layout, included) }
+                        HStack { dateline.fixedSize(); Spacer(); span(layout, included).fixedSize() }
                         VStack(alignment: .leading) { dateline; span(layout, included) }
                     }
                     Text(layout.coverTitle)
-                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .font(journalHeading(.largeTitle, size: 34))
                         .accessibilityAddTraits(.isHeader)
                     if !layout.summary.isEmpty {
                         Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
@@ -81,12 +88,12 @@ struct JournalPaper: View {
     private var dateline: some View {
         Text(day.date.formatted(title.isEmpty ? .dateTime.year().weekday(.wide).locale(Locale(identifier: "zh_CN")) :
                                     .dateTime.year().month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
-            .font(.caption.weight(.semibold)).tracking(1).foregroundStyle(journalAccent).fixedSize()
+            .font(.caption.weight(.semibold)).tracking(1).foregroundStyle(journalAccent)
     }
 
     private func span(_ layout: JournalLayout, _ included: [DayWorkout]) -> some View {
         Text(layout.span(workouts: included.map(\.interval)) ?? "")
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private func sectionView(_ section: JournalSection, attached: [DayWorkout]) -> some View {
@@ -100,7 +107,7 @@ struct JournalPaper: View {
                         title.fixedSize(); Spacer(minLength: 8); time.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 4) { title; time }
-                }.font(.system(.title3, design: .serif, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                }.font(journalHeading(.title3, size: 20)).accessibilityAddTraits(.isHeader)
                 ForEach(attached) { JournalWorkoutTicket(item: $0) }
                 ForEach(Array(section.notes.enumerated()), id: \.offset) { _, note in
                     Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
@@ -181,19 +188,18 @@ private struct JournalPhotoSpread: View {
     let open: (JournalPhoto) -> Void
 
     var body: some View {
-        if row.halfWidth {
+        if let second = row.second {
             HStack(alignment: .top, spacing: 8) {
                 image(row.first, grid: true)
-                if let second = row.second { image(second, grid: true) }
-                else { Color.clear.frame(maxWidth: .infinity) }
+                image(second, grid: true)
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                image(row.first, grid: false)
+                image(row.first, grid: false).frame(maxWidth: .infinity)
                 if let saved = row.first.photo.saved, let duration = saved.voiceDuration {
                     MemoPlayButton(playback: playback, id: saved.id.uuidString, duration: duration, journal: true) { saved.voiceAudio }
                     if let words = saved.voiceTranscript, !words.isEmpty {
-                        Text("“\(words)”").font(.system(.body, design: .serif)).lineSpacing(4)
+                        Text("“\(words)”").font(journalHeading(.body, size: 17, bold: false)).lineSpacing(4)
                             .textSelection(.enabled).padding(.horizontal, 8).padding(.bottom, 6)
                             .accessibilityLabel("语音转写，\(words)")
                     }
@@ -203,21 +209,24 @@ private struct JournalPhotoSpread: View {
         }
     }
 
+    @Environment(\.displayScale) private var displayScale
+
     private func image(_ item: JournalPhoto, grid: Bool) -> some View {
         let photo = item.photo
+        let pixels = Int((grid ? 310 : 620) * displayScale)
+        let preview = photo.asset == nil ? photo.savedPreview(maxPixels: pixels) : nil
+        let size = photo.asset.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? preview?.size
         return Button { open(item) } label: {
             Group {
-                if photo.asset == nil && photo.saved?.thumbnail == nil {
-                    Label("照片当前不可用", systemImage: "photo")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                } else {
-                    Color.clear.aspectRatio(grid ? 1.25 : 1.55, contentMode: .fit)
+                if let size, size.width > 0, size.height > 0 {
+                    let ratio = size.width / size.height
+                    Color.clear.aspectRatio(grid ? 1.25 : ratio, contentMode: .fit)
+                        .frame(maxWidth: grid ? .infinity : 300 * ratio)
                         .overlay {
                             if let asset = photo.asset {
-                                LibraryImage(asset: asset, fullSize: false, previewPixels: grid ? 540 : 1000)
-                            } else if let data = grid ? photo.saved?.thumbnail : photo.saved?.image, let uiImage = UIImage(data: data) {
-                                Image(uiImage: uiImage).resizable().scaledToFill()
+                                LibraryImage(asset: asset, fullSize: false, fitPreview: !grid, previewPixels: pixels)
+                            } else if let preview {
+                                Image(uiImage: preview).resizable().aspectRatio(contentMode: grid ? .fill : .fit)
                             }
                         }.clipped()
                         .overlay(alignment: .topTrailing) {
@@ -228,6 +237,10 @@ private struct JournalPhotoSpread: View {
                                     .background(.black.opacity(0.54), in: .capsule).padding(8)
                             }
                         }
+                } else {
+                    Label("照片当前不可用", systemImage: "photo")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
             }
             .background(journalAccent.opacity(0.06))
