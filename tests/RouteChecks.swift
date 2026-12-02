@@ -519,7 +519,7 @@ struct RouteChecks {
             let parking = archive([driving]).days.flatMap(\.entries).contains { $0.stay?.isCandidate == true }
             precondition(parking == expectStop)
         }
-        let twoGPS = route(0, (0...41).map { i in (Double(i) * 30, i < 21 ? 0 : 0.003, .stationary, i == 0) })
+        let twoGPS = route(0, (0..<130).map { i in (Double(i) * 30, i < 65 ? 0 : 0.003, .stationary, i == 0) })
         try context.save()
         let paired = archive([twoGPS]).days[0].entries.compactMap(\.stay)
         precondition(paired.count == 2)
