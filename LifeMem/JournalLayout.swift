@@ -12,7 +12,6 @@ struct JournalPhoto: Identifiable {
 struct JournalPhotoRow: Identifiable {
     let first: JournalPhoto
     let second: JournalPhoto?
-    let halfWidth: Bool
     var id: String { first.id }
 }
 
@@ -40,8 +39,7 @@ struct JournalSection: Identifiable {
             let first = photos[index]
             let next = index + 1 < photos.count ? photos[index + 1] : nil
             let second = !first.voiced && next?.voiced == false ? next : nil
-            let inGrid = second != nil || (!first.voiced && index > 0 && !photos[index - 1].voiced)
-            rows.append(JournalPhotoRow(first: first, second: second, halfWidth: inGrid))
+            rows.append(JournalPhotoRow(first: first, second: second))
             index += second == nil ? 1 : 2
         }
         return rows
@@ -166,14 +164,7 @@ struct JournalLayout {
     }
 
     private static func dateTitle(_ date: Date, calendar: Calendar) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.numberStyle = .spellOut
-        func number(_ component: Calendar.Component) -> String {
-            let value = calendar.component(component, from: date)
-            return formatter.string(from: NSNumber(value: value)) ?? String(value)
-        }
-        return number(.month) + "月" + number(.day) + "日"
+        "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
     }
 
     private static func distance(_ meters: Double) -> String {

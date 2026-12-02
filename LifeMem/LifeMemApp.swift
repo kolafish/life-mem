@@ -654,7 +654,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "voice-day", "arrival-photo", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "voice-day", "arrival-photo", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -714,7 +714,7 @@ enum ReviewTestFixture {
                            for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
         }
         try context.save()
-        if ["photo-day", "voice-day", "arrival-photo"].contains(scenario) {
+        if ["photo-day", "photo-composition", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []
             let audio = try sampleRecording(in: directory)
@@ -745,10 +745,23 @@ enum ReviewTestFixture {
                 }
                 memory.text = "窗外的树影一路向后退。"
                 memory.draft = "未发布的草稿"
-                for offset in [0.0, 5.0, 10.0] {
+                let composition = scenario == "photo-composition"
+                for offset in composition ? [0.0, 5, 10, 15] : [0.0, 5, 10] {
                     let photo = MemoryPhoto(memory: memory, assetID: nil)
                     photo.image = sample
                     photo.thumbnail = sample
+                    if composition && offset == 0 {
+                        photo.image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 160)).jpegData(withCompressionQuality: 0.9) { frame in
+                            UIColor.systemBlue.setFill()
+                            frame.fill(CGRect(x: 0, y: 0, width: 120, height: 160))
+                            UIColor.systemOrange.setFill()
+                            frame.fill(CGRect(x: 0, y: 0, width: 120, height: 12))
+                            frame.fill(CGRect(x: 0, y: 148, width: 120, height: 12))
+                        }
+                        photo.thumbnail = nil
+                    } else if composition && offset == 15 {
+                        photo.image = nil
+                    }
                     photo.taken = entry.startedAt.addingTimeInterval(offset)
                     if offset == 0 {
                         photo.setVoice(audio: audio, duration: 4, transcript: "转过街角的时候，风停了。")

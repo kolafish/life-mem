@@ -1236,6 +1236,19 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["有声视频"].exists)
     }
 
+    func testJournalPreservesPortraitAndLoneLandscape() {
+        let app = launch(fixture: "photo-composition")
+        app.buttons["open-journal"].tap()
+        let photos = app.buttons.matching(identifier: "查看照片和语音留言")
+        let portrait = photos.element(boundBy: 0)
+        scrollTo(portrait, in: app)
+        XCTAssertEqual(portrait.frame.width / portrait.frame.height, 0.75, accuracy: 0.03)
+        let last = photos.element(boundBy: 3)
+        scrollTo(last, in: app)
+        XCTAssertEqual(last.frame.width / last.frame.height, 1.5, accuracy: 0.03)
+        XCTAssertGreaterThan(last.frame.width, photos.element(boundBy: 1).frame.width * 1.6)
+    }
+
     func testJournalPairsPhotosAfterVoice() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
