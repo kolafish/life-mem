@@ -22,6 +22,7 @@ struct RouteChecks {
         precondition(bound.memoryKeys.map(\.value) == ["old-A", "old-B"])
         var whole = shifted
         whole.end = start.addingTimeInterval(60)
+        whole.source = owner.id
         let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [whole])
         precondition(edition.project(day).entries.count == 1)
         var parallel = row
@@ -32,6 +33,111 @@ struct RouteChecks {
         let both = RouteReviewDay(date: day.date, entries: [parallel, row])
         let custom = JournalEdition(selected: [row.journalKey]).anchored(in: both)
         precondition(custom.project(both).entries.map(\.journalKey) == [row.journalKey])
+        var chosenWindow = row.semanticAnchor
+        chosenWindow.start = chosenWindow.start.addingTimeInterval(1)
+        chosenWindow.end = chosenWindow.end.addingTimeInterval(-1)
+        let clippedEdition = JournalEdition(selected: [row.journalKey], selectedIntervals: [chosenWindow])
+        let result = clippedEdition.project(both)
+        precondition(result.entries.count == 1)
+        let clip = result.entries[0]
+        precondition(clip.startedAt == chosenWindow.start && clip.endedAt == chosenWindow.end)
+        precondition(clip.segments[0].distanceMeters < row.segments[0].distanceMeters && clip.segments[0].distanceMeters > 0)
+        precondition(clip.endpoints!.start.longitude > row.endpoints!.start.longitude && clip.endpoints!.end.longitude < row.endpoints!.end.longitude)
+        let safe = JournalMediaPlacement(day: clippedEdition.source(for: both), picked: result)
+        precondition(safe.includes(key, entry: clip, taken: start.addingTimeInterval(30)))
+        precondition(!safe.includes(key, entry: clip, taken: start) && !safe.includes(key, entry: clip, taken: row.endedAt))
+        precondition(!safe.includes(key, entry: clip) && !safe.includes(parallel.memoryKey!, entry: clip))
+        var unowned = chosenWindow
+        unowned.source = nil
+        let encoded = try JSONEncoder().encode(JournalEdition(selected: [row.journalKey], selectedIntervals: [unowned]))
+        let legacySelection = try JSONDecoder().decode(JournalEdition.self, from: encoded)
+        let kept = legacySelection.project(both)
+        precondition(kept.entries.count == 1 && kept.entries[0].memoryKey?.owner == owner.id)
+        let placement = JournalMediaPlacement(day: legacySelection.source(for: both), picked: kept)
+        precondition(!placement.includes(parallel.memoryKey!, entry: kept.entries[0], taken: start.addingTimeInterval(30)))
+        var firstWindow = row.semanticAnchor
+        firstWindow.source = nil
+        firstWindow.end = start.addingTimeInterval(20)
+        var deletedWindow = firstWindow
+        deletedWindow.start = start.addingTimeInterval(30)
+        deletedWindow.end = start.addingTimeInterval(50)
+        let absent = RouteMemoryKey(owner: foreign, start: deletedWindow.start)
+        let deletedEdition = JournalEdition(selected: [row.journalKey, absent.value], selectedIntervals: [firstWindow, deletedWindow])
+        let recovered = deletedEdition.project(day)
+        precondition(recovered.entries.count == 1 && recovered.entries[0].endedAt == firstWindow.end)
+        let sharing = JournalMediaPlacement(day: deletedEdition.source(for: day), picked: recovered)
+        precondition(!sharing.includes(key, entry: recovered.entries[0], taken: start.addingTimeInterval(40)))
+        var simultaneous = row.semanticAnchor
+        simultaneous.source = nil
+        let pickedTogether = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [simultaneous]).project(both)
+        precondition(Set(pickedTogether.entries.compactMap { $0.memoryKey?.owner }) == [foreign, owner.id])
+        var shortWindow = simultaneous
+        shortWindow.end = start.addingTimeInterval(20)
+        let separateEndpoints = RouteReviewEntry.Endpoints(start: .init(latitude: 0, longitude: 0.01), end: parallel.endpoints!.end)
+        let shortParallel = RouteReviewEntry(journalKey: parallel.journalKey, memoryKey: parallel.memoryKey, kind: .trip, followsGap: false,
+                                             segments: parallel.segments.compactMap { $0.clipped(from: start, to: start.addingTimeInterval(50)) },
+                                             endpoints: separateEndpoints, stay: nil)
+        var longerWindow = shortParallel.semanticAnchor
+        longerWindow.source = nil
+        let twinDay = RouteReviewDay(date: day.date, entries: [row, shortParallel])
+        let twins = JournalEdition(selected: twinDay.journalKeys, selectedIntervals: [shortWindow, longerWindow])
+        let twoTrips = twins.project(twinDay)
+        let short = twoTrips.entries.first { $0.memoryKey == key }!
+        precondition(short.endedAt == shortWindow.end && twoTrips.entries.first { $0.memoryKey == parallel.memoryKey }?.endedAt == longerWindow.end)
+        let twinMedia = JournalMediaPlacement(day: twins.source(for: twinDay), picked: twoTrips)
+        precondition(!twinMedia.includes(key, entry: short, taken: start.addingTimeInterval(40)))
+        var sameOriginLong = shortWindow
+        sameOriginLong.end = longerWindow.end
+        let ambiguousOld = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [shortWindow, sameOriginLong])
+        let nowMatchingLong = RouteReviewEntry(journalKey: row.journalKey, memoryKey: key, kind: .trip, followsGap: false,
+                                              segments: row.segments.compactMap { $0.clipped(from: start, to: sameOriginLong.end) },
+                                              endpoints: row.endpoints, stay: nil)
+        let survivor = RouteReviewDay(date: day.date, entries: [nowMatchingLong])
+        let conservative = ambiguousOld.project(survivor)
+        precondition(conservative.entries.count == 1 && conservative.entries[0].endedAt == shortWindow.end)
+        let outside = JournalMediaPlacement(day: ambiguousOld.source(for: survivor), picked: conservative)
+        precondition(!outside.includes(key, entry: conservative.entries[0], taken: start.addingTimeInterval(40)))
+        var unchangedTwin = nowMatchingLong
+        unchangedTwin.journalKey = parallel.journalKey
+        unchangedTwin.memoryKey = parallel.memoryKey
+        let bothSelected = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [sameOriginLong])
+        let bothRestored = bothSelected.project(.init(date: day.date, entries: [row, unchangedTwin]))
+        precondition(bothRestored.entries.count == 2 && bothRestored.entries.allSatisfy { $0.endedAt == sameOriginLong.end })
+        let midnight = Calendar.current.startOfDay(for: start)
+        let overnightOwner = insertRoute(context: context, start: midnight.addingTimeInterval(-10),
+                                         samples: [(0, 0, .walking, true), (20, 0.0004, .walking, false)])
+        defer { context.delete(overnightOwner) }
+        try context.save()
+        let initialDay = RouteReview(routes: [overnightOwner, owner], calendar: .current).days.first { $0.date == midnight }!
+        let oldTrip = initialDay.entries.first { $0.startedAt == midnight }!
+        let legacyAnchors = Set(initialDay.entries.map { row in var a = row.semanticAnchor; a.source = nil; return a })
+        let overnightEdition = JournalEdition(selected: initialDay.journalKeys, selectedIntervals: legacyAnchors)
+        context.insert(RoutePoint(location: location(longitude: 0.0008, at: midnight.addingTimeInterval(30)), mode: .walking,
+                                  startsNewSegment: false, route: overnightOwner))
+        overnightOwner.pointCount += 1
+        try context.save()
+        let newDay = RouteReview(routes: [overnightOwner, owner], calendar: .current).days.first { $0.date == midnight }!
+        let restored = overnightEdition.project(newDay)
+        precondition(restored.entries.count == 2 && restored.entries.first?.endedAt == oldTrip.endedAt)
+        var departing = row
+        departing.journalKey = RouteMemoryKey(owner: owner.id, start: start.addingTimeInterval(30)).value
+        let stop = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.start, startedAt: start.addingTimeInterval(-600), endedAt: start)
+        let stopKey = RouteMemoryKey(owner: owner.id, pauseAt: stop.startedAt)
+        let stopRow = RouteReviewEntry(journalKey: stopKey.value, memoryKey: stopKey, kind: .visit, followsGap: false, segments: [], stay: stop)
+        let departingDay = RouteReviewDay(date: day.date, entries: [stopRow, departing])
+        let selectedEdges = Set(departingDay.entries.map { row in var a = row.semanticAnchor; a.source = nil; return a })
+        let bothEdges = JournalEdition(selected: departingDay.journalKeys, selectedIntervals: selectedEdges)
+        precondition(bothEdges.project(departingDay).journalKeys == departingDay.journalKeys)
+        var instant = chosenWindow
+        instant.start = start
+        instant.end = start
+        let pointEdition = JournalEdition(selected: [row.journalKey], selectedIntervals: [instant])
+        let point = pointEdition.project(both)
+        precondition(point.entries.count == 1 && point.entries[0].kind == .fragment && point.entries[0].endedAt == start &&
+                     point.entries[0].segments[0].distanceMeters == 0 && point.entries[0].segments[0].coordinates.count == 1)
+        let workoutSpan = DateInterval(start: start.addingTimeInterval(10), duration: 15)
+        precondition(clip.matchesWorkoutTarget(row.workoutTarget!, during: workoutSpan))
+        precondition(!clip.matchesWorkoutTarget(row.workoutTarget!, during: DateInterval(start: start, duration: 30)))
         let rebound = RouteReview.attachMemories([a], to: [both])[0]
         precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
         var oldKey = a
@@ -2505,8 +2611,25 @@ struct RouteChecks {
         let coexist = day([outbound])
         let archiveDay = RouteReview(archive: [outbound], visits: [], calendar: calendar).days[0]
         let oldArchiveTrip = archiveDay.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
+        let distantDay = insertRoute(context: context, start: start.addingTimeInterval(86400 * 3),
+                                     samples: [(0, 0, .walking, true), (30, 0.0003, .walking, false)])
+        distantDay.isAutomatic = true
+        try context.save()
+        let multiday = RouteReview(archive: [outbound, distantDay], visits: [], calendar: calendar).days
+        let visibleLayouts = multiday.flatMap { day in EarlierRouteLayout.allCases.compactMap { layout in
+            day.retainedContent(for: layout)?.day.entries.contains { $0.memoryKeys.contains(oldKey) } == true ? day.date : nil
+        } }
+        precondition(visibleLayouts == [archiveDay.date])
+        precondition(multiday.first { $0.date != archiveDay.date }!.retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
         precondition(oldArchiveTrip?.endedAt == start.addingTimeInterval(990))
         precondition(archiveDay.entries.first?.memoryKey == indoorKey)
+        let secondDate = calendar.date(byAdding: .day, value: 1, to: archiveDay.date)!
+        let priorLayout = LegacyJournalTimeline { [RouteReviewDay(date: secondDate, entries: [oldArchiveTrip!])] }
+        let firstDate = RouteReviewDay(date: archiveDay.date, entries: [oldArchiveTrip!])
+        let second = RouteReviewDay(date: secondDate, entries: [], archiveFallback: priorLayout)
+        let retainedDays = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
+        precondition(retainedDays[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
+        precondition(retainedDays[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)

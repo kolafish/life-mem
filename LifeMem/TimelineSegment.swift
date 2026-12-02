@@ -53,7 +53,7 @@ struct RouteReviewEntry: Identifiable {
     var observedVisits: [RouteVisit] = []
     var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
-    let kind: Kind
+    var kind: Kind
     var followsGap: Bool
     var segments: [RouteActivitySegment]
     var endpoints: Endpoints?
@@ -206,9 +206,12 @@ struct RouteReviewDay: Identifiable {
     func retainedContent(for layout: EarlierRouteLayout) -> (day: RouteReviewDay, fullDay: RouteReviewDay)? {
         guard let keys = retainedKeys[layout], !keys.isEmpty else { return nil }
         let former = archiveFallback?.day(date)
-        let fullDay = earlierTimelines[layout]?.day(date) ?? former?.earlierTimelines[layout]?.day(date) ?? former
+        let fullDay = layout == .archive ? former : (earlierTimelines[layout]?.day(date) ?? former?.earlierTimelines[layout]?.day(date) ?? former)
         guard let fullDay else { return nil }
-        let entries = fullDay.entries.filter { $0.memoryKey.map { keys.contains($0.value) } == true }
+        let entries = fullDay.entries.flatMap { row -> [RouteReviewEntry] in
+            let matches = row.journalParts.filter { !$0.memoryKeys.map(\.value).allSatisfy { !keys.contains($0) } }
+            return matches.count == row.journalParts.count ? [row] : matches
+        }
         return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries), fullDay)
     }
 

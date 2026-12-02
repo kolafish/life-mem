@@ -132,7 +132,8 @@ struct WorkoutChoiceFile {
 extension RouteReviewEntry {
     var workoutTarget: String? {
         guard kind != .fragment else { return nil }
-        return (stay == nil ? "trip/" : "visit/") + journalKey
+        let original = journalKey.components(separatedBy: "/interval/")[0]
+        return (stay == nil ? "trip/" : "visit/") + original
     }
 
     func matchesWorkoutTarget(_ key: String, during range: DateInterval) -> Bool {

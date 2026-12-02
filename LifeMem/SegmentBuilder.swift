@@ -45,6 +45,27 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
         return .init(latitude: start.coordinate.latitude + t * (end.coordinate.latitude - start.coordinate.latitude), longitude: longitude)
     }
 
+    /// Clip real observed edges and apportion each edge's recorded distance.
+    func clipped(from start: Date, to end: Date) -> Self? {
+        guard movementStartedAt <= end, start <= endedAt else { return nil }
+        if start == end, let point = coordinate(at: start) {
+            return projected([.init(timestamp: start, coordinate: point, distanceFromPrevious: 0)])
+        }
+        if start <= movementStartedAt && endedAt <= end { return self }
+        var kept: [TrackSample] = []
+        for (a, b) in zip(samples, samples.dropFirst()) {
+            let left = max(a.timestamp, start), right = min(b.timestamp, end)
+            guard left < right else { continue }
+            let duration = b.timestamp.timeIntervalSince(a.timestamp)
+            guard let first = coordinate(at: left), let last = coordinate(at: right) else { continue }
+            if kept.isEmpty { kept.append(.init(timestamp: left, coordinate: first, distanceFromPrevious: 0)) }
+            let share = right.timeIntervalSince(left) / duration
+            kept.append(.init(timestamp: right, coordinate: last, distanceFromPrevious: b.distanceFromPrevious * share))
+        }
+        guard !kept.isEmpty else { return nil }
+        return projected(kept)
+    }
+
     func restricted(to times: Set<Date>) -> Self? {
         var retained: [TrackSample] = []
         var previousIncluded = false
