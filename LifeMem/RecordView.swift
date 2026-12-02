@@ -198,6 +198,7 @@ struct RecordView: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(status).font(.headline)
+                    .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
                 Text(statusDetail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

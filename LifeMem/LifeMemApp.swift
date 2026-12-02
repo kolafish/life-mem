@@ -123,6 +123,7 @@ private struct RootView: View {
         let placesRevision: UUID
         let activeSession: Date?
         let latestFinished: Bool?
+        let visitVersions: [RouteReviewCache.VisitVersion]
     }
 
     @Environment(\.calendar) private var calendar
@@ -133,11 +134,14 @@ private struct RootView: View {
     @Query(filter: #Predicate<RecordedRoute> { $0.pointCount > 0 }, sort: \RecordedRoute.startedAt, order: .reverse)
     private var routes: [RecordedRoute]
     let recorder: RouteRecorder
+    @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var selection = Tab.record
     @State private var today = Date.now
     @Environment(\.modelContext) private var modelContext
     @State private var historyReader = ArchiveSummaryReader()
     @State private var todayCache = RouteReviewCache()
+    @State private var olderVisitCache = RouteReviewCache()
+    @State private var todayRecall: VisitRecallIndex?
     @State private var todayStays: [TodayPlaceStay] = []
     @State private var todayReview: RouteReview?
     @State private var review: RouteReview?
@@ -151,7 +155,7 @@ private struct RootView: View {
         let request = Request(tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
                               placesRevision: placeNames.snapshot.revision,
                               activeSession: recorder.automaticEnabled && !recorder.automaticNeedsSettings ? recorder.automaticTrips.sessionStart : nil,
-                              latestFinished: routes.first?.isFinished)
+                              latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
         let prefetchRoutes = recentFinishedRoutesForPrefetch
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
         TabView(selection: $selection) {
@@ -162,7 +166,7 @@ private struct RootView: View {
             .tag(Tab.record)
 
             NavigationStack {
-                RouteHistoryView(review: review, hasRoutes: !routes.isEmpty, recorder: recorder)
+                RouteHistoryView(review: review, hasRoutes: !routes.isEmpty || !systemVisits.isEmpty, recorder: recorder)
             }
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
@@ -175,7 +179,7 @@ private struct RootView: View {
         }
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, todayStays)
-        .environment(\.visitRecall, summary?.recall ?? VisitRecallIndex())
+        .environment(\.visitRecall, (selection == .record ? todayRecall : nil) ?? summary?.recall ?? VisitRecallIndex())
         .environment(\.currentRouteReview, selection == .record ? todayReview : review)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
         .onChange(of: selection) {
@@ -192,33 +196,36 @@ private struct RootView: View {
         .tint(.indigo)
         .task(id: request) {
             guard !Task.isCancelled else { return }
-            if request.tab == .record || request.tab == .review {
-                let timeline = todayCache.today(routes: routes, now: .now, calendar: request.revision.calendar,
-                                                places: placeNames.snapshot, activeSession: request.activeSession)
-                todayReview = timeline.review
-                todayStays = timeline.stays
+            if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
+                if request.tab == .record || request.tab == .review {
+                    todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
+                    todayRecall = nil
+                    todayStays = []
+                }
+                if request.tab == .review { review = reviewCache.review(routes: routes, calendar: calendar) }
+                if summaryRevision != request.revision,
+                   let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index),
+                   !Task.isCancelled { summary = value }
+            } else {
+                let snapshot = request.tab == .record
+                    ? todayCache.archiveDay(routes: routes, visits: systemVisits, date: today, calendar: calendar)
+                    : reviewCache.archive(routes: routes, visits: systemVisits, calendar: calendar)
+                todayReview = snapshot
+                todayStays = TodayPlaceStay.live(in: snapshot, routes: routes, now: .now, places: placeNames.snapshot,
+                                                 activeSession: request.activeSession)
+                if request.tab == .record {
+                    todayRecall = olderVisitCache.recall(beforeDay: today, routes: routes, visits: systemVisits, including: snapshot, calendar: calendar)
+                } else {
+                    review = snapshot
+                    summary = RouteSummary(review: snapshot)
+                }
             }
-            if request.tab == .review {
-                review = reviewCache.review(routes: routes, calendar: request.revision.calendar)
-            }
-            guard summaryRevision != request.revision else { return }
-            if let result = try? await historyReader.load(request.revision, container: modelContext.container, index: index),
-               !Task.isCancelled, request.revision == RouteReviewRevision(calendar: calendar, routes: routes) {
-                summary = result
-                summaryRevision = request.revision
-            }
+            summaryRevision = request.revision
         }
         .task(id: prefetch) {
-            guard let prefetch else { return }
-            do { try await Task.sleep(for: .milliseconds(500)) }
-            catch { return }
-            let indexed = await index.records(for: prefetch)
-            guard !Task.isCancelled, prefetchRoutes.allSatisfy({ !$0.isDeleted }) else { return }
-            let now = Date.now
-            let oldest = prefetch.calendar.date(byAdding: .day, value: -7, to: now) ?? now
-            let visits = reviewCache.visits(for: prefetchRoutes, revision: prefetch, indexed: indexed)
-                .filter { (oldest...now).contains($0.endedAt) }
-                .sorted { $0.endedAt > $1.endedAt }
+            guard prefetch != nil, let snapshot = review ?? todayReview else { return }
+            let oldest = calendar.date(byAdding: .day, value: -7, to: .now) ?? .now
+            let visits = snapshot.places.flatMap(\.visits).filter { $0.endedAt >= oldest }.sorted { $0.endedAt > $1.endedAt }
             await placeResolver.prefetch(visits, names: placeNames)
         }
         .alert("Life Mem", isPresented: Binding(
@@ -300,6 +307,13 @@ enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        if scenario == "system-only-visit" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+            let end = start.addingTimeInterval(2700)
+            try RecordedVisit.receive(arrival: start, departure: end, coordinate: .init(latitude: 0, longitude: 0),
+                                      accuracy: 10, receivedAt: end, sessionStart: start, in: context)
+            return
+        }
         if scenario == "legacy-trip-content" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(2 * 3600)
             let route = RecordedRoute(startedAt: start)
