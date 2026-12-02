@@ -529,6 +529,32 @@ struct RouteChecks {
         restored.sessionStart = midnightRecorder.sessionStart
         try restored.restore(now: midnight.addingTimeInterval(20))
         precondition(restored.route?.id == newDay.id && restored.route?.isFinished == true)
+        restored.receiveMotion(.walking, since: midnight.addingTimeInterval(-3))
+        let drift = location(longitude: 0.00042, at: midnight.addingTimeInterval(40))
+        try restored.receive(drift, stationary: false, receivedAt: drift.timestamp)
+        precondition(!restored.showsMovement && newDay.pointCount == 2)
+        restored.receiveMotion(.walking, since: midnight.addingTimeInterval(45))
+        let walk = location(longitude: 0.00052, at: midnight.addingTimeInterval(60))
+        try restored.receive(walk, stationary: false, receivedAt: walk.timestamp)
+        precondition(restored.showsMovement)
+
+        let late = AutomaticTrips(context: context)
+        late.sessionStart = midnight.addingTimeInterval(-300)
+        func overnightFix(_ recorder: AutomaticTrips, _ seconds: Double, _ longitude: Double, paused: Bool = false) throws {
+            let fix = location(longitude: longitude, at: midnight.addingTimeInterval(seconds))
+            try recorder.receive(fix, stationary: paused, receivedAt: fix.timestamp)
+        }
+        try overnightFix(late, -120, 0.01)
+        try overnightFix(late, -60, 0.01, paused: true)
+        let previousShard = late.route!.id
+        try overnightFix(late, 30, 0.01004)
+        precondition(!late.showsMovement && late.route?.id != previousShard && late.route?.pointCount == 1)
+        let reopened = AutomaticTrips(context: ModelContext(container))
+        reopened.sessionStart = late.sessionStart
+        try reopened.restore(now: midnight.addingTimeInterval(35))
+        precondition(!reopened.showsMovement)
+        try overnightFix(reopened, 50, 0.01019)
+        precondition(reopened.showsMovement && reopened.route?.pointCount == 2)
 
         let beforeMidnight = midnight.timeIntervalSince(start) - 80
         let left = route(beforeMidnight, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
@@ -3857,9 +3883,17 @@ struct RouteChecks {
         expired.sessionStart = start
         try expired.restore(now: start.addingTimeInterval(31 + ArrivalMotion.maximumResumption))
         precondition(expired.route == nil)
-        try event(earlyRestore, 31, 0.0004)
-        try event(earlyRestore, 61, 0.0008)
-        precondition(earlyRestore.route?.id == route.id && !route.isFinished)
+        try event(earlyRestore, 31, 0.00046)
+        precondition(!earlyRestore.showsMovement && route.points.contains { $0.timestamp == start.addingTimeInterval(31) })
+        let pending = AutomaticTrips(context: ModelContext(store))
+        pending.sessionStart = start
+        try pending.restore(now: start.addingTimeInterval(33))
+        precondition(!pending.showsMovement)
+        try event(pending, 40, 0.00044)
+        precondition(!pending.showsMovement)
+        try event(pending, 54, 0.00061)
+        precondition(pending.showsMovement, "A measured short walk must keep its first raw point and confirm movement")
+        precondition(pending.route?.id == route.id && pending.route?.isFinished == false)
 
         trips.receiveMotion(.cycling, since: start.addingTimeInterval(40))
         trips.forget(deletedAt: start.addingTimeInterval(60))

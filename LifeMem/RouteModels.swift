@@ -9,6 +9,7 @@ final class RecordedRoute {
     var startedAt: Date
     var isAutomatic: Bool?
     var automaticPauseAt: Date?
+    var pendingDepartureSince: Date?
     var automaticSessionStart: Date?
     var previousAutomaticRouteID: UUID?
     var endedAtRest: Bool?

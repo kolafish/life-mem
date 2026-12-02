@@ -14,6 +14,10 @@ final class AutomaticTrips {
     private(set) var route: RecordedRoute?
     var sessionStart: Date?
     private(set) var motionActivity: (mode: TravelMode, since: Date)?
+    var showsMovement: Bool { route?.isFinished == false && waitingSince == nil }
+    private var waitingSince: Date?
+    private var departureProbe: CLLocation?
+    private var restingFix: CLLocation?
     private var lastFix: CLLocation?
     private var lastMode = TravelMode.unknown
     private var latestUpdate: Date?
@@ -51,8 +55,26 @@ final class AutomaticTrips {
             (-Self.timestampTolerance...ArrivalMotion.maximumResumption).contains(now.timeIntervalSince($0))
         }) == true else { return }
         route = saved
+        waitingSince = saved.automaticPauseAt ?? saved.pendingDepartureSince
         if let point = saved.points.max(by: { $0.timestamp < $1.timestamp }) {
             latestUpdate = max(point.timestamp, saved.automaticPauseAt ?? .distantPast)
+            if waitingSince == nil, point.startsRecordingRun == true, point.resumedAfterStationaryPause != nil,
+               point.mode == .unknown || point.mode == .stationary {
+                waitingSince = point.timestamp
+            }
+            if let since = waitingSince {
+                restingFix = saved.points.filter { $0.timestamp <= since && since.timeIntervalSince($0.timestamp) <= LocationSampling.maximumGap }
+                    .max(by: { $0.timestamp < $1.timestamp })?.locationPoint.fix
+                if saved.automaticPauseAt == nil {
+                    let fixes = saved.points.filter { $0.timestamp > since }.sorted { $0.timestamp > $1.timestamp }
+                    var first = point
+                    for fix in fixes {
+                        guard first.timestamp.timeIntervalSince(fix.timestamp) <= LocationSampling.maximumGap else { break }
+                        first = fix
+                    }
+                    departureProbe = first.locationPoint.fix
+                }
+            }
             if saved.automaticPauseAt == nil {
                 lastFix = point.locationPoint.fix
                 mode = point.mode
@@ -75,11 +97,15 @@ final class AutomaticTrips {
                     route = shard(at: time)
                     append(location, mode: .stationary, to: route, step: step)
                 }
+                route.pendingDepartureSince = nil
                 route.automaticPauseAt = time
                 route.endedAtRest = lastFix.map { (0...LocationSampling.maximumGap).contains(time.timeIntervalSince($0.timestamp)) } == true
                 route.isFinished = true
                 try save()
             }
+            waitingSince = time
+            if let lastFix, time.timeIntervalSince(lastFix.timestamp) <= LocationSampling.maximumGap { restingFix = lastFix }
+            departureProbe = nil
             lastFix = nil
             speed = SpeedModeEstimate()
             mode = .unknown
@@ -92,19 +118,42 @@ final class AutomaticTrips {
         if let lastFix, time.timeIntervalSince(lastFix.timestamp) > LocationSampling.maximumGap {
             mode = .unknown
             speed = SpeedModeEstimate()
+            departureProbe = nil
         }
         let sampleMode = travelMode(for: location)
         let sampling = LocationSampling(mode: sampleMode)
         guard let step = sampling.assess(location, after: lastFix, mode: sampleMode, previousMode: lastMode) else { return }
         let gap = lastFix.map { time.timeIntervalSince($0.timestamp) >= Self.shortStop } ?? false
         let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : (gap ? false : nil)
+        if let since = waitingSince {
+            if supportsDeparture(location, since: since) {
+                waitingSince = nil
+                restingFix = nil
+                departureProbe = nil
+            } else if departureProbe == nil {
+                departureProbe = location
+            }
+        }
         let current = shard(at: time)
+        current.pendingDepartureSince = waitingSince
         append(location, mode: sampleMode, to: current, step: step, resumedAfterRest: resumed)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil
         latestUpdate = time
         try save()
+    }
+
+    private func supportsDeparture(_ fix: CLLocation, since pause: Date) -> Bool {
+        if let motionActivity, motionActivity.since > pause,
+           (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(motionActivity.since)),
+           [.walking, .cycling, .automotive].contains(motionActivity.mode) { return true }
+        guard let departureProbe else { return false }
+        func moved(from origin: CLLocation) -> Bool {
+            let uncertainty = fix.horizontalAccuracy + origin.horizontalAccuracy
+            return fix.distance(from: origin) > max(LocationSampling(mode: .walking).distanceFilter, uncertainty)
+        }
+        return moved(from: departureProbe) && restingFix.map(moved) != false
     }
 
     private func shard(at time: Date) -> RecordedRoute {
@@ -136,6 +185,9 @@ final class AutomaticTrips {
             motionActivity = nil
         }
         route = nil
+        waitingSince = nil
+        restingFix = nil
+        departureProbe = nil
         lastFix = nil
         latestUpdate = nil
         speed = SpeedModeEstimate()
