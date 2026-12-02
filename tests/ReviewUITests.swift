@@ -23,6 +23,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(identifier: "户外跑步").count, 1)
         app.buttons["断开并清除运动数据"].tap()
         app.buttons["断开并清除"].tap()
+        XCTAssertTrue(app.buttons["关联 Apple 健康"].waitForExistence(timeout: 5))
         XCTAssertFalse(running.exists)
         app.terminate()
         app.launch()
