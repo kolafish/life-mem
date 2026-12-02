@@ -67,19 +67,24 @@ final class JournalMovieTests: XCTestCase {
         }.write(to: image)
         let voice = directory.appending(path: "voice.caf")
         try makeTone(at: voice)
-        let cards = [false, true, false, true, false].map { JournalCard(image: image, voice: $0 ? voice : nil) }
+        let longer = directory.appending(path: "long.caf")
+        try makeTone(at: longer, duration: 6.5)
+        let clips: [URL?] = [nil, voice, nil, longer, nil]
+        let cards = clips.map { JournalMovie.Scene(frames: [.init(image: image, weight: 1)], seconds: 4, voice: $0) }
         let movie = try await JournalMovie.render(cards, in: directory)
         let asset = AVURLAsset(url: movie)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let audio = try XCTUnwrap(tracks.first)
         let range = try await audio.load(.timeRange)
         XCTAssertEqual(range.start.seconds, 0, accuracy: 0.03)
-        XCTAssertEqual(range.end.seconds, 20, accuracy: 0.03)
+        XCTAssertEqual(range.end.seconds, 20.5, accuracy: 0.03)
         let pictures = try await asset.loadTracks(withMediaType: .video)
         let video = try XCTUnwrap(pictures.first)
+        let dimensions = try await video.load(.naturalSize)
+        XCTAssertEqual(dimensions, CGSize(width: 720, height: 1280))
         let pictureRange = try await video.load(.timeRange)
         XCTAssertEqual(pictureRange.start.seconds, 0, accuracy: 0.05)
-        XCTAssertEqual(pictureRange.end.seconds, 20, accuracy: 0.05)
+        XCTAssertEqual(pictureRange.end.seconds, 20.5, accuracy: 0.05)
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: audio, outputSettings: [
@@ -87,13 +92,15 @@ final class JournalMovieTests: XCTestCase {
         ])
         reader.add(output)
         XCTAssertTrue(reader.startReading())
+        var audibleAfterSixSeconds = false
         var audiblePages = Set<Int>()
         var decodedPages = Set<Int>()
         while let buffer = output.copyNextSampleBuffer() {
             let time = buffer.presentationTimeStamp.seconds
-            let offset = time.truncatingRemainder(dividingBy: 4)
-            guard (0.5...1.5).contains(offset), let block = buffer.dataBuffer else { continue }
-            let page = Int(time / 4)
+            let starts: [Double] = [0, 4, 6, 10, 16.5]
+            guard let page = starts.lastIndex(where: { time >= $0 }),
+                  (0.5...1.5).contains(time - starts[page]) || (16.05...16.35).contains(time),
+                  let block = buffer.dataBuffer else { continue }
             decodedPages.insert(page)
             let length = CMBlockBufferGetDataLength(block)
             var samples = [Int16](repeating: 0, count: length / 2)
@@ -101,16 +108,60 @@ final class JournalMovieTests: XCTestCase {
                 CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
             }
             XCTAssertEqual(status, noErr)
-            if samples.contains(where: { $0.magnitude > 300 }) { audiblePages.insert(page) }
+            if samples.contains(where: { $0.magnitude > 300 }) {
+                audiblePages.insert(page)
+                if (16.05...16.35).contains(time) { audibleAfterSixSeconds = true }
+            }
         }
         XCTAssertEqual(reader.status, .completed)
         XCTAssertEqual(decodedPages, Set(0..<5))
         XCTAssertEqual(audiblePages, [1, 3])
+        XCTAssertTrue(audibleAfterSixSeconds)
     }
 
-    private func makeTone(at url: URL) throws {
+    func testVoiceCaptionsKeepCompleteSentencesAndAllCharacters() {
+        let sentences = ["今天先从书店出发。", "绕过街角就到了球馆。", "一直走到咖啡馆。"]
+        XCTAssertEqual(JournalCaptions.pages(for: sentences.joined(), spoken: true), sentences)
+        let unbroken = String(repeating: "沿河散步", count: 70)
+        let pages = JournalCaptions.pages(for: unbroken, spoken: true)
+        XCTAssertEqual(pages.joined(), unbroken)
+        XCTAssertTrue(pages.allSatisfy { !$0.isEmpty && $0.count <= 34 })
+    }
+
+    func testSilentStoryChangesFramesInsideScene() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func frame(_ name: String, color: UIColor) throws -> JournalMovie.Frame {
+            let url = directory.appending(path: name + ".jpg")
+            let size = CGSize(width: 36, height: 64)
+            try UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 1) { ctx in
+                color.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }.write(to: url)
+            return .init(image: url, weight: 1)
+        }
+        let scene = try JournalMovie.Scene(frames: [frame("start", color: .black), frame("end", color: .white)],
+                                           seconds: 2, voice: nil)
+        let url = try await JournalMovie.render([scene], in: directory)
+        let asset = AVURLAsset(url: url)
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertTrue(audio.isEmpty)
+        let image = AVAssetImageGenerator(asset: asset)
+        image.requestedTimeToleranceBefore = .zero
+        image.requestedTimeToleranceAfter = .zero
+        for (time, bright) in [(0.5, false), (1.5, true)] {
+            let sample = try await image.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            XCTAssertEqual(ctx.data!.load(as: UInt8.self) > 128, bright)
+        }
+    }
+
+    private func makeTone(at url: URL, duration: Double = 2) throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_200))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(44_100 * duration)))
         let samples = try XCTUnwrap(buffer.floatChannelData?[0])
         buffer.frameLength = buffer.frameCapacity
         for i in 0..<Int(buffer.frameLength) { samples[i] = 0.1 * sin(Float(i) * 2 * .pi * 440 / 44_100) }

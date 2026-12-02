@@ -8,12 +8,13 @@ struct JournalRouteMap {
         let points: [CGPoint]
     }
     static let size = CGSize(width: 348, height: 170)
+    let viewport: CGSize
     private let base: UIImage?
     private let lines: [Line]
     private let pins: [JournalRoute.Marker]
     let legend: String
 
-    @MainActor static func prepare(_ route: JournalRoute) async throws -> Self? {
+    @MainActor static func prepare(_ route: JournalRoute, size: CGSize = Self.size) async throws -> Self? {
         let project = RouteMapProjection.standard.coordinate(for:)
         let paths = route.paths.map { path in path.points.map { project($0.coordinate) } }
         let stops = route.places.map { project($0.coordinate.coordinate) }
@@ -51,20 +52,31 @@ struct JournalRouteMap {
         }
         let pins = route.markers(at: stops.map(pixel))
         let legend = pins.enumerated().map { "\($0.offset + 1)  \($0.element.name)" }.joined(separator: "　·　")
-        return Self(base: snapshot?.image, lines: zip(route.paths, paths).map { Line(section: $0.section, points: $1.map(pixel)) },
+        return Self(viewport: size, base: snapshot?.image, lines: zip(route.paths, paths).map { Line(section: $0.section, points: $1.map(pixel)) },
                     pins: pins, legend: legend)
     }
 
-    func image(highlighting section: String? = nil) -> UIImage {
+    func hasPath(for section: String) -> Bool { lines.contains { $0.section == section && $0.points.count > 1 } }
+
+    func image(highlighting section: String? = nil, progress: CGFloat = 1) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = true
-        return UIGraphicsImageRenderer(size: Self.size, format: format).image { drawing in
-            let box = CGRect(origin: .zero, size: Self.size)
+        return UIGraphicsImageRenderer(size: viewport, format: format).image { drawing in
+            let box = CGRect(origin: .zero, size: viewport)
             JournalPalette.tint.setFill()
             drawing.fill(box)
             base?.draw(in: box)
             let ordered = section.map { key in lines.filter { $0.section != key } + lines.filter { $0.section == key } } ?? lines
+            // Progress is measured along recorded edges. Each new path starts with a move, preserving gaps.
+            let partial = progress < 1 && section != nil
+            var remaining: CGFloat = 0
+            if partial {
+                for line in lines where line.section == section {
+                    for (a, b) in zip(line.points, line.points.dropFirst()) { remaining += hypot(b.x - a.x, b.y - a.y) }
+                }
+                remaining *= max(0, progress)
+            }
             for line in ordered {
                 guard let first = line.points.first else { continue }
                 let active = section == nil || line.section == section
@@ -77,9 +89,24 @@ struct JournalRouteMap {
                 UIColor.white.withAlphaComponent(0.8).setStroke()
                 path.lineWidth = active ? 4.4 : 2.8
                 path.stroke()
-                color.setStroke()
+                (partial && active ? UIColor.darkGray.withAlphaComponent(0.40) : color).setStroke()
                 path.lineWidth = active ? 2.7 : 1.3
                 path.stroke()
+                if partial && active && remaining > 0 {
+                    let ink = UIBezierPath()
+                    ink.move(to: first)
+                    for (a, b) in zip(line.points, line.points.dropFirst()) where remaining > 0 {
+                        let length = hypot(b.x - a.x, b.y - a.y)
+                        let t = length > 0 ? min(1, remaining / length) : 1
+                        ink.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                        remaining -= min(remaining, length)
+                    }
+                    color.setStroke()
+                    ink.lineWidth = 3
+                    ink.lineCapStyle = .round
+                    ink.lineJoinStyle = .round
+                    ink.stroke()
+                }
             }
             var labels: [CGRect] = []
             let markerRects = pins.map { CGRect(x: $0.point.x - 8, y: $0.point.y - 8, width: 16, height: 16) }
