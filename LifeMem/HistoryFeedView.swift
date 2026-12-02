@@ -137,7 +137,7 @@ private struct HistoryFeedView: View {
                         ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
                             let dates = weeks[start] ?? []
                             NavigationLink {
-                                AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review, anchor: start)
+                                AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review, anchor: dates.first ?? start)
                             } label: {
                                 HistoryWeekCard(start: start, days: dates.compactMap { days[$0] }, summary: summary)
                             }
