@@ -31,6 +31,7 @@ struct RouteMapContainer: View {
                 .accessibilityLabel("当天地图预览")
                 .accessibilityHint("轻点两下打开全屏地图")
                 .accessibilityAction { openMap(nil) }
+                .accessibilityIdentifier("day-map-preview")
         } else {
             routeMap
         }

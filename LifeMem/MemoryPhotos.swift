@@ -128,8 +128,6 @@ struct EntryPhotosView: View {
     let entry: RouteReviewEntry
     let key: RouteMemoryKey
     @Environment(\.dayMemories) private var memories
-    let selected: Bool
-    @State private var choosingPending = false
     @State private var viewing: GalleryPhoto?
     @State private var mapRequest: PhotoMapRequest?
 
@@ -159,26 +157,6 @@ struct EntryPhotosView: View {
                     }
                 }
             }
-            if selected {
-                if entry.stay != nil {
-                    let count = libraryContext.pending(during: entry).count
-                    if count > 0 {
-                        Button("待选照片（\(count)）") { choosingPending = true }
-                            .accessibilityIdentifier("stop-pending-photos")
-                            .font(.subheadline).frame(minHeight: 44)
-                    }
-                }
-                Button {
-                    if let key = entry.memoryKey { actions.pick(key) }
-                } label: {
-                    Label(actions.importing ? "正在添加照片" : "添加照片", systemImage: "photo.badge.plus")
-                        .font(.subheadline).frame(minHeight: 44)
-                }
-                .disabled(actions.importing)
-            }
-        }
-        .sheet(isPresented: $choosingPending) {
-            PendingPhotoPicker(destination: entry)
         }
         .fullScreenCover(item: $viewing, onDismiss: {
             if let request = mapRequest { mapRequest = nil; actions.showMap(request) }

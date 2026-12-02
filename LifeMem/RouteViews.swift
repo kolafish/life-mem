@@ -341,6 +341,8 @@ struct RouteDayReviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoLibrary = DayPhotoLibrary()
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
+    @State private var showsPhotoSettings = false
+    @State private var showsPending = false
     @State private var photoRequest: PhotoMapRequest?
     @State private var expandedMap = false
     @State private var selection: Selection
@@ -377,118 +379,55 @@ struct RouteDayReviewView: View {
             photoRequest = request
             expandedMap = true
         })
-        let rowInsets = EdgeInsets(top: 0, leading: RouteStyle.pageMargin, bottom: 0, trailing: RouteStyle.pageMargin)
         ScrollViewReader { proxy in
-            List {
-                VStack(alignment: .leading, spacing: 8) {
-                    DailySummaryCard(day: day)
-                    ForEach(EarlierRouteLayout.allCases, id: \.self) { layout in
-                        if let content = day.retainedContent(for: layout) {
-                            NavigationLink(layout == .original ? "旧版行程的留言与照片" : "分站前整趟行程的留言与照片") {
-                                RouteDayReviewView(day: content.day, fullPhotoDay: content.fullDay)
-                                    .environment(\.currentRouteReview, nil)
-                            }
-                        }
+            GeometryReader { area in
+                VStack(spacing: 0) {
+                    RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
+                                      openMap: { group in
+                        if let group { selection.focus(nil, group: group) }
+                        expandedMap = true
+                    }) { id in
+                        selection.focus(id)
+                        expandedMap = true
                     }
-                    PendingDayPhotosButton()
-                }
-                .padding(.bottom, 8)
-                .listRowInsets(rowInsets)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                Section {
-                    let entries = day.entries
-                    let gapRows = day.gapRows
-                    let placements = currentReview.map { _ in
-                        DayWorkoutPlacements(date: day.date, entries: entries, health: health, calendar: calendar,
-                                             todayStays: todayStays) { placeResolver.label(near: $0, names: placeNames) }
-                    }
-                    let workouts = placements?.standalone ?? []
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        ForEach(workouts.filter { $0.interval.start < entry.startedAt &&
-                            (index == 0 || $0.interval.start >= entries[index - 1].startedAt) }) { item in
-                            WorkoutTimelineCard(item: item, routeDay: day)
+                    .frame(height: min(area.size.height * 0.4, 360))
+                    .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
+                    .overlay(alignment: .topTrailing) {
+                        Button {
+                            expandedMap = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .padding(7)
+                                .background(.regularMaterial, in: .circle)
+                                .frame(width: 44, height: 44)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(gapRows[index] ?? []) { gap in TimelineGapRow(gap: gap) }
+                        .accessibilityLabel("展开地图")
+                    }
+                    .simultaneousGesture(DragGesture(minimumDistance: 36).onEnded { drag in
+                        if drag.translation.height > 60 { expandedMap = true }
+                    })
+                    List {
+                        DailySummaryCard(day: day)
+                        PendingDayPhotosButton()
+                        DayTimelineList(date: day.date, day: day, workoutStays: todayStays, includeWorkouts: currentReview != nil) { entry in
                             TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                    selection.focus(entry.id)
-                                }
-                            } nameTarget: { target in
-                                namingTarget = target
-                            }
-                            .padding(.bottom, 10)
-                            .padding(.leading, 20)
-                            .background(alignment: .leading) {
-                                TimelineRail(stay: entry.kind == .visit, selected: selection.id == entry.id,
-                                             connectsAbove: index > 0 && !entry.followsGap,
-                                             connectsBelow: index + 1 < entries.count && !entries[index + 1].followsGap)
-                            }
-                            ForEach(placements?.attached[entry.id] ?? []) { item in
-                                WorkoutTimelineCard(item: item, routeDay: day)
-                                    .padding(.leading, 20)
-                            }
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
+                            } nameTarget: { namingTarget = $0 }
                         }
-                        .id(entry.id)
-                        .listRowInsets(rowInsets)
                         .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
                     }
-                    ForEach(gapRows[entries.count] ?? []) { gap in
-                        TimelineGapRow(gap: gap).listRowInsets(rowInsets).listRowSeparator(.hidden)
-                    }
-                    ForEach(workouts.filter { item in entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
-                        WorkoutTimelineCard(item: item, routeDay: day)
-                    }
-                } header: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("时间线").font(.headline).accessibilityAddTraits(.isHeader)
-                            Spacer(minLength: 8)
-                            if selected != nil {
-                                Button("显示全天") { selection.focus(nil) }
-                                    .font(.subheadline)
-                                    .frame(minHeight: 44)
-                            }
-                        }
-                        .frame(minHeight: 44)
-                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request,
-                                          openMap: { group in
-                            if let group { selection.focus(nil, group: group) }
-                            expandedMap = true
-                        }) { id in
-                            selection.focus(id)
-                            expandedMap = true
-                        }
-                        .frame(height: 184)
-                        .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
-                        .overlay(alignment: .topTrailing) {
-                            Button {
-                                expandedMap = true
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .padding(7)
-                                    .background(.regularMaterial, in: .circle)
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("展开地图")
-                        }
-                    }
-                    .padding(.bottom, 8)
-                    .background(RouteStyle.page)
-                    .overlay(alignment: .bottom) { Divider() }
-                    .listRowInsets(rowInsets)
-                    .textCase(nil)
-                    .foregroundStyle(.primary)
+                    .listStyle(.plain)
+                    .buttonStyle(.borderless)
+                    .environment(\.defaultMinListRowHeight, 0)
                 }
-                .listSectionSeparator(.hidden)
+                .overlay(alignment: .topLeading) {
+                    if selected != nil {
+                        Button("显示全天") { selection.focus(nil) }
+                            .buttonStyle(.borderedProminent)
+                            .padding(6)
+                    }
+                }
             }
-            .listStyle(.plain)
-            .buttonStyle(.borderless)
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 16, for: .scrollContent)
             .modifier(DayPhotoPicker())
             .modifier(EntryNotePresentation())
             .fullScreenCover(isPresented: $expandedMap, onDismiss: {
@@ -538,9 +477,32 @@ struct RouteDayReviewView: View {
         .task(id: day.date) {
             if currentReview != nil { await health.refresh() }
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("照片关联设置") { showsPhotoSettings = true }
+                    Button("待选照片") { showsPending = true }
+                    ForEach(EarlierRouteLayout.allCases, id: \.self) { layout in
+                        if let content = day.retainedContent(for: layout) {
+                            NavigationLink(layout == .original ? "旧版行程的留言与照片" : "分站前整趟行程的留言与照片") {
+                                RouteDayReviewView(day: content.day, fullPhotoDay: content.fullDay)
+                                    .environment(\.currentRouteReview, nil)
+                            }
+                        }
+                    }
+                } label: { Label("当天选项", systemImage: "ellipsis.circle") }
+            }
+        }
+        .sheet(isPresented: $showsPending) { PendingPhotoPicker(destination: nil) }
+        .sheet(isPresented: $showsPhotoSettings) {
+            NavigationStack {
+                Form { PhotoAssociationSettings() }
+                    .navigationTitle("照片关联")
+                    .toolbar { Button("完成") { showsPhotoSettings = false } }
+            }
+        }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
-        .accessibilityIdentifier("review-date-\(Int(day.date.timeIntervalSince1970))")
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar {
             if currentReview != nil {
@@ -568,32 +530,6 @@ struct RouteDayReviewView: View {
         .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
     }
 
-}
-
-private struct TimelineRail: View {
-    let stay: Bool
-    let selected: Bool
-    let connectsAbove: Bool
-    let connectsBelow: Bool
-
-    var body: some View {
-        GeometryReader { area in
-            let center = CGPoint(x: 6, y: 32)
-            Path { path in
-                path.move(to: CGPoint(x: center.x, y: connectsAbove ? 0 : center.y))
-                path.addLine(to: CGPoint(x: center.x, y: connectsBelow ? area.size.height : center.y))
-            }
-            .stroke(Color.secondary.opacity(0.4), lineWidth: 1)
-            Circle()
-                .fill(stay || selected ? Color.indigo : RouteStyle.page)
-                .strokeBorder(selected ? Color.indigo : Color.secondary, lineWidth: 1.5)
-                .frame(width: 10, height: 10)
-                .position(center)
-        }
-        .frame(width: 12)
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
 }
 
 struct RouteDetailView: View {

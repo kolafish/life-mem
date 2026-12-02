@@ -4,24 +4,42 @@ import SwiftUI
 struct TimelineGapRow: View {
     let gap: TimelineGap
     @Environment(\.dayMemories) private var memories
+    @State private var expanded = false
     @State private var editing = false
 
     var body: some View {
         let account = GapAccount(memories.notes[gap.key.value])
-        VStack(alignment: .leading, spacing: 5) {
-            Label(account.isEmpty ? "轨迹空档" : "手动补记", systemImage: account.isEmpty ? "ellipsis" : "square.and.pencil")
-                .font(.subheadline.weight(.semibold))
-            Text(gap.timeRange)
-                .font(.footnote.monospacedDigit())
-            if let distance = gap.endpointDistance {
-                Text("两端直线相距约 \(routeDistance(distance))")
-                    .font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Text((account.isEmpty ? "空档 " : "手动补记 · ") + routeDuration(gap.interval.duration))
+                        .font(.footnote)
+                    Path { path in
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: 120, y: 0))
+                    }
+                    .stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 4])).frame(height: 1).clipped()
+                }
+                .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            if !account.place.isEmpty { Text(account.place).font(.headline) }
-            if !account.details.isEmpty { Text(account.details).font(.body) }
-            Button(account.isEmpty ? "补记地点与经过" : "编辑补记") { editing = true }
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("edit-timeline-gap")
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("timeline-gap")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            if expanded {
+                Text(gap.timeRange)
+                    .font(.footnote.monospacedDigit())
+                if let distance = gap.endpointDistance {
+                    Text("两端直线相距约 \(routeDistance(distance))")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if !account.place.isEmpty { Text(account.place).font(.headline) }
+                if !account.details.isEmpty { Text(account.details).font(.body) }
+                Button(account.isEmpty ? "补记地点与经过" : "编辑补记") { editing = true }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("edit-timeline-gap")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
