@@ -24,31 +24,58 @@ extension EnvironmentValues {
     }
 }
 
+private struct DetailLoadID: Equatable {
+    let request: ArchiveRequest?
+    let attempt: Int
+}
+
+private struct ArchiveDetailContent<Value, Content: View>: View {
+    @Environment(\.archiveRequest) private var request
+    @State private var attempt = 0
+    @State private var phase = ArchiveDetailPhase<Value>.loading
+    let fetch: @MainActor (ArchiveRequest) async throws -> Value
+    @ViewBuilder let content: (Value) -> Content
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading: ProgressView()
+            case .ready(let value): content(value)
+            case .failed:
+                ContentUnavailableView {
+                    Label("无法读取记录", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重试") { attempt += 1 }
+                }
+            }
+        }
+        .task(id: DetailLoadID(request: request, attempt: attempt)) {
+            guard let request else { return }
+            if let next = await ArchiveDetailPhase.read({ try await fetch(request) }), !Task.isCancelled {
+                phase = next
+            }
+        }
+    }
+}
+
 struct RecordedVisitDestination: View {
     let visit: RouteVisit
     @Environment(\.calendar) private var calendar
-    @Environment(\.archiveRequest) private var request
     @Environment(\.modelContext) private var context
-    @State private var day: RouteReviewDay?
-    @State private var loaded = false
 
     var body: some View {
         let date = calendar.startOfDay(for: visit.startedAt)
-        Group {
+        ArchiveDetailContent { request in
+            let result = try await AutomaticArchiveReader.shared.load(request.routes, visits: request.visits,
+                                                                       scope: .day(date), in: context.container)
+            return result.days.first { $0.date == date }
+        } content: { day in
             if let day, let entry = day.entries.first(where: { $0.stay?.visitID == visit.id }) {
                 RouteDayReviewView(day: day, focus: entry.id).environment(\.currentRouteReview, nil)
                     .accessibilityIdentifier("memory-source-\(Int(date.timeIntervalSince1970))")
-            } else if loaded {
+            } else {
                 ContentUnavailableView("这次到访已更新", systemImage: "calendar")
-            } else { ProgressView() }
-        }
-        .task(id: request) {
-            guard let request else { return }
-            let result = try? await AutomaticArchiveReader.shared.load(request.routes, visits: request.visits,
-                                                                       scope: .day(date), in: context.container)
-            guard !Task.isCancelled else { return }
-            day = result?.days.first { $0.date == date }
-            loaded = true
+            }
         }
     }
 }
@@ -84,21 +111,17 @@ struct RouteDetailView: View {
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
     @State private var selectedDate: Date?
 
-    @State private var result: (days: [RouteReviewDay], archive: RouteReview)?
-    @State private var loaded = false
+    private typealias Detail = (days: [RouteReviewDay], archive: RouteReview)
 
     var body: some View {
-        VStack(spacing: 0) { content }.task(id: request) {
-            guard let request else { return }
-            guard request.routes.routes.contains(where: { $0.id == routeID && $0.pointCount > 0 }) else { result = nil; loaded = true; return }
-            let value = try? await AutomaticArchiveReader.shared.detail(routeID, revision: request.routes, visits: request.visits, in: context.container)
-            guard !Task.isCancelled else { return }
-            result = value
-            loaded = true
+        ArchiveDetailContent { request -> Detail? in
+            try await AutomaticArchiveReader.shared.detailIfRecorded(routeID, request: request, in: context.container)
+        } content: { result in
+            content(result)
         }
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ result: Detail?) -> some View {
         let days = result?.days ?? []
         if let day = days.first(where: { $0.date == selectedDate }) ?? days.first {
             let fullDay = matchDayPhotos ? result?.archive.days.first { $0.date == day.date } : nil
@@ -115,7 +138,7 @@ struct RouteDetailView: View {
                         }
                     }
                 }
-        } else if !loaded { ProgressView() } else {
+        } else {
             ContentUnavailableView("这条路线没有定位记录", systemImage: "map")
                 .navigationTitle("路线回看")
         }

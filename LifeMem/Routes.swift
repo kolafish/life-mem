@@ -1803,6 +1803,12 @@ actor AutomaticArchiveReader {
         return (result, ids)
     }
 
+    @MainActor func detailIfRecorded(_ id: UUID, request: ArchiveRequest, in store: ModelContainer)
+        async throws -> (days: [RouteReviewDay], archive: RouteReview)? {
+        guard request.routes.routes.contains(where: { $0.id == id && $0.pointCount > 0 }) else { return nil }
+        return try await detail(id, revision: request.routes, visits: request.visits, in: store)
+    }
+
     @MainActor func detail(_ id: UUID, revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion], in store: ModelContainer)
         async throws -> (days: [RouteReviewDay], archive: RouteReview) {
         let (days, archive) = try await shardValues(id, revision: revision, visits: visits, in: store)
@@ -1852,6 +1858,23 @@ actor AutomaticArchiveReader {
     }
 }
 
+
+enum ArchiveDetailPhase<Value> {
+    case loading
+    case ready(Value)
+    case failed
+
+    @MainActor static func read(_ fetch: () async throws -> Value) async -> Self? {
+        do {
+            let value = try await fetch()
+            return Task.isCancelled ? nil : .ready(value)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return Task.isCancelled ? nil : .failed
+        }
+    }
+}
 
 struct ArchiveRequest: Equatable, Sendable {
     let routes: RouteReviewRevision

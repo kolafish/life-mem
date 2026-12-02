@@ -589,11 +589,23 @@ struct RouteChecks {
         precondition(mixedReview.days.count == 1 && mixedReview.days[0].journalKeys == original.journalKeys)
         precondition(mixedReview.days[0].gaps.map(\.key) == original.gaps.map(\.key))
         precondition(mixedReview.days[0].entries.map(\.followsGap) == original.entries.map(\.followsGap))
+        let deletedID = next.id
         writer.delete(manualA)
         writer.delete(manualB)
         writer.delete(next)
         try writer.save()
         let remaining = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
+        // A changed store with an old request cancels the read without cancelling the view task.
+        let stale = await ArchiveDetailPhase.read {
+            try await AutomaticArchiveReader().detail(deletedID, revision: revision, visits: [], in: store)
+        }
+        precondition(stale == nil && !Task.isCancelled)
+        let deleted = await ArchiveDetailPhase.read {
+            try await reader.detailIfRecorded(deletedID, request: .init(routes: .init(calendar: calendar, routes: remaining), visits: []), in: store)
+        }
+        guard case .ready(nil)? = deleted else { preconditionFailure("Deleted route must clear detail") }
+        let failure = await ArchiveDetailPhase<Int>.read { throw CocoaError(.fileReadNoPermission) }
+        guard case .failed? = failure else { preconditionFailure("Storage failures must allow retry") }
         let after = try await reader.load(.init(calendar: calendar, routes: remaining), visits: [], scope: .all, in: store)
         precondition(after.days.count == 1 && after.days[0].date == calendar.startOfDay(for: start))
         func systemVisit(at date: Date) throws -> RecordedVisit {
