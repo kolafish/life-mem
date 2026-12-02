@@ -205,7 +205,7 @@ enum VisitCorrection {
 
     static func saveDecision(for stay: StayEvent, owner: RecordedRoute?, systemVisit: RecordedVisit? = nil, previous: UUID?, name: String?,
                              decision: String, in context: ModelContext) throws {
-        let anchor = stay.fullAnchor ?? MemoryAnchor(start: stay.startedAt, end: stay.endedAt,
+        let anchor = stay.decisionAnchor ?? stay.fullAnchor ?? MemoryAnchor(start: stay.startedAt, end: stay.endedAt,
                                                      kind: .stay, coordinate: StoredCoordinate(stay.coordinate))
         guard let ownerID = owner?.id ?? systemVisit?.id else { throw Failure.sourceUnavailable }
         let query = FetchDescriptor<RouteMemory>(predicate: #Predicate {

@@ -370,6 +370,7 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
+    var decisionAnchor: MemoryAnchor?
     var semanticOwner: UUID?
     var attachedMemoryValues: [String]?
     var fullAnchor: MemoryAnchor?

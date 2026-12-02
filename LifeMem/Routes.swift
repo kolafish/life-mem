@@ -665,10 +665,16 @@ struct RouteReview {
                 let sources = routeSources(evidence, samples).union(evidence.systemIDs.compactMap { visitSources[$0]?.id })
                 let anchor = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay,
                                           coordinate: StoredCoordinate(evidence.coordinate))
-                return choices.filter { sources.contains($0.0) || $0.1.previous.map(sources.contains) == true }.compactMap { item in
-                    let alternatives = originalAnchors(evidence).filter { $0.source == item.0 }
-                    return ([anchor] + alternatives).compactMap { $0.overlap(with: item.1.anchor) }.max().map { (item, $0) }
-                }.max { $0.1 < $1.1 }?.0
+                let originals = originalAnchors(evidence)
+                var best: (owner: UUID, edit: RecordedRoute.StayDecision)?
+                var highest = -Double.infinity
+                for (owner, edit) in choices where sources.contains(owner) || edit.previous.map(sources.contains) == true {
+                    let relevant = originals.filter { $0.source == owner } + [anchor]
+                    guard let score = relevant.compactMap({ $0.overlap(with: edit.anchor) }).max(), score > highest else { continue }
+                    highest = score
+                    best = (owner, edit)
+                }
+                return best
             }
             for (index, episode) in episodes.enumerated() {
                 switch episode {
@@ -708,6 +714,7 @@ struct RouteReview {
                         stay.isInferred = evidence.inferred
                         stay.isCandidate = !visit.isConfirmed
                         stay.semanticOwner = owner
+                        stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
                             memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),

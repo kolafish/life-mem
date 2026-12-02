@@ -264,6 +264,15 @@ struct RouteChecks {
         let inside = archive([silentRoute], [between]).days.flatMap(\.entries).compactMap(\.stay)
             .first { $0.startedAt == between.arrivalDate && $0.endedAt == between.departureDate }
         precondition(inside != nil && inside!.coordinate.location.distance(from: location(longitude: 0.0009, at: start)) < 1)
+        let sensorDay = archive([], [inaccurate]).days[0]
+        let sensorEdition = JournalEdition(selected: sensorDay.journalKeys).anchored(in: sensorDay)
+        let entire = archive([stationary], [inaccurate]).days[0]
+        let clipped = sensorEdition.project(entire)
+        precondition(clipped.entries.count == 1 && clipped.entries[0].startedAt == inaccurate.arrivalDate &&
+                     clipped.entries[0].endedAt == inaccurate.departureDate)
+        let scope = JournalMediaPlacement(day: sensorEdition.source(for: entire), picked: clipped)
+        precondition(scope.includes(sensorKey, entry: clipped.entries[0], taken: start.addingTimeInterval(30)))
+        precondition(!scope.includes(sensorKey, entry: clipped.entries[0], taken: start))
         let other = try system(3599, 9000, 0.01)
         let two = archive([], [visit, other]).days.flatMap(\.entries)
         precondition(two.count == 2 && two[0].endedAt == two[1].startedAt && two[1].endedAt == other.departureDate)
@@ -313,6 +322,11 @@ struct RouteChecks {
         let restoredSite = archive([interrupted], [indoor]).days.flatMap(\.entries).first { $0.stay != nil }!
         precondition(restoredSite.stay?.visitName == "室内" && restoredSite.memoryKeys.contains(silentKey))
         precondition(restoredSite.sourceRoutes.contains(indoor.id) && restoredSite.sourceRoutes.contains(interrupted.id))
+        try VisitCorrection.save(restoredSite.stay!, name: "再命名", in: container)
+        let renamed = archive([interrupted], [indoor]).days.flatMap(\.entries).first { $0.stay != nil }!
+        precondition(renamed.stay?.visitName == "再命名" && renamed.memoryKeys.contains(silentKey))
+        let retainedMemory = try silentKey.memory(in: ModelContext(container))
+        precondition(retainedMemory.text == "室内笔记" && retainedMemory.photos?.first?.assetID == "indoor-stop-photo")
 
         precondition(abs(missing[0].endpointDistance! - location(longitude: 0.002, at: start).distance(from: location(longitude: 0.03, at: start))) < 1)
         precondition(abs(missing[1].endpointDistance! - location(longitude: 0.03, at: start).distance(from: location(longitude: 0.06, at: start))) < 1)
