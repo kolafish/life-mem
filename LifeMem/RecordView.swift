@@ -26,7 +26,7 @@ struct RecordView: View {
     private var status: String {
         if recorder.automaticEnabled {
             if recorder.automaticNeedsSettings { return "等待定位授权" }
-            if recorder.automaticTrips.route?.isFinished == false { return "正在自动记录" }
+            if recorder.automaticTrips.showsMovement { return "正在自动记录" }
             return "等待出发"
         }
         return switch recorder.state {
@@ -40,7 +40,7 @@ struct RecordView: View {
     private var statusSymbol: String {
         if recorder.automaticEnabled {
             if recorder.automaticNeedsSettings { return "location.slash" }
-            return recorder.automaticTrips.route?.isFinished == false ? "location.circle.fill" : "clock"
+            return recorder.automaticTrips.showsMovement ? "location.circle.fill" : "clock"
         }
         return switch recorder.state {
         case .idle: "location.circle"
@@ -236,8 +236,8 @@ struct RecordView: View {
         if recorder.automaticEnabled {
             if recorder.automaticNeedsSettings { return "授权后将自动开始监听。" }
             if recorder.locationUnavailable { return "正在等待定位信号。" }
-            if recorder.automaticTrips.route?.isFinished == false { return "路线正在保存到这台 iPhone 上。" }
-            return "可以锁屏。检测到移动后会保存路线。"
+            if recorder.automaticTrips.showsMovement { return "路线正在保存到这台 iPhone 上。" }
+            return "可以锁屏，正在等待出发。"
         }
         return switch recorder.state {
         case .idle: "锁屏后也能继续记录。"

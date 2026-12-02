@@ -277,7 +277,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         let id = route.id
         let wasActive = activeRoute?.id == id
         try await summaryIndex.prepareToDelete(routeID: id)
-        let wasAutomatic = automaticTrips.route?.id == id
+        let wasAutomatic = automaticTrips.ownsRecordingState(for: id)
         do {
             try RecordedRoute.deleteWithMemories(id: id, in: context.container)
         } catch {
