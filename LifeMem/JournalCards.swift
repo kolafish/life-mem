@@ -33,6 +33,8 @@ actor JournalCards {
     private let directory: URL
     private let date: String
     private let textWidth: CGFloat = 312
+    private static let textAllowance: CGFloat = 3
+    private static let paragraphGap: CGFloat = 6
     private let continuous: Bool
     private var bottom: CGFloat { continuous ? 900 : 457 }
     private var strips: [(url: URL, height: CGFloat)] = []
@@ -169,6 +171,7 @@ actor JournalCards {
         let width = textWidth - 2 * inset
         let heading = JournalTypography.heading(size: 15)
         let clock = UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let afterCard: CGFloat = 8
         let nameSize = (title as NSString).size(withAttributes: [.font: heading])
         let timeSize = (time as NSString).size(withAttributes: [.font: clock])
         if !title.contains(where: \.isNewline), nameSize.width + timeSize.width + 12 <= width {
@@ -182,16 +185,19 @@ actor JournalCards {
                 (time as NSString).draw(at: CGPoint(x: rect.maxX - inset - timeSize.width, y: rect.midY - timeSize.height / 2),
                                         withAttributes: [.font: clock, .foregroundColor: JournalPalette.muted])
             }
-            y += height + 8
+            y += height + afterCard
         } else {
-            let height = ceil(Self.measure(title, font: heading, width: width)) + clock.lineHeight + 32
+            let titleHeight = ceil(Self.measure(title, font: heading, width: width)) + Self.textAllowance
+            let timeHeight = ceil(Self.measure(time, font: clock, width: width)) + Self.textAllowance
+            let height = 2 * inset + titleHeight + Self.paragraphGap + timeHeight
             try ensure(min(height, bottom - 52))
             let rect = CGRect(x: 24, y: y, width: textWidth, height: min(height, bottom - y))
             drawings.append { _ in Self.paperCard(rect, radius: 9) }
-            y += 6
+            y += inset
             try write(title, font: heading, inset: inset)
             try write(time, font: clock, color: JournalPalette.muted, inset: inset)
-            y += 8
+            // The text writer already advanced by one paragraph gap after the clock.
+            y += inset - Self.paragraphGap + afterCard
         }
     }
 
@@ -314,12 +320,12 @@ actor JournalCards {
         var offset = 0
         while offset < text.length {
             try Task.checkCancellation()
-            try ensure(font.lineHeight + 6)
+            try ensure(font.lineHeight + Self.paragraphGap)
             let remaining = CFRange(location: offset, length: text.length - offset)
             let available = bottom - y
             let needed = CTFramesetterSuggestFrameSizeWithConstraints(setter, remaining, nil,
                 CGSize(width: width, height: .greatestFiniteMagnitude), nil)
-            let height = min(available, ceil(needed.height) + 3)
+            let height = min(available, ceil(needed.height) + Self.textAllowance)
             let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
             let frame = CTFramesetterCreateFrame(setter, remaining, path, nil)
             let count = CTFrameGetVisibleStringRange(frame).length
@@ -337,7 +343,7 @@ actor JournalCards {
                 CTFrameDraw(frame, ctx)
                 ctx.restoreGState()
             }
-            y += height + 6
+            y += height + Self.paragraphGap
             offset += count
             if offset < text.length {
                 try finishPage()
