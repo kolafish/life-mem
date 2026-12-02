@@ -20,16 +20,9 @@ struct DayLibraryRevision: Equatable {
 }
 
 @MainActor @Observable
-final class DayPhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
-    private(set) var matches: [RouteMemoryKey: [PHAsset]] = [:]
-    private(set) var pending: [PHAsset] = []
-    private(set) var available: [String: PHAsset] = [:]
-    private(set) var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    var revision = 0
+final class PhotoLibraryChanges: NSObject, PHPhotoLibraryChangeObserver {
+    private(set) var revision = 0
     private var observing = false
-    private var cachedDay: Date?
-    private var cachedRevision = -1
-    private var cachedAssets: [PHAsset] = []
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor [weak self] in self?.revision &+= 1 }
@@ -39,8 +32,24 @@ final class DayPhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         guard value != observing else { return }
         observing = value
         if value { PHPhotoLibrary.shared().register(self) }
-        else {
-            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+        else { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
+    }
+}
+
+@MainActor @Observable
+final class DayPhotoLibrary {
+    private let changes = PhotoLibraryChanges()
+    var revision: Int { changes.revision }
+    private(set) var assets = DayPhotoAssets()
+    var available: [String: PHAsset] { assets.available }
+    private(set) var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    private var cachedDay: Date?
+    private var cachedRevision = -1
+    private var cachedAssets: [PHAsset] = []
+
+    func observe(_ value: Bool) {
+        changes.observe(value)
+        if !value {
             cachedDay = nil
             cachedAssets = []
         }
@@ -50,12 +59,12 @@ final class DayPhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status != authorization {
             cachedDay = nil
-            available = [:]; matches = [:]; pending = []
+            self.assets = DayPhotoAssets()
         }
         authorization = status
         guard enabled || !assignedIDs.isEmpty, authorization == .authorized || authorization == .limited,
               let interval = Calendar.current.dateInterval(of: .day, for: day.date) else {
-            available = [:]; matches = [:]; pending = []
+            self.assets = DayPhotoAssets()
             observe(false)
             return
         }
@@ -67,13 +76,26 @@ final class DayPhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
         } else if cachedDay == interval.start && cachedRevision == version {
             assets = cachedAssets
         } else {
-            assets = await Self.fetchAssets(in: interval)
+            assets = await DayPhotoAssets.fetchAssets(in: interval)
             guard !Task.isCancelled else { return }
             cachedDay = interval.start
             cachedRevision = version
             cachedAssets = assets
         }
         guard !Task.isCancelled else { return }
+        if let result = try? await DayPhotoAssets.match(assets, day: day, detail: detail, assignedIDs: assignedIDs), !Task.isCancelled {
+            self.assets = result
+        }
+    }
+}
+
+struct DayPhotoAssets {
+    var matches: [RouteMemoryKey: [PHAsset]] = [:]
+    var pending: [PHAsset] = []
+    var available: [String: PHAsset] = [:]
+
+    static func match(_ assets: [PHAsset], day: RouteReviewDay, detail: RouteReviewDay?, assignedIDs: Set<String>) async throws -> Self {
+        try Task.checkCancellation()
         var grouped: [RouteMemoryKey: [PHAsset]] = [:]
         var others: [PHAsset] = []
         for asset in assets {
@@ -91,15 +113,13 @@ final class DayPhotoLibrary: NSObject, PHPhotoLibraryChangeObserver {
                 let found = PHAsset.fetchAssets(withLocalIdentifiers: Array(missing), options: nil)
                 return found.objects(at: IndexSet(integersIn: 0..<found.count))
             }.value
-            guard !Task.isCancelled else { return }
+            try Task.checkCancellation()
             for asset in pinned where !asset.isHidden { visible[asset.localIdentifier] = asset }
         }
-        available = visible
-        matches = grouped
-        pending = others
+        return Self(matches: grouped, pending: others, available: visible)
     }
 
-    private static func fetchAssets(in interval: DateInterval) async -> [PHAsset] {
+    static func fetchAssets(in interval: DateInterval) async -> [PHAsset] {
         await Task.detached {
             let options = PHFetchOptions()
             options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@", interval.start as NSDate, interval.end as NSDate)
@@ -120,11 +140,11 @@ private struct LibraryContextKey: EnvironmentKey {
 }
 
 struct DayLibraryContext {
-    var library: DayPhotoLibrary?
+    var assets = DayPhotoAssets()
     var excluded: Set<String> = []
 
     @MainActor func pending(during entry: RouteReviewEntry? = nil) -> [PHAsset] {
-        (library?.pending ?? []).filter { asset in
+        assets.pending.filter { asset in
             guard !excluded.contains(asset.localIdentifier) else { return false }
             guard let entry else { return true }
             guard let time = asset.creationDate else { return false }
@@ -370,7 +390,7 @@ struct DayPhotoSource: ViewModifier {
         let excluded = decisions.flatMap { $0.request == decisionRequest ? $0.excluded : nil } ?? Set(candidateIDs)
         content
             .environment(\.dayMemories, contents)
-            .environment(\.dayLibrary, DayLibraryContext(library: library, excluded: excluded))
+            .environment(\.dayLibrary, DayLibraryContext(assets: library.assets, excluded: excluded))
             .task(id: Request(values: keys, version: version)) {
                 do {
                     #if DEBUG && targetEnvironment(simulator)

@@ -615,6 +615,25 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(previous.isHittable)
     }
 
+    func testHistoryPhotoCountUpdatesAfterHidingAnAttachment() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        let cards = app.buttons.matching(identifier: "review-day")
+        let two = cards.matching(NSPredicate(format: "label CONTAINS %@", "2 张照片")).firstMatch
+        XCTAssertTrue(two.waitForExistence(timeout: 8), app.debugDescription)
+        two.tap()
+        let photos = app.buttons.matching(identifier: "查看照片")
+        XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
+        photos.firstMatch.tap()
+        app.buttons["照片选项"].tap()
+        app.buttons["从记录中隐藏"].tap()
+        let confirm = app.alerts["隐藏照片并移除留言？"].buttons["隐藏并移除留言"]
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        app.navigationBars.buttons["回顾"].tap()
+        let one = cards.matching(NSPredicate(format: "label CONTAINS %@", "1 张照片")).firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testHistoryFeedScrollAndSearchPlace() {
         let app = launch(fixture: "history-many")
         app.tabBars.buttons["回顾"].tap()

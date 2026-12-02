@@ -72,7 +72,7 @@ struct AnalyticsView: View {
                         transport(days)
                         if !days.isEmpty {
                             analyticsCard("足迹分布") {
-                                FootprintSnapshot(drawing: FootprintDrawing(days: days), wide: true, density: true)
+                                FootprintSnapshot(days: days, reviewID: review.id, wide: true, density: true)
                                     .frame(height: 180).clipShape(.rect(cornerRadius: 12))
                                 Text("颜色越深，经过次数越多").font(.caption).foregroundStyle(.secondary)
                             }
@@ -259,6 +259,7 @@ struct AnalyticsView: View {
                 }
             }
         }
+        .modifier(ItineraryPlaceNames(additional: places.filter { $0.visitName == nil }.map { StoredCoordinate($0.coordinate) }))
     }
 
     @ViewBuilder
@@ -373,7 +374,7 @@ struct AnalyticsView: View {
         let top = Array((rank == .visits ? report.placesByVisits : report.placesByDuration).prefix(5))
         let maximum = top.map { rank == .visits ? Double($0.visits) : $0.seconds }.max() ?? 1
         return analyticsCard("常去地点") {
-            FootprintSnapshot(drawing: FootprintDrawing(places: top.map(\.place)), wide: true)
+            FootprintSnapshot(places: top.map(\.place), wide: true)
                 .frame(height: 115).clipShape(.rect(cornerRadius: 10))
             Picker("排行方式", selection: $rank) {
                 ForEach(RouteAnalytics.PlaceRanking.allCases) { item in Text(item.rawValue).tag(item) }
@@ -418,6 +419,7 @@ struct AnalyticsView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .modifier(ItineraryPlaceNames(additional: top.filter { $0.place.visitName == nil }.map { StoredCoordinate($0.place.coordinate) }))
     }
 }
 

@@ -189,7 +189,7 @@ struct JournalShare: View {
         // Match against the entire day first so an excluded overlapping trip cannot change photo ownership.
         await library.refresh(day, detail: nil, enabled: matchPhotos, assignedIDs: assigned)
         let decisions = try reader.fetch(DayMemories.decisions(for: Array(library.available.keys)))
-        let source = DayLibraryContext(library: library, excluded: Set(decisions.compactMap(\.assetID)))
+        let source = DayLibraryContext(assets: library.assets, excluded: Set(decisions.compactMap(\.assetID)))
         let cards = JournalCards(directory: directory, day: day.date)
         try Task.checkCancellation()
         try await cards.introduction(title, summary: picked.journalSummary { resolver.label(near: $0, names: names) }, day: picked)
