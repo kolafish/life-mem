@@ -1,0 +1,11 @@
+{
+  "timeZone": "Asia/Shanghai",
+  "stays": [
+    {
+      "start": "2026-01-21 21:06",
+      "end": "2026-01-22 07:06",
+      "label": "synthetic system visit"
+    }
+  ],
+  "unknown": []
+}

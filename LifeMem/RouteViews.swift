@@ -267,9 +267,14 @@ extension EnvironmentValues {
 
 struct RecordedVisitDestination: View {
     let visit: RouteVisit
+    private struct Revision: Equatable {
+        let routes: RouteReviewRevision
+        let visits: [RouteReviewCache.VisitVersion]
+    }
     @Environment(\.calendar) private var calendar
     @Query(filter: #Predicate<RecordedRoute> { $0.pointCount > 0 }, sort: \RecordedRoute.startedAt, order: .reverse)
     private var routes: [RecordedRoute]
+    @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var cache = RouteReviewCache()
     @State private var day: RouteReviewDay?
     @State private var loaded = false
@@ -284,8 +289,8 @@ struct RecordedVisitDestination: View {
                 ContentUnavailableView("这次到访已更新", systemImage: "calendar")
             } else { ProgressView() }
         }
-        .task(id: RouteReviewRevision(calendar: calendar, routes: routes)) {
-            day = cache.day(routes: routes, containing: date, calendar: calendar).days.first { $0.date == date }
+        .task(id: Revision(routes: RouteReviewRevision(calendar: calendar, routes: routes), visits: systemVisits.map(RouteReviewCache.VisitVersion.init))) {
+            day = cache.archive(routes: routes, visits: systemVisits, calendar: calendar).days.first { $0.date == date }
             loaded = true
         }
     }
@@ -537,15 +542,16 @@ struct RouteDetailView: View {
 
     @Environment(\.calendar) private var calendar
     @Query(sort: \RecordedRoute.startedAt, order: .reverse) private var routes: [RecordedRoute]
+    @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var cache = RouteReviewCache()
-    @State private var photoCache = RouteReviewCache()
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
     @State private var selectedDate: Date?
 
     var body: some View {
-        let days = cache.detail(for: route, among: routes, calendar: calendar).days
+        let archive = cache.archive(routes: routes, visits: systemVisits, calendar: calendar)
+        let days = archive.days(forShard: route)
         if let day = days.first(where: { $0.date == selectedDate }) ?? days.first {
-            let fullDay = matchDayPhotos ? photoCache.day(routes: routes, containing: day.date, calendar: calendar).days.first { $0.date == day.date } : nil
+            let fullDay = matchDayPhotos ? archive.days.first { $0.date == day.date } : nil
             RouteDayReviewView(day: day, fullPhotoDay: fullDay)
                 .environment(\.currentRouteReview, nil)
                 .id(day.id)

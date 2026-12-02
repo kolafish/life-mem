@@ -38,6 +38,8 @@ struct ReplayTrace: Codable {
     }
 
     struct Visit: Codable {
+        var sessionStart: Date?
+        var recordingSessionStart: Date?
         var arrival: Date?
         var departure: Date?
         var lat: Double
@@ -207,7 +209,8 @@ extension TripReplay {
             )
         }, visits: visits.map { visit in
             let moved = anonymizer.map(.init(latitude: visit.latitude, longitude: visit.longitude))
-            return .init(arrival: visit.arrivalDate?.addingTimeInterval(shift),
+            return .init(sessionStart: visit.sessionStart.addingTimeInterval(shift), recordingSessionStart: visit.recordingSessionStart?.addingTimeInterval(shift),
+                         arrival: visit.arrivalDate?.addingTimeInterval(shift),
                          departure: visit.departureDate?.addingTimeInterval(shift),
                          lat: moved.latitude, lon: moved.longitude, acc: visit.horizontalAccuracy,
                          receivedAt: visit.receivedAt.addingTimeInterval(shift))
@@ -311,7 +314,7 @@ extension TripReplay {
 
     @MainActor
     static func predict(_ trace: ReplayTrace) throws -> PredictedTimeline {
-        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self, RecordedVisit.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         var observed: [DateInterval] = []
@@ -347,7 +350,13 @@ extension TripReplay {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: trace.timeZone) ?? .current
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt)]))
-        let review = RouteReview(routes: routes, calendar: calendar)
+        for item in trace.visits ?? [] {
+            try RecordedVisit.receive(arrival: item.arrival ?? .distantPast, departure: item.departure ?? .distantFuture,
+                coordinate: .init(latitude: item.lat, longitude: item.lon), accuracy: item.acc, receivedAt: item.receivedAt,
+                sessionStart: item.sessionStart ?? .distantPast, recordingSessionStart: item.recordingSessionStart, in: context)
+        }
+        let visits = try context.fetch(FetchDescriptor<RecordedVisit>())
+        let review = RouteReview(archive: routes, visits: visits, calendar: calendar)
 
         var items: [PredictedTimeline.Item] = []
         var gapKeys = Set<String>()
@@ -1031,6 +1040,14 @@ extension TripReplay {
             precondition(trace.routes.isEmpty && abs(visit.lat) < 1e-8 && abs(visit.lon) < 1e-8)
             precondition(visit.arrival == arrival.addingTimeInterval(86_400) && visit.departure == nil)
             precondition(visit.receivedAt == received.addingTimeInterval(86_400))
+            var closed = visit
+            closed.departure = visit.arrival!.addingTimeInterval(3600)
+            closed.receivedAt = closed.departure!
+            var callbacks = trace
+            callbacks.visits = [visit, closed, closed]
+            let predicted = try predict(callbacks)
+            precondition(predicted.items.filter { $0.kind == .stay }.count == 1)
+
         }
 
         print("Passed TripReplay self-tests.")

@@ -39,7 +39,7 @@
 
 ## 合成基准集
 
-`tests/replay/fixtures/` 包含 8 组完全合成的轨迹与真值，用于无真机数据时的回归评估：
+`tests/replay/fixtures/` 包含 10 组完全合成的轨迹与真值，包括系统停留覆盖室内和跨午夜断讯的用例，用于无真机数据时的回归评估：
 
 ```sh
 ./tests/replay/eval-fixtures.sh

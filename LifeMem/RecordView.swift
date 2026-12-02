@@ -102,6 +102,7 @@ struct RecordView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(status, systemImage: statusSymbol)
                 .font(.title3.weight(.semibold))
+                .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
             Text(statusDetail).font(.subheadline).foregroundStyle(.secondary)
             if !recorder.automaticEnabled {
                 Button(action: primaryAction) {

@@ -302,7 +302,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         do {
             let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
-                                                  receivedAt: .now, sessionStart: since, in: context)
+                                                  receivedAt: .now, sessionStart: since,
+                                                  recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date, in: context)
             if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
         } catch { automaticFailure() }
     }
