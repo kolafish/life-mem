@@ -138,7 +138,7 @@ private struct DailyJournal: View {
 
     private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]],
                        workouts: DayWorkoutPlacements, independent: [DayWorkout]) -> some View {
-        let placement = JournalMediaPlacement(day: source, picked: day)
+        let placement = JournalMediaPlacement(day: source, picked: day, calendar: calendar)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {

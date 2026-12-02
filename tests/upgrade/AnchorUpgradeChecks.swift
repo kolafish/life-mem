@@ -72,6 +72,12 @@ import SwiftData
         let edition = try JournalEditionFile(directory: dir, day: midnight, calendar: .current).read()
         precondition(edition.selectedIntervals?.count == 1 && edition.project(days[0]).entries.count == 1)
         precondition(days.allSatisfy { $0.entries[0].memoryKeys.contains(where: { $0.value == note.key }) })
+        let firstDay = days.last!
+        let crossing = firstDay.entries[0]
+        let other = RouteReviewEntry(journalKey: "other", kind: .visit, followsGap: false, segments: [], stay: crossing.stay)
+        let whole = RouteReviewDay(date: firstDay.date, entries: [other, crossing])
+        let placement = JournalMediaPlacement(day: whole, picked: firstDay)
+        precondition(placement.includes(crossing.memoryKey!, entry: crossing))
         if CommandLine.arguments.count > 2 {
             for route in try context.fetch(FetchDescriptor<RecordedRoute>()) {
                 try RecordedRoute.deleteWithMemories(id: route.id, in: store)

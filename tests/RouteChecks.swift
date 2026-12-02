@@ -62,6 +62,13 @@ struct RouteChecks {
         let selectedTrip = JournalMediaPlacement(day: extended, picked: .init(date: day.date, entries: [head, late]))
         precondition(selectedTrip.includes(oldKey, entry: head) &&
                      selectedTrip.includes(oldKey, entry: head, taken: late.startedAt))
+        let boundary = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.end,
+                                 startedAt: row.endedAt, endedAt: row.endedAt.addingTimeInterval(600))
+        let nextKey = RouteMemoryKey(owner: owner.id, start: boundary.startedAt)
+        let neighbor = RouteReviewEntry(journalKey: nextKey.value, memoryKey: nextKey, kind: .visit,
+                                        followsGap: false, segments: [], stay: boundary)
+        let adjacent = JournalMediaPlacement(day: .init(date: day.date, entries: [row, neighbor]), picked: day)
+        precondition(adjacent.includes(originalKey, entry: row) && !adjacent.includes(nextKey, entry: neighbor))
         let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
                                 coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
         var distant = stay

@@ -193,7 +193,7 @@ struct JournalShare: View {
         let cards = JournalCards(directory: directory, day: day.date)
         try Task.checkCancellation()
         try await cards.introduction(title, summary: picked.journalSummary { resolver.label(near: $0, names: names) }, day: picked)
-        let placement = JournalMediaPlacement(day: day, picked: picked)
+        let placement = JournalMediaPlacement(day: day, picked: picked, calendar: calendar)
         for entry in picked.entries {
             try Task.checkCancellation()
             let entryName = name(entry)

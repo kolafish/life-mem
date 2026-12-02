@@ -130,8 +130,10 @@ struct JournalMediaPlacement {
     private let picked: Set<String>
     private let includesWholeDay: Bool
     private let dayParts: [RouteReviewEntry]
+    private let dayWindow: DateInterval
 
-    init(day: RouteReviewDay, picked: RouteReviewDay) {
+    init(day: RouteReviewDay, picked: RouteReviewDay, calendar: Calendar = .current) {
+        dayWindow = calendar.dateInterval(of: .day, for: day.date) ?? DateInterval(start: day.date, duration: 86400)
         let day = picked.journalLayout.flatMap {
             (day.earlierTimelines[$0] ?? day.earlierTimelines[.intermediate])?.day(day.date)
         } ?? day
@@ -154,13 +156,18 @@ struct JournalMediaPlacement {
         // A pre-split note and untimed media may describe the entire former trip.
         // For a partial journal, only share them when the original span is covered.
         if !includesWholeDay, let anchor = key.anchor {
+            let start = max(anchor.start, dayWindow.start)
+            let end = min(anchor.end, dayWindow.end)
+            guard start <= end else { return false }
             let original = dayParts.filter { row in
-                (row.semanticAnchor.source == key.owner || row.memoryKeys.contains(key)) &&
-                    row.startedAt <= anchor.end && row.endedAt >= anchor.start
+                guard row.semanticAnchor.source == key.owner || row.memoryKeys.contains(key) else { return false }
+                if start == end { return row.startedAt <= start && start <= row.endedAt }
+                if row.startedAt == row.endedAt { return start <= row.startedAt && row.startedAt < end }
+                return row.startedAt < end && start < row.endedAt
             }
             let selected = original.filter { picked.contains($0.journalKey) }
             let complete = !original.isEmpty && original.count == selected.count &&
-                selected.contains { $0.startedAt <= anchor.start } && selected.contains { $0.endedAt >= anchor.end }
+                selected.contains { $0.startedAt <= start } && selected.contains { $0.endedAt >= end }
             if !complete {
                 guard let taken, selected.contains(where: { $0.startedAt <= taken && taken <= $0.endedAt }) else { return false }
             }
