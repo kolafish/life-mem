@@ -47,8 +47,8 @@
 
 `tests/replay/real/` 包含一组真实 iPhone 多日自动记录轨迹与人工标注真值，用于行程分段算法的回归测试：
 
-- `tests/replay/real/2026-11-28_4day.trace.json`：真实 4 天连续记录的原始轨迹（共 14 条路由、9087 个定位点，导出时经 `TripReplay export` 对坐标做球面旋转，保留完整时间戳、精度与运动模式）。
-- `tests/replay/real/2026-11-28_4day.truth.json`：由数据本人标注的 4 天真实停留区间（14 处停留、15 趟行程；更早未标注日期记入 `unknown`）。
+- `tests/replay/real/2026-11-28_4day.trace.json`：真实 4 天连续记录的原始轨迹（`2026-11-28` 至 `2026-12-01`，共 8 条路由、4410 个定位点，导出时经 `TripReplay export` 对坐标做球面旋转，保留完整时间戳、精度与运动模式）。
+- `tests/replay/real/2026-11-28_4day.truth.json`：由数据本人标注的 4 天真实停留区间（14 处停留、15 趟行程，全部轨迹均已覆盖标注）。
 
 运行评估命令：
 
@@ -56,7 +56,7 @@
 ./tests/replay/run.sh eval tests/replay/real/2026-11-28_4day.trace.json tests/replay/real/2026-11-28_4day.truth.json
 ```
 
-也可在修改算法时带上 `--max-errors` 作为回归门禁（当前 PR #70 后基线为 `ERRORS 7`，其余 3 天为 `0` 误差，剩余 7 处集中在首日无 `automaticSessionStart` 的旧版历史路线上）。
+也可在修改算法时带上 `--max-errors` 作为回归门禁（当前 PR #70 后基线为 `ERRORS 6`，其余 3 天为 `0` 误差，剩余 6 处集中在首日无 `automaticSessionStart` 的旧版历史路线上）。
 
 ## 隐私说明
 
