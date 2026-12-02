@@ -213,10 +213,10 @@ struct JournalShare: View {
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
-                                     metrics: layout.routeMetrics + [layout.photoMetric, layout.voiceMetric], day: picked)
+                                     metrics: layout.routeMetrics + layout.mediaMetrics, day: picked)
         for section in layout.sections {
             try Task.checkCancellation()
-            try await cards.entry(section.title, time: section.time, detail: section.detail, weight: section.weight(), notes: section.notes)
+            try await cards.entry(section)
             for row in section.photoRows {
                 try Task.checkCancellation()
                 let first = await image(row.first.photo)

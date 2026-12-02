@@ -13,6 +13,39 @@ struct RouteChecks {
         defer { context.delete(owner); try! context.save() }
         let day = RouteReview(routes: [owner], calendar: .current).days[0]
         let row = day.entries[0]
+        let window = Calendar.current.dateInterval(of: .day, for: day.date)!
+        func home(_ id: String, at point: CLLocationCoordinate2D, from first: Date, to last: Date) -> RouteReviewEntry {
+            let stay = StayEvent(id: row.id, visitID: row.id, coordinate: point, startedAt: first, endedAt: last)
+            return RouteReviewEntry(journalKey: id, kind: .visit, followsGap: false, segments: [], stay: stay)
+        }
+        let morning = home("morning", at: row.endpoints!.start, from: window.start, to: row.startedAt)
+        let night = home("night", at: row.endpoints!.end, from: row.endedAt, to: window.end)
+        let sequence = RouteReviewDay(date: day.date, entries: [morning, row, night])
+        precondition(sequence.journalHomeTransition(home: morning, nextTo: row, departure: true, calendar: .current) == row.startedAt)
+        precondition(sequence.journalHomeTransition(home: night, nextTo: row, departure: false, calendar: .current) == row.endedAt)
+        precondition(sequence.journalHomeTransition(home: morning, nextTo: night, departure: true, calendar: .current) == nil)
+        var fragment = row
+        fragment.kind = .fragment
+        fragment.segments = row.segments.compactMap { $0.clipped(from: row.endedAt, to: row.endedAt) }
+        precondition(fragment.moves.isEmpty)
+        precondition(sequence.journalHomeTransition(home: night, nextTo: fragment, departure: false, calendar: .current) == nil)
+        let midpoint = row.startedAt.addingTimeInterval(30)
+        var firstLeg = row, tail = row
+        firstLeg.segments = row.segments.compactMap { $0.clipped(from: row.startedAt, to: midpoint) }
+        tail.segments = row.segments.compactMap { $0.clipped(from: midpoint, to: row.endedAt) }
+        firstLeg.endpoints = .init(start: firstLeg.segments.first!.firstCoordinate, end: firstLeg.segments.last!.lastCoordinate)
+        tail.endpoints = .init(start: tail.segments.first!.firstCoordinate, end: tail.segments.last!.lastCoordinate)
+        tail.journalKey += "-tail"
+        var joined = row
+        joined.journalLegs = [firstLeg, tail]
+        let grouped = RouteReviewDay(date: day.date, entries: [morning, joined, night])
+        precondition(grouped.journalHomeTransition(home: night, nextTo: tail, departure: false, calendar: .current) == row.endedAt)
+        precondition(grouped.journalHomeTransition(home: night, nextTo: firstLeg, departure: false, calendar: .current) == nil)
+        var midday = morning
+        midday.stay?.startedAt = row.startedAt
+        if row.startedAt > window.start {
+            precondition(sequence.journalHomeTransition(home: midday, nextTo: row, departure: true, calendar: .current) == nil)
+        }
         let key = row.memoryKey!
         precondition(key.anchor?.kind == .trip)
         let shifted = MemoryAnchor(start: start.addingTimeInterval(-5), end: start.addingTimeInterval(55), kind: .trip)

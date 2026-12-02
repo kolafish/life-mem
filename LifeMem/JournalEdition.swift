@@ -364,3 +364,26 @@ struct JournalEditionFile {
         try JSONEncoder().encode(edition).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
+
+extension RouteReviewDay {
+    /// Mark only a midnight home stay that actually borders this selected trip in the source day.
+    func journalHomeTransition(home: RouteReviewEntry, nextTo trip: RouteReviewEntry, departure: Bool, calendar: Calendar) -> Date? {
+        guard let window = calendar.dateInterval(of: .day, for: date), let stay = home.stay, let ends = trip.endpoints,
+              trip.kind == .trip, !trip.moves.isEmpty,
+              departure ? stay.startedAt <= window.start : stay.endedAt >= window.end.addingTimeInterval(-1),
+              let index = entries.firstIndex(where: { $0.journalKey == home.journalKey }) else { return nil }
+        let neighbor = index + (departure ? 1 : -1)
+        guard entries.indices.contains(neighbor) else { return nil }
+        let source = entries[neighbor]
+        let edgePart = departure ? source.journalParts.first : source.journalParts.last
+        let selectedPart = departure ? trip.journalParts.first : trip.journalParts.last
+        guard edgePart?.journalKey == selectedPart?.journalKey,
+              departure ? source.startedAt == trip.startedAt : source.endedAt == trip.endedAt else { return nil }
+        let instant = departure ? trip.startedAt : trip.endedAt
+        let edge = departure ? stay.endedAt : stay.startedAt
+        let point = departure ? ends.start : ends.end
+        guard abs(instant.timeIntervalSince(edge)) <= 120,
+              point.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius else { return nil }
+        return instant
+    }
+}

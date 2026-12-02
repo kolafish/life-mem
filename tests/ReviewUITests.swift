@@ -173,6 +173,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["open-journal"].tap()
         let item = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5) && item.label.contains("户外跑步"), app.debugDescription)
+        let training = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "运动训练")).firstMatch
+        XCTAssertTrue(training.exists)
         XCTAssertFalse(app.buttons["分享日记"].exists)
     }
 
@@ -1115,7 +1117,7 @@ final class ReviewUITests: XCTestCase {
         let entries = app.staticTexts.matching(identifier: "journal-entry-title")
         XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries.firstMatch.label, "测试之家")
+        XCTAssertTrue(entries.firstMatch.label.hasSuffix("测试之家"))
         app.buttons["分享日记"].tap()
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
@@ -1234,6 +1236,18 @@ final class ReviewUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
         XCTAssertFalse(app.buttons["有声视频"].exists)
+    }
+
+    func testJournalCoverFitsAtAccessibilitySize() {
+        let app = launch(fixture: "journal-large", largeType: true)
+        let journal = app.buttons["open-journal"]
+        scrollTo(journal, in: app)
+        journal.tap()
+        let date = app.staticTexts["journal-dateline"]
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(date.frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(date.frame.maxX, app.frame.maxX)
+        XCTAssertTrue(app.staticTexts["步行回家的这一天"].exists)
     }
 
     func testJournalPreservesPortraitAndLoneLandscape() {
@@ -1633,9 +1647,10 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
-    private func launch(fixture: String, failDayRead: Bool = false) -> XCUIApplication {
+    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
         if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }
         app.launch()

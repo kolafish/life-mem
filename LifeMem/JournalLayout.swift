@@ -22,6 +22,11 @@ struct JournalSection: Identifiable {
     let title: String
     let home: Bool
     let time: String
+    var homeBoundary: (title: String, time: String)?
+
+    func passageTitle() -> String { homeBoundary?.title ?? title }
+    func passageTime() -> String { homeBoundary?.time ?? time }
+    var passageText: String { [passageTime(), passageTitle(), detail].filter { !$0.isEmpty }.joined(separator: " · ") }
     let detail: String
     let notes: [String]
     var photos: [JournalPhoto]
@@ -55,8 +60,7 @@ struct JournalMetric: Sendable {
 struct JournalLayout {
     let sections: [JournalSection]
     let routeMetrics: [JournalMetric]
-    let voiceMetric: JournalMetric
-    let photoMetric: JournalMetric
+    let mediaMetrics: [JournalMetric]
     let summary: String
     let coverTitle: String
     let date: Date
@@ -96,8 +100,13 @@ struct JournalLayout {
 
             let moves = entry.moves
             var details: [String] = []
-            if stay == nil, let mode = moves.first?.mode, moves.allSatisfy({ $0.mode == mode }),
-               mode != .unknown, mode.recordedTitle != title { details.append(mode.recordedTitle) }
+            let durations = moves.reduce(into: [TravelMode: TimeInterval]()) { result, segment in
+                result[segment.mode, default: 0] += max(0, segment.duration)
+            }
+            if stay == nil, durations.values.contains(where: { $0 > 0 }) {
+                let mode = RouteJourney.dominantMode(in: durations)
+                if mode != .unknown, mode.recordedTitle != title { details.append(mode.recordedTitle) }
+            }
             let distance = moves.reduce(0) { $0 + $1.distanceMeters }
             if distance > 0 { details.append(Self.distance(distance)) }
             return JournalSection(entry: entry, title: title, home: home,
@@ -105,6 +114,16 @@ struct JournalLayout {
                                   detail: details.joined(separator: " · "), notes: notes, photos: photos)
         }
         Self.groupArrivalPhotos(in: &sections, source: source)
+        if sections.count > 1 {
+            let last = sections.count - 1
+            for (i, neighbor, departure) in [(0, 1, true), (last, last - 1, false)] where sections[i].home {
+                if let instant = source.journalHomeTransition(home: sections[i].entry, nextTo: sections[neighbor].entry,
+                                                             departure: departure, calendar: calendar) {
+                    sections[i].homeBoundary = (departure ? "从家出发" : "回到家",
+                                                Self.time(instant, instant, day: date, calendar: calendar))
+                }
+            }
+        }
         self.sections = sections
         switch stops.count {
         case 0: summary = ""
@@ -114,13 +133,17 @@ struct JournalLayout {
         }
         // When a page includes provisional stops, count its contents without asserting a visit.
         let placeLabel = awayStops.contains { $0.isCandidate == true } ? "收录地点" : "外出地点"
-        routeMetrics = [
-            JournalMetric(label: "行程里程", value: Self.distance(picked.movingDistanceMeters)),
-            JournalMetric(label: placeLabel, value: "\(picked.journalPlaceCount(for: awayStops)) 处")
-        ]
+        let places = picked.journalPlaceCount(for: awayStops)
+        var route: [JournalMetric] = []
+        if picked.movingDistanceMeters > 0 { route.append(JournalMetric(label: "行程里程", value: Self.distance(picked.movingDistanceMeters))) }
+        if places > 0 { route.append(JournalMetric(label: placeLabel, value: "\(places) 处")) }
+        routeMetrics = route
         let photos = sections.flatMap(\.photos)
-        voiceMetric = JournalMetric(label: "语音瞬间", value: "\(photos.filter(\.voiced).count) 段")
-        photoMetric = JournalMetric(label: "收录照片", value: "\(photos.count) 张")
+        let voices = photos.filter(\.voiced).count
+        var media: [JournalMetric] = []
+        if !photos.isEmpty { media.append(JournalMetric(label: "收录照片", value: "\(photos.count) 张")) }
+        if voices > 0 { media.append(JournalMetric(label: "语音瞬间", value: "\(voices) 段")) }
+        mediaMetrics = media
     }
 
     private static func groupArrivalPhotos(in sections: inout [JournalSection], source: RouteReviewDay) {
