@@ -7,7 +7,6 @@ struct AnalyticsView: View {
     let review: RouteReview
     var anchor: Date? = nil
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
     @Environment(RoutePlaceNames.self) private var names
@@ -79,7 +78,7 @@ struct AnalyticsView: View {
                             }
                         }
                         if period == .week, let weekly = report.weekly, !weekly.places.isEmpty { weeklyVisits(weekly) }
-                        advancedAnalysis(report, range: range)
+                        advancedAnalysis(report)
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
@@ -178,85 +177,26 @@ struct AnalyticsView: View {
         }
     }
 
-    private func timeAllocation(_ data: RouteAnalytics, range: ClosedRange<Date>) -> some View {
-        let elapsed = data.elapsedDuration
-        let tracked = data.trackedDuration
-        let coverage = RouteAnalytics.coverageLabel(tracked: tracked, elapsed: elapsed)
-        let centerFits = typeSize <= .xLarge
-        let metric = VStack(spacing: 2) {
-            Text("已记录").font(.caption)
-            Text(routeDuration(tracked)).font(.headline.monospacedDigit())
-            Text("覆盖 \(coverage)").font(.caption.monospacedDigit())
+    private func coverageMetric(_ data: RouteAnalytics) -> some View {
+        let share = RouteAnalytics.coverageLabel(tracked: data.trackedDuration, elapsed: data.elapsedDuration)
+        return VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("记录覆盖率", value: share)
+            Text("已记录 " + routeDuration(data.trackedDuration) + " / " + routeDuration(data.elapsedDuration))
+                .font(.caption).foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("已记录 \(routeDuration(tracked))，覆盖 \(coverage)")
+        .monospacedDigit()
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("analytics-coverage")
-        return analyticsCard("记录覆盖率") {
-            if !centerFits { metric }
-            Chart(data.time) { item in
-                SectorMark(angle: .value("记录时长", item.seconds),
-                           innerRadius: .ratio(0.72), angularInset: 1.5)
-                    .foregroundStyle(item.use.color)
-                    .accessibilityLabel(item.use.title)
-                    .accessibilityValue(routeDuration(item.seconds))
-            }
-            .frame(height: 176)
-            .overlay {
-                if centerFits { metric.frame(maxWidth: 104).allowsHitTesting(false) }
-            }
-            Text("统计时段 · \(routeDuration(elapsed))")
-                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-            ForEach(data.time) { item in
-                HStack(alignment: .firstTextBaseline) {
-                    Circle().fill(item.use.color).frame(width: 9, height: 9).accessibilityHidden(true)
-                    Text(item.use.title)
-                    Spacer(minLength: 8)
-                    Text(routeDuration(item.seconds)).monospacedDigit().foregroundStyle(.secondary)
-                }
-                .font(.subheadline)
-                .accessibilityElement(children: .combine)
-            }
-            Divider()
-            Text("逐日记录").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Chart(data.days) { day in
-                ForEach(day.time) { item in
-                    BarMark(
-                        x: .value("日期", day.date, unit: .day),
-                        y: .value("小时", item.seconds / 3_600)
-                    )
-                    .foregroundStyle(by: .value("分类", item.use.title))
-                    .accessibilityLabel("\(day.date.formatted(date: .abbreviated, time: .omitted))，\(item.use.title)")
-                    .accessibilityValue(routeDuration(item.seconds))
-                }
-            }
-            .chartForegroundStyleScale(domain: RouteTimeUse.allCases.map(\.title), range: RouteTimeUse.allCases.map(\.color))
-            .chartLegend(.hidden)
-            .chartYAxisLabel("小时")
-            .chartXScale(domain: chartDays(data.days, fallback: range.lowerBound))
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month().day())
-                }
-            }
-            .frame(height: 160)
-        }
-    }
-
-    private func chartDays(_ days: [RouteAnalytics.Day], fallback: Date) -> ClosedRange<Date> {
-        let start = days.first?.date ?? fallback
-        let last = days.last?.date ?? start
-        return start...(calendar.date(byAdding: .day, value: 1, to: last) ?? last)
     }
 
     @ViewBuilder
-    private func advancedAnalysis(_ report: RouteAnalysisReport, range: ClosedRange<Date>) -> some View {
+    private func advancedAnalysis(_ report: RouteAnalysisReport) -> some View {
         let comparable = report.behavior?.patterns.filter { $0.shorterDepartureWindow != nil } ?? []
         let routine = report.behavior?.routine ?? []
         let hasCoverage = report.analytics.trackedDuration > 0 && report.analytics.elapsedDuration > 0
         if hasCoverage || !comparable.isEmpty || !routine.isEmpty {
             DisclosureGroup("更多分析", isExpanded: $advanced) {
-                if hasCoverage { timeAllocation(report.analytics, range: range) }
+                if hasCoverage { coverageMetric(report.analytics) }
                 if !comparable.isEmpty { travelEfficiency(comparable) }
                 if !routine.isEmpty { homeRoutine(routine) }
             }
@@ -371,33 +311,33 @@ struct AnalyticsView: View {
 
     private func homeRoutine(_ routine: [RouteBehavior.RoutinePoint]) -> some View {
         analyticsCard("离家与回家") {
-                Chart(routine) { item in
-                    PointMark(
-                        x: .value("日期", item.day, unit: .day),
-                        y: .value("时刻", item.clockHour)
-                    )
-                    .foregroundStyle(by: .value("记录", item.kind.rawValue))
-                    .symbol(by: .value("记录", item.kind.rawValue))
-                    .accessibilityLabel("\(item.day.formatted(date: .abbreviated, time: .omitted))，\(item.kind.rawValue)")
-                    .accessibilityValue(item.time.formatted(date: .omitted, time: .shortened))
-                }
-                .chartForegroundStyleScale(["首次离家": Color.teal, "末次回家": Color.indigo])
-                .chartYScale(domain: 0...24)
-                .chartYAxis {
-                    AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 24.0]) { value in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let hour = value.as(Double.self) { Text(clockHour(Int(hour))) }
-                        }
+            Chart(routine) { item in
+                PointMark(
+                    x: .value("日期", item.day, unit: .day),
+                    y: .value("时刻", item.clockHour)
+                )
+                .foregroundStyle(by: .value("记录", item.kind.rawValue))
+                .symbol(by: .value("记录", item.kind.rawValue))
+                .accessibilityLabel("\(item.day.formatted(date: .abbreviated, time: .omitted))，\(item.kind.rawValue)")
+                .accessibilityValue(item.time.formatted(date: .omitted, time: .shortened))
+            }
+            .chartForegroundStyleScale(["首次离家": Color.teal, "末次回家": Color.indigo])
+            .chartYScale(domain: 0...24)
+            .chartYAxis {
+                AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 24.0]) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let hour = value.as(Double.self) { Text(clockHour(Int(hour))) }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month().day())
-                    }
+            }
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisGridLine()
+                    AxisValueLabel(format: .dateTime.month().day())
                 }
-                .frame(height: 200)
+            }
+            .frame(height: 200)
         }
     }
 
@@ -470,18 +410,4 @@ func analyticsCard<Content: View>(_ title: String, @ViewBuilder content: () -> C
         content()
     }
     .routeCard()
-}
-
-private extension RouteTimeUse {
-    var color: Color {
-        switch self {
-        case .home: .teal
-        case .work: .indigo
-        case .moving: .blue
-        case .leisure: .orange
-        case .exercise: .green
-        case .other: .gray
-        case .untracked: Color.secondary.opacity(0.26)
-        }
-    }
 }

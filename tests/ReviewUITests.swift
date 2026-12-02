@@ -1100,7 +1100,7 @@ final class ReviewUITests: XCTestCase {
         app.alerts.buttons["取消"].tap()
         app.navigationBars.buttons["回顾"].tap()
         app.buttons["本周报告"].tap()
-        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
     }
 
@@ -1182,7 +1182,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(app.tabBars.buttons.count, 2)
         app.tabBars.buttons["回顾"].tap()
         app.buttons["本周报告"].tap()
-        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
     }
@@ -1193,7 +1193,7 @@ final class ReviewUITests: XCTestCase {
         let report = app.buttons["history-week-report"].firstMatch
         scrollTo(report, in: app)
         report.tap()
-        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["自定义"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
         app.buttons["当月"].tap()

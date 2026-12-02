@@ -62,6 +62,9 @@ private struct HistoryFeedView: View {
     @Environment(PlaceResolver.self) private var resolver
     @State private var week = Date.now
     @State private var filter = MemorySearchFilter.all
+    @State private var shortcut: Shortcut?
+
+    private enum Shortcut: Hashable { case places, report }
 
     var body: some View {
         let days = index.days
@@ -118,9 +121,9 @@ private struct HistoryFeedView: View {
                     }
                 } else {
                     HStack {
-                        NavigationLink { PlacesView(review: review).navigationTitle("地点") } label: { Label("地点", systemImage: "mappin") }
+                        Button { shortcut = .places } label: { Label("地点", systemImage: "mappin") }
                         Spacer()
-                        NavigationLink { AnalyticsView(summary: summary, review: review) } label: { Label("本周报告", systemImage: "chart.bar") }
+                        Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
                         Spacer()
                         JournalLink(day: days[dates.first ?? .now], date: dates.first ?? .now)
                     }
@@ -134,7 +137,7 @@ private struct HistoryFeedView: View {
                         ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
                             let dates = weeks[start] ?? []
                             NavigationLink {
-                                AnalyticsView(summary: summary, review: review, anchor: start)
+                                AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review, anchor: start)
                             } label: {
                                 HistoryWeekCard(start: start, days: dates.compactMap { days[$0] }, summary: summary)
                             }
@@ -154,6 +157,12 @@ private struct HistoryFeedView: View {
                 }
             }
             .listStyle(.plain)
+        }
+        .navigationDestination(item: $shortcut) { destination in
+            switch destination {
+            case .places: PlacesView(review: review).navigationTitle("地点")
+            case .report: AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review)
+            }
         }
     }
 
