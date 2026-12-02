@@ -13,12 +13,6 @@ struct RouteHistoryView: View {
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var placeSearch = ""
     @State private var mode = BrowseMode.timeline
-    @State private var showsArchive = false
-    @State private var showsHealth = false
-    @State private var confirmsAutomaticLookup = false
-    @State private var confirmsCacheRemoval = false
-    @State private var cacheRemovalFailed = false
-
     private enum BrowseMode: String, CaseIterable {
         case timeline = "时间线"
         case places = "地点"
@@ -39,61 +33,12 @@ struct RouteHistoryView: View {
         .navigationTitle("回顾")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("健康与运动", systemImage: "figure.run") { showsHealth = true }
-                    Button("管理记录", systemImage: "tray.full") { showsArchive = true }
-                    if placeResolver.isAutomaticEnabled {
-                        Button("关闭自动地名", systemImage: "mappin.slash") {
-                            placeResolver.setAutomaticEnabled(false)
-                        }
-                        if !placeResolver.isPrefetchEnabled {
-                            Button("提前准备地名", systemImage: "mappin.and.ellipse") { confirmsAutomaticLookup = true }
-                        }
-                    } else {
-                        Button("开启自动地名", systemImage: "mappin.and.ellipse") {
-                            confirmsAutomaticLookup = true
-                        }
-                    }
-                    Button("清除地名建议缓存", systemImage: "trash", role: .destructive) {
-                        confirmsCacheRemoval = true
-                    }
+                NavigationLink {
+                    SettingsView(recorder: recorder)
                 } label: {
-                    Label("回顾选项", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    Label("设置", systemImage: "gearshape")
                 }
             }
-        }
-        .alert(placeResolver.isAutomaticEnabled ? "提前准备地名？" : "开启自动地名？", isPresented: $confirmsAutomaticLookup) {
-            Button("开启") {
-                placeResolver.setAutomaticEnabled(true, includesPrefetch: placeResolver.isAutomaticEnabled)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(placeResolver.isAutomaticEnabled
-                 ? "App 在前台时，会使用最近停留的坐标提前向 Apple 地图查找地名。"
-                 : "查看行程时，会使用起点、终点和停留位置的坐标向 Apple 地图查找地名。可以随时在回顾选项里关闭。")
-        }
-        .alert("清除地名建议缓存？", isPresented: $confirmsCacheRemoval) {
-            Button("清除", role: .destructive) {
-                do {
-                    try placeResolver.clearCache()
-                } catch {
-                    cacheRemovalFailed = true
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("这会删除缓存的地图建议及查询坐标。你保存的地名仍可使用。")
-        }
-        .alert("暂时无法清除缓存", isPresented: $cacheRemovalFailed) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("请检查设备的可用存储空间后重试。")
-        }
-        .sheet(isPresented: $showsHealth) {
-            NavigationStack { HealthWorkoutSettings() }
-        }
-        .sheet(isPresented: $showsArchive) {
-            NavigationStack { RouteArchiveView(recorder: recorder) }
         }
     }
 
@@ -102,11 +47,11 @@ struct RouteHistoryView: View {
         if (!hasRoutes || mode == .timeline) && (!health.visibleWorkouts.isEmpty || !review.days.isEmpty) {
             timeline(review.days)
         } else if review.days.isEmpty {
-            ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("开始记录后，可以在这里按天回看。"))
+            ContentUnavailableView("还没有记录", systemImage: "calendar", description: Text("出行后，在这里按天回看。"))
         } else if mode == .memories {
             MemorySearchView(days: review.days)
         } else if review.places.isEmpty {
-            ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("记录到持续停留后，可以在这里回看历次到访。"))
+            ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("停留后可查看历次到访。"))
         } else {
             let suggestions = PlaceSuggestions.candidates(in: review.places, calendar: calendar, category: placeNames.category(for:))
             let query = placeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -450,7 +395,7 @@ struct RouteDayReviewView: View {
                             }
                         }
                     }
-                    DayPhotoControls(enabled: $matchDayPhotos, library: photoLibrary)
+                    PendingDayPhotosButton()
                 }
                 .padding(.bottom, 8)
                 .listRowInsets(rowInsets)
@@ -698,7 +643,7 @@ struct RouteDetailView: View {
     }
 }
 
-private struct RouteArchiveView: View {
+struct RouteArchiveView: View {
     let recorder: RouteRecorder
 
     @Environment(\.dismiss) private var dismiss
