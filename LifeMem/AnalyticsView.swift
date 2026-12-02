@@ -195,10 +195,25 @@ struct AnalyticsView: View {
         let routine = report.behavior?.routine ?? []
         let hasCoverage = report.analytics.trackedDuration > 0 && report.analytics.elapsedDuration > 0
         if hasCoverage || !comparable.isEmpty || !routine.isEmpty {
-            DisclosureGroup("更多分析", isExpanded: $advanced) {
-                if hasCoverage { coverageMetric(report.analytics) }
-                if !comparable.isEmpty { travelEfficiency(comparable) }
-                if !routine.isEmpty { homeRoutine(routine) }
+            VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    advanced.toggle()
+                } label: {
+                    HStack {
+                        Text("更多分析")
+                        Spacer()
+                        Image(systemName: advanced ? "chevron.up" : "chevron.down")
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityValue(advanced ? "已展开" : "已收起")
+                if advanced {
+                    if hasCoverage { coverageMetric(report.analytics) }
+                    if !comparable.isEmpty { travelEfficiency(comparable) }
+                    if !routine.isEmpty { homeRoutine(routine) }
+                }
             }
             .routeCard()
         }
