@@ -102,8 +102,17 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func isCurrentVisit(_ visit: RecordedVisit) -> Bool { visit.sessionStart == visits.since }
 
+    private func didReadVisitReceipts() {
+        lastReceiptFailure = nil
+        visits.markReadableReceipts(in: preferences)
+    }
+
     func deleteVisit(id: UUID) throws {
-        do { try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container) }
+        do {
+            if try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container) {
+                didReadVisitReceipts()
+            }
+        }
         catch RemovedVisitReceipt.ReadFailure.damaged {
             visits.markDamagedReceipts(in: preferences)
             throw RemovedVisitReceipt.ReadFailure.damaged
@@ -320,10 +329,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
                                                   receivedAt: .now, sessionStart: since,
                                                   recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date,
-                                                  requiresCurrentArrival: visits.requiresCurrentArrival, didReadReceipts: {
-                                                      lastReceiptFailure = nil
-                                                      visits.markReadableReceipts(in: preferences)
-                                                  }, in: context)
+                                                  requiresCurrentArrival: visits.requiresCurrentArrival, didReadReceipts: didReadVisitReceipts, in: context)
             if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
         } catch let failure as RemovedVisitReceipt.ReadFailure {
             if failure == .damaged { visits.markDamagedReceipts(in: preferences) }

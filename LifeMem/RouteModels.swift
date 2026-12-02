@@ -701,14 +701,17 @@ final class RecordedVisit {
         automatic && authorization == .authorizedAlways
     }
 
-    @MainActor static func remove(id: UUID, monitoringSince: Date?, from container: ModelContainer) throws {
+    @MainActor @discardableResult
+    static func remove(id: UUID, monitoringSince: Date?, from container: ModelContainer) throws -> Bool {
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
-        guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return }
-        if monitoringSince == visit.sessionStart { writer.insert(try RemovedVisitReceipt(visit, container: container)) }
+        guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return false }
+        let savedReceipt = monitoringSince == visit.sessionStart
+        if savedReceipt { writer.insert(try RemovedVisitReceipt(visit, container: container)) }
         writer.delete(visit)
         try writer.save()
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+        return savedReceipt
     }
 
     // CLVisit uses distantPast / distantFuture for boundaries the system hasn't observed.
