@@ -73,17 +73,15 @@ struct JournalLayout {
         let placement = JournalMediaPlacement(day: source, picked: picked, calendar: calendar)
         func named(_ coordinate: CLLocationCoordinate2D) -> String? { resolver.label(near: coordinate, names: names) }
 
-        var visits: [RouteVisit] = []
+        var awayStops: [StayEvent] = []
         var stops: [String] = []
         var sections = picked.entries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
             let home = stay.map { $0.visitName == nil && names.category(for: $0.coordinate) == .home } == true || name == "家"
             if let stay, !home {
-                var visit = RouteVisit(id: stay.visitID, date: picked.date, startedAt: stay.startedAt, endedAt: stay.endedAt, coordinate: stay.coordinate)
-                visit.visitName = name
-                visits.append(visit)
-                if let name, stops.last != name { stops.append(name) }
+                awayStops.append(stay)
+                if stay.isCandidate != true, let name, stops.last != name { stops.append(name) }
             }
             let title = stay == nil ? picked.title(for: entry, named: named) : (name ?? "途中一站")
             let notes = entry.memoryKeys.compactMap { key -> String? in
@@ -116,9 +114,11 @@ struct JournalLayout {
         case 2: summary = "从" + stops[0] + "到" + stops[1] + "。"
         default: summary = "先到" + stops[0] + "，途经" + stops[1] + "，最后来到" + stops[stops.count - 1] + "。"
         }
+        // When a page includes provisional stops, count its contents without asserting a visit.
+        let placeLabel = awayStops.contains { $0.isCandidate == true } ? "收录地点" : "外出地点"
         routeMetrics = [
             JournalMetric(label: "行程里程", value: Self.distance(picked.movingDistanceMeters)),
-            JournalMetric(label: "外出地点", value: "\(RoutePlace.group(visits, within: RouteReview.placeRadius).count) 处")
+            JournalMetric(label: placeLabel, value: "\(picked.journalPlaceCount(for: awayStops)) 处")
         ]
         let photos = sections.flatMap(\.photos)
         voiceMetric = JournalMetric(label: "语音瞬间", value: "\(photos.filter(\.voiced).count) 段")

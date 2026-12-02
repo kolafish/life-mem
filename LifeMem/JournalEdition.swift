@@ -219,6 +219,16 @@ struct JournalEdition: Codable, Equatable {
 }
 
 extension RouteReviewDay {
+    func journalPlaceCount(for stops: [StayEvent]) -> Int {
+        let visits = stops.map { stay in
+            var visit = RouteVisit(id: stay.visitID, date: date, startedAt: stay.startedAt,
+                                   endedAt: stay.endedAt, coordinate: stay.coordinate)
+            visit.visitName = stay.visitName
+            return visit
+        }
+        return RoutePlace.group(visits, within: SegmentBuilder.stayRadius).count
+    }
+
     /// Keep the unselected portions in the source so they continue to bound shared notes and photos.
     fileprivate func splittingEntries(at intervals: Set<MemoryAnchor>) -> Self {
         func split(_ row: RouteReviewEntry) -> [RouteReviewEntry] {

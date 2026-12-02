@@ -113,11 +113,10 @@ actor JournalCards {
         let quote = transcript.flatMap { $0.isEmpty ? nil : "“" + $0 + "”" }
         let font = Self.heading(size: 15, weight: .regular)
         let base = inset + imageHeight + bandHeight + inset
-        try photoSpace(base + (quote == nil ? 0 : 32), entryName: entryName, newVoice: audio != nil)
+        let quoteHeight = quote.map { ceil(Self.measure($0, font: font, width: textWidth - 24)) + 9 } ?? 0
+        try photoSpace(base + quoteHeight, entryName: entryName, newVoice: audio != nil)
         let top = y
-        let remaining = max(0, bottom - y - base)
-        let quoteHeight = quote.map { min(remaining, ceil(Self.measure($0, font: font, width: textWidth - 24)) + 9) } ?? 0
-        let rect = CGRect(x: 24, y: top, width: textWidth, height: base + quoteHeight)
+        let rect = CGRect(x: 24, y: top, width: textWidth, height: min(base + quoteHeight, bottom - top))
         drawings.append { ctx in
             Self.paperCard(rect, radius: 12)
             let picture = CGRect(x: rect.minX + inset, y: top + inset, width: rect.width - 2 * inset, height: imageHeight)

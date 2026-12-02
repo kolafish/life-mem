@@ -592,6 +592,12 @@ final class ReviewUITests: XCTestCase {
         let stop = app.buttons.matching(identifier: "timeline-entry")
             .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "测试花园", "待确认")).firstMatch
         XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        app.buttons["open-journal"].tap()
+        let metric = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "收录地点")).firstMatch
+        XCTAssertTrue(metric.waitForExistence(timeout: 5), app.debugDescription)
+        let narrative = app.staticTexts["在测试花园留下足迹。"]
+        XCTAssertFalse(narrative.exists)
+        app.buttons["完成"].tap()
         stop.tap()
         XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
         let confirm = app.buttons["确认到访"]
@@ -599,6 +605,9 @@ final class ReviewUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(revealTimelineControl(app.buttons["添加照片"], in: app), app.debugDescription)
         XCTAssertFalse(stop.exists)
+        app.buttons["open-journal"].tap()
+        XCTAssertTrue(narrative.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "外出地点")).firstMatch.exists)
     }
 
     func testTodayGroupsNearbyRunsAtHome() {
