@@ -153,7 +153,7 @@ final class AutomaticTrips {
         let trip: RecordedRoute
         let resumedAfterRest: Bool?
         if let recent = route, let stopped = recent.automaticPauseAt,
-           anchor.timestamp.timeIntervalSince(stopped) <= ArrivalMotion.maximumResumption,
+           anchor.timestamp.timeIntervalSince(stopped) < SegmentBuilder.minimumPausedVisitDuration,
            ((!observedArrival && anchor.timestamp.timeIntervalSince(stopped) < Self.shortStop) || !supportsDeparture(from: anchor, to: location)),
            let lastFix, anchor.distance(from: lastFix) <= ArrivalMotion.resumptionRadius {
             trip = recent
@@ -166,7 +166,8 @@ final class AutomaticTrips {
             resumedAfterRest = nil
             trip = RecordedRoute(startedAt: anchor.timestamp)
             trip.automaticSessionStart = sessionStart
-            if let sessionStart, previous?.automaticSessionStart == sessionStart, previous?.endedAtRest == true {
+            if let sessionStart, previous?.automaticSessionStart == sessionStart,
+               previous?.endedAtRest == true || previous?.automaticPauseAt != nil {
                 trip.previousAutomaticRouteID = previous?.id
             }
             trip.isAutomatic = true

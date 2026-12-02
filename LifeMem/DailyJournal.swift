@@ -111,7 +111,7 @@ private struct DailyJournal: View {
         .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
-            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true), name: name) { value in
+            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true), name: name) { value in
                 if loadError is DecodingError { try file.recover(with: value) }
                 else { try file.save(value) }
                 edition = value

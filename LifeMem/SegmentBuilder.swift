@@ -56,7 +56,7 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
 
 enum SegmentBuilder {
     private static let minimumVisitDuration = AutomaticTrips.shortStop
-    private static let minimumPausedVisitDuration: TimeInterval = 30 * 60
+    static let minimumPausedVisitDuration: TimeInterval = 30 * 60
     static let stayRadius: CLLocationDistance = 60
     private static let indoorRadius: CLLocationDistance = 45
     private static let indoorSampleGap: TimeInterval = 120
@@ -84,23 +84,27 @@ enum SegmentBuilder {
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
         savedPauseStarts: Set<ID> = [], savedIntermediateStarts: Set<ID> = [], preserveIntermediateLegs: Bool = false,
-        legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
+        usesStopgapRules: Bool = true, legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
+        didCoalesceStays: () -> Void = {},
         refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
         protects: (Slice<ID>, Bool) -> Bool = { _, _ in false }
     ) -> [[Slice<ID>]] {
-        cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
+        let stopgap = usesStopgapRules && !legacyJournal
+        return cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
             observeRun($0)
-            let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts)
+            let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts,
+                                        usesStopgapRules: stopgap,
+                                        didCoalesceStays: didCoalesceStays, protects: protects)
             guard automatic else { return slices }
             return slices.enumerated().flatMap { outerIndex, slice -> [Slice<ID>] in
                 guard case let .move(points) = slice else { return [slice] }
                 let original = splitAtPausedStays(points)
                 if legacyJournal { return original }
                 let indoor = repeatedPauses(in: points, savedStarts: savedPauseStarts, savedIntermediate: savedIntermediateStarts,
-                                            preserveIntermediateLegs: preserveIntermediateLegs).flatMap { part -> [Slice<ID>] in
+                                            preserveIntermediateLegs: preserveIntermediateLegs, usesStopgapRules: stopgap).flatMap { part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
-                    return indoorStays(in: rest)
+                    return indoorStays(in: rest, usesStopgapRules: stopgap)
                 }
                 let expanded = indoor.enumerated().flatMap { index, part -> [Slice<ID>] in
                     guard case let .move(rest) = part else { return [part] }
@@ -150,7 +154,7 @@ enum SegmentBuilder {
     // possible visit. Keep the unsampled intervals inferred and leave from the last
     // stationary fix (or its nearby restart) when outward movement begins.
     private static func repeatedPauses<ID>(in points: ArraySlice<LocationPoint<ID>>, savedStarts: Set<ID>, savedIntermediate: Set<ID>,
-                                           preserveIntermediateLegs: Bool) -> [Slice<ID>] {
+                                           preserveIntermediateLegs: Bool, usesStopgapRules: Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var i = start + 1
@@ -185,9 +189,15 @@ enum SegmentBuilder {
             while first < i - 1, points[first].mode != .stationary, points[first].startsRecordingRun != true { first += 1 }
             let owners = savedStarts.isEmpty ? [] : points[first...lastRest].indices.filter { savedStarts.contains(points[$0].id) }
             // Once a real departure separates two pauses, the intervening trip is
-            // independently selectable. A later restart must not absorb those rows.
+            // independently selectable. A later restart at a shifted spot must not absorb
+            // those rows, whereas repeated pauses at the same spot (< 25 m) belong to one stay.
+            let hasSavedIntermediate = savedIntermediate.contains(points[i - 1].id)
+            let shiftedLaterRestart = !usesStopgapRules || points[(i + 1)..<end].contains {
+                $0.startsRecordingRun == true && $0.fix.distance(from: center) >= 25
+            }
             if preserveIntermediateLegs, owners.allSatisfy({ $0 == i - 1 && savedIntermediate.contains(points[$0].id) }),
-               isIntermediateStop(in: points, start: start, resume: i, retained: savedIntermediate.contains(points[i - 1].id)) {
+               (hasSavedIntermediate || shiftedLaterRestart),
+               isIntermediateStop(in: points, start: start, resume: i, retained: hasSavedIntermediate, usesStopgapRules: usesStopgapRules) {
                 i = end
                 continue
             }
@@ -205,7 +215,7 @@ enum SegmentBuilder {
     // A pedestrian can move around inside one venue. Require repeated stationary
     // fixes in a compact cluster, enough sampled time and evidence of an approach
     // or departure. Walking alone, a drifting centre or a silent interval cannot qualify.
-    private static func indoorStays<ID>(in points: ArraySlice<LocationPoint<ID>>) -> [Slice<ID>] {
+    private static func indoorStays<ID>(in points: ArraySlice<LocationPoint<ID>>, usesStopgapRules: Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         var next = start
@@ -224,8 +234,25 @@ enum SegmentBuilder {
             else { continue }
             for (range, center) in observedStays(in: block, preserveNamedStart: false, radius: indoorRadius) {
                 let cluster = points[range]
-                guard let first = cluster.firstIndex(where: { $0.mode == .stationary }),
-                      let last = cluster.lastIndex(where: { $0.mode == .stationary }), first < last else { continue }
+                let first: Int
+                let last: Int
+                if usesStopgapRules {
+                    guard cluster.filter({ $0.mode == .stationary }).count >= 2,
+                          let quietStart = cluster.firstIndex(where: canBeAtPlace),
+                          let quietEnd = cluster.lastIndex(where: canBeAtPlace), quietStart < quietEnd else { continue }
+                    first = quietStart
+                    last = points[quietEnd].timestamp.timeIntervalSince(points[quietStart].timestamp) >= minimumVisitDuration
+                        ? quietEnd : (cluster.endIndex - 1)
+                } else {
+                    guard let stationaryStart = cluster.firstIndex(where: { $0.mode == .stationary }),
+                          let stationaryEnd = cluster.lastIndex(where: { $0.mode == .stationary }),
+                          stationaryStart < stationaryEnd else { continue }
+                    first = stationaryStart
+                    last = stationaryEnd
+                }
+                guard first < last else { continue }
+                // Do not swallow a sustained indoor walking session (e.g. 30 min pacing within 45 m).
+                if usesStopgapRules, hasSustainedWalking(in: points[first...last]) { continue }
                 var covered: TimeInterval = 0, quiet: TimeInterval = 0
                 for i in (first + 1)...last where points[i].continuesObservation(after: points[i - 1]) {
                     let gap = points[i].timestamp.timeIntervalSince(points[i - 1].timestamp)
@@ -236,7 +263,13 @@ enum SegmentBuilder {
                       points[first...last].contains(where: { $0.mode == .walking }) else { continue }
                 let arriving = ArrivalMotion.adjacent(in: points[start..<first].reversed(), from: points[first], acrossResumption: true)
                 let leaving = ArrivalMotion.adjacent(in: points[(last + 1)...], from: points[last], acrossResumption: true)
-                guard ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: points[first].fix) else { continue }
+                let longStay = usesStopgapRules &&
+                    points[last].timestamp.timeIntervalSince(points[first].timestamp) >= minimumPausedVisitDuration
+                let reversed = usesStopgapRules &&
+                    ArrivalMotion.reversesTravel(arriving: points[start..<first], arrivalEdge: points[first],
+                                                 leaving: points[(last + 1)...], departureEdge: points[last],
+                                                 at: points[first].fix)
+                guard longStay || reversed || ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: points[first].fix) else { continue }
                 if start < first { slices.append(.move(points[start..<first])) }
                 slices.append(.stay(points[first...last], center: center))
                 start = last + 1
@@ -246,16 +279,44 @@ enum SegmentBuilder {
         return slices
     }
 
+    private static func hasSustainedWalking<ID>(in points: ArraySlice<LocationPoint<ID>>) -> Bool {
+        let maximumWalkDistance: CLLocationDistance = stayRadius * 2
+        var walkStart: Date?
+        var walkDistance: CLLocationDistance = 0
+        var previous: LocationPoint<ID>?
+        for point in points {
+            if point.mode == .walking {
+                if let prev = previous, prev.mode == .walking, point.continuesObservation(after: prev) {
+                    walkDistance += measuredDistance(from: prev, to: point)
+                    if let start = walkStart,
+                       point.timestamp.timeIntervalSince(start) >= minimumVisitDuration || walkDistance > maximumWalkDistance {
+                        return true
+                    }
+                } else {
+                    walkStart = point.timestamp
+                    walkDistance = 0
+                }
+            } else {
+                walkStart = nil
+                walkDistance = 0
+            }
+            previous = point
+        }
+        return false
+    }
+
     /// Split a completed, shorter system pause inside an otherwise continuous trip.
     /// A restart near the stationary fix is evidence for a candidate, even when indoor
     /// walking went unsampled. Continuous driving on both sides still describes one trip.
     static func intermediateStops<ID>(in points: ArraySlice<LocationPoint<ID>>,
+                                      usesStopgapRules: Bool = true,
                                       keeps: (LocationPoint<ID>) -> Bool) -> [Slice<ID>] {
         var slices: [Slice<ID>] = []
         var start = points.startIndex
         for resume in points.indices.dropFirst() {
             let anchor = points[resume - 1]
-            guard isIntermediateStop(in: points, start: start, resume: resume, retained: keeps(anchor)) else { continue }
+            guard isIntermediateStop(in: points, start: start, resume: resume, retained: keeps(anchor),
+                                     usesStopgapRules: usesStopgapRules) else { continue }
             slices.append(.move(points[start..<(resume - 1)]))
             slices.append(.pausedStay(points[(resume - 1)...resume]))
             start = resume + 1
@@ -265,7 +326,8 @@ enum SegmentBuilder {
     }
 
     private static func isIntermediateStop<ID>(
-        in points: ArraySlice<LocationPoint<ID>>, start: Int, resume: Int, retained: @autoclosure () -> Bool
+        in points: ArraySlice<LocationPoint<ID>>, start: Int, resume: Int, retained: @autoclosure () -> Bool,
+        usesStopgapRules: Bool = true
     ) -> Bool {
         let anchor = points[resume - 1], next = points[resume]
         let gap = next.timestamp.timeIntervalSince(anchor.timestamp)
@@ -290,7 +352,9 @@ enum SegmentBuilder {
         let incoming = points[first..<(resume - 1)]
         let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor) { localGap($0, $1, near: arrivalCenter) }
         let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next) { localGap($0, $1, near: departureCenter) }
-        if arriving.includesDriving && leaving.includesDriving {
+        if arriving.includesDriving && leaving.includesDriving,
+           !(usesStopgapRules && ArrivalMotion.reversesTravel(arriving: points[first..<(resume - 1)], arrivalEdge: anchor,
+                                                              leaving: points[(resume + 1)..<end], departureEdge: next, at: anchor.fix)) {
             guard let entry = arriving.walkOrigin, let exit = leaving.walkOrigin, let departure = leaving.walkEnd else { return false }
             // Only the measured departure can show a walk back to the parking place.
             let towardParking = ArrivalMotion.returnsTowards(arriving.walkEnd, from: exit, to: departure) &&
@@ -542,7 +606,8 @@ enum SegmentBuilder {
     }
 
     private static func timelineSlices<ID: Hashable>(
-        _ run: [LocationPoint<ID>], automatic: Bool, namedVisitStarts: Set<ID>
+        _ run: [LocationPoint<ID>], automatic: Bool, namedVisitStarts: Set<ID>,
+        usesStopgapRules: Bool, didCoalesceStays: () -> Void, protects: (Slice<ID>, Bool) -> Bool
     ) -> [Slice<ID>] {
         var candidates: [(Range<Int>, CLLocationCoordinate2D)] = []
         var next = run.startIndex
@@ -569,16 +634,101 @@ enum SegmentBuilder {
                 // from another possible visit must not be borrowed across its dwell.
                 let before = i == 0 ? run.startIndex : candidates[i - 1].0.upperBound
                 let after = i + 1 == candidates.count ? run.endIndex : candidates[i + 1].0.lowerBound
+                let duration = run[range.upperBound - 1].timestamp.timeIntervalSince(run[range.lowerBound].timestamp)
                 let arriving = ArrivalMotion.adjacent(in: run[before..<range.lowerBound].reversed(), from: run[range.lowerBound], acrossResumption: true)
                 let leaving = ArrivalMotion.adjacent(in: run[range.upperBound..<after], from: run[range.upperBound - 1], acrossResumption: true)
-                guard ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: run[range.lowerBound].fix) else { continue }
+                let longStay = usesStopgapRules && duration >= minimumPausedVisitDuration
+                let reversed = usesStopgapRules &&
+                    ArrivalMotion.reversesTravel(arriving: run[before..<range.lowerBound], arrivalEdge: run[range.lowerBound],
+                                                 leaving: run[range.upperBound..<after], departureEdge: run[range.upperBound - 1],
+                                                 at: run[range.lowerBound].fix)
+                guard longStay || reversed ||
+                        ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: run[range.lowerBound].fix)
+                else { continue }
             }
             if movementStart < range.lowerBound { slices.append(.move(run[movementStart..<range.lowerBound])) }
             slices.append(.stay(run[range], center: center))
             movementStart = range.upperBound
         }
         if movementStart < run.endIndex { slices.append(.move(run[movementStart...])) }
-        return slices
+        guard usesStopgapRules else { return slices }
+        return coalesceSamePlaceStays(slices, in: run, namedVisitStarts: namedVisitStarts,
+                                      didCoalesce: didCoalesceStays, protects: protects)
+    }
+
+    /// Merge adjacent observed stays at the same place when only brief signal drops (< 8 min)
+    /// or short indoor movement (< 8 min and <= 120 m within `stayRadius`) separates them.
+    private static func coalesceSamePlaceStays<ID: Hashable>(
+        _ slices: [Slice<ID>], in run: [LocationPoint<ID>], namedVisitStarts: Set<ID>,
+        didCoalesce: () -> Void, protects: (Slice<ID>, Bool) -> Bool
+    ) -> [Slice<ID>] {
+        let maximumBridgeDistance: CLLocationDistance = stayRadius * 2
+        var result: [Slice<ID>] = []
+        var mergedAny = false
+        var index = 0
+        while index < slices.count {
+            guard case let .stay(firstPoints, firstCenter) = slices[index] else {
+                result.append(slices[index])
+                index += 1
+                continue
+            }
+            var end = firstPoints.endIndex
+            let centerFix = firstCenter.location
+            var next = index + 1
+            while next < slices.count {
+                let candidateIndex: Int
+                let bridge: ArraySlice<LocationPoint<ID>>?
+                switch slices[next] {
+                case .stay:
+                    candidateIndex = next
+                    bridge = nil
+                case let .move(mid) where next + 1 < slices.count:
+                    if case .stay = slices[next + 1] {
+                        candidateIndex = next + 1
+                        bridge = mid
+                    } else {
+                        candidateIndex = -1
+                        bridge = nil
+                    }
+                default:
+                    candidateIndex = -1
+                    bridge = nil
+                }
+                guard candidateIndex >= 0, case let .stay(secondPoints, secondCenter) = slices[candidateIndex],
+                      let secondFirst = secondPoints.first, !namedVisitStarts.contains(secondFirst.id),
+                      !protects(slices[candidateIndex], false),
+                      centerFix.distance(from: secondCenter.location) <= stayRadius
+                else { break }
+                if let bridge {
+                    // Never absorb an annotated walking entry or sustained indoor laps.
+                    guard !protects(slices[next], false),
+                          bridge.allSatisfy({
+                              $0.mode != .automotive && $0.mode != .cycling && $0.fix.distance(from: centerFix) <= stayRadius
+                          })
+                    else { break }
+                    let bridgeSpan = run[(end - 1)...secondPoints.startIndex]
+                    let bridgeDistance = zip(bridgeSpan, bridgeSpan.dropFirst()).reduce(0.0) { total, pair in
+                        guard pair.1.continuesObservation(after: pair.0) else { return total }
+                        return total + measuredDistance(from: pair.0, to: pair.1)
+                    }
+                    guard bridgeDistance <= maximumBridgeDistance else { break }
+                }
+                let span = run[(end - 1)...secondPoints.startIndex]
+                let spanDuration = secondFirst.timestamp.timeIntervalSince(run[end - 1].timestamp)
+                let continuousEnough = spanDuration < minimumVisitDuration &&
+                    zip(span, span.dropFirst()).allSatisfy { earlier, later in
+                        later.startsRecordingRun != true && later.timestamp.timeIntervalSince(earlier.timestamp) < minimumVisitDuration
+                    }
+                guard continuousEnough else { break }
+                end = secondPoints.endIndex
+                next = candidateIndex + 1
+                mergedAny = true
+            }
+            result.append(.stay(run[firstPoints.startIndex..<end], center: firstCenter))
+            index = next
+        }
+        if mergedAny { didCoalesce() }
+        return result
     }
 
     private static func canBeAtPlace<ID>(_ point: LocationPoint<ID>) -> Bool {

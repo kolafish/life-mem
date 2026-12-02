@@ -171,27 +171,57 @@ final class RouteReviewCache {
         let successors = Dictionary(grouping: routes.compactMap { route in route.previousAutomaticRouteID.map { ($0, route) } }, by: { $0.0 })
         var ids = Set(included.map(\.id))
         selectCalendar(calendar)
-        func boundary(_ route: RecordedRoute) -> AutomaticVisitBoundary? {
+        func contribution(_ route: RecordedRoute) -> RouteReview.Contribution {
             let version = RouteReviewRevision.RouteVersion(route)
-            if let existing = contributions[version] { return existing.boundary }
+            if let existing = contributions[version] { return existing }
             let result = RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
             contributions[version] = result
-            return result.boundary
+            return result
+        }
+        var earlierBoundaries: [UUID: [EarlierRouteLayout: AutomaticVisitBoundary?]] = [:]
+        func earlierBoundary(_ route: RecordedRoute, layout: EarlierRouteLayout) -> AutomaticVisitBoundary? {
+            let source = contribution(route)
+            let effective: EarlierRouteLayout = source.earlierLayouts[layout] != nil ? layout : .intermediate
+            if let cached = earlierBoundaries[route.id]?[effective] { return cached }
+            let boundary = source.earlierLayouts[effective]?().boundary ?? source.boundary
+            earlierBoundaries[route.id, default: [:]][effective] = boundary
+            return boundary
+        }
+        func continues(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
+            guard let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary else { return false }
+            if headBoundary.continuesDrive(from: tailBoundary) { return true }
+            guard headBoundary.couldContinueDrive(from: tailBoundary) else { return false }
+            return EarlierRouteLayout.allCases.contains { layout in
+                guard let earlierHead = earlierBoundary(head, layout: layout),
+                      let earlierTail = earlierBoundary(tail, layout: layout) else { return false }
+                return earlierHead.continuesDrive(from: earlierTail, usesStopgapRules: false)
+            }
+        }
+        func linksPausedBoundary(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
+            guard tail.endedAtRest == true,
+                  let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary,
+                  headBoundary.session == tailBoundary.session else { return false }
+            if headBoundary.initialPause != nil || tailBoundary.finalPause != nil { return true }
+            guard (0...ArrivalMotion.maximumResumption).contains(headBoundary.start.timeIntervalSince(tailBoundary.end)),
+                  headBoundary.startsWithVisit || tailBoundary.endsWithVisit else { return false }
+            return EarlierRouteLayout.allCases.contains { layout in
+                earlierBoundary(head, layout: layout)?.initialPause != nil ||
+                    earlierBoundary(tail, layout: layout)?.finalPause != nil
+            }
         }
         var index = included.startIndex
         while index < included.endIndex {
             let next = included[index]
             index += 1
             // A downstream stop can change the shared owner of an earlier driving leg.
-            if next.endedAtRest == true, let following = successors[next.id], let tail = boundary(next) {
-                for (_, route) in following where !ids.contains(route.id) && boundary(route)?.continuesDrive(from: tail) == true {
+            if let following = successors[next.id] {
+                for (_, route) in following where !ids.contains(route.id) && continues(route, after: next) {
                     ids.insert(route.id)
                     included.append(route)
                 }
             }
             guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
-                  previous.endedAtRest == true, let head = boundary(next), let tail = boundary(previous),
-                  head.continuesDrive(from: tail) || (head.session == tail.session && (head.initialPause != nil || tail.finalPause != nil))
+                  continues(next, after: previous) || linksPausedBoundary(next, after: previous)
             else { continue }
             ids.insert(id)
             included.append(previous)
@@ -273,15 +303,17 @@ struct RouteReview {
         self.init(contributions: routes.map { Self.contribution(for: $0, calendar: calendar) }, calendar: calendar)
     }
 
-    fileprivate init(contributions: [Contribution], calendar: Calendar, keyContext: [Contribution]? = nil) {
+    fileprivate init(contributions: [Contribution], calendar: Calendar, keyContext: [Contribution]? = nil,
+                     usesStopgapRules: Bool = true) {
         var entriesByDay: [Date: [(UUID?, RouteReviewEntry)]] = [:]
         let resolved = ResolvedVisitGaps(contributions.compactMap { item in
             item.boundary.map { ($0, item.visits) }
-        }, calendar: calendar)
+        }, calendar: calendar, usesStopgapRules: usesStopgapRules)
         visitDecisions = resolved.visitDecisions
         // Link the source trip keys before projecting joined drives into individual days.
         let keyResolver = keyContext.map { sources in
-            ResolvedVisitGaps(sources.compactMap { item in item.boundary.map { ($0, item.visits) } }, calendar: calendar)
+            ResolvedVisitGaps(sources.compactMap { item in item.boundary.map { ($0, item.visits) } },
+                              calendar: calendar, usesStopgapRules: usesStopgapRules)
         } ?? resolved
         let routes = (keyContext ?? contributions).compactMap { item -> (UUID, [RouteReviewEntry])? in
             guard let id = item.boundary?.routeID else { return nil }
@@ -344,9 +376,13 @@ struct RouteReview {
         var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
         for layout in EarlierRouteLayout.allCases where contributions.contains(where: { $0.earlierLayouts[layout] != nil }) {
             timelines[layout] = LegacyJournalTimeline {
-                let original = contributions.map { $0.earlierLayouts[layout]?() ?? $0 }
-                let context = keyContext?.map { $0.earlierLayouts[layout]?() ?? $0 }
-                return RouteReview(contributions: original, calendar: calendar, keyContext: context).days
+                let original = contributions.map {
+                    ($0.earlierLayouts[layout] ?? $0.earlierLayouts[.intermediate])?() ?? $0
+                }
+                let context = keyContext?.map {
+                    ($0.earlierLayouts[layout] ?? $0.earlierLayouts[.intermediate])?() ?? $0
+                }
+                return RouteReview(contributions: original, calendar: calendar, keyContext: context, usesStopgapRules: false).days
             }
             retainedKeys[layout] = Set(contributions.flatMap { $0.retainedKeys[layout] ?? [] })
         }
@@ -401,8 +437,9 @@ struct RouteReview {
                                          keepsTodaySlices: Bool = false, layout: EarlierRouteLayout? = nil) -> Contribution {
         let legacyJournal = layout == .original
         var contribution = Contribution(routeID: route.id)
-        if route.isAutomatic == true && !legacyJournal {
+        if route.isAutomatic == true, layout == nil {
             contribution.earlierLayouts[.original] = { Self.contribution(for: route, calendar: calendar, layout: .original) }
+            contribution.earlierLayouts[.intermediate] = { Self.contribution(for: route, calendar: calendar, layout: .intermediate) }
         }
         let annotations = route.annotations()
         contribution.savedGaps = annotations.gaps
@@ -436,11 +473,16 @@ struct RouteReview {
                 }
             }
         }
+        let usesIntermediateStops = layout == nil || layout == .intermediate
+        let usesStopgapRules = layout == nil
         var refined = Set<PersistentIdentifier>()
+        var coalescedStays = false
         var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
-                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: layout == nil ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
-                                        preserveIntermediateLegs: layout == nil, legacyJournal: legacyJournal,
+                                        namedVisitStarts: Set(edits.keys), savedPauseStarts: usesIntermediateStops ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
+                                        preserveIntermediateLegs: usesIntermediateStops,
+                                        usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal,
                                         observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
+                                        didCoalesceStays: { coalescedStays = true },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false).value) }) { slice, refined in
             let id = slice.points.first!.id
@@ -449,13 +491,16 @@ struct RouteReview {
             default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
             }
         }
+        if layout == nil, coalescedStays {
+            contribution.earlierLayouts[.intermediate] = { Self.contribution(for: route, calendar: calendar, layout: .intermediate) }
+        }
         var intermediatePauses = Set<PersistentIdentifier>()
         var previousTrips: [PersistentIdentifier: RouteMemoryKey] = [:]
-        if route.isAutomatic == true, layout == nil {
+        if route.isAutomatic == true, usesIntermediateStops {
             runs = runs.map { run in
                 run.flatMap { slice -> [SegmentBuilder.Slice<PersistentIdentifier>] in
                     guard case let .move(points) = slice else { return [slice] }
-                    let parts = SegmentBuilder.intermediateStops(in: points) { anchor in
+                    let parts = SegmentBuilder.intermediateStops(in: points, usesStopgapRules: usesStopgapRules) { anchor in
                         savedIntermediate.contains(anchor.id)
                     }
                     guard parts.count > 1, let first = points.first else { return [slice] }
@@ -465,13 +510,13 @@ struct RouteReview {
                         if case let .move(leg) = part, let start = leg.first { previousTrips[start.id] = oldKey }
                         if case let .pausedStay(visit) = part, let start = visit.first { intermediatePauses.insert(start.id) }
                     }
-                    if annotations.keys.contains(oldKey.value) {
+                    if layout == nil, annotations.keys.contains(oldKey.value) {
                         contribution.retainedKeys[.indoor, default: []].insert(oldKey.value)
                     }
                     return parts
                 }
             }
-            if !previousTrips.isEmpty {
+            if layout == nil, !previousTrips.isEmpty {
                 contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }
@@ -677,24 +722,57 @@ struct AutomaticVisitBoundary: Codable, Sendable {
     var decision: String?
     var name: String?
 
-    func continuesDrive(from previous: Self) -> Bool {
-        self.previous == previous.routeID && session == previous.session && previous.endedAtRest &&
+    func continuesDrive(from previous: Self, usesStopgapRules: Bool = true) -> Bool {
+        let gap = start.timeIntervalSince(previous.end)
+        let allowedGap: Bool
+        if usesStopgapRules {
+            allowedGap = previous.endedAtRest
+                ? (0..<SegmentBuilder.minimumPausedVisitDuration).contains(gap)
+                : (0..<AutomaticTrips.shortStop).contains(gap)
+        } else {
+            allowedGap = previous.endedAtRest && (0...ArrivalMotion.maximumResumption).contains(gap)
+        }
+        return self.previous == previous.routeID && session == previous.session &&
             previous.endsDriving && startsDriving && !previous.endsWithVisit && !startsWithVisit &&
-            decision != "confirmed" && hasArrivalMemory != true && (0...ArrivalMotion.maximumResumption).contains(start.timeIntervalSince(previous.end)) &&
+            decision != "confirmed" && hasArrivalMemory != true && allowedGap &&
             previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
     }
 
-    static func candidates(in sources: [UUID: Self], continuing: [UUID: UUID], calendar: Calendar) -> [RouteVisit] {
+    /// True when layout-invariant session, timing, and distance bounds allow joining under current or earlier layouts.
+    func couldContinueDrive(from previous: Self) -> Bool {
+        let gap = start.timeIntervalSince(previous.end)
+        let allowedGap = previous.endedAtRest
+            ? (0...ArrivalMotion.maximumResumption).contains(gap)
+            : (0..<AutomaticTrips.shortStop).contains(gap)
+        return self.previous == previous.routeID && session == previous.session &&
+            decision != "confirmed" && allowedGap &&
+            previous.destination.coordinate.location.distance(from: origin.coordinate.location) <= RouteReview.placeRadius
+    }
+
+    static func candidates(in sources: [UUID: Self], continuing: [UUID: UUID], calendar: Calendar,
+                           usesStopgapRules: Bool = true) -> [RouteVisit] {
         return sources.values.compactMap { departure in
             guard continuing[departure.routeID] == nil, let previous = departure.previous, let arrival = sources[previous],
                   arrival.endedAtRest, arrival.session == departure.session,
                   departure.decision != "ignored" || arrival.finalPause != nil || departure.initialPause != nil,
                   departure.decision == "confirmed" || departure.hasArrivalMemory == true || ((!arrival.endsWithVisit || arrival.finalPause != nil) &&
-                      (!departure.startsWithVisit || departure.initialPause != nil)),
-                  departure.start.timeIntervalSince(arrival.end) >= AutomaticTrips.shortStop,
-                  departure.start.timeIntervalSince(arrival.end) <= 24 * 3600,
-                  arrival.destination.coordinate.location.distance(from: departure.origin.coordinate.location) <= RouteReview.placeRadius
+                      (!departure.startsWithVisit || departure.initialPause != nil))
             else { return nil }
+            let duration = departure.start.timeIntervalSince(arrival.end)
+            guard duration >= AutomaticTrips.shortStop, duration <= 24 * 3600 else { return nil }
+            let distance = arrival.destination.coordinate.location.distance(from: departure.origin.coordinate.location)
+            // Overnight GPS drift or leaving a large campus/mall from another entrance can exceed 100 m.
+            let allowedRadius: CLLocationDistance
+            if !usesStopgapRules {
+                allowedRadius = RouteReview.placeRadius
+            } else if duration >= 3600 && (arrival.endsDriving || departure.startsDriving) {
+                allowedRadius = 220
+            } else if duration >= 3 * 3600 {
+                allowedRadius = 160
+            } else {
+                allowedRadius = RouteReview.placeRadius
+            }
+            guard distance <= allowedRadius else { return nil }
             if arrival.finalPause != nil || departure.initialPause != nil {
                 let from = arrival.finalPause?.coordinate ?? arrival.destination.coordinate
                 let to = departure.initialPause?.coordinate ?? departure.origin.coordinate
@@ -706,6 +784,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
             visit.visitName = departure.name
             visit.sourceArrivalID = previous
             visit.sourceDepartureID = departure.routeID
+            visit.departurePosition = departure.origin
             return visit
         }
     }
@@ -721,14 +800,16 @@ struct ResolvedVisitGaps {
     private(set) var observedEdges: [PersistentIdentifier: [RouteVisit]] = [:]
     private(set) var gaps: [RouteVisit] = []
 
-    init(_ routes: [(AutomaticVisitBoundary, [RouteVisit])], calendar: Calendar) {
+    init(_ routes: [(AutomaticVisitBoundary, [RouteVisit])], calendar: Calendar, usesStopgapRules: Bool = true) {
         let byRoute = Dictionary(uniqueKeysWithValues: routes.map { ($0.0.routeID, $0.1) })
         let sources = Dictionary(uniqueKeysWithValues: routes.map { ($0.0.routeID, $0.0) })
         continuing = Dictionary(uniqueKeysWithValues: sources.values.compactMap { next -> (UUID, UUID)? in
-            guard let id = next.previous, let previous = sources[id], next.continuesDrive(from: previous) else { return nil }
+            guard let id = next.previous, let previous = sources[id],
+                  next.continuesDrive(from: previous, usesStopgapRules: usesStopgapRules) else { return nil }
             return (next.routeID, id)
         })
-        let candidates = AutomaticVisitBoundary.candidates(in: sources, continuing: continuing, calendar: calendar)
+        let candidates = AutomaticVisitBoundary.candidates(in: sources, continuing: continuing, calendar: calendar,
+                                                           usesStopgapRules: usesStopgapRules)
         // One recording can be both the departure of one gap and the arrival of the
         // next. Join through it only when the same compact pause covers the whole route.
         // The first boundary owns the editable decision. A separately edited later
@@ -769,8 +850,9 @@ struct ResolvedVisitGaps {
             if first.isConfirmed {
                 let before = first.sourceArrivalID.flatMap { byRoute[$0]?.last }
                 let after = last.sourceDepartureID.flatMap { byRoute[$0]?.first }
-                for edge in [before, after].compactMap({ $0 }) where !edge.isConfirmed && edge.visitName == nil && edge.hasMemory != true {
-                    guard edge.coordinate.location.distance(from: first.coordinate.location) <= RouteReview.placeRadius,
+                for (edge, anchor) in [(before, first.coordinate), (after, last.departurePosition?.coordinate ?? first.coordinate)] {
+                    guard let edge, !edge.isConfirmed, edge.visitName == nil, edge.hasMemory != true else { continue }
+                    guard edge.coordinate.location.distance(from: anchor.location) <= RouteReview.placeRadius,
                           edge.endedAt == first.startedAt || edge.startedAt == last.endedAt,
                           incorporated.insert(edge.id).inserted else { continue }
                     componentIDs.append(edge.id)
@@ -786,6 +868,7 @@ struct ResolvedVisitGaps {
             visit.sourceArrivalID = first.sourceArrivalID
             visit.sourceDepartureID = first.sourceDepartureID
             visit.lastDepartureID = last.sourceDepartureID
+            visit.departurePosition = last.departurePosition
             for id in componentIDs { visitDecisions[id] = .visit(start) }
             gaps.append(visit)
         }
@@ -876,19 +959,20 @@ struct ConfirmedVisitEdges {
         ends = Dictionary(confirmed.compactMap { v in v.sourceArrivalID.map { ($0, v) } }, uniquingKeysWith: { first, _ in first })
     }
 
-    private func matches(_ time: Date, _ position: CLLocationCoordinate2D, _ edge: Date, _ visit: RouteVisit) -> Bool {
+    private func matches(_ time: Date, _ position: CLLocationCoordinate2D, _ edge: Date, _ anchor: CLLocationCoordinate2D) -> Bool {
         abs(time.timeIntervalSince(edge)) <= LocationSampling.maximumGap &&
-            position.location.distance(from: visit.coordinate.location) <= RouteReview.placeRadius
+            position.location.distance(from: anchor.location) <= RouteReview.placeRadius
     }
 
     func names(for boundary: AutomaticVisitBoundary?, endpoints: RouteReviewEntry.Endpoints,
                start: Date, end: Date) -> RouteReviewEntry.Endpoints {
         guard let boundary else { return endpoints }
         var updated = endpoints
-        if let visit = starts[boundary.routeID], matches(start, endpoints.start, visit.endedAt, visit) {
+        if let visit = starts[boundary.routeID],
+           matches(start, endpoints.start, visit.endedAt, visit.departurePosition?.coordinate ?? visit.coordinate) {
             updated.startName = visit.visitName
         }
-        if let visit = ends[boundary.routeID], matches(end, endpoints.end, visit.startedAt, visit) {
+        if let visit = ends[boundary.routeID], matches(end, endpoints.end, visit.startedAt, visit.coordinate) {
             updated.endName = visit.visitName
         }
         return updated
@@ -899,10 +983,11 @@ struct ConfirmedVisitEdges {
         var updated = journey
         let end = journey.departedAt.addingTimeInterval(journey.duration)
         updated.endpoints = names(for: boundary, endpoints: journey.endpoints, start: journey.departedAt, end: end)
-        if let visit = starts[boundary.routeID], matches(journey.departedAt, journey.endpoints.start, visit.endedAt, visit) {
+        if let visit = starts[boundary.routeID],
+           matches(journey.departedAt, journey.endpoints.start, visit.endedAt, visit.departurePosition?.coordinate ?? visit.coordinate) {
             updated.departureStay = .init(coordinate: visit.coordinate, time: visit.endedAt)
         }
-        if let visit = ends[boundary.routeID], matches(end, journey.endpoints.end, visit.startedAt, visit) {
+        if let visit = ends[boundary.routeID], matches(end, journey.endpoints.end, visit.startedAt, visit.coordinate) {
             updated.arrivalStay = .init(coordinate: visit.coordinate, time: visit.startedAt)
         }
         return updated

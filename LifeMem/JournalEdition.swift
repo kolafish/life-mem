@@ -1,6 +1,6 @@
 import Foundation
 
-enum EarlierRouteLayout: CaseIterable { case original, indoor }
+enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate }
 
 // Saved selections refer to the row boundaries in effect when they were made.
 // Rebuild those rows only when an existing custom journal is opened.
@@ -24,13 +24,18 @@ struct JournalEdition: Codable, Equatable {
 
     var includesIntermediateStops: Bool?
 
+    var coalescesNearbyStays: Bool?
+
     private var earlierLayout: EarlierRouteLayout? {
-        guard selected != nil, includesIntermediateStops != true else { return nil }
+        guard selected != nil, coalescesNearbyStays != true else { return nil }
+        if includesIntermediateStops == true { return .intermediate }
         return usesIndoorLayout == true ? .indoor : .original
     }
 
     func source(for day: RouteReviewDay) -> RouteReviewDay {
-        earlierLayout.flatMap { day.earlierTimelines[$0]?.day(day.date) } ?? day
+        guard let layout = earlierLayout else { return day }
+        let timeline = day.earlierTimelines[layout] ?? day.earlierTimelines[.intermediate]
+        return timeline?.day(day.date) ?? day
     }
 
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
@@ -62,7 +67,9 @@ struct JournalMediaPlacement {
     private let picked: Set<String>
 
     init(day: RouteReviewDay, picked: RouteReviewDay) {
-        let day = picked.journalLayout.flatMap { day.earlierTimelines[$0]?.day(day.date) } ?? day
+        let day = picked.journalLayout.flatMap {
+            (day.earlierTimelines[$0] ?? day.earlierTimelines[.intermediate])?.day(day.date)
+        } ?? day
         var groups: [RouteMemoryKey: [RouteReviewEntry]] = [:]
         for entry in day.entries.flatMap(\.journalParts) {
             if let key = entry.memoryKey { groups[key, default: []].append(entry) }
@@ -97,7 +104,7 @@ struct JournalEditionFile {
 
     func read() throws -> JournalEdition {
         do { return try JSONDecoder().decode(JournalEdition.self, from: Data(contentsOf: url)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return JournalEdition(usesIndoorLayout: true, includesIntermediateStops: true) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return JournalEdition(usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true) }
     }
 
     func recover(with edition: JournalEdition) throws {

@@ -28,6 +28,7 @@ struct JournalEditor: View {
         if draft.selected == nil {
             draft.usesIndoorLayout = true
             draft.includesIntermediateStops = true
+            draft.coalescesNearbyStays = true
         }
         _draft = State(initialValue: draft)
     }
