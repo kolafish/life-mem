@@ -24,6 +24,9 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private let preferences: UserDefaults
     private(set) var automaticEnabled: Bool
     private(set) var automaticNeedsSettings = false
+    private(set) var canUpgradeVisitPermission = false
+    private(set) var requestedVisitPermission: Bool
+    private var monitoringVisits = false
     private var automaticStreamID = UUID()
     private var automaticTask: Task<Void, Never>?
     private var backgroundSession: CLBackgroundActivitySession?
@@ -48,6 +51,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         self.motionManager = motionManager
         self.liveLocations = liveLocations ?? Self.systemLocations
         self.preferences = preferences
+        requestedVisitPermission = preferences.bool(forKey: "requestedVisitPermission")
         automaticEnabled = preferences.bool(forKey: "automaticRecordingEnabled")
         automaticTrips = AutomaticTrips(context: context)
         self.context = context
@@ -78,7 +82,24 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
     }
 
+    func requestVisitPermission() {
+        guard automaticEnabled, locationManager.authorizationStatus == .authorizedWhenInUse else { return }
+        requestedVisitPermission = true
+        preferences.set(true, forKey: "requestedVisitPermission")
+        locationManager.requestAlwaysAuthorization()
+    }
+
+    private func setVisitMonitoring(_ enabled: Bool) {
+        guard enabled != monitoringVisits else { return }
+        monitoringVisits = enabled
+        if enabled { locationManager.startMonitoringVisits() }
+        else { locationManager.stopMonitoringVisits() }
+    }
+
     private func updateAutomaticAuthorization() {
+        canUpgradeVisitPermission = locationManager.authorizationStatus == .authorizedWhenInUse
+        setVisitMonitoring(RecordedVisit.shouldMonitor(automatic: automaticEnabled,
+                                                      authorization: locationManager.authorizationStatus))
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
         switch locationManager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
@@ -152,6 +173,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func cancelAutomaticStream() {
+        setVisitMonitoring(false)
+        canUpgradeVisitPermission = false
         automaticStreamID = UUID()
         motionManager.stopActivityUpdates()
         automaticTask?.cancel()
@@ -272,6 +295,17 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         @unknown default:
             break
         }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        guard automaticEnabled, monitoringVisits, manager.authorizationStatus == .authorizedAlways,
+              let since = preferences.object(forKey: "automaticRecordingSince") as? Date else { return }
+        do {
+            let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
+                                                  coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
+                                                  receivedAt: .now, sessionStart: since, in: context)
+            if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
+        } catch { automaticFailure() }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {

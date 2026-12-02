@@ -4,6 +4,8 @@
 <dict>
     <key>NSHealthShareUsageDescription</key>
     <string>读取体能训练和距离，在本机回顾你的运动与当天行程。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>自动记录开启时，允许 Life Mem 在后台接收停留和离开提醒，以便记录下一段行程。位置仅保存在这台 iPhone 上，不会上传。</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>开启手动或自动记录后，Life Mem 会在锁屏时继续使用位置，将路线保存在这台 iPhone 上。</string>
     <key>NSPhotoLibraryUsageDescription</key>

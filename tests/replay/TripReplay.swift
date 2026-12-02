@@ -37,9 +37,19 @@ struct ReplayTrace: Codable {
         var points: [Point]
     }
 
+    struct Visit: Codable {
+        var arrival: Date?
+        var departure: Date?
+        var lat: Double
+        var lon: Double
+        var acc: Double
+        var receivedAt: Date
+    }
+
     var version = 1
     var timeZone: String
     var routes: [Route]
+    var visits: [Visit]? = nil
 }
 
 // Truth only lists stays. Trips are the observed intervals between consecutive stays.
@@ -168,17 +178,16 @@ extension TripReplay {
                 try FileManager.default.copyItem(at: source, to: copy.appending(path: name))
             }
         }
-        let schema = Schema([RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self])
-        let container = try ModelContainer(for: schema, configurations: [
-            ModelConfiguration(schema: schema, url: copy.appending(path: "routes.store"), cloudKitDatabase: .none)
-        ])
+        let container = try RouteStore.open(directory: copy)
+        let visits = try container.mainContext.fetch(FetchDescriptor<RecordedVisit>(sortBy: [SortDescriptor(\.receivedAt)]))
         let routes = try container.mainContext.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt)]))
         let all = routes.flatMap(\.points)
-        guard let origin = all.min(by: { $0.timestamp < $1.timestamp }) else {
+        guard let origin = all.min(by: { $0.timestamp < $1.timestamp })?.coordinate
+                ?? visits.first.map({ CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }) else {
             throw CLIError("store at \(primary.path) has no points to export")
         }
         let shift = TimeInterval(shiftDays) * 86_400
-        let anonymizer = Anonymizer(origin: origin.coordinate)
+        let anonymizer = Anonymizer(origin: origin)
         let trace = ReplayTrace(timeZone: TimeZone.current.identifier, routes: routes.map { route in
             ReplayTrace.Route(
                 id: route.id,
@@ -196,6 +205,12 @@ extension TripReplay {
                                  run: point.startsRecordingRun, resumed: point.resumedAfterStationaryPause)
                 }
             )
+        }, visits: visits.map { visit in
+            let moved = anonymizer.map(.init(latitude: visit.latitude, longitude: visit.longitude))
+            return .init(arrival: visit.arrivalDate?.addingTimeInterval(shift),
+                         departure: visit.departureDate?.addingTimeInterval(shift),
+                         lat: moved.latitude, lon: moved.longitude, acc: visit.horizontalAccuracy,
+                         receivedAt: visit.receivedAt.addingTimeInterval(shift))
         })
         try encoder().encode(trace).write(to: output, options: .atomic)
         print("exported \(routes.count) routes, \(all.count) points -> \(output.path)")
@@ -1002,6 +1017,20 @@ extension TripReplay {
             precondition(threw)
             let remaining = (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? []
             precondition(remaining.isEmpty)
+
+            let store = try RouteStore.open(directory: dir)
+            let arrival = date("2026-01-10 09:00:00")
+            let received = arrival.addingTimeInterval(300)
+            try RecordedVisit.receive(arrival: arrival, departure: .distantFuture,
+                                      coordinate: .init(latitude: 1, longitude: 2), accuracy: 25,
+                                      receivedAt: received, sessionStart: arrival, in: store.mainContext)
+            let output = dir.appending(path: "visits.json")
+            try export(store: dir, to: output, shiftDays: 1, temporaryDirectory: scratch)
+            let trace = try decoder().decode(ReplayTrace.self, from: Data(contentsOf: output))
+            let visit = trace.visits!.first!
+            precondition(trace.routes.isEmpty && abs(visit.lat) < 1e-8 && abs(visit.lon) < 1e-8)
+            precondition(visit.arrival == arrival.addingTimeInterval(86_400) && visit.departure == nil)
+            precondition(visit.receivedAt == received.addingTimeInterval(86_400))
         }
 
         print("Passed TripReplay self-tests.")

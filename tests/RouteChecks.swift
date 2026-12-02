@@ -5,6 +5,30 @@ import SwiftData
 @main
 struct RouteChecks {
     @MainActor
+    private static func checkSystemVisits(context: ModelContext, at start: Date) throws {
+        let end = start.addingTimeInterval(3600)
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        func receive(_ arrival: Date, _ departure: Date, accuracy: Double = 20) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: arrival, departure: departure, coordinate: site, accuracy: accuracy,
+                                      receivedAt: end, sessionStart: start, in: context)
+        }
+        let pending = try receive(start, .distantFuture)
+        let closed = try receive(start, end, accuracy: 10)
+        let duplicate = try receive(start, .distantFuture)
+        let stale = try receive(.distantPast, start.addingTimeInterval(-60))
+        let inaccurate = try receive(.distantPast, end, accuracy: 201)
+        precondition(stale == nil && inaccurate == nil)
+        precondition(pending != nil && pending?.id == closed?.id && closed?.id == duplicate?.id)
+        let saved = try ModelContext(context.container).fetch(FetchDescriptor<RecordedVisit>())
+        precondition(saved.count == 1 && saved[0].departureDate == end && saved[0].horizontalAccuracy == 10)
+        precondition(RecordedVisit.shouldMonitor(automatic: true, authorization: .authorizedAlways))
+        for status: CLAuthorizationStatus in [.denied, .notDetermined, .restricted] {
+            precondition(!RecordedVisit.shouldMonitor(automatic: true, authorization: status))
+        }
+        precondition(!RecordedVisit.shouldMonitor(automatic: false, authorization: .authorizedAlways))
+    }
+
+    @MainActor
     static func main() async throws {
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
@@ -90,6 +114,7 @@ struct RouteChecks {
 
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
+        try checkSystemVisits(context: context, at: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
         let route = routes[0]

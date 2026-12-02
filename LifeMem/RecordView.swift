@@ -208,6 +208,16 @@ struct RecordView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
+            if recorder.automaticEnabled && recorder.canUpgradeVisitPermission {
+                Text("允许「始终」定位后，iPhone 也能在后台记录停留和离开。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button(recorder.requestedVisitPermission ? "在设置中允许始终定位" : "允许始终定位") {
+                    if recorder.requestedVisitPermission {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } else { recorder.requestVisitPermission() }
+                }
+            }
             if recorder.automaticNeedsSettings || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
                 Divider()
                 Label(recorder.automaticNeedsSettings ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
