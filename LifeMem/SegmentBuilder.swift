@@ -6,9 +6,10 @@ private struct TrackSample {
     let timestamp: Date
     let coordinate: CLLocationCoordinate2D
     let distanceFromPrevious: CLLocationDistance
+    var interpolatedBetween: DateInterval?
 
     func withDistance(_ distance: CLLocationDistance) -> Self {
-        Self(timestamp: timestamp, coordinate: coordinate, distanceFromPrevious: distance)
+        Self(timestamp: timestamp, coordinate: coordinate, distanceFromPrevious: distance, interpolatedBetween: interpolatedBetween)
     }
 }
 
@@ -48,7 +49,7 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
         var retained: [TrackSample] = []
         var previousIncluded = false
         for sample in samples {
-            let included = times.contains(sample.timestamp)
+            let included = times.contains(sample.timestamp) || sample.interpolatedBetween.map { times.contains($0.start) && times.contains($0.end) } == true
             if included { retained.append(previousIncluded ? sample : sample.withDistance(0)) }
             previousIncluded = included
         }
@@ -575,7 +576,8 @@ enum SegmentBuilder {
         let longitude = (from.coordinate.longitude + delta * share + 540).truncatingRemainder(dividingBy: 360) - 180
         let latitude = from.coordinate.latitude + (to.coordinate.latitude - from.coordinate.latitude) * share
         return TrackSample(timestamp: midnight, coordinate: .init(latitude: latitude, longitude: longitude),
-                           distanceFromPrevious: to.distanceFromPrevious * share)
+                           distanceFromPrevious: to.distanceFromPrevious * share,
+                           interpolatedBetween: DateInterval(start: from.timestamp, end: to.timestamp))
     }
 
     private static func measuredDistance<ID: Hashable>(from first: LocationPoint<ID>, to second: LocationPoint<ID>) -> CLLocationDistance {

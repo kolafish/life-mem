@@ -1094,6 +1094,13 @@ struct RouteChecks {
         let wholeDistance = location(longitude: 0, at: day).distance(from: location(longitude: 0.0002, at: nextDay))
         precondition(abs(midnightOnly.days.reduce(0) { $0 + $1.movingDistanceMeters } - wholeDistance) < 0.01)
 
+        let rawDays = RouteReview(archive: [midnightEdge], visits: [], calendar: calendar).days(forShard: midnightEdge)
+        precondition(rawDays.count == 2)
+        for (raw, day) in zip(rawDays, midnightOnly.days) {
+            precondition(raw.moves.count == 1 && raw.moves[0].duration == 10 && raw.moves[0].coordinates.count == 2)
+            precondition(abs(raw.movingDistanceMeters - day.movingDistanceMeters) < 0.01)
+        }
+
         let exactMidnight = insertRoute(context: context, start: nextDay.addingTimeInterval(-10), samples: [
             (0, 0, .walking, true), (10, 0.0002, .walking, false), (20, 0.0004, .walking, false)
         ])
