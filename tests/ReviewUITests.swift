@@ -340,10 +340,21 @@ final class ReviewUITests: XCTestCase {
         #endif
     }
 
+    func testDamagedVisitKeyKeepsSavingGPS() {
+        let app = launch(fixture: "damaged-visit-key")
+        let alert = app.alerts["Life Mem"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "删除标记无法读取")).firstMatch.exists)
+        alert.buttons["好"].tap()
+        let recording = app.staticTexts["正在自动记录"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 8))
+        XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "3")
+    }
+
     func testRevokingAutomaticLocationStopsRecordingAndKeepsHistory() {
         let app = launch(fixture: "automatic-revocation")
         let alert = app.alerts["Life Mem"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(alert.staticTexts["自动记录已关闭。允许使用定位后，可以重新开启。"].exists)
         alert.buttons["好"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))

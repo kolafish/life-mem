@@ -30,6 +30,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private(set) var requestedVisitPermission: Bool
     private var visits = VisitMonitoringPeriod()
     private var automaticStreamID = UUID()
+    private var lastReceiptFailure: RemovedVisitReceipt.ReadFailure?
     private var automaticTask: Task<Void, Never>?
     private var backgroundSession: CLBackgroundActivitySession?
 
@@ -92,6 +93,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func setVisitMonitoring(_ enabled: Bool) {
+        if !enabled { lastReceiptFailure = nil }
         visits.synchronize(enabled: enabled, preferences: preferences, now: .now,
                           start: locationManager.startMonitoringVisits, stop: locationManager.stopMonitoringVisits)
         do { try RemovedVisitReceipt.expire(except: visits.since, in: context.container) }
@@ -100,8 +102,21 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func isCurrentVisit(_ visit: RecordedVisit) -> Bool { visit.sessionStart == visits.since }
 
+    private func didReadVisitReceipts() {
+        lastReceiptFailure = nil
+        visits.markReadableReceipts(in: preferences)
+    }
+
     func deleteVisit(id: UUID) throws {
-        try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container)
+        do {
+            if try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container) {
+                didReadVisitReceipts()
+            }
+        }
+        catch RemovedVisitReceipt.ReadFailure.damaged {
+            visits.markDamagedReceipts(in: preferences)
+            throw RemovedVisitReceipt.ReadFailure.damaged
+        }
     }
 
     private func updateAutomaticAuthorization() {
@@ -313,8 +328,14 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,
                                                   receivedAt: .now, sessionStart: since,
-                                                  recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date, in: context)
+                                                  recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date,
+                                                  requiresCurrentArrival: visits.requiresCurrentArrival, didReadReceipts: didReadVisitReceipts, in: context)
             if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
+        } catch let failure as RemovedVisitReceipt.ReadFailure {
+            if failure == .damaged { visits.markDamagedReceipts(in: preferences) }
+            guard lastReceiptFailure != failure else { return }
+            lastReceiptFailure = failure
+            notice = "路线仍在记录。" + failure.recoveryMessage
         } catch { automaticFailure() }
     }
 

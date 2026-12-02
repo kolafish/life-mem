@@ -167,6 +167,7 @@ private struct ManagedRecordList: View {
     @State private var visitToDelete: RecordedVisit?
     @State private var routeToDelete: RecordedRoute?
     @State private var deleteFailed = false
+    @State private var receiptFailure: RemovedVisitReceipt.ReadFailure?
 
     var body: some View {
         Group {
@@ -232,7 +233,10 @@ private struct ManagedRecordList: View {
         ), titleVisibility: .visible, presenting: visitToDelete) { visit in
             Button("删除系统停留", role: .destructive) {
                 do { try recorder.deleteVisit(id: visit.id) }
-                catch { deleteFailed = true }
+                catch {
+                    receiptFailure = error as? RemovedVisitReceipt.ReadFailure
+                    deleteFailed = true
+                }
             }
             Button("取消", role: .cancel) {}
         } message: { visit in
@@ -245,7 +249,7 @@ private struct ManagedRecordList: View {
         .alert("暂时无法删除记录", isPresented: $deleteFailed) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("请检查设备的可用存储空间后重试。")
+            Text(receiptFailure.map { "该停留仍保留在本机。" + $0.recoveryMessage } ?? "请检查设备的可用存储空间后重试。")
         }
     }
 
@@ -253,6 +257,7 @@ private struct ManagedRecordList: View {
         do {
             try await recorder.delete(route)
         } catch {
+            receiptFailure = nil
             deleteFailed = true
         }
     }

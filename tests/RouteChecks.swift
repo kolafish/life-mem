@@ -253,6 +253,35 @@ struct RouteChecks {
         let leaving = try shifted(.distantPast, learnedEnd, 0.0021, 10, in: fresh)
         let original = try shifted(arrival, .distantFuture, 0, 200, in: fresh)
         precondition(precise == nil && leaving == nil && original == nil)
+        let keyURL = context.container.configurations.first!.url.appendingPathExtension("visit-period-key")
+        let originalKey = try Data(contentsOf: keyURL)
+        func expectFailure(_ expected: RemovedVisitReceipt.ReadFailure) throws {
+            do {
+                _ = try shifted(arrival, .distantFuture, 0, 200, in: fresh)
+                preconditionFailure("An unreadable receipt must withhold redelivery")
+            } catch let failure as RemovedVisitReceipt.ReadFailure { precondition(failure == expected) }
+        }
+        try FileManager.default.removeItem(at: keyURL)
+        try expectFailure(.damaged)
+        do {
+            try RecordedVisit.remove(id: far!.id, monitoringSince: start, from: context.container)
+            preconditionFailure("Deleting another visit must not replace a missing period key")
+        } catch RemovedVisitReceipt.ReadFailure.damaged {}
+        for bytes in [Data([1]), Data(repeating: 0, count: 32)] {
+            try bytes.write(to: keyURL)
+            try expectFailure(.damaged)
+            do {
+                try RecordedVisit.remove(id: far!.id, monitoringSince: start, from: context.container)
+                preconditionFailure("A wrong key must leave the second visit intact")
+            } catch RemovedVisitReceipt.ReadFailure.damaged {}
+        }
+        try FileManager.default.removeItem(at: keyURL)
+        try FileManager.default.createDirectory(at: keyURL, withIntermediateDirectories: false)
+        try expectFailure(.unavailable)
+        try FileManager.default.removeItem(at: keyURL)
+        try originalKey.write(to: keyURL)
+        let restoredReplay = try shifted(arrival, .distantFuture, 0, 200, in: fresh)
+        precondition(restoredReplay == nil)
         try RemovedVisitReceipt.expire(except: nil, in: context.container)
         try RecordedVisit.remove(id: far!.id, monitoringSince: nil, from: context.container)
         let receipts = try ModelContext(context.container).fetchCount(FetchDescriptor<RemovedVisitReceipt>())
@@ -280,6 +309,23 @@ struct RouteChecks {
                                                  accuracy: 10, receivedAt: end.addingTimeInterval(100),
                                                  sessionStart: renewed, in: context)
         precondition(staleDeparture == nil && crossing?.arrivalDate == nil && crossing?.departureDate == end)
+        var recovery = VisitMonitoringPeriod()
+        recovery.synchronize(enabled: true, preferences: preferences, now: renewed, start: {}, stop: {})
+        recovery.markDamagedReceipts(in: preferences)
+        recovery.synchronize(enabled: false, preferences: preferences, now: finish, start: {}, stop: {})
+        recovery.synchronize(enabled: true, preferences: preferences, now: finish, start: {}, stop: {})
+        var resumedRecovery = VisitMonitoringPeriod()
+        resumedRecovery.synchronize(enabled: true, preferences: preferences, now: finish.addingTimeInterval(10), start: {}, stop: {})
+        precondition(resumedRecovery.requiresCurrentArrival && resumedRecovery.since == finish)
+        for oldArrival in [Date.distantPast, arrival] {
+            let withheld = try RecordedVisit.receive(arrival: oldArrival, departure: finish.addingTimeInterval(10),
+                coordinate: site, accuracy: 10, receivedAt: finish.addingTimeInterval(10), sessionStart: finish,
+                requiresCurrentArrival: resumedRecovery.requiresCurrentArrival, in: context)
+            precondition(withheld == nil)
+        }
+        let newVisit = try RecordedVisit.receive(arrival: finish, departure: .distantFuture, coordinate: site, accuracy: 10,
+            receivedAt: finish, sessionStart: finish, requiresCurrentArrival: true, in: context)
+        precondition(newVisit?.arrivalDate == finish)
         precondition(!RecordedVisit.shouldMonitor(automatic: false, authorization: .authorizedAlways))
     }
 
