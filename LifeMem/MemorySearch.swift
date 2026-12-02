@@ -11,15 +11,17 @@ struct MemorySearchResult: Identifiable, Hashable {
     struct ID: Hashable {
         let day: Date
         let entry: RouteReviewEntry.ID
+        let storageKey: String
         let legacy: Bool
     }
 
     let day: RouteReviewDay
     let entry: RouteReviewEntry
     let fullPhotoDay: RouteReviewDay?
+    let storageKey: String
     let snippet: String
 
-    var id: ID { ID(day: day.date, entry: entry.id, legacy: fullPhotoDay != nil) }
+    var id: ID { ID(day: day.date, entry: entry.id, storageKey: storageKey, legacy: fullPhotoDay != nil) }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -136,12 +138,13 @@ enum MemorySearch {
             for (index, content) in snippets {
                 let destination = rows[index]
                 results.append(MemorySearchResult(day: destination.day, entry: destination.row,
-                                                  fullPhotoDay: destination.fullPhotoDay, snippet: excerpt(content, term: term)))
+                                                  fullPhotoDay: destination.fullPhotoDay, storageKey: key, snippet: excerpt(content, term: term)))
             }
         }
         return results.sorted {
             if $0.day.date != $1.day.date { return $0.day.date > $1.day.date }
             if $0.entry.startedAt != $1.entry.startedAt { return $0.entry.startedAt < $1.entry.startedAt }
+            if $0.entry.journalKey == $1.entry.journalKey { return $0.storageKey < $1.storageKey }
             return $0.entry.journalKey < $1.entry.journalKey
         }
     }

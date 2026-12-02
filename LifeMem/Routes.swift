@@ -443,6 +443,7 @@ struct RouteReview {
             guard let anchor = memory.anchor else { continue }
             var best: (key: RouteMemoryKey, seconds: Double)?
             for (key, intervals) in spans {
+                guard key.owner == memory.owner || intervals.contains(where: { $0.source == memory.owner }) else { continue }
                 let scores = intervals.compactMap { anchor.overlap(with: $0) }
                 guard !scores.isEmpty else { continue }
                 let score = scores.reduce(0, +)

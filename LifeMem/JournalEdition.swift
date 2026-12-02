@@ -7,6 +7,7 @@ struct MemoryAnchor: Codable, Hashable {
     var end: Date
     let kind: Kind
     var coordinate: StoredCoordinate?
+    var source: UUID?
 
     func overlap(with other: Self) -> TimeInterval? {
         guard kind == other.kind else { return nil }
@@ -26,7 +27,8 @@ struct MemoryAnchor: Codable, Hashable {
 extension RouteReviewEntry {
     var semanticAnchor: MemoryAnchor {
         .init(start: startedAt, end: endedAt, kind: stay == nil ? .trip : .stay,
-              coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init))
+              coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init),
+              source: journalKey.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) } ?? memoryKey?.owner)
     }
 }
 
@@ -58,13 +60,25 @@ struct JournalEdition: Codable, Equatable {
         let parts = source(for: day).entries.flatMap(\.journalParts)
         guard selected.isSubset(of: Set(parts.map(\.journalKey))) else { return self }
         var edition = self
-        edition.selectedIntervals = Set(parts.filter { selected.contains($0.journalKey) }.map(\.semanticAnchor))
+        let chosen = parts.filter { selected.contains($0.journalKey) }
+        let intervals = Set(chosen.map(\.semanticAnchor))
+        let current = day.entries.flatMap(\.journalParts)
+        // Keep the historical projection when a merged row would widen a curated selection.
+        guard intervals.allSatisfy({ interval in
+            current.contains { $0.semanticAnchor == interval }
+        }) else { return self }
+        edition.selectedIntervals = intervals
         return edition
     }
 
     func includes(_ entry: RouteReviewEntry) -> Bool {
         if let selectedIntervals {
-            return selectedIntervals.contains { $0.overlap(with: entry.semanticAnchor) != nil }
+            let current = entry.semanticAnchor
+            return selectedIntervals.contains { interval in
+                (interval.source == nil || interval.source == current.source) &&
+                    interval.start <= current.start && current.end <= interval.end &&
+                    interval.overlap(with: current) != nil
+            }
         }
         return selected?.contains(entry.journalKey) ?? true
     }

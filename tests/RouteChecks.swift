@@ -20,8 +20,20 @@ struct RouteChecks {
         let b = RouteMemoryKey(owner: owner.id, value: "old-B", previous: nil, anchor: shifted)
         let bound = RouteReview.attachMemories([b, a], to: [day])[0].entries[0]
         precondition(bound.memoryKeys.map(\.value) == ["old-A", "old-B"])
-        let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [shifted])
+        var whole = shifted
+        whole.end = start.addingTimeInterval(60)
+        let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [whole])
         precondition(edition.project(day).entries.count == 1)
+        var parallel = row
+        let foreign = UUID()
+        parallel.memoryKey = RouteMemoryKey(owner: foreign, start: start)
+        parallel = RouteReviewEntry(journalKey: parallel.memoryKey!.value, memoryKey: parallel.memoryKey, kind: .trip,
+                                    followsGap: false, segments: parallel.segments, endpoints: parallel.endpoints, stay: nil)
+        let both = RouteReviewDay(date: day.date, entries: [parallel, row])
+        let custom = JournalEdition(selected: [row.journalKey]).anchored(in: both)
+        precondition(custom.project(both).entries.map(\.journalKey) == [row.journalKey])
+        let rebound = RouteReview.attachMemories([a], to: [both])[0]
+        precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
         let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
                                 coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
         var distant = stay
@@ -3514,7 +3526,8 @@ struct RouteChecks {
                 JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
                 JournalEdition(selected: [secondKey.value])
             ] {
-                let projectedLegacy = edition.project(dayToProject)
+                let projectedLegacy = edition.anchored(in: dayToProject).project(dayToProject)
+                precondition(projectedLegacy.entries.first?.startedAt == secondStart.timestamp)
                 precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
             }
         }

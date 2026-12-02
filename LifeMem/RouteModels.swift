@@ -157,7 +157,7 @@ enum VisitCorrection {
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
             if ignore {
-                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues ?? [], remove: removePhotos, in: context)
+                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
             }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
@@ -169,7 +169,7 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues ?? [], remove: removePhotos, in: context)
+                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
                 }
                 if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
@@ -210,8 +210,8 @@ enum VisitCorrection {
         record.customName = name
     }
 
-    private static func releasePhotos(for key: RouteMemoryKey, also linked: [String], remove: Bool, in context: ModelContext) throws {
-        let values = linked + [key.value]
+    private static func releasePhotos(for key: RouteMemoryKey, also linked: [String]?, remove: Bool, in context: ModelContext) throws {
+        let values = linked ?? [key.value]
         let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
             !$0.hidden && ($0.memory.flatMap { values.contains($0.key) } ?? false)
         }))
