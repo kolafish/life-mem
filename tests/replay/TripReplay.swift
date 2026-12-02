@@ -314,7 +314,7 @@ extension TripReplay {
 
     @MainActor
     static func predict(_ trace: ReplayTrace) throws -> PredictedTimeline {
-        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self, RecordedVisit.self,
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         var observed: [DateInterval] = []

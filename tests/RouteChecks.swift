@@ -97,6 +97,60 @@ struct RouteChecks {
         for status: CLAuthorizationStatus in [.denied, .notDetermined, .restricted] {
             precondition(!RecordedVisit.shouldMonitor(automatic: true, authorization: status))
         }
+        let lateStart = end.addingTimeInterval(300)
+        func callback(_ offset: Double, _ departure: Date, coordinate: CLLocationCoordinate2D = .init(latitude: 0, longitude: 0)) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: lateStart.addingTimeInterval(offset), departure: departure, coordinate: coordinate,
+                                      accuracy: 10, receivedAt: lateStart.addingTimeInterval(590), sessionStart: start, in: context)
+        }
+        let arrivalOnly = try callback(0, .distantFuture)!
+        let finish = lateStart.addingTimeInterval(594)
+        let completion = try callback(2, finish)
+        precondition(completion?.id == arrivalOnly.id && completion?.departureDate == finish)
+        let key = RouteMemoryKey(owner: arrivalOnly.id, start: lateStart)
+        try key.update(in: context.container) { memory, writer in
+            memory.text = "停留笔记"
+            _ = try memory.attachment(for: "synthetic-asset", in: writer)
+        }
+        try RecordedVisit.remove(id: arrivalOnly.id, monitoringSince: start, from: context.container)
+        let reader = ModelContext(context.container)
+        let value = key.value
+        let notes = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value }))
+        let photos = try reader.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.assetID == "synthetic-asset" }))
+        let replayed = try callback(3, finish)
+        let distinct = try callback(30, .distantFuture)
+        precondition(notes.isEmpty && photos.isEmpty && replayed == nil && distinct != nil)
+        let open = try callback(90, .distantFuture)!
+        try RecordedVisit.remove(id: open.id, monitoringSince: start, from: context.container)
+        let secondEnd = finish.addingTimeInterval(-10)
+        let paired = try callback(90, secondEnd)
+        let directory = context.container.configurations.first!.url.deletingLastPathComponent()
+        let reopened = ModelContext(try RouteStore.open(directory: directory))
+        let departed = try RecordedVisit.receive(arrival: .distantPast, departure: secondEnd, coordinate: site, accuracy: 10,
+                                                receivedAt: finish, sessionStart: start, in: reopened)
+        let far = try callback(90, finish, coordinate: .init(latitude: 0, longitude: 0.003))
+        precondition(paired == nil && departed == nil && far != nil)
+        let a = try callback(150, lateStart.addingTimeInterval(200))
+        let b = try callback(150, lateStart.addingTimeInterval(250))
+        let ambiguous = try callback(150, .distantFuture)
+        let repeated = try callback(150, .distantFuture)
+        precondition(a != nil && b != nil && a?.id != b?.id && ambiguous == nil && repeated == nil)
+        let arrival = lateStart.addingTimeInterval(500)
+        func shifted(_ a: Date, _ d: Date, _ longitude: Double, _ accuracy: Double, in writer: ModelContext) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: a, departure: d, coordinate: .init(latitude: 0, longitude: longitude),
+                                      accuracy: accuracy, receivedAt: finish, sessionStart: start, in: writer)
+        }
+        let imprecise = try shifted(arrival, .distantFuture, 0, 200, in: context)!
+        try RecordedVisit.remove(id: imprecise.id, monitoringSince: start, from: context.container)
+        let learnedEnd = finish.addingTimeInterval(-1)
+        let precise = try shifted(arrival, learnedEnd, 0.0018, 10, in: context)
+        let fresh = ModelContext(try RouteStore.open(directory: directory))
+        let leaving = try shifted(.distantPast, learnedEnd, 0.0021, 10, in: fresh)
+        let original = try shifted(arrival, .distantFuture, 0, 200, in: fresh)
+        precondition(precise == nil && leaving == nil && original == nil)
+        try RemovedVisitReceipt.expire(except: nil, in: context.container)
+        try RecordedVisit.remove(id: far!.id, monitoringSince: nil, from: context.container)
+        let receipts = try ModelContext(context.container).fetchCount(FetchDescriptor<RemovedVisitReceipt>())
+        precondition(receipts == 0)
         let suite = UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -125,7 +179,7 @@ struct RouteChecks {
 
     @MainActor
     private static func checkArchiveEvidence(at start: Date) throws {
-        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self,
+        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         func route(_ offset: Double, _ samples: [Sample]) -> RecordedRoute {

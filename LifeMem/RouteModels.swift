@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreLocation
 import Foundation
 import SwiftData
@@ -528,6 +529,96 @@ struct VisitMonitoringPeriod {
     }
 }
 
+// Keep redelivery evidence only for the current monitoring period.
+@Model
+final class RemovedVisitReceipt {
+    var sessionStart: Date
+    private var sealed: Data
+
+    private struct Evidence: Codable {
+        var arrival: Date?
+        var departure: Date?
+        var fixes: [Fix]
+    }
+
+    private struct Fix: Codable {
+        let latitude: Double
+        let longitude: Double
+        let accuracy: Double
+
+        func matches(_ location: CLLocation, accuracy incoming: Double) -> Bool {
+            location.distance(from: CLLocation(latitude: latitude, longitude: longitude)) <= max(60, accuracy + incoming)
+        }
+    }
+
+    @MainActor private static let memoryKey = SymmetricKey(size: .bits256)
+
+    private static func keyURL(_ container: ModelContainer) -> URL? {
+        guard let config = container.configurations.first, !config.isStoredInMemoryOnly else { return nil }
+        return config.url.appendingPathExtension("visit-period-key")
+    }
+
+    @MainActor private static func key(_ container: ModelContainer, create: Bool) throws -> SymmetricKey {
+        guard let url = keyURL(container) else { return memoryKey }
+        if FileManager.default.fileExists(atPath: url.path) || !create {
+            return SymmetricKey(data: try Data(contentsOf: url))
+        }
+        let key = SymmetricKey(size: .bits256)
+        try key.withUnsafeBytes { try Data($0).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        return key
+    }
+
+    private static func seal(_ evidence: Evidence, key: SymmetricKey) throws -> Data {
+        try AES.GCM.seal(JSONEncoder().encode(evidence), using: key).combined!
+    }
+
+    @MainActor init(_ visit: RecordedVisit, container: ModelContainer) throws {
+        sessionStart = visit.sessionStart
+        sealed = try Self.seal(Evidence(arrival: visit.arrivalDate, departure: visit.departureDate,
+                                       fixes: [Fix(latitude: visit.latitude, longitude: visit.longitude, accuracy: visit.horizontalAccuracy)]),
+                               key: Self.key(container, create: true))
+    }
+
+    @MainActor static func expire(except period: Date?, in container: ModelContainer) throws {
+        let writer = ModelContext(container)
+        let receipts = try writer.fetch(FetchDescriptor<RemovedVisitReceipt>())
+        let expired = receipts.filter { $0.sessionStart != period }
+        for receipt in expired { writer.delete(receipt) }
+        if !expired.isEmpty { try writer.save() }
+        if receipts.count == expired.count, let url = keyURL(container), FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    @MainActor static func suppresses(start: Date?, end: Date?, coordinate: CLLocationCoordinate2D, accuracy: Double,
+                                      sessionStart: Date, in context: ModelContext) throws -> Bool {
+        let rows = try context.fetch(FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == sessionStart }))
+        guard !rows.isEmpty else { return false }
+        let key = try key(context.container, create: false)
+        var matches: [(RemovedVisitReceipt, Evidence)] = []
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        for row in rows {
+            let data = try AES.GCM.open(AES.GCM.SealedBox(combined: row.sealed), using: key)
+            let evidence = try JSONDecoder().decode(Evidence.self, from: data)
+            guard evidence.fixes.contains(where: { $0.matches(location, accuracy: accuracy) }) else { continue }
+            let a = start.flatMap { incoming in evidence.arrival.map { abs($0.timeIntervalSince(incoming)) <= 5 } }
+            let d = end.flatMap { incoming in evidence.departure.map { $0 == incoming } }
+            if a != false && d != false && (a == true || d == true) { matches.append((row, evidence)) }
+        }
+        if matches.count == 1, let (row, old) = matches.first {
+            let improved = old.fixes.allSatisfy { accuracy < $0.accuracy }
+            guard improved || old.arrival == nil && start != nil || old.departure == nil && end != nil else { return true }
+            var updated = old
+            if improved { updated.fixes.append(Fix(latitude: coordinate.latitude, longitude: coordinate.longitude, accuracy: accuracy)) }
+            updated.arrival = old.arrival ?? start
+            updated.departure = old.departure ?? end
+            row.sealed = try seal(updated, key: key)
+            do { try context.save() } catch { context.rollback(); throw error }
+        }
+        return !matches.isEmpty
+    }
+}
+
 @Model
 final class RecordedVisit {
     var editRevision: UUID?
@@ -561,6 +652,16 @@ final class RecordedVisit {
         automatic && authorization == .authorizedAlways
     }
 
+    @MainActor static func remove(id: UUID, monitoringSince: Date?, from container: ModelContainer) throws {
+        let writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return }
+        if monitoringSince == visit.sessionStart { writer.insert(try RemovedVisitReceipt(visit, container: container)) }
+        writer.delete(visit)
+        try writer.save()
+        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+    }
+
     // CLVisit uses distantPast / distantFuture for boundaries the system hasn't observed.
     @MainActor @discardableResult
     static func receive(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D,
@@ -569,22 +670,40 @@ final class RecordedVisit {
         guard CLLocationCoordinate2DIsValid(coordinate), (0...200).contains(accuracy) else { return nil }
         let start = arrival == .distantPast || arrival < sessionStart ? nil : arrival
         let end = departure == .distantFuture ? nil : departure
-        guard let latest = end ?? start, latest >= sessionStart, latest <= receivedAt,
+        guard let latest = end ?? start, latest >= sessionStart, latest <= receivedAt.addingTimeInterval(5),
               arrival <= departure else { return nil }
 
-        let descriptor = FetchDescriptor<RecordedVisit>(predicate: #Predicate {
-            $0.sessionStart == sessionStart && ($0.arrivalDate == start || $0.departureDate == end)
+        let lower = start?.addingTimeInterval(-5) ?? .distantFuture
+        let upper = start?.addingTimeInterval(5) ?? .distantFuture
+        let descriptor = FetchDescriptor<RecordedVisit>(predicate: #Predicate { row in
+            row.sessionStart == sessionStart &&
+                ((row.arrivalDate.flatMap { lower <= $0 && $0 <= upper } ?? false) || (end != nil && row.departureDate == end))
         })
-        let nearby = try context.fetch(descriptor).filter { visit in
-            let site = CLLocation(latitude: visit.latitude, longitude: visit.longitude)
-            return site.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
-                <= max(60, accuracy + visit.horizontalAccuracy)
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let nearby = try context.fetch(descriptor).filter {
+            location.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) <= max(60, accuracy + $0.horizontalAccuracy)
         }
-        let existing = nearby.first {
-            (start != nil && $0.arrivalDate == start) || (end != nil && $0.departureDate == end)
+        func compatibleArrival(_ row: RecordedVisit) -> Bool {
+            guard let start, let original = row.arrivalDate else { return true }
+            return abs(original.timeIntervalSince(start)) <= 5
         }
+        let exact = nearby.filter { row in
+            if let end, row.departureDate == end { return compatibleArrival(row) }
+            return start != nil && row.arrivalDate == start && (end == nil || row.departureDate == nil)
+        }
+        let approximate = nearby.filter { row in
+            guard let start, row.arrivalDate != nil, compatibleArrival(row) else { return false }
+            if end != nil { return row.departureDate == nil }
+            return row.departureDate.map { start < $0 } ?? false
+        }
+        let complete = exact.filter { start != nil && end != nil && $0.arrivalDate == start && $0.departureDate == end }
+        if complete.count > 1 || (complete.isEmpty && exact.count > 1) { return nil }
+        let existing = complete.first ?? exact.first
+        if existing == nil, try RemovedVisitReceipt.suppresses(start: start, end: end, coordinate: coordinate,
+                                                               accuracy: accuracy, sessionStart: sessionStart, in: context) { return nil }
+        let match = existing ?? (approximate.count == 1 ? approximate.first : nil)
         let visit: RecordedVisit
-        if let existing {
+        if let existing = match {
             visit = existing
             if existing.arrivalDate == nil { existing.arrivalDate = start }
             if let end { existing.departureDate = end }
