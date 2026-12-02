@@ -895,8 +895,14 @@ extension SegmentBuilder {
             let matches = gps.filter { stop in
                 let overlap = min(stop.end, visit.end).timeIntervalSince(max(stop.start, visit.start))
                 let shorter = min(stop.end.timeIntervalSince(stop.start), visit.end.timeIntervalSince(visit.start))
-                return overlap > 0 && overlap >= shorter / 2 &&
-                    stop.coordinate.location.distance(from: visit.coordinate.location) <= max(stayRadius, visit.accuracy)
+                guard overlap > 0, overlap >= shorter / 2,
+                      stop.coordinate.location.distance(from: visit.coordinate.location) <= max(stayRadius, visit.accuracy) else { return false }
+                let observed = points.filter {
+                    max(stop.start, visit.start) <= $0.timestamp && $0.timestamp <= min(stop.end, visit.end) &&
+                        $0.fix.distance(from: stop.coordinate.location) <= stayRadius
+                }
+                guard let first = observed.first, let last = observed.last else { return false }
+                return last.timestamp.timeIntervalSince(first.timestamp) >= min(60, overlap / 2)
             }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
                matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {

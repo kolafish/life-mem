@@ -452,9 +452,13 @@ struct RouteReview {
         for part in parts {
             if let key = part.memoryKey { owners[key, default: []].formUnion(part.sourceRoutes) }
         }
+        var originalAnchors: [RouteMemoryKey: [MemoryAnchor]] = [:]
         var spans: [RouteMemoryKey: [MemoryAnchor]] = [:]
         for part in parts {
-            if let key = part.memoryKey { spans[key, default: []].append(part.semanticAnchor) }
+            if let key = part.memoryKey {
+                spans[key, default: []].append(part.semanticAnchor)
+                originalAnchors[key, default: []] += part.sourceAnchors
+            }
         }
         var attached: [RouteMemoryKey: [RouteMemoryKey]] = [:]
         for memory in Set(memories) {
@@ -462,7 +466,8 @@ struct RouteReview {
             var best: (key: RouteMemoryKey, seconds: Double)?
             for (key, intervals) in spans {
                 guard key.owner == memory.owner || owners[key]?.contains(memory.owner) == true || intervals.contains(where: { $0.source == memory.owner }) else { continue }
-                let scores = intervals.compactMap { anchor.overlap(with: $0) }
+                let current = intervals.compactMap { anchor.overlap(with: $0) }
+                let scores = current.isEmpty ? (originalAnchors[key] ?? []).filter { $0.source == memory.owner }.compactMap { anchor.overlap(with: $0) } : current
                 guard !scores.isEmpty else { continue }
                 let score = scores.reduce(0, +)
                 if let best, best.seconds > score ||
@@ -601,7 +606,34 @@ struct RouteReview {
             let events = ordered.compactMap { point in
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
-            let episodes = SegmentBuilder.segment(points: ordered, visits: visitsBySession[sessionID] ?? [], events: events)
+            let shardIDs = Set(shards.map(\.id))
+            let sessionVisits = visitsBySession[sessionID] ?? []
+            // Older layouts could infer a stay in a GPS outage. Its saved semantic anchor
+            // is still owned by the original shard even when the new interval contains no fix.
+            var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]
+            var priorSites: [PersistentIdentifier: [CLLocationCoordinate2D]] = [:]
+            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.compactMap { key in key.anchor.map { (key.owner, $0) } }
+            for (owner, anchor) in anchors where shardIDs.contains(owner) && anchor.kind == .stay {
+                guard let site = anchor.coordinate?.coordinate else { continue }
+                let matches = sessionVisits.filter { visit in
+                    let overlap = min(visit.end, anchor.end).timeIntervalSince(max(visit.start, anchor.start))
+                    return overlap > 0 && overlap >= min(visit.end.timeIntervalSince(visit.start), anchor.end.timeIntervalSince(anchor.start)) / 2 &&
+                        visit.coordinate.location.distance(from: site.location) <= max(SegmentBuilder.stayRadius, visit.accuracy)
+                }
+                guard matches.count == 1, let match = matches.first else { continue }
+                priorOwners[match.id, default: []].insert(owner)
+                priorSites[match.id, default: []].append(site)
+            }
+            // A saved anchor can identify its owner in a silent window, but cannot improve a sensor fix.
+            for visit in sessionVisits {
+                guard let sites = priorSites[visit.id], let first = sites.first,
+                      sites.allSatisfy({ $0.location.distance(from: first.location) <= SegmentBuilder.stayRadius }),
+                      !ordered.contains(where: { visit.start <= $0.timestamp && $0.timestamp <= visit.end }) else {
+                    priorOwners[visit.id] = nil
+                    continue
+                }
+            }
+            let episodes = SegmentBuilder.segment(points: ordered, visits: sessionVisits, events: events)
             var sites = [TimelineGap.LocatedStay]()
             var spans: [TimelineGap.Span] = []
             for route in shards {
@@ -609,13 +641,33 @@ struct RouteReview {
             }
             func routeSources(_ evidence: Evidence, _ samples: [LocationPoint<PersistentIdentifier>]) -> Set<UUID> {
                 Set(samples.compactMap { owners[$0.id] }).union(evidence.pointIDs.compactMap { owners[$0] })
+                    .union(evidence.systemIDs.flatMap { priorOwners[$0] ?? [] })
+            }
+            func originalAnchors(_ evidence: Evidence) -> [MemoryAnchor] {
+                evidence.systemIDs.flatMap { id -> [MemoryAnchor] in
+                    guard let visit = evidenceByID[id], let source = visitSources[id] else { return [] }
+                    let start = max(evidence.start, visit.start), end = min(evidence.end, visit.end)
+                    guard start < end else { return [] }
+                    let original = MemoryAnchor(start: start, end: end, kind: .stay, coordinate: StoredCoordinate(visit.coordinate), source: source.id)
+                    guard let owners = priorOwners[id] else { return [original] }
+                    let historic = anchors.compactMap { owner, anchor -> MemoryAnchor? in
+                        guard owners.contains(owner), priorSites[id]?.contains(where: { site in
+                            anchor.coordinate?.coordinate.location.distance(from: site.location) ?? .infinity <= SegmentBuilder.stayRadius
+                        }) == true else { return nil }
+                        let a = max(start, anchor.start), b = min(end, anchor.end)
+                        guard a < b else { return nil }
+                        return MemoryAnchor(start: a, end: b, kind: .stay, coordinate: anchor.coordinate, source: owner)
+                    }
+                    return [original] + historic
+                }
             }
             func decision(for evidence: Evidence, samples: [LocationPoint<PersistentIdentifier>]) -> (owner: UUID, edit: RecordedRoute.StayDecision)? {
                 let sources = routeSources(evidence, samples).union(evidence.systemIDs.compactMap { visitSources[$0]?.id })
                 let anchor = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay,
                                           coordinate: StoredCoordinate(evidence.coordinate))
                 return choices.filter { sources.contains($0.0) || $0.1.previous.map(sources.contains) == true }.compactMap { item in
-                    anchor.overlap(with: item.1.anchor).map { (item, $0) }
+                    let alternatives = originalAnchors(evidence).filter { $0.source == item.0 }
+                    return ([anchor] + alternatives).compactMap { $0.overlap(with: item.1.anchor) }.max().map { (item, $0) }
                 }.max { $0.1 < $1.1 }?.0
             }
             for (index, episode) in episodes.enumerated() {
@@ -658,7 +710,13 @@ struct RouteReview {
                         stay.semanticOwner = owner
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners), kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
+                            memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
+                            sourceAnchors: originalAnchors(evidence).compactMap { original in
+                                var clipped = original
+                                clipped.start = max(original.start, stay.startedAt)
+                                clipped.end = min(original.end, stay.endedAt)
+                                return clipped.start < clipped.end ? clipped : nil
+                            }, kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
                     }
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
@@ -704,7 +762,6 @@ struct RouteReview {
                     }
                 }
             }
-            let shardIDs = Set(shards.map(\.id))
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
             gaps.merge(sessionGaps, uniquingKeysWith: +)

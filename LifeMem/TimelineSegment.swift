@@ -40,6 +40,7 @@ struct RouteReviewEntry: Identifiable {
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
     var sourceRoutes: Set<UUID> = []
+    var sourceAnchors: [MemoryAnchor] = []
     var additionalMemoryKeys: [RouteMemoryKey] = []
     var memoryKeys: [RouteMemoryKey] { [memoryKey].compactMap { $0 } + additionalMemoryKeys }
 

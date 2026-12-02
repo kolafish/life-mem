@@ -244,9 +244,26 @@ struct RouteChecks {
             memory.text = "保留笔记"
             _ = try memory.attachment(for: "offset-site-photo", in: writer)
         }
+        let formerSystem = archive([], [inaccurate]).days[0].entries[0]
+        let sensorKey = formerSystem.memoryKey!
+        try sensorKey.update(in: container) { memory, writer in
+            memory.text = "原系统位置"
+            _ = try memory.attachment(for: "sensor-photo", in: writer)
+        }
+        try VisitCorrection.saveDecision(for: formerSystem.stay!, owner: nil, systemVisit: inaccurate, previous: nil,
+                                         name: "系统地点", decision: "confirmed", in: context)
+        try context.save()
         let fused = archive([stationary], [inaccurate]).days[0].entries.first { $0.stay != nil }!
         precondition(fused.stay!.coordinate.location.distance(from: location(longitude: 0, at: start)) < 10)
         precondition(fused.memoryKeys.contains(old) && fused.sourceRoutes.contains(stationary.id))
+        precondition(fused.memoryKeys.contains(sensorKey) && fused.stay?.visitName == "系统地点")
+        let silentRoute = route(0, [(0, 0, .stationary, true), (7200, 0, .stationary, true)])
+        let between = try system(2000, 3200, 0.0009)
+        between.horizontalAccuracy = 120
+        try context.save()
+        let inside = archive([silentRoute], [between]).days.flatMap(\.entries).compactMap(\.stay)
+            .first { $0.startedAt == between.arrivalDate && $0.endedAt == between.departureDate }
+        precondition(inside != nil && inside!.coordinate.location.distance(from: location(longitude: 0.0009, at: start)) < 1)
         let other = try system(3599, 9000, 0.01)
         let two = archive([], [visit, other]).days.flatMap(\.entries)
         precondition(two.count == 2 && two[0].endedAt == two[1].startedAt && two[1].endedAt == other.departureDate)
@@ -280,6 +297,22 @@ struct RouteChecks {
         let indoor = try system(1200, 6000, 0.03)
         let missing = archive([interrupted], [indoor]).days.flatMap(\.gaps)
         precondition(missing.count == 2 && missing[0].interval.end == indoor.arrivalDate && missing[1].interval.start == indoor.departureDate)
+
+        let remembered = StoredCoordinate(.init(latitude: 0, longitude: 0.03072))
+        let interval = MemoryAnchor(start: indoor.arrivalDate!, end: indoor.departureDate!, kind: .stay, coordinate: remembered)
+        let silentKey = RouteMemoryKey(owner: interrupted.id, value: "remembered-stop", previous: nil, anchor: interval)
+        try silentKey.update(in: container) { memory, writer in
+            memory.text = "室内笔记"
+            _ = try memory.attachment(for: "indoor-stop-photo", in: writer)
+        }
+        let originalStay = StayEvent(id: interrupted.persistentModelID, visitID: interrupted.persistentModelID, coordinate: remembered.coordinate,
+                                     startedAt: interval.start, endedAt: interval.end)
+        try VisitCorrection.saveDecision(for: originalStay, owner: interrupted, previous: nil, name: "室内", decision: "confirmed", in: context)
+        indoor.horizontalAccuracy = 120
+        try context.save()
+        let restoredSite = archive([interrupted], [indoor]).days.flatMap(\.entries).first { $0.stay != nil }!
+        precondition(restoredSite.stay?.visitName == "室内" && restoredSite.memoryKeys.contains(silentKey))
+        precondition(restoredSite.sourceRoutes.contains(indoor.id) && restoredSite.sourceRoutes.contains(interrupted.id))
 
         precondition(abs(missing[0].endpointDistance! - location(longitude: 0.002, at: start).distance(from: location(longitude: 0.03, at: start))) < 1)
         precondition(abs(missing[1].endpointDistance! - location(longitude: 0.03, at: start).distance(from: location(longitude: 0.06, at: start))) < 1)
