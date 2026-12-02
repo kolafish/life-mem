@@ -4,12 +4,6 @@ import SwiftUI
 private let journalAccent = Color(uiColor: JournalPalette.readingAccent)
 private let journalSheet = Color(uiColor: JournalPalette.readingSheet)
 
-private func journalHeading(_ style: Font.TextStyle, size: CGFloat, bold: Bool = true) -> Font {
-    let name = bold ? "Songti SC Bold" : "Songti SC Regular"
-    if let font = UIFont(name: name, size: size) { return .custom(font.fontName, size: size, relativeTo: style) }
-    return .system(style, design: .serif, weight: bold ? .semibold : .regular)
-}
-
 struct JournalPaper: View {
     let source: RouteReviewDay
     let day: RouteReviewDay
@@ -44,7 +38,7 @@ struct JournalPaper: View {
                         VStack(alignment: .leading) { dateline; span(layout, included) }
                     }
                     Text(layout.coverTitle)
-                        .font(journalHeading(.largeTitle, size: 34))
+                        .modifier(JournalHeading(.largeTitle, size: 34))
                         .accessibilityAddTraits(.isHeader)
                     if !layout.summary.isEmpty {
                         Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
@@ -126,7 +120,7 @@ struct JournalPaper: View {
                         title.fixedSize(); Spacer(minLength: 8); time.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 4) { title; time }
-                }.font(journalHeading(.title3, size: 20)).accessibilityAddTraits(.isHeader)
+                }.modifier(JournalHeading(.title3, size: 20)).accessibilityAddTraits(.isHeader)
                 ForEach(attached) { JournalWorkoutTicket(item: $0) }
                 ForEach(Array(section.notes.enumerated()), id: \.offset) { _, note in
                     Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
@@ -142,7 +136,7 @@ struct JournalPaper: View {
                 HStack { title.fixedSize(); Spacer(); time.fixedSize() }
                 VStack(alignment: .leading, spacing: 4) { title; time }
             }
-            .font(.system(.headline, design: .serif))
+            .modifier(JournalHeading(.headline, size: 17))
             .padding(.horizontal, 14).padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(journalSheet.opacity(0.75), in: .rect(cornerRadius: 12))
@@ -178,7 +172,7 @@ private struct JournalWorkoutTicket: View {
             Image(systemName: item.workout.symbol).foregroundStyle(journalAccent)
                 .font(.title3).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.workout.title).font(.system(.headline, design: .serif))
+                Text(item.workout.title).modifier(JournalHeading(.headline, size: 17))
                 Text(clockRange(item.interval.start, item.interval.end))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if let name = item.nearbyStay?.name {
@@ -190,7 +184,7 @@ private struct JournalWorkoutTicket: View {
 
     private var metrics: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            Text(item.durationLabel).font(.system(.title3, design: .serif, weight: .semibold))
+            Text(item.durationLabel(locale: Locale(identifier: "zh_CN"))).modifier(JournalHeading(.title3, size: 20))
                 .monospacedDigit().foregroundStyle(journalAccent)
             if item.fullWorkout, let distance = item.workout.meters {
                 Text(routeDistance(distance)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -216,7 +210,7 @@ private struct JournalPhotoSpread: View {
                 if let saved = row.first.photo.saved, let duration = saved.voiceDuration {
                     MemoPlayButton(playback: playback, id: saved.id.uuidString, duration: duration, journal: true) { saved.voiceAudio }
                     if let words = row.first.transcript {
-                        Text("“\(words)”").font(journalHeading(.body, size: 17, bold: false)).lineSpacing(4)
+                        Text("“\(words)”").modifier(JournalHeading(.body, size: 17, weight: .regular)).lineSpacing(4)
                             .textSelection(.enabled).padding(.horizontal, 8).padding(.bottom, 6)
                             .accessibilityLabel("语音转写，\(words)")
                     }

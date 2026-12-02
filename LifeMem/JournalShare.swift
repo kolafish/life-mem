@@ -140,9 +140,12 @@ struct JournalShare: View {
                 }
                 if wantsMovie && previewAudioUnavailable {
                     Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
+                } else if ready == request && hasVoice {
+                    Text(wantsMovie ? "视频含照片原声" : "切换到视频可听照片原声")
+                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("journal-voice-hint")
+                } else if ready == request && wantsMovie {
+                    Text("静音视频").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(hasVoice ? "所选内容含照片原声，视频可收听" : "所选内容含行程与地点")
-                    .font(.caption).foregroundStyle(.secondary)
                 if ready == request && !wantsMovie && multipleImages && pages.count > 1 {
                     if typeSize.isAccessibilitySize {
                         VStack(spacing: 4) { shareCurrent; shareAll }

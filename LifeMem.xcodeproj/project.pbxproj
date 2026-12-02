@@ -9,6 +9,7 @@
 		AA0000000000000000000463 /* JournalMovieTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000363 /* JournalMovieTests.swift */; };
 		AA0000000000000000000464 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA00000000000000000004D4 /* JournalCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003D2 /* JournalCaptions.swift */; };
+		AA000000000000000000049E /* JournalTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000039F /* JournalTypography.swift */; };
 		AA00000000000000000004B4 /* JournalLongImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003B2 /* JournalLongImage.swift */; };
 		AA00000000000000000004C4 /* JournalMapSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003C2 /* JournalMapSnapshot.swift */; };
 		AA0000000000000000000011 /* LifeMemApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* LifeMemApp.swift */; };
@@ -45,6 +46,7 @@
 		AA0000000000000000000EA3 /* JournalRouteMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000DA3 /* JournalRouteMap.swift */; };
 		AA0000000000000000000462 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA00000000000000000004D2 /* JournalCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003D2 /* JournalCaptions.swift */; };
+		AA000000000000000000049F /* JournalTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000039F /* JournalTypography.swift */; };
 		AA00000000000000000004B2 /* JournalLongImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003B2 /* JournalLongImage.swift */; };
 		AA00000000000000000004C2 /* JournalMapSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003C2 /* JournalMapSnapshot.swift */; };
 		AA0000000000000000000456 /* DailyJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000356 /* DailyJournal.swift */; };
@@ -125,6 +127,7 @@
 		AA0000000000000000000DA3 /* JournalRouteMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalRouteMap.swift; sourceTree = "<group>"; };
 		AA0000000000000000000362 /* JournalMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalMovie.swift; sourceTree = "<group>"; };
 		AA00000000000000000003D2 /* JournalCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalCaptions.swift; sourceTree = "<group>"; };
+		AA000000000000000000039F /* JournalTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalTypography.swift; sourceTree = "<group>"; };
 		AA00000000000000000003B2 /* JournalLongImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalLongImage.swift; sourceTree = "<group>"; };
 		AA00000000000000000003C2 /* JournalMapSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalMapSnapshot.swift; sourceTree = "<group>"; };
 		AA0000000000000000000356 /* DailyJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyJournal.swift; sourceTree = "<group>"; };
@@ -230,6 +233,7 @@
 				AA0000000000000000000DA3 /* JournalRouteMap.swift */,
 				AA0000000000000000000362 /* JournalMovie.swift */,
 				AA00000000000000000003D2 /* JournalCaptions.swift */,
+				AA000000000000000000039F /* JournalTypography.swift */,
 				AA00000000000000000003B2 /* JournalLongImage.swift */,
 				AA00000000000000000003C2 /* JournalMapSnapshot.swift */,
 				AA0000000000000000000356 /* DailyJournal.swift */,
@@ -368,6 +372,7 @@
 				AA0000000000000000000EA3 /* JournalRouteMap.swift in Sources */,
 				AA0000000000000000000462 /* JournalMovie.swift in Sources */,
 				AA00000000000000000004D2 /* JournalCaptions.swift in Sources */,
+				AA000000000000000000049F /* JournalTypography.swift in Sources */,
 				AA00000000000000000004B2 /* JournalLongImage.swift in Sources */,
 				AA00000000000000000004C2 /* JournalMapSnapshot.swift in Sources */,
 				AA0000000000000000000456 /* DailyJournal.swift in Sources */,
@@ -395,6 +400,7 @@
 				AA0000000000000000000463 /* JournalMovieTests.swift in Sources */,
 				AA0000000000000000000464 /* JournalMovie.swift in Sources */,
 				AA00000000000000000004D4 /* JournalCaptions.swift in Sources */,
+				AA000000000000000000049E /* JournalTypography.swift in Sources */,
 				AA00000000000000000004B4 /* JournalLongImage.swift in Sources */,
 				AA00000000000000000004C4 /* JournalMapSnapshot.swift in Sources */,
 			);
