@@ -3629,6 +3629,49 @@ struct RouteChecks {
         try send(60 + SegmentBuilder.minimumPausedVisitDuration + 60, 0.0051)
         try send(60 + SegmentBuilder.minimumPausedVisitDuration + 90, 0.01)
         precondition(firstID != nil && trips.route?.id != firstID && trips.route?.previousAutomaticRouteID == firstID)
+
+        // 9. Legacy custom journal on the second day of a midnight-crossing driving chain separated by
+        // 44-45 minutes still pulls linked earlier legs and resolves the shared memoryKey (and its note/photo).
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: start))!
+        let nightSession = nextMidnight.addingTimeInterval(-7200)
+        let firstNightLeg = automaticRecording(in: context, session: nightSession, offset: 3540, samples: [
+            (0, 0, .automotive, true), (60, 0.02, .automotive, false)
+        ]) // 22:59-23:00
+        firstNightLeg.endedAtRest = true
+        let beforeMidnightLeg = automaticRecording(in: context, session: nightSession, offset: 6240, samples: [
+            (0, 0.0201, .automotive, true), (60, 0.04, .automotive, false)
+        ]) // 23:44-23:45 (44 min later)
+        beforeMidnightLeg.endedAtRest = true
+        beforeMidnightLeg.previousAutomaticRouteID = firstNightLeg.id
+        let unrelatedBeforeMidnight = automaticRecording(in: context, session: nextMidnight.addingTimeInterval(-600), offset: 0, samples: [
+            (0, 0.2, .automotive, true), (60, 0.22, .automotive, false)
+        ]) // 23:50-23:51 (nearest route before midnight so adjacentOwners excludes firstNightLeg)
+        let afterMidnightLeg = automaticRecording(in: context, session: nightSession, offset: 9000, samples: [
+            (0, 0.0401, .automotive, true), (60, 0.06, .automotive, false)
+        ]) // 00:30-00:31 (45 min later)
+        afterMidnightLeg.previousAutomaticRouteID = beforeMidnightLeg.id
+        try context.save()
+        let sharedNightKey = RouteMemoryKey(owner: firstNightLeg.id, start: firstNightLeg.startedAt)
+        try sharedNightKey.update(in: container) { memory, writer in
+            memory.text = "Overnight drive note"
+            try memory.attachment(for: "midnight-leg-photo", in: writer).taken = afterMidnightLeg.startedAt.addingTimeInterval(30)
+        }
+        let nightRoutes = [afterMidnightLeg, unrelatedBeforeMidnight, beforeMidnightLeg, firstNightLeg]
+        let dayTwoReview = RouteReviewCache().day(routes: nightRoutes, containing: nextMidnight, calendar: calendar)
+        let dayTwo = dayTwoReview.days.first { $0.date == nextMidnight }!
+        precondition(dayTwo.entries.map(\.kind) == [.visit, .trip])
+        let afterKey = RouteMemoryKey(owner: afterMidnightLeg.id, start: afterMidnightLeg.startedAt).value
+        let legacyDayTwoEdition = JournalEdition(selected: [afterKey], usesIndoorLayout: true, includesIntermediateStops: true)
+        let projectedDayTwo = legacyDayTwoEdition.project(dayTwo)
+        precondition(projectedDayTwo.entries.count == 1 && projectedDayTwo.entries[0].memoryKey == sharedNightKey)
+        let dayTwoMemories = try DayMemories.load(keys: DayMemories.keys(for: projectedDayTwo), in: container)
+        precondition(dayTwoMemories.notes[sharedNightKey.value]?.text == "Overnight drive note")
+        let dayTwoMedia = JournalMediaPlacement(day: dayTwo, picked: projectedDayTwo)
+        precondition(dayTwoMedia.includes(sharedNightKey, entry: projectedDayTwo.entries[0],
+                                          taken: afterMidnightLeg.startedAt.addingTimeInterval(30)))
+        let detailDayTwo = RouteReviewCache().detail(for: afterMidnightLeg, among: nightRoutes, calendar: calendar)
+            .days.first { $0.date == nextMidnight }!
+        precondition(legacyDayTwoEdition.project(detailDayTwo).entries.first?.memoryKey == sharedNightKey)
     }
 
     private static func location(longitude: Double, at timestamp: Date, accuracy: Double = 5) -> CLLocation {
