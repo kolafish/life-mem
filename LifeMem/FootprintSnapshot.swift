@@ -29,6 +29,7 @@ struct FootprintDrawing: Hashable {
 struct FootprintSnapshot: View {
     let drawing: FootprintDrawing
     var wide = false
+    var density = false
     @Environment(\.colorScheme) private var scheme
     @State private var result: (Key, UIImage)?
     private static let images: NSCache<CacheKey, UIImage> = {
@@ -41,6 +42,7 @@ struct FootprintSnapshot: View {
         let drawing: FootprintDrawing
         let wide: Bool
         let dark: Bool
+        let density: Bool
     }
     private final class CacheKey: NSObject {
         let key: Key
@@ -50,7 +52,7 @@ struct FootprintSnapshot: View {
     }
 
     var body: some View {
-        let key = Key(drawing: drawing, wide: wide, dark: scheme == .dark)
+        let key = Key(drawing: drawing, wide: wide, dark: scheme == .dark, density: density)
         ZStack {
             Color(uiColor: .secondarySystemFill)
             if let result, result.0 == key {
@@ -110,11 +112,11 @@ struct FootprintSnapshot: View {
                                y: (p.y - rect.minY) / rect.height * size.height)
             }
             let context = renderer.cgContext
-            context.setLineWidth(wide ? 2 : 2.5)
+            context.setLineWidth(density ? 6 : wide ? 2 : 2.5)
             context.setLineCap(.round)
             for (mode, coordinates) in paths {
                 guard let start = coordinates.first else { continue }
-                let color = UIColor(mode.mapColor)
+                let color = density ? UIColor.systemIndigo.withAlphaComponent(0.3) : UIColor(mode.mapColor)
                 context.setStrokeColor(color.cgColor)
                 context.beginPath()
                 context.move(to: pixel(start))
@@ -126,7 +128,7 @@ struct FootprintSnapshot: View {
                     context.fillEllipse(in: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4))
                 }
             }
-            context.setFillColor(UIColor.systemTeal.cgColor)
+            context.setFillColor((density ? UIColor.systemIndigo.withAlphaComponent(0.32) : UIColor.systemTeal).cgColor)
             for stop in stops {
                 let p = pixel(stop)
                 context.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))

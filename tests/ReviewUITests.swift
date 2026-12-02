@@ -1098,9 +1098,10 @@ final class ReviewUITests: XCTestCase {
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertTrue(app.alerts["开启自动地名？"].waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
-        app.tabBars.buttons["分析"].tap()
-        XCTAssertTrue(app.staticTexts["时间分配与记录覆盖"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "未记录")).firstMatch.exists)
+        app.navigationBars.buttons["回顾"].tap()
+        app.buttons["本周报告"].tap()
+        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["更多分析"].exists)
     }
 
     func testTwoPointRouteAppearsOnEachSideOfMidnight() {
@@ -1176,54 +1177,39 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(inbound, in: app), app.debugDescription)
     }
 
-    func testEmptyAnalyticsReportsZeroCoverage() {
+    func testEmptyReportOmitsUnavailableCharts() {
         let app = launch(fixture: "empty")
-        app.tabBars.buttons["分析"].tap()
-        let coverage = app.descendants(matching: .any).matching(identifier: "analytics-coverage").firstMatch
-        XCTAssertTrue(coverage.waitForExistence(timeout: 8))
-        XCTAssertEqual(coverage.label, "已记录 0 分钟，覆盖 0%")
+        XCTAssertEqual(app.tabBars.buttons.count, 2)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["本周报告"].tap()
+        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["更多分析"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
     }
 
-    func testAnalyticsPeriodAndRanking() {
+    func testReportPeriodAndRanking() {
         let app = launch(fixture: "day")
-        app.tabBars.buttons["分析"].tap()
-        XCTAssertTrue(app.staticTexts["时间分配与记录覆盖"].waitForExistence(timeout: 8), app.debugDescription)
         app.tabBars.buttons["回顾"].tap()
-        let day = app.descendants(matching: .any).matching(identifier: "review-day").firstMatch
-        XCTAssertTrue(day.waitForExistence(timeout: 5))
-        app.tabBars.buttons["分析"].tap()
-        XCTAssertTrue(app.staticTexts["时间分配与记录覆盖"].waitForExistence(timeout: 5))
+        let report = app.buttons["history-week-report"].firstMatch
+        scrollTo(report, in: app)
+        report.tap()
+        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["自定义"].tap()
-        let startDate = app.descendants(matching: .any).matching(identifier: "analytics-start-date").firstMatch
-        let endDate = app.descendants(matching: .any).matching(identifier: "analytics-end-date").firstMatch
-        XCTAssertTrue(startDate.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(endDate.exists)
-        app.buttons["本月"].tap()
-        let ranking = app.staticTexts["常去地点"]
-        scrollTo(ranking, in: app)
-        XCTAssertTrue(ranking.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
+        app.buttons["当月"].tap()
         let selector = app.buttons["analytics-ranking"]
         scrollTo(selector, in: app)
         selector.tap()
         app.buttons["停留时长"].tap()
         XCTAssertTrue(selector.label.contains("停留时长") || (selector.value as? String) == "停留时长")
-        selector.tap()
-        app.buttons["到访次数"].tap()
-        let insights = app.staticTexts["本期洞察"]
-        scrollTo(insights, in: app)
-        XCTAssertTrue(insights.isHittable)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "首次记录到")).firstMatch.exists)
-        let frequentRoutes = app.staticTexts["常走路线"]
-        XCTAssertTrue(frequentRoutes.waitForExistence(timeout: 8), app.debugDescription)
-        scrollTo(frequentRoutes, in: app)
-        XCTAssertTrue(frequentRoutes.isHittable)
-
-        let travel = app.staticTexts["通行效率"]
-        scrollTo(travel, in: app)
-        XCTAssertTrue(travel.isHittable)
-        let routine = app.staticTexts["离家与回家"]
-        scrollTo(routine, in: app)
-        XCTAssertTrue(routine.isHittable)
+        let more = app.buttons["更多分析"]
+        scrollTo(more, in: app)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
+        more.tap()
+        let coverage = app.descendants(matching: .any)["analytics-coverage"].firstMatch
+        scrollTo(coverage, in: app)
+        XCTAssertTrue(coverage.isHittable)
+        XCTAssertFalse(app.staticTexts["通行效率"].exists)
     }
 
     func testDiscardCurrentAndDeleteLegacyUnfinishedRecord() {

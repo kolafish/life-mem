@@ -62,6 +62,9 @@ private struct HistoryFeedView: View {
     @Environment(PlaceResolver.self) private var resolver
     @State private var week = Date.now
     @State private var filter = MemorySearchFilter.all
+    @State private var shortcut: Shortcut?
+
+    private enum Shortcut: Hashable { case places, report }
 
     var body: some View {
         let days = index.days
@@ -118,9 +121,9 @@ private struct HistoryFeedView: View {
                     }
                 } else {
                     HStack {
-                        NavigationLink { PlacesView(review: review).navigationTitle("地点") } label: { Label("地点", systemImage: "mappin") }
+                        Button { shortcut = .places } label: { Label("地点", systemImage: "mappin") }
                         Spacer()
-                        NavigationLink { AnalyticsView(summary: summary, isSelected: true) } label: { Label("本周报告", systemImage: "chart.bar") }
+                        Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
                         Spacer()
                         JournalLink(day: days[dates.first ?? .now], date: dates.first ?? .now)
                     }
@@ -130,20 +133,36 @@ private struct HistoryFeedView: View {
                         ContentUnavailableView("还没有记录", systemImage: "calendar")
                     } else {
                         weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
-                        ForEach(dates, id: \.self) { date in
-                            VStack(alignment: .leading, spacing: 4) {
-                                if let day = days[date] {
-                                    dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day))
-                                } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
-                                JournalLink(day: days[date], date: date)
-                                    .font(.caption).buttonStyle(.borderless)
+                        let weeks = Dictionary(grouping: dates) { calendar.dateInterval(of: .weekOfYear, for: $0)?.start ?? $0 }
+                        ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
+                            let dates = weeks[start] ?? []
+                            NavigationLink {
+                                AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review, anchor: dates.first ?? start)
+                            } label: {
+                                HistoryWeekCard(start: start, days: dates.compactMap { days[$0] }, summary: summary)
                             }
-                            .id(date)
+                            .accessibilityIdentifier("history-week-report")
+                            ForEach(dates, id: \.self) { date in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if let day = days[date] {
+                                        dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day))
+                                    } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
+                                    JournalLink(day: days[date], date: date)
+                                        .font(.caption).buttonStyle(.borderless)
+                                }
+                                .id(date)
+                            }
                         }
                     }
                 }
             }
             .listStyle(.plain)
+        }
+        .navigationDestination(item: $shortcut) { destination in
+            switch destination {
+            case .places: PlacesView(review: review).navigationTitle("地点")
+            case .report: AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review)
+            }
         }
     }
 
@@ -251,5 +270,49 @@ private struct HistoryCardContent: View {
             }
         }
         .modifier(ItineraryPlaceNames(day: day))
+    }
+}
+
+private struct HistoryWeekCard: View {
+    let start: Date
+    let days: [RouteReviewDay]
+    let summary: RouteSummary?
+    @Environment(\.calendar) private var calendar
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @State private var top: [RoutePlace] = []
+    @State private var newCount = 0
+
+    var body: some View {
+        let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
+        HStack {
+            FootprintSnapshot(drawing: FootprintDrawing(days: days))
+                .frame(width: 90, height: 72).clipShape(.rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(start.formatted(.dateTime.month().day()) + " 当周小结").font(.headline)
+                Text(routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }) + " · " + "\(newCount) 个新地点")
+                    .font(.subheadline)
+                if !top.isEmpty {
+                    Text(top.map { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) ?? "停留地点" }.joined(separator: "、"))
+                        .font(.caption).lineLimit(2)
+                }
+            }
+        }
+        .task(id: summary?.id) {
+            guard let summary else { return }
+            let upper = calendar.startOfDay(for: end.addingTimeInterval(-1))
+            let calendar = calendar
+            let snapshot = names.snapshot
+            let result = await Task.detached(priority: .utility) {
+                let data = RouteAnalytics(summary: summary, range: start...upper, calendar: calendar, now: .now, category: snapshot.category(for:))
+                let new = summary.places.filter { place in
+                    guard let time = place.visits.first?.startedAt else { return false }
+                    return start <= time && time < min(end, .now)
+                }
+                return (data.topPlaces(by: .visits).prefix(3).map(\.place), new.count)
+            }.value
+            guard !Task.isCancelled else { return }
+            (top, newCount) = result
+        }
     }
 }
