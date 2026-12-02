@@ -128,49 +128,34 @@ struct JournalEdition: Codable, Equatable {
         for timeline in day.earlierTimelines.values { candidates += timeline.day(day.date).entries.flatMap(\.journalParts) }
         var resolved = Set(intervals.filter { $0.source != nil })
         let missing = intervals.filter { $0.source == nil }
-        // A selected key identifies one original observation. Resolve exact historic rows first;
-        // their intervals cannot be donated to another observation which grew to cover them.
-        var exactIntervals = Set<MemoryAnchor>()
-        var pending: [(UUID, Set<MemoryAnchor>)] = []
-        func choose(_ options: Set<MemoryAnchor>, source: UUID) {
-            guard let first = options.first,
-                  options.allSatisfy({ $0.start == first.start && $0.end == first.end }) else { return }
-            for var option in options { option.source = source; resolved.insert(option) }
-        }
         for key in keys {
             let keyedRows = candidates.filter { $0.journalKey == key }
             let sources = Set(keyedRows.compactMap { $0.semanticAnchor.source })
             guard let source = owner(of: key) ?? (sources.count == 1 ? sources.first : nil) else { continue }
             let related = candidates.filter { $0.semanticAnchor.source == source || $0.sourceRoutes.contains(source) }
-            let origins = missing.filter { option in
+            guard !related.isEmpty else { continue }
+            // The stored key predates reprojection. Its start may have been on the previous day.
+            let starts = savedStart(key).map { [max(day.date, $0)] } ?? keyedRows.map(\.startedAt)
+            let possible = missing.filter { interval in
+                (starts.contains(interval.start) || keys.count == 1 && missing.count == 1) &&
+                    related.contains { $0.semanticAnchor.kind == interval.kind }
+            }
+            let sameOrigin = possible.filter { option in
                 guard let origin = option.coordinate else { return false }
-                return keyedRows.contains { row in
+                return related.contains { row in
                     guard row.startedAt == option.start, let site = row.semanticAnchor.coordinate else { return false }
                     return origin.coordinate.location.distance(from: site.coordinate.location) < 1
                 }
             }
-            let matchingOrigin = missing.filter { option in
-                !origins.contains(where: { $0.start == option.start }) || origins.contains(option)
-            }
-            let exact = matchingOrigin.filter { interval in keyedRows.contains {
-                $0.startedAt == interval.start && $0.endedAt == interval.end && interval.overlap(with: $0.semanticAnchor) != nil
-            } }
-            if !exact.isEmpty {
-                choose(exact, source: source)
-                exactIntervals.formUnion(exact)
-                continue
-            }
-            let options = matchingOrigin.filter { interval in
-                related.contains { row in
-                    interval.overlap(with: row.semanticAnchor) != nil &&
-                        (savedStart(key) == interval.start || keyedRows.contains { $0.journalKey == row.journalKey && $0.startedAt == interval.start } ||
-                         keys.count == 1 && missing.count == 1)
-                }
-            }
-            pending.append((source, options))
-        }
-        for (source, options) in pending {
-            choose(options.subtracting(exactIntervals), source: source)
+            let options = sameOrigin.isEmpty ? possible : possible.filter { $0.coordinate == nil || sameOrigin.contains($0) }
+            guard var guaranteed = options.first else { continue }
+            // Two old keys can share their origin and timestamp, and one route can later disappear.
+            // Even a current exact endpoint cannot prove which original interval was longer.
+            guaranteed.start = options.map(\.start).max()!
+            guaranteed.end = options.map(\.end).min()!
+            guard guaranteed.start < guaranteed.end || options.allSatisfy({ $0.start == guaranteed.start && $0.end == guaranteed.start }) else { continue }
+            guaranteed.source = source
+            resolved.insert(guaranteed)
         }
         var copy = self
         copy.selectedIntervals = resolved

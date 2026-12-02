@@ -73,9 +73,10 @@ struct RouteChecks {
         precondition(Set(pickedTogether.entries.compactMap { $0.memoryKey?.owner }) == [foreign, owner.id])
         var shortWindow = simultaneous
         shortWindow.end = start.addingTimeInterval(20)
+        let separateEndpoints = RouteReviewEntry.Endpoints(start: .init(latitude: 0, longitude: 0.01), end: parallel.endpoints!.end)
         let shortParallel = RouteReviewEntry(journalKey: parallel.journalKey, memoryKey: parallel.memoryKey, kind: .trip, followsGap: false,
                                              segments: parallel.segments.compactMap { $0.clipped(from: start, to: start.addingTimeInterval(50)) },
-                                             endpoints: parallel.endpoints, stay: nil)
+                                             endpoints: separateEndpoints, stay: nil)
         var longerWindow = shortParallel.semanticAnchor
         longerWindow.source = nil
         let twinDay = RouteReviewDay(date: day.date, entries: [row, shortParallel])
@@ -85,6 +86,23 @@ struct RouteChecks {
         precondition(short.endedAt == shortWindow.end && twoTrips.entries.first { $0.memoryKey == parallel.memoryKey }?.endedAt == longerWindow.end)
         let twinMedia = JournalMediaPlacement(day: twins.source(for: twinDay), picked: twoTrips)
         precondition(!twinMedia.includes(key, entry: short, taken: start.addingTimeInterval(40)))
+        var sameOriginLong = shortWindow
+        sameOriginLong.end = longerWindow.end
+        let ambiguousOld = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [shortWindow, sameOriginLong])
+        let nowMatchingLong = RouteReviewEntry(journalKey: row.journalKey, memoryKey: key, kind: .trip, followsGap: false,
+                                              segments: row.segments.compactMap { $0.clipped(from: start, to: sameOriginLong.end) },
+                                              endpoints: row.endpoints, stay: nil)
+        let survivor = RouteReviewDay(date: day.date, entries: [nowMatchingLong])
+        let conservative = ambiguousOld.project(survivor)
+        precondition(conservative.entries.count == 1 && conservative.entries[0].endedAt == shortWindow.end)
+        let outside = JournalMediaPlacement(day: ambiguousOld.source(for: survivor), picked: conservative)
+        precondition(!outside.includes(key, entry: conservative.entries[0], taken: start.addingTimeInterval(40)))
+        var unchangedTwin = nowMatchingLong
+        unchangedTwin.journalKey = parallel.journalKey
+        unchangedTwin.memoryKey = parallel.memoryKey
+        let bothSelected = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [sameOriginLong])
+        let bothRestored = bothSelected.project(.init(date: day.date, entries: [row, unchangedTwin]))
+        precondition(bothRestored.entries.count == 2 && bothRestored.entries.allSatisfy { $0.endedAt == sameOriginLong.end })
         let midnight = Calendar.current.startOfDay(for: start)
         let overnightOwner = insertRoute(context: context, start: midnight.addingTimeInterval(-10),
                                          samples: [(0, 0, .walking, true), (20, 0.0004, .walking, false)])
