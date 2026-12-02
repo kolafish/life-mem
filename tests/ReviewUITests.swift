@@ -420,7 +420,9 @@ final class ReviewUITests: XCTestCase {
         app.buttons["设置"].tap()
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
-        app.cells.firstMatch.swipeLeft()
+        let visit = app.descendants(matching: .any).matching(identifier: "managed-system-visit").firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        visit.swipeLeft()
         app.buttons["删除"].tap()
         app.buttons["删除系统停留"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5), app.debugDescription)

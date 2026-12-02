@@ -529,52 +529,83 @@ struct VisitMonitoringPeriod {
     }
 }
 
-// Recognize a redelivery without keeping the deleted coordinates or visit times.
+// Keep redelivery evidence only for the current monitoring period.
 @Model
 final class RemovedVisitReceipt {
     var sessionStart: Date
-    private var salt: String
-    private var arrival: String?
-    private var departure: String?
-    private var site: String
+    private var sealed: Data
 
-    private static func digest(_ value: String, salt: String) -> String {
-        Data(SHA256.hash(data: Data((salt + "/" + value).utf8))).base64EncodedString()
+    private struct Evidence: Codable {
+        var arrival: Date?
+        var departure: Date?
+        let latitude: Double
+        let longitude: Double
+        let accuracy: Double
     }
 
-    // Earth-centered cells also work near the date line and at the poles.
-    private static func cell(_ coordinate: CLLocationCoordinate2D) -> [Int] {
-        let lat = coordinate.latitude * .pi / 180, lon = coordinate.longitude * .pi / 180
-        return [cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat)].map { Int(floor($0 * 6_371_000 / 400)) }
+    @MainActor private static let memoryKey = SymmetricKey(size: .bits256)
+
+    private static func keyURL(_ container: ModelContainer) -> URL? {
+        guard let config = container.configurations.first, !config.isStoredInMemoryOnly else { return nil }
+        return config.url.appendingPathExtension("visit-period-key")
     }
 
-    private static func edge(_ time: Date, _ salt: String) -> String {
-        digest(String(Int64(time.timeIntervalSinceReferenceDate.rounded())), salt: salt)
+    @MainActor private static func key(_ container: ModelContainer, create: Bool) throws -> SymmetricKey {
+        guard let url = keyURL(container) else { return memoryKey }
+        if FileManager.default.fileExists(atPath: url.path) || !create {
+            return SymmetricKey(data: try Data(contentsOf: url))
+        }
+        let key = SymmetricKey(size: .bits256)
+        try key.withUnsafeBytes { try Data($0).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        return key
     }
 
-    init(_ visit: RecordedVisit) {
-        let salt = UUID().uuidString
-        self.salt = salt
+    private static func seal(_ evidence: Evidence, key: SymmetricKey) throws -> Data {
+        try AES.GCM.seal(JSONEncoder().encode(evidence), using: key).combined!
+    }
+
+    @MainActor init(_ visit: RecordedVisit, container: ModelContainer) throws {
         sessionStart = visit.sessionStart
-        arrival = visit.arrivalDate.map { Self.edge($0, salt) }
-        departure = visit.departureDate.map { Self.edge($0, salt) }
-        let c = Self.cell(.init(latitude: visit.latitude, longitude: visit.longitude))
-        site = Self.digest("\(c[0]),\(c[1]),\(c[2])", salt: salt)
+        sealed = try Self.seal(Evidence(arrival: visit.arrivalDate, departure: visit.departureDate,
+                                       latitude: visit.latitude, longitude: visit.longitude, accuracy: visit.horizontalAccuracy),
+                               key: Self.key(container, create: true))
     }
 
-    func matches(start: Date?, end: Date?, coordinate: CLLocationCoordinate2D) -> Bool {
-        func matches(_ date: Date?, _ token: String?) -> Bool {
-            guard let date, let token else { return false }
-            return (-5...5).contains { Self.edge(date.addingTimeInterval(Double($0)), salt) == token }
+    @MainActor static func expire(except period: Date?, in container: ModelContainer) throws {
+        let writer = ModelContext(container)
+        let receipts = try writer.fetch(FetchDescriptor<RemovedVisitReceipt>())
+        let expired = receipts.filter { $0.sessionStart != period }
+        for receipt in expired { writer.delete(receipt) }
+        if !expired.isEmpty { try writer.save() }
+        if receipts.count == expired.count, let url = keyURL(container), FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
         }
-        guard matches(start, arrival) || matches(end, departure) else { return false }
-        let c = Self.cell(coordinate)
-        for x in -1...1 {
-            for y in -1...1 {
-                for z in -1...1 where Self.digest("\(c[0]+x),\(c[1]+y),\(c[2]+z)", salt: salt) == site { return true }
-            }
+    }
+
+    @MainActor static func suppresses(start: Date?, end: Date?, coordinate: CLLocationCoordinate2D, accuracy: Double,
+                                      sessionStart: Date, in context: ModelContext) throws -> Bool {
+        let rows = try context.fetch(FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == sessionStart }))
+        guard !rows.isEmpty else { return false }
+        let key = try key(context.container, create: false)
+        var matches: [(RemovedVisitReceipt, Evidence)] = []
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        for row in rows {
+            let data = try AES.GCM.open(AES.GCM.SealedBox(combined: row.sealed), using: key)
+            let evidence = try JSONDecoder().decode(Evidence.self, from: data)
+            guard location.distance(from: CLLocation(latitude: evidence.latitude, longitude: evidence.longitude)) <= max(60, accuracy + evidence.accuracy) else { continue }
+            let a = start.flatMap { incoming in evidence.arrival.map { abs($0.timeIntervalSince(incoming)) <= 5 } }
+            let d = end.flatMap { incoming in evidence.departure.map { $0 == incoming } }
+            if a != false && d != false && (a == true || d == true) { matches.append((row, evidence)) }
         }
-        return false
+        if matches.count == 1, let (row, old) = matches.first,
+           (old.arrival == nil && start != nil || old.departure == nil && end != nil) {
+            var updated = old
+            updated.arrival = old.arrival ?? start
+            updated.departure = old.departure ?? end
+            row.sealed = try seal(updated, key: key)
+            do { try context.save() } catch { context.rollback(); throw error }
+        }
+        return !matches.isEmpty
     }
 }
 
@@ -611,11 +642,11 @@ final class RecordedVisit {
         automatic && authorization == .authorizedAlways
     }
 
-    @MainActor static func remove(id: UUID, from container: ModelContainer) throws {
+    @MainActor static func remove(id: UUID, monitoringSince: Date?, from container: ModelContainer) throws {
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
         guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return }
-        writer.insert(RemovedVisitReceipt(visit))
+        if monitoringSince == visit.sessionStart { writer.insert(try RemovedVisitReceipt(visit, container: container)) }
         writer.delete(visit)
         try writer.save()
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
@@ -655,10 +686,12 @@ final class RecordedVisit {
             if end != nil { return row.departureDate == nil }
             return row.departureDate.map { start < $0 } ?? false
         }
-        let existing = exact.count == 1 ? exact.first : nil
-        let receipts = try context.fetch(FetchDescriptor<RemovedVisitReceipt>(predicate: #Predicate { $0.sessionStart == sessionStart }))
-        if existing == nil, receipts.contains(where: { $0.matches(start: start, end: end, coordinate: coordinate) }) { return nil }
-        let match = existing ?? (exact.isEmpty && approximate.count == 1 ? approximate.first : nil)
+        let complete = exact.filter { start != nil && end != nil && $0.arrivalDate == start && $0.departureDate == end }
+        if complete.count > 1 || (complete.isEmpty && exact.count > 1) { return nil }
+        let existing = complete.first ?? exact.first
+        if existing == nil, try RemovedVisitReceipt.suppresses(start: start, end: end, coordinate: coordinate,
+                                                               accuracy: accuracy, sessionStart: sessionStart, in: context) { return nil }
+        let match = existing ?? (approximate.count == 1 ? approximate.first : nil)
         let visit: RecordedVisit
         if let existing = match {
             visit = existing

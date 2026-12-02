@@ -120,20 +120,22 @@ struct RouteArchiveView: View {
                 ContentUnavailableView("没有可管理的记录", systemImage: "tray")
             } else {
                 List {
-                    Section("路线") {
-                        ForEach(routes) { route in
-                            NavigationLink {
-                                RouteDetailView(route: route)
-                            } label: {
-                                ReviewTextRow(
-                                    title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
-                                    detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
-                                )
-                            }
-                            .swipeActions(allowsFullSwipe: false) {
-                                if recorder.canDelete(route) {
-                                    Button(role: .destructive) { routeToDelete = route } label: {
-                                        Label("删除", systemImage: "trash")
+                    if !routes.isEmpty {
+                        Section("路线") {
+                            ForEach(routes) { route in
+                                NavigationLink {
+                                    RouteDetailView(route: route)
+                                } label: {
+                                    ReviewTextRow(
+                                        title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
+                                        detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
+                                    )
+                                }
+                                .swipeActions(allowsFullSwipe: false) {
+                                    if recorder.canDelete(route) {
+                                        Button(role: .destructive) { routeToDelete = route } label: {
+                                            Label("删除", systemImage: "trash")
+                                        }
                                     }
                                 }
                             }
@@ -144,6 +146,7 @@ struct RouteArchiveView: View {
                             ForEach(visits) { visit in
                                 ReviewTextRow(title: (visit.arrivalDate ?? visit.departureDate ?? visit.receivedAt).formatted(date: .abbreviated, time: .shortened),
                                               detail: visit.departureDate.map { "离开 · " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "尚未收到离开时间")
+                                    .accessibilityElement(children: .combine)
                                     .accessibilityIdentifier("managed-system-visit")
                                     .swipeActions(allowsFullSwipe: false) {
                                         Button(role: .destructive) { visitToDelete = visit } label: { Label("删除", systemImage: "trash") }
@@ -175,7 +178,7 @@ struct RouteArchiveView: View {
             get: { visitToDelete != nil }, set: { if !$0 { visitToDelete = nil } }
         ), titleVisibility: .visible, presenting: visitToDelete) { visit in
             Button("删除系统停留", role: .destructive) {
-                do { try RecordedVisit.remove(id: visit.id, from: context.container) }
+                do { try recorder.deleteVisit(id: visit.id) }
                 catch { deleteFailed = true }
             }
             Button("取消", role: .cancel) {}

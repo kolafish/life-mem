@@ -94,6 +94,12 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func setVisitMonitoring(_ enabled: Bool) {
         visits.synchronize(enabled: enabled, preferences: preferences, now: .now,
                           start: locationManager.startMonitoringVisits, stop: locationManager.stopMonitoringVisits)
+        do { try RemovedVisitReceipt.expire(except: visits.since, in: context.container) }
+        catch { notice = "暂时无法清理系统停留的删除标记。请重新打开 App 重试。" }
+    }
+
+    func deleteVisit(id: UUID) throws {
+        try RecordedVisit.remove(id: id, monitoringSince: visits.since, from: context.container)
     }
 
     private func updateAutomaticAuthorization() {

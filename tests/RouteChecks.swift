@@ -111,7 +111,7 @@ struct RouteChecks {
             memory.text = "停留笔记"
             _ = try memory.attachment(for: "synthetic-asset", in: writer)
         }
-        try RecordedVisit.remove(id: arrivalOnly.id, from: context.container)
+        try RecordedVisit.remove(id: arrivalOnly.id, monitoringSince: start, from: context.container)
         let reader = ModelContext(context.container)
         let value = key.value
         let notes = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value }))
@@ -119,6 +119,25 @@ struct RouteChecks {
         let replayed = try callback(3, finish)
         let distinct = try callback(30, .distantFuture)
         precondition(notes.isEmpty && photos.isEmpty && replayed == nil && distinct != nil)
+        let open = try callback(90, .distantFuture)!
+        try RecordedVisit.remove(id: open.id, monitoringSince: start, from: context.container)
+        let secondEnd = finish.addingTimeInterval(-10)
+        let paired = try callback(90, secondEnd)
+        let directory = context.container.configurations.first!.url.deletingLastPathComponent()
+        let reopened = ModelContext(try RouteStore.open(directory: directory))
+        let departed = try RecordedVisit.receive(arrival: .distantPast, departure: secondEnd, coordinate: site, accuracy: 10,
+                                                receivedAt: finish, sessionStart: start, in: reopened)
+        let far = try callback(90, finish, coordinate: .init(latitude: 0, longitude: 0.003))
+        precondition(paired == nil && departed == nil && far != nil)
+        let a = try callback(150, lateStart.addingTimeInterval(200))
+        let b = try callback(150, lateStart.addingTimeInterval(250))
+        let ambiguous = try callback(150, .distantFuture)
+        let repeated = try callback(150, .distantFuture)
+        precondition(a != nil && b != nil && a?.id != b?.id && ambiguous == nil && repeated == nil)
+        try RemovedVisitReceipt.expire(except: nil, in: context.container)
+        try RecordedVisit.remove(id: far!.id, monitoringSince: nil, from: context.container)
+        let receipts = try ModelContext(context.container).fetchCount(FetchDescriptor<RemovedVisitReceipt>())
+        precondition(receipts == 0)
         let suite = UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
