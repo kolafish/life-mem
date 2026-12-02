@@ -659,6 +659,8 @@ struct RouteChecks {
         try writer.save()
         let missing = try results("river", .all)
         let hidden = try results("", .photos)
+        let recent = try results("", .all)
+        precondition(recent.map(\.snippet) == ["edited"])
         precondition(hidden.isEmpty && missing.isEmpty)
     }
 

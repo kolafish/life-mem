@@ -280,6 +280,7 @@ final class RouteReviewCache {
 }
 
 struct RouteReview {
+    let id = UUID()
     static let placeRadius: CLLocationDistance = 100
 
     let days: [RouteReviewDay]

@@ -15,6 +15,9 @@
 		AA0000000000000000000014 /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* RecordView.swift */; };
 		D9A2C7289D6D496193DA60E0 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */; };
 		833315F4A34E4435A7FA0AA4 /* DayTimelineList.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB64ECDF15DC4FD2B1E140C3 /* DayTimelineList.swift */; };
+		08CB4EC1A41E45508A65D846 /* HistoryFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */; };
+		75F8600DC87143EF8AA33847 /* FootprintSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */; };
+		9A11F56918A040399B4B28A5 /* PlacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 256AD7E04FA747E8949921C7 /* PlacesView.swift */; };
 		AA0000000000000000000015 /* RouteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* RouteViews.swift */; };
 		AA0000000000000000000018 /* PlaceNamingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* PlaceNamingView.swift */; };
 		AA0000000000000000000019 /* PlaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* PlaceResolver.swift */; };
@@ -82,6 +85,9 @@
 		AA0000000000000000000004 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
 		41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		BB64ECDF15DC4FD2B1E140C3 /* DayTimelineList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineList.swift; sourceTree = "<group>"; };
+		7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryFeedView.swift; sourceTree = "<group>"; };
+		4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintSnapshot.swift; sourceTree = "<group>"; };
+		256AD7E04FA747E8949921C7 /* PlacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* RouteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteViews.swift; sourceTree = "<group>"; };
 		AA0000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* LifeMem.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LifeMem.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -170,6 +176,9 @@
 				AA0000000000000000000004 /* RecordView.swift */,
 				41CBD3E72E8D499DB685F2A1 /* SettingsView.swift */,
 				BB64ECDF15DC4FD2B1E140C3 /* DayTimelineList.swift */,
+				7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */,
+				4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */,
+				256AD7E04FA747E8949921C7 /* PlacesView.swift */,
 				AA0000000000000000000005 /* RouteViews.swift */,
 				AA0000000000000000000341 /* RouteInsightCards.swift */,
 				AA0000000000000000000340 /* RouteInsights.swift */,
@@ -298,6 +307,9 @@
 				AA0000000000000000000014 /* RecordView.swift in Sources */,
 				D9A2C7289D6D496193DA60E0 /* SettingsView.swift in Sources */,
 				833315F4A34E4435A7FA0AA4 /* DayTimelineList.swift in Sources */,
+				08CB4EC1A41E45508A65D846 /* HistoryFeedView.swift in Sources */,
+				75F8600DC87143EF8AA33847 /* FootprintSnapshot.swift in Sources */,
+				9A11F56918A040399B4B28A5 /* PlacesView.swift in Sources */,
 				AA0000000000000000000015 /* RouteViews.swift in Sources */,
 				AA0000000000000000000441 /* RouteInsightCards.swift in Sources */,
 				AA0000000000000000000440 /* RouteInsights.swift in Sources */,
@@ -395,7 +407,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 80;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -415,7 +427,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 80;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";

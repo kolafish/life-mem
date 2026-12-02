@@ -53,9 +53,12 @@ actor MemorySearchReader {
 
 enum MemorySearch {
     static func read(term: String, filter: MemorySearchFilter, in context: ModelContext) throws -> MemorySearchContent {
-        let notes: [RouteMemory] = term.isEmpty ? [] : try context.fetch(FetchDescriptor(predicate: #Predicate {
-            $0.text.localizedStandardContains(term)
-        }))
+        let notes: [RouteMemory]
+        if term.isEmpty {
+            notes = filter == .all ? try context.fetch(FetchDescriptor(predicate: #Predicate { !$0.text.isEmpty })) : []
+        } else {
+            notes = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.text.localizedStandardContains(term) }))
+        }
         let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, $0.text) })
         let keys = Array(noteText.keys)
         let voiceOnly = filter == .voice

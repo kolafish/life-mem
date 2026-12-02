@@ -268,3 +268,24 @@ extension GalleryPhoto {
         }
     }
 }
+
+struct JournalPreviewMenu: ViewModifier {
+    let day: RouteReviewDay
+    @State private var presentsJournal = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button("打开日记", systemImage: "book.pages") { presentsJournal = true }
+            } preview: {
+                DailyJournal(day: day).frame(width: 320, height: 420)
+            }
+            .sheet(isPresented: $presentsJournal) {
+                NavigationStack {
+                    DailyJournal(day: day)
+                        .navigationTitle("当日日记")
+                        .toolbar { Button("完成") { presentsJournal = false } }
+                }
+            }
+    }
+}

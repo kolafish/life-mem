@@ -166,7 +166,7 @@ private struct RootView: View {
             .tag(Tab.record)
 
             NavigationStack {
-                RouteHistoryView(review: review, hasRoutes: !routes.isEmpty || !systemVisits.isEmpty, recorder: recorder)
+                RouteHistoryView(review: review, summary: summary, recorder: recorder)
             }
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
@@ -307,6 +307,26 @@ enum ReviewTestFixture {
 
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        if scenario == "history-many" {
+            let calendar = Calendar.current
+            for offset in 0..<60 {
+                let start = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: .now))!
+                let route = RecordedRoute(startedAt: start)
+                route.isFinished = true
+                context.insert(route)
+                for step in 0...12 {
+                    let fix = CLLocation(coordinate: .init(latitude: 0, longitude: step == 0 ? 0.001 : 0),
+                                         altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                         timestamp: start.addingTimeInterval(Double(step * 60)))
+                    context.insert(RoutePoint(location: fix, mode: step == 0 ? .walking : .stationary,
+                                              startsNewSegment: step == 0, startsRecordingRun: step == 0, route: route))
+                    route.pointCount += 1
+                }
+            }
+            try names.save("测试办公室", category: .work, for: .init(latitude: 0, longitude: 0))
+            try context.save()
+            return
+        }
         if scenario == "system-only-visit" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
             let end = start.addingTimeInterval(2700)

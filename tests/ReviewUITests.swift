@@ -67,6 +67,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.navigationBars.buttons["回顾"].tap()
         app.buttons["地点"].tap()
+        app.navigationBars.buttons["回顾"].tap()
         app.buttons["设置"].tap()
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
@@ -476,6 +477,25 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(groups.matching(NSPredicate(format: "label CONTAINS %@", "测试之家 · 可能停留")).firstMatch.exists)
     }
 
+    func testHistoryFeedScrollAndSearchPlace() {
+        let app = launch(fixture: "history-many")
+        app.tabBars.buttons["回顾"].tap()
+        let days = app.buttons.matching(identifier: "review-day")
+        XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 8))
+        let visible = days.firstMatch.label
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertTrue(days.allElementsBoundByIndex.contains { $0.isHittable && $0.label != visible })
+        app.tabBars.buttons["回顾"].tap()
+        if !app.searchFields.firstMatch.isHittable { app.swipeDown(velocity: .fast) }
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("测试办公室")
+        let place = app.buttons["search-place"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 8))
+        place.tap()
+        XCTAssertTrue(app.staticTexts["到访记录"].waitForExistence(timeout: 5))
+    }
+
     func testSearchPlaceAndRecallVisit() {
         let app = launch(fixture: "day")
         app.tabBars.buttons["回顾"].tap()
@@ -802,7 +822,6 @@ final class ReviewUITests: XCTestCase {
     func testSearchPublishedNoteAndTranscriptText() {
         let app = launch(fixture: "photo-day")
         app.tabBars.buttons["回顾"].tap()
-        app.buttons["记忆"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
@@ -823,7 +842,6 @@ final class ReviewUITests: XCTestCase {
     func testReturningToSearchAfterPublishingAnEdit() {
         let app = launch(fixture: "photo-day")
         app.tabBars.buttons["回顾"].tap()
-        app.buttons["记忆"].tap()
         let search = app.searchFields.firstMatch
         search.tap()
         search.typeText("树影")
@@ -842,7 +860,7 @@ final class ReviewUITests: XCTestCase {
     func testSearchPhotoVoiceAndOpenMatchingEntry() {
         let app = launch(fixture: "photo-day")
         app.tabBars.buttons["回顾"].tap()
-        app.buttons["记忆"].tap()
+        app.searchFields.firstMatch.tap()
         app.buttons["有语音"].tap()
         let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 5))

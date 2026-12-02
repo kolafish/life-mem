@@ -1,0 +1,255 @@
+import SwiftData
+import SwiftUI
+
+struct RouteHistoryView: View {
+    let review: RouteReview?
+    let summary: RouteSummary?
+    let recorder: RouteRecorder
+    @State private var query = ""
+    @State private var index: HistoryIndex?
+
+    var body: some View {
+        Group {
+            if let review, let index, index.reviewID == review.id {
+                HistoryFeedView(review: review, summary: summary, query: query, index: index)
+            }
+            else { ProgressView() }
+        }
+        .task(id: review?.id) { index = review.map(HistoryIndex.init) }
+        .navigationTitle("回顾")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "gearshape") }
+            }
+        }
+        .navigationDestination(for: MemorySearchResult.self) { result in
+            if let full = result.fullPhotoDay {
+                RouteDayReviewView(day: result.day, focus: result.entry.id, fullPhotoDay: full)
+                    .environment(\.currentRouteReview, nil)
+            } else { RouteDayReviewView(day: result.day, focus: result.entry.id) }
+        }
+    }
+}
+
+private struct HistoryIndex {
+    let reviewID: UUID
+    let days: [Date: RouteReviewDay]
+    let keyDates: [String: [Date]]
+
+    init(_ review: RouteReview) {
+        reviewID = review.id
+        days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
+        var datesByKey: [String: [Date]] = [:]
+        for day in review.days {
+            for key in Set(day.entries.flatMap(\.memoryKeys).map(\.value)) {
+                datesByKey[key, default: []].append(day.date)
+            }
+        }
+        keyDates = datesByKey
+    }
+}
+
+private struct HistoryFeedView: View {
+    let review: RouteReview
+    let summary: RouteSummary?
+    let query: String
+    let index: HistoryIndex
+    @Environment(\.isSearching) private var searching
+    @Environment(\.calendar) private var calendar
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @State private var week = Date.now
+    @State private var filter = MemorySearchFilter.all
+
+    var body: some View {
+        let days = index.days
+        var starts: [Date: Int] = [:]
+        var continuations: Set<Date> = []
+        for workout in health.visibleWorkouts {
+            starts[calendar.startOfDay(for: workout.start), default: 0] += 1
+            continuations.formUnion(workout.timing.days(in: calendar).dropFirst())
+        }
+        let workoutDates = Set(starts.keys).union(continuations)
+        let workoutLabels = Dictionary(uniqueKeysWithValues: workoutDates.map { date in
+            (date, [starts[date].map { "\($0) 次训练" }, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
+        })
+        let dates = Set(days.keys).union(workoutDates).sorted(by: >)
+        let datesByKey = index.keyDates
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ScrollViewReader { proxy in
+            List {
+                if searching {
+                    Picker("记忆筛选", selection: $filter) {
+                        ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                    if !term.isEmpty {
+                        let matches = review.places.filter { place in
+                            [place.visitName, names.name(for: place.coordinate), resolver.label(near: place.coordinate, names: names)]
+                                .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
+                        }
+                        if !matches.isEmpty {
+                            Section("地点") {
+                                ForEach(matches) { place in
+                                    NavigationLink { RoutePlaceReviewView(place: place, days: review.days) } label: {
+                                        Label(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点", systemImage: "mappin")
+                                    }
+                                    .accessibilityIdentifier("search-place")
+                                }
+                            }
+                        }
+                    }
+                    let matchingDates = dates.filter { date in
+                        if term.isEmpty {
+                            return !calendar.isDateInToday(date) && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
+                                && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
+                        }
+                        return date.formatted(.dateTime.year().month().day().weekday(.wide)).localizedStandardContains(term)
+                            || String(format: "%04d-%02d-%02d", calendar.component(.year, from: date), calendar.component(.month, from: date), calendar.component(.day, from: date)).contains(term)
+                    }
+                    if !matchingDates.isEmpty {
+                        Section(term.isEmpty ? "那年今日" : "日期") {
+                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], keyDates: datesByKey, workouts: workoutLabels[date]) }
+                        }
+                    }
+                    Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
+                        MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
+                    }
+                } else {
+                    HStack {
+                        NavigationLink { PlacesView(review: review).navigationTitle("地点") } label: { Label("地点", systemImage: "mappin") }
+                        Spacer()
+                        NavigationLink { AnalyticsView(summary: summary, isSelected: true) } label: { Label("本周报告", systemImage: "chart.bar") }
+                        Spacer()
+                        JournalLink(day: days[dates.first ?? .now], date: dates.first ?? .now)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline.weight(.medium))
+                    if dates.isEmpty {
+                        ContentUnavailableView("还没有记录", systemImage: "calendar")
+                    } else {
+                        weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
+                        ForEach(dates, id: \.self) { date in
+                            VStack(alignment: .leading, spacing: 4) {
+                                if let day = days[date] {
+                                    dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day))
+                                } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
+                                JournalLink(day: days[date], date: date)
+                                    .font(.caption).buttonStyle(.borderless)
+                            }
+                            .id(date)
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+
+    private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]], workouts: String?) -> some View {
+        NavigationLink {
+            if let day { RouteDayReviewView(day: day) }
+            else { WorkoutOnlyDay(date: date) }
+        } label: {
+            if let day {
+                VStack(alignment: .leading, spacing: 4) {
+                    HistoryDayCard(day: day, keyDates: keyDates)
+                    if let workouts { Label(workouts, systemImage: "figure.run").font(.caption) }
+                }
+            } else {
+                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("review-day")
+    }
+
+    private func weekBar(days: [Date: RouteReviewDay], dates: Set<Date>, select: @escaping (Date) -> Void) -> some View {
+        let start = calendar.dateInterval(of: .weekOfYear, for: week)?.start ?? week
+        return VStack {
+            HStack {
+                Button { moveWeek(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel("上一周")
+                Spacer()
+                DatePicker("跳到日期", selection: $week, displayedComponents: .date).labelsHidden()
+                    .onChange(of: week) { let date = calendar.startOfDay(for: week); if dates.contains(date) { select(date) } }
+                Spacer()
+                Button { moveWeek(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel("下一周")
+            }
+            HStack(spacing: 0) {
+                ForEach(0..<7, id: \.self) { offset in
+                    if let date = calendar.date(byAdding: .day, value: offset, to: start) {
+                        Button { select(date) } label: {
+                            VStack(spacing: 4) {
+                                Text(date, format: .dateTime.weekday(.narrow)).font(.caption)
+                                Text(date, format: .dateTime.day()).monospacedDigit()
+                                Circle().fill(dates.contains(date) ? Color.indigo.opacity(0.45 + min((days[date]?.movingDistanceMeters ?? 0) / 10000, 0.55)) : .clear)
+                                    .frame(width: 6, height: 6)
+                            }.frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
+                        .disabled(!dates.contains(date))
+                    }
+                }
+            }
+        }.buttonStyle(.borderless)
+    }
+
+    private func moveWeek(_ count: Int) {
+        if let next = calendar.date(byAdding: .weekOfYear, value: count, to: week) { week = next }
+    }
+}
+
+private struct HistoryDayCard: View {
+    let day: RouteReviewDay
+    let keyDates: [String: [Date]]
+    @State private var library = DayPhotoLibrary()
+    @AppStorage("matchDayPhotos") private var enabled = false
+
+    var body: some View {
+        HistoryCardContent(day: day, keyDates: keyDates)
+            .modifier(DayPhotoSource(day: day, library: library, enabled: enabled))
+    }
+}
+
+private struct HistoryCardContent: View {
+    let day: RouteReviewDay
+    let keyDates: [String: [Date]]
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+    @Environment(\.calendar) private var calendar
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
+    var body: some View {
+        let keys = Set(day.entries.flatMap(\.memoryKeys))
+        var seen: Set<String> = []
+        let photos = keys.sorted { $0.value < $1.value }.flatMap { key in
+            GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
+                .filter { RouteReviewDay.journalDay(for: $0.taken, on: (keyDates[key.value] ?? []).sorted(), calendar: calendar) == day.date }
+        }.filter { seen.insert($0.id).inserted }
+        let note = day.entries.flatMap(\.memoryKeys).compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty } ?? ""
+        return HStack(alignment: .top, spacing: 12) {
+            FootprintSnapshot(drawing: FootprintDrawing(days: [day]))
+                .frame(width: 90, height: 90).clipShape(.rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
+                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stays.count) 处停留 · \(photos.count) 张照片")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
+                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → ")).font(.subheadline).lineLimit(2)
+                }
+                if !photos.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(Array(photos.prefix(3))) { photo in
+                            photo.image(full: false).frame(width: 32, height: 32).photoFrame(radius: 5)
+                        }
+                    }
+                } else if !note.isEmpty { Text(note).font(.caption).lineLimit(1) }
+            }
+        }
+        .modifier(ItineraryPlaceNames(day: day))
+    }
+}

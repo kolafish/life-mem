@@ -1,0 +1,180 @@
+import MapKit
+import SwiftUI
+
+struct PlacesView: View {
+    let review: RouteReview
+    @Environment(\.calendar) private var calendar
+    @Environment(RoutePlaceNames.self) private var placeNames
+    @Environment(PlaceResolver.self) private var placeResolver
+    @State private var placeSearch = ""
+
+    var body: some View {
+        if review.places.isEmpty {
+            ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("停留后可查看历次到访。"))
+        } else {
+            let suggestions = PlaceSuggestions.candidates(in: review.places, calendar: calendar, category: placeNames.category(for:))
+            let query = placeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matches = review.places.sorted { $0.visits.count > $1.visits.count }.filter { place in
+                if query.isEmpty { return true }
+                let labels: [String?] = place.visitName.map { [$0] } ?? [
+                    placeNames.name(for: place.coordinate),
+                    placeResolver.label(near: place.coordinate, names: placeNames),
+                    placeResolver.cached(near: place.coordinate)?.displayName
+                ]
+                return labels.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+            }
+            List {
+                Map {
+                    ForEach(matches) { place in
+                        let suggestion = suggestions.first { $0.place.id == place.id }
+                        let title = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames) ?? "停留地点"
+                        Annotation(title, coordinate: RouteMapProjection.standard.coordinate(for: place.coordinate)) {
+                            NavigationLink {
+                                RoutePlaceReviewView(place: place, days: review.days, suggestedCategory: suggestion?.category)
+                            } label: {
+                                if let suggestion {
+                                    Label("设为" + suggestion.category.title + "？", systemImage: suggestion.category.symbol)
+                                        .font(.caption).padding(6).background(.regularMaterial, in: .capsule)
+                                } else { Image(systemName: "mappin.circle.fill").font(.title2) }
+                            }
+                            .accessibilityLabel(title)
+                        }
+                    }
+                }
+                .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
+                .frame(height: 210)
+                .listRowInsets(EdgeInsets())
+
+                if matches.isEmpty { ContentUnavailableView.search(text: query) }
+                if query.isEmpty, !suggestions.isEmpty {
+                    Section("常用地点建议") {
+                        ForEach(suggestions) { item in
+                            NavigationLink {
+                                RoutePlaceReviewView(place: item.place, days: review.days, suggestedCategory: item.category)
+                            } label: {
+                                Label {
+                                    ReviewTextRow(title: "建议设为\(item.category.title)", detail: "\(item.observedDays) 天有相符的停留")
+                                } icon: {
+                                    Image(systemName: item.category.symbol).foregroundStyle(.indigo)
+                                }
+                            }
+                            .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
+                        }
+                    }
+                }
+                Section {
+                    ForEach(matches) { place in
+                        let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
+                        let visitCount = "\(place.visits.count) 次到访"
+                        let lastVisit = "最近 \(place.mostRecentVisit.startedAt.formatted(.dateTime.year().month().day().hour().minute()))"
+                        NavigationLink {
+                            RoutePlaceReviewView(place: place, days: review.days)
+                        } label: {
+                            Label {
+                                ReviewTextRow(
+                                    title: name ?? visitCount,
+                                    detail: name == nil ? lastVisit : "\(visitCount) · \(lastVisit)"
+                                )
+                            } icon: {
+                                Image(systemName: "mappin.circle.fill").foregroundStyle(.indigo)
+                            }
+                        }
+                        .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .searchable(text: $placeSearch, prompt: "搜索地点名称或别名")
+        }
+    }
+
+}
+
+struct RoutePlaceReviewView: View {
+    let place: RoutePlace
+    let days: [RouteReviewDay]
+    var suggestedCategory: PlaceCategory? = nil
+
+    @Environment(RoutePlaceNames.self) private var placeNames
+    @Environment(PlaceResolver.self) private var placeResolver
+    @State private var namingTarget: PlaceNamingTarget?
+    @State private var expandedMap = false
+
+    var body: some View {
+        let canLookUp = place.visitName == nil && suggestedCategory == nil && namingTarget == nil
+        let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
+        let daysByDate = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
+        List {
+            Section {
+                placeMap(name, interactive: false)
+                    .frame(height: 220)
+                    .onTapGesture { expandedMap = true }
+                    .accessibilityRepresentation {
+                        Button { expandedMap = true } label: {
+                            Text("打开停留地点全屏地图").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .accessibilityIdentifier("place-map-preview")
+                    }
+                    .listRowInsets(EdgeInsets())
+                if let suggestedCategory, placeNames.category(for: place.coordinate) == nil {
+                    Button("设为\(suggestedCategory.title)") {
+                        namingTarget = PlaceNamingTarget(
+                            title: "确认地点分类", coordinate: place.coordinate, suggestedCategory: suggestedCategory
+                        )
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                }
+                Button(placeNames.name(for: place.coordinate) == nil ? "给地点命名" : "编辑地名") {
+                    namingTarget = PlaceNamingTarget(title: "停留地点", coordinate: place.coordinate)
+                }
+                .frame(minHeight: 44, alignment: .leading)
+            }
+            Section("到访记录") {
+                ForEach(place.visits.reversed()) { visit in
+                    if let day = daysByDate[visit.date] {
+                        NavigationLink {
+                            RouteDayReviewView(day: day, focus: visit.id, allowsAutomaticLookup: suggestedCategory == nil)
+                        } label: {
+                            ReviewTextRow(
+                                title: visit.startedAt.formatted(.dateTime.year().month().day().weekday(.abbreviated)),
+                                detail: visit.startedAt.formatted(.dateTime.hour().minute())
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(name ?? "停留地点")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: canLookUp))
+        .fullScreenCover(isPresented: $expandedMap) {
+            NavigationStack {
+                placeMap(name, interactive: true)
+                    .navigationTitle(name ?? "停留地点")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("返回地点") { expandedMap = false }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $namingTarget) { target in
+            PlaceNamingView(
+                target: target,
+                initialName: placeNames.name(for: target.coordinate) ?? target.suggestedCategory?.defaultName ?? placeResolver.cached(near: target.coordinate)?.displayName,
+                category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory
+            )
+        }
+    }
+
+    private func placeMap(_ name: String?, interactive: Bool) -> some View {
+        let coordinate = RouteMapProjection.standard.coordinate(for: place.coordinate)
+        return Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 500, longitudinalMeters: 500)),
+                   interactionModes: interactive ? [.pan, .zoom] : []) {
+            Marker(name ?? "停留地点", coordinate: coordinate).tint(.indigo)
+        }
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
+    }
+}
