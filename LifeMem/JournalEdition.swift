@@ -129,6 +129,7 @@ struct JournalMediaPlacement {
     private let groups: [RouteMemoryKey: [RouteReviewEntry]]
     private let picked: Set<String>
     private let includesWholeDay: Bool
+    private let dayParts: [RouteReviewEntry]
 
     init(day: RouteReviewDay, picked: RouteReviewDay) {
         let day = picked.journalLayout.flatMap {
@@ -141,6 +142,7 @@ struct JournalMediaPlacement {
         self.groups = groups
         self.picked = picked.journalKeys
         includesWholeDay = picked.journalKeys == day.journalKeys
+        dayParts = day.entries.flatMap(\.journalParts)
     }
 
     func includes(_ key: RouteMemoryKey, entry: RouteReviewEntry, taken: Date? = nil) -> Bool {
@@ -152,13 +154,15 @@ struct JournalMediaPlacement {
         // A pre-split note and untimed media may describe the entire former trip.
         // For a partial journal, only share them when the original span is covered.
         if !includesWholeDay, let anchor = key.anchor {
-            let selected = group.filter { picked.contains($0.journalKey) }.sorted { $0.startedAt < $1.startedAt }
-            if let taken {
-                guard selected.contains(where: { $0.startedAt <= taken && taken <= $0.endedAt }) else { return false }
-            } else {
-                var end = anchor.start
-                for part in selected where part.startedAt <= end { end = max(end, part.endedAt) }
-                guard end >= anchor.end else { return false }
+            let original = dayParts.filter { row in
+                (row.semanticAnchor.source == key.owner || row.memoryKeys.contains(key)) &&
+                    row.startedAt <= anchor.end && row.endedAt >= anchor.start
+            }
+            let selected = original.filter { picked.contains($0.journalKey) }
+            let complete = !original.isEmpty && original.count == selected.count &&
+                selected.contains { $0.startedAt <= anchor.start } && selected.contains { $0.endedAt >= anchor.end }
+            if !complete {
+                guard let taken, selected.contains(where: { $0.startedAt <= taken && taken <= $0.endedAt }) else { return false }
             }
         }
         if let taken, group.count > 1 {

@@ -44,6 +44,24 @@ struct RouteChecks {
         precondition(!partial.includes(oldKey, entry: attached, taken: later))
         precondition(!partial.includes(oldKey, entry: attached))
         precondition(full.includes(oldKey, entry: attached, taken: later))
+        // An explicitly attached photo can predate its entire unmodified destination.
+        let originalKey = row.memoryKey!
+        let unchanged = JournalMediaPlacement(day: both, picked: .init(date: day.date, entries: [row]))
+        precondition(unchanged.includes(originalKey, entry: row, taken: start.addingTimeInterval(-300)))
+        let lateOwner = insertRoute(context: context, start: start.addingTimeInterval(1740), samples: [
+            (0, 0.002, .walking, true), (60, 0.0024, .walking, false)
+        ])
+        defer { context.delete(lateOwner) }
+        let lateKey = RouteMemoryKey(owner: owner.id, start: start.addingTimeInterval(1740))
+        let late = RouteReviewEntry(journalKey: lateKey.value, memoryKey: lateKey, kind: .trip, followsGap: true,
+            segments: SegmentBuilder.group(sortedPoints: lateOwner.points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }),
+            endpoints: row.endpoints, stay: nil)
+        oldKey.anchor?.start = start
+        let head = row.displaying(oldKey)
+        let extended = RouteReviewDay(date: day.date, entries: [head, late, parallel])
+        let selectedTrip = JournalMediaPlacement(day: extended, picked: .init(date: day.date, entries: [head, late]))
+        precondition(selectedTrip.includes(oldKey, entry: head) &&
+                     selectedTrip.includes(oldKey, entry: head, taken: late.startedAt))
         let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
                                 coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
         var distant = stay
