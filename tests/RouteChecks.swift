@@ -74,6 +74,15 @@ struct RouteChecks {
         precondition(markers.map(\.name) == ["书店 / 球馆", "公园 / 咖啡馆"])
         let onePoint = JournalRoute(day: .init(date: day.date, entries: [fragment])) { _ in nil }
         precondition(onePoint.paths.isEmpty && onePoint.places.map(\.name) == ["记录点"])
+        precondition(onePoint.markers(at: [.zero]).first?.numbered == true)
+        let mixed = JournalRoute(day: .init(date: day.date, entries: [fragment] + legs)) { _ in nil }
+        let mixedPins = mixed.markers(at: [.zero, .zero, CGPoint(x: 2, y: 3), CGPoint(x: 50, y: 0), CGPoint(x: 90, y: 0)])
+        precondition(mixedPins.map(\.name) == ["书店 / 球馆", "公园", "咖啡馆"] && mixedPins.allSatisfy(\.numbered))
+        let distantPins = mixed.markers(at: [CGPoint(x: 120, y: 0), .zero, .zero, .zero, .zero])
+        precondition(distantPins.last?.numbered == false && distantPins.last?.places.first?.sections.contains(fragment.journalKey) == true)
+        let repeated = JournalRoute(day: .init(date: day.date, entries: [home("a", at: row.endpoints!.start, from: start, to: start),
+                                                                         home("b", at: legs.last!.endpoints!.end, from: start, to: start)])) { _ in "同名地点" }
+        precondition(repeated.markers(at: [.zero, .zero]).map(\.name) == ["同名地点"])
         var groupedTrip = legs[0]
         groupedTrip.journalLegs = legs
         groupedTrip.segments = legs.flatMap(\.segments)

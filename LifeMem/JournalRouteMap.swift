@@ -12,7 +12,10 @@ struct JournalRouteMap {
     private let base: UIImage?
     private let lines: [Line]
     private let pins: [JournalRoute.Marker]
-    let legend: String
+    private let dots: [JournalRoute.Marker]
+    var names: [String] { pins.flatMap(\.names) }
+    var legendEntries: [String] { pins.enumerated().map { "\($0.offset + 1)  \($0.element.name)" } }
+    var legend: String { legendEntries.joined(separator: "　·　") }
 
     @MainActor static func prepare(_ route: JournalRoute, size: CGSize = Self.size) async throws -> Self? {
         let project = RouteMapProjection.standard.coordinate(for:)
@@ -51,9 +54,8 @@ struct JournalRouteMap {
             return CGPoint(x: (p.x - rect.minX) / rect.width * size.width, y: (p.y - rect.minY) / rect.height * size.height)
         }
         let pins = route.markers(at: stops.map(pixel))
-        let legend = pins.enumerated().map { "\($0.offset + 1)  \($0.element.name)" }.joined(separator: "　·　")
         return Self(viewport: size, base: snapshot?.image, lines: zip(route.paths, paths).map { Line(section: $0.section, points: $1.map(pixel)) },
-                    pins: pins, legend: legend)
+                    pins: pins.filter(\.numbered), dots: pins.filter { !$0.numbered })
     }
 
     func hasPath(for section: String) -> Bool { lines.contains { $0.section == section && $0.points.count > 1 } }
@@ -108,8 +110,18 @@ struct JournalRouteMap {
                     ink.stroke()
                 }
             }
+            var dotRects: [CGRect] = []
+            for dot in dots {
+                let active = section.map { key in dot.places.contains { $0.sections.contains(key) } } ?? false
+                let radius: CGFloat = active ? 4 : 2.5
+                let rect = CGRect(x: dot.point.x - radius, y: dot.point.y - radius, width: 2 * radius, height: 2 * radius)
+                dotRects.append(rect.insetBy(dx: -1, dy: -1))
+                JournalPalette.accent.withAlphaComponent(active ? 1 : 0.45).setFill()
+                UIBezierPath(ovalIn: rect).fill()
+            }
             var labels: [CGRect] = []
             let markerRects = pins.map { CGRect(x: $0.point.x - 8, y: $0.point.y - 8, width: 16, height: 16) }
+            let occupied = markerRects + dotRects
             for (index, pin) in pins.enumerated() {
                 let rect = markerRects[index]
                 let active = section.map { key in pin.places.contains { $0.sections.contains(key) } } ?? true
@@ -128,7 +140,7 @@ struct JournalRouteMap {
                 let width = ceil(name.size(withAttributes: labelAttrs).width) + 8
                 for x in [rect.maxX + 2, rect.minX - width - 2] {
                     let label = CGRect(x: x, y: rect.midY - 8, width: width, height: 16)
-                    if box.contains(label) && !(labels + markerRects).contains(where: { $0.intersects(label) }) {
+                    if box.contains(label) && !occupied.contains(where: { $0.intersects(label) }) && !labels.contains(where: { $0.intersects(label) }) {
                         UIColor.white.withAlphaComponent(0.9).setFill()
                         UIBezierPath(roundedRect: label, cornerRadius: 4).fill()
                         name.draw(at: CGPoint(x: x + 4, y: label.minY + 1), withAttributes: labelAttrs)
