@@ -96,6 +96,20 @@ struct JournalEdition: Codable, Equatable {
     }
 
     func source(for day: RouteReviewDay) -> RouteReviewDay {
+        if let archive = day.archiveFallback, let selected {
+            if let selectedIntervals {
+                let parts = day.entries.flatMap(\.journalParts)
+                if selectedIntervals.contains(where: { anchor in
+                    !parts.contains { $0.semanticAnchor == anchor }
+                }) {
+                    let former = archive.day(day.date)
+                    if selected.isSubset(of: former.journalKeys) { return former }
+                }
+            } else {
+                let former = archive.day(day.date)
+                return source(for: former)
+            }
+        }
         guard let layout = earlierLayout else { return day }
         let timeline = day.earlierTimelines[layout] ?? day.earlierTimelines[.intermediate]
         return timeline?.day(day.date) ?? day

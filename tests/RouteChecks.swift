@@ -2651,10 +2651,10 @@ struct RouteChecks {
             try send(780, 0.00085)
             try send(810, 0.00145)
             let routes = try store.mainContext.fetch(FetchDescriptor<RecordedRoute>())
-            let day = RouteReview(routes: routes, calendar: .current).days[0]
+            let day = RouteReview(archive: routes, visits: [], calendar: .current).days[0]
             precondition(routes.count == 1 && routes[0].points.compactMap(\.resumedAfterStationaryPause) == [systemPause])
             precondition(day.entries.map(\.kind) == (systemPause ? [.trip, .visit, .trip] : [.trip]))
-            precondition(day.gaps.count == (systemPause ? 0 : 1))
+            precondition(day.gaps.isEmpty)
         }
     }
 
@@ -3130,7 +3130,7 @@ struct RouteChecks {
         try send(0, 0)
         try send(8, 0.00002)
         try send(9, 0.002, accuracy: 90)
-        precondition(trips.route == nil)
+        precondition(trips.route?.pointCount == 1)
         try send(30, 0.00035)
         let first = trips.route!
         precondition(first.pointCount == 2 && first.startedAt == start && first.distanceMeters > 25)
@@ -3155,7 +3155,7 @@ struct RouteChecks {
         for t in stride(from: 810, through: 1320, by: 30) { try send(t, 0.0016) }
         precondition(!first.isFinished && trips.route?.id == first.id)
         let saved = try context.fetch(FetchDescriptor<RecordedRoute>())
-        precondition(saved.count == 1 && !RouteReview(routes: saved, calendar: .current).days.isEmpty)
+        precondition(saved.count == 1 && !RouteReview(archive: saved, visits: [], calendar: .current).days.isEmpty)
         try send(1500, 0.002)
         try send(1530, 0.0024)
         let stale = trips.route!
@@ -3331,12 +3331,12 @@ struct RouteChecks {
 
             let reader = ModelContext(store)
             let routes = try reader.fetch(FetchDescriptor<RecordedRoute>())
-            let review = RouteReview(routes: routes, calendar: .current)
-            let index = RouteSummary(records: routes.map { RouteReview.summaryRecord(for: $0, calendar: .current) })
+            let review = RouteReview(archive: routes, visits: [], calendar: .current)
+            let index = RouteSummary(review: review)
             let entries = review.days.flatMap(\.entries)
             let hasVisit = shop && !inVehicle && !distantSignalLoss
             let expected = hasVisit ? 2 : 1
-            precondition(routes.count == expected && review.journeys.count == expected && index.journeys.count == expected,
+            precondition(routes.count == 1 && review.journeys.count == expected && index.journeys.count == expected,
                          "shop=\(shop) paused=\(paused) latePause=\(latePause) restore=\(restore) raw=\(routes.count) cards=\(entries.map(\.kind))")
             precondition(entries.map(\.kind) == (hasVisit ? [.trip, .visit, .trip] : [.trip]))
             if hasVisit {
@@ -3700,8 +3700,8 @@ struct RouteChecks {
             try send(240, 0.0104)
             try send(270, 0.015)
             let secondRoute = recorder.route!
-            precondition(secondRoute.id != firstRoute.id && secondRoute.previousAutomaticRouteID == firstRoute.id)
-            let joined = RouteReview(routes: [secondRoute, firstRoute], calendar: calendar)
+            precondition(secondRoute.id != firstRoute.id && secondRoute.previousAutomaticRouteID == nil)
+            let joined = RouteReview(archive: [secondRoute, firstRoute], visits: [], calendar: calendar)
             precondition(joined.days[0].entries.map(\.kind) == [.trip] && joined.journeys.count == 1 && joined.days[0].gaps.isEmpty)
             // Explicit user stop (`end()`) clears automaticPauseAt and does not link a later route.
             try recorder.end()
@@ -3754,7 +3754,7 @@ struct RouteChecks {
         try send(60, 0.005, paused: true)
         try send(60 + SegmentBuilder.minimumPausedVisitDuration + 60, 0.0051)
         try send(60 + SegmentBuilder.minimumPausedVisitDuration + 90, 0.01)
-        precondition(firstID != nil && trips.route?.id != firstID && trips.route?.previousAutomaticRouteID == firstID)
+        precondition(firstID != nil && trips.route?.id == firstID && trips.route?.previousAutomaticRouteID == nil)
 
         // 9. Legacy custom journal on the second day of a midnight-crossing driving chain separated by
         // 44-45 minutes still pulls linked earlier legs—even when the first leg ends with a 35-minute

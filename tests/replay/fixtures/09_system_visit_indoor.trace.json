@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "timeZone": "Asia/Shanghai",
+  "routes": [
+    {
+      "id": "08000000-0000-4000-8000-000000000001",
+      "startedAt": "2026-01-20T13:00:00Z",
+      "isAutomatic": true,
+      "isFinished": true,
+      "points": [
+        {
+          "t": "2026-01-20T13:00:00Z",
+          "lat": 0,
+          "lon": 0.0,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": true,
+          "run": true
+        },
+        {
+          "t": "2026-01-20T13:01:00Z",
+          "lat": 0,
+          "lon": 0.002,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:02:00Z",
+          "lat": 0,
+          "lon": 0.004,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:03:00Z",
+          "lat": 0,
+          "lon": 0.006,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:04:00Z",
+          "lat": 0,
+          "lon": 0.008,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:05:00Z",
+          "lat": 0,
+          "lon": 0.01,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:06:00Z",
+          "lat": 0,
+          "lon": 0.012,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        }
+      ]
+    },
+    {
+      "id": "08000000-0000-4000-8000-000000000002",
+      "startedAt": "2026-01-20T13:51:00Z",
+      "isAutomatic": true,
+      "isFinished": true,
+      "points": [
+        {
+          "t": "2026-01-20T13:51:00Z",
+          "lat": 0,
+          "lon": 0.028,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": true,
+          "run": true
+        },
+        {
+          "t": "2026-01-20T13:52:00Z",
+          "lat": 0,
+          "lon": 0.026000000000000002,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:53:00Z",
+          "lat": 0,
+          "lon": 0.024,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:54:00Z",
+          "lat": 0,
+          "lon": 0.022,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:55:00Z",
+          "lat": 0,
+          "lon": 0.02,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:56:00Z",
+          "lat": 0,
+          "lon": 0.018000000000000002,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        },
+        {
+          "t": "2026-01-20T13:57:00Z",
+          "lat": 0,
+          "lon": 0.016,
+          "acc": 8,
+          "mode": "automotive",
+          "newSegment": false,
+          "run": false
+        }
+      ]
+    }
+  ],
+  "visits": [
+    {
+      "arrival": "2026-01-20T13:06:00Z",
+      "departure": "2026-01-20T13:51:00Z",
+      "lat": 0,
+      "lon": 0.02,
+      "acc": 50,
+      "receivedAt": "2026-01-20T13:52:00Z"
+    }
+  ]
+}

@@ -39,6 +39,7 @@ struct RouteReviewEntry: Identifiable {
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
+    var sourceRoutes: Set<UUID> = []
     var additionalMemoryKeys: [RouteMemoryKey] = []
     var memoryKeys: [RouteMemoryKey] { [memoryKey].compactMap { $0 } + additionalMemoryKeys }
 
@@ -150,6 +151,7 @@ struct RouteReviewDay: Identifiable {
     let date: Date
     let entries: [RouteReviewEntry]
     var gaps: [TimelineGap] = []
+    var archiveFallback: LegacyJournalTimeline?
     var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
     var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
     var journalLayout: EarlierRouteLayout?
@@ -176,7 +178,10 @@ struct RouteReviewDay: Identifiable {
     }
 
     func retainedContent(for layout: EarlierRouteLayout) -> (day: RouteReviewDay, fullDay: RouteReviewDay)? {
-        guard let keys = retainedKeys[layout], !keys.isEmpty, let fullDay = earlierTimelines[layout]?.day(date) else { return nil }
+        guard let keys = retainedKeys[layout], !keys.isEmpty else { return nil }
+        let former = archiveFallback?.day(date)
+        let fullDay = earlierTimelines[layout]?.day(date) ?? former?.earlierTimelines[layout]?.day(date) ?? former
+        guard let fullDay else { return nil }
         let entries = fullDay.entries.filter { $0.memoryKey.map { keys.contains($0.value) } == true }
         return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries), fullDay)
     }
@@ -339,6 +344,7 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
+    var semanticOwner: UUID?
     var attachedMemoryValues: [String]?
     var fullAnchor: MemoryAnchor?
     private let position: StoredCoordinate

@@ -147,6 +147,22 @@ enum VisitCorrection {
                       in context: ModelContext) throws {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
+        if let id = stay.semanticOwner, let anchor = stay.fullAnchor {
+            let route = try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })).first
+            let systemVisit = route == nil ? try context.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first : nil
+            guard route != nil || systemVisit != nil else { throw Failure.sourceUnavailable }
+            if ignore {
+                try releasePhotos(for: RouteMemoryKey(owner: id, start: anchor.start), also: stay.attachedMemoryValues,
+                                  remove: removePhotos, in: context)
+            }
+            try saveDecision(for: stay, owner: route, systemVisit: systemVisit, previous: nil, name: savedName,
+                             decision: ignore ? "ignored" : "confirmed", in: context)
+            route?.visitRevision = UUID()
+            systemVisit?.editRevision = UUID()
+            try context.save()
+            NotificationCenter.default.post(name: .routeMemoriesChanged, object: context.container)
+            return
+        }
         let route: RecordedRoute
         if stay.isInferred == true, stay.sourceArrivalID != nil {
             let id = stay.visitID
@@ -186,12 +202,14 @@ enum VisitCorrection {
         try context.save()
     }
 
-    static func saveDecision(for stay: StayEvent, owner: RecordedRoute, previous: UUID?, name: String?,
+    static func saveDecision(for stay: StayEvent, owner: RecordedRoute?, systemVisit: RecordedVisit? = nil, previous: UUID?, name: String?,
                              decision: String, in context: ModelContext) throws {
         let anchor = stay.fullAnchor ?? MemoryAnchor(start: stay.startedAt, end: stay.endedAt,
                                                      kind: .stay, coordinate: StoredCoordinate(stay.coordinate))
-        let ownerID = owner.id
-        let query = FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.owner?.id == ownerID && $0.stayDecision != nil })
+        guard let ownerID = owner?.id ?? systemVisit?.id else { throw Failure.sourceUnavailable }
+        let query = FetchDescriptor<RouteMemory>(predicate: #Predicate {
+            ($0.owner?.id == ownerID || $0.systemVisit?.id == ownerID) && $0.stayDecision != nil
+        })
         let existing = try context.fetch(query).compactMap { record -> (RouteMemory, Double)? in
             guard let score = record.anchor?.overlap(with: anchor) else { return nil }
             return (record, score)
@@ -203,6 +221,7 @@ enum VisitCorrection {
                 try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })).first
             }
             record = RouteMemory(key: "decision/" + UUID().uuidString, owner: owner, previous: other)
+            record.systemVisit = systemVisit
             context.insert(record)
         }
         record.anchor = anchor
@@ -297,9 +316,13 @@ struct RouteMemoryKey: Hashable {
             else { throw VisitCorrection.Failure.sourceUnavailable }
             return result
         }
-        let owner = try route(self.owner)
+        let ownerID = self.owner
+        let owner = try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == ownerID })).first
+        let visit = owner == nil ? try context.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == ownerID })).first : nil
+        guard owner != nil || visit != nil else { throw VisitCorrection.Failure.sourceUnavailable }
         let previous = try previous.map(route)
         let memory = RouteMemory(key: value, owner: owner, previous: previous)
+        memory.systemVisit = visit
         memory.anchor = anchor
         context.insert(memory)
         return memory
@@ -320,6 +343,7 @@ final class RouteMemory {
     var anchorKind: String?
     var anchorLatitude: Double?
     var anchorLongitude: Double?
+    var systemVisit: RecordedVisit?
     var stayDecision: String?
     var customName: String?
 
@@ -340,8 +364,8 @@ final class RouteMemory {
     }
 
     var anchoredKey: RouteMemoryKey? {
-        guard let owner, let anchor else { return nil }
-        return RouteMemoryKey(owner: owner.id, value: key, previous: previous?.id, anchor: anchor)
+        guard let id = owner?.id ?? systemVisit?.id, let anchor else { return nil }
+        return RouteMemoryKey(owner: id, value: key, previous: previous?.id, anchor: anchor)
     }
     @Relationship(deleteRule: .cascade, inverse: \MemoryPhoto.memory)
     var photos: [MemoryPhoto]?
@@ -368,7 +392,7 @@ final class RouteMemory {
         return try writer.fetch(descriptor).first
     }
 
-    init(key: String, owner: RecordedRoute, previous: RecordedRoute?) {
+    init(key: String, owner: RecordedRoute?, previous: RecordedRoute?) {
         self.key = key
         self.owner = owner
         self.previous = previous
@@ -503,6 +527,9 @@ struct VisitMonitoringPeriod {
 
 @Model
 final class RecordedVisit {
+    var editRevision: UUID?
+    @Relationship(deleteRule: .cascade, inverse: \RouteMemory.systemVisit)
+    var memories: [RouteMemory]?
     var id: UUID
     var arrivalDate: Date?
     var departureDate: Date?

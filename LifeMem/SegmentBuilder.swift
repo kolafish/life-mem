@@ -803,3 +803,119 @@ enum SegmentBuilder {
         return points[end - 1].timestamp.timeIntervalSince(points[start].timestamp) >= minimumVisitDuration ? end : nil
     }
 }
+
+extension SegmentBuilder {
+    struct StayEvidence<ID: Hashable> {
+        let id: ID
+        let start: Date
+        let end: Date
+        let coordinate: CLLocationCoordinate2D
+        var inferred = true
+    }
+
+    struct ResumeEvent<ID: Hashable> {
+        let point: ID
+        let stationary: Bool
+    }
+
+    enum Episode<ID: Hashable> {
+        case stay(StayEvidence<ID>, [LocationPoint<ID>])
+        case move([LocationPoint<ID>])
+    }
+
+    /// Storage containers carry ownership only. All evidence uses one ordered time axis.
+    static func segment<ID>(points raw: [LocationPoint<ID>], visits: [StayEvidence<ID>],
+                            events: [ResumeEvent<ID>]) -> [Episode<ID>] {
+        let points = cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
+        let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
+        var candidates: [StayEvidence<ID>] = []
+        let clusters = timelineSlices(points, automatic: true, namedVisitStarts: [], usesStopgapRules: true,
+                                      didCoalesceStays: {}, protects: { _, _ in false })
+        for cluster in clusters {
+            let slices: [Slice<ID>]
+            if case .move(let remaining) = cluster {
+                slices = indoorStays(in: remaining, usesStopgapRules: true).flatMap { slice in
+                    if case .move(let part) = slice {
+                        return intermediateStops(in: part, usesStopgapRules: true, keeps: { _ in false })
+                    }
+                    return [slice]
+                }
+            } else { slices = [cluster] }
+            for slice in slices {
+                guard let site = slice.visitCoordinate, let a = slice.points.first, let b = slice.points.last else { continue }
+                let inferred: Bool
+                if case .pausedStay = slice { inferred = true } else { inferred = false }
+                candidates.append(.init(id: a.id, start: a.timestamp, end: b.timestamp, coordinate: site, inferred: inferred))
+            }
+        }
+
+        for i in points.indices.dropFirst() {
+            let left = points[i - 1], right = points[i]
+            let seconds = right.timestamp.timeIntervalSince(left.timestamp)
+            guard seconds >= minimumVisitDuration && seconds <= ArrivalMotion.maximumResumption else { continue }
+            let driving = seconds >= 3600 && (
+                ArrivalMotion.adjacent(in: points[..<i].reversed(), from: left).mode == .automotive ||
+                ArrivalMotion.adjacent(in: points[i...], from: right).mode == .automotive)
+            let radius: Double = driving ? 220
+                : seconds >= 10800 ? 160 : ArrivalMotion.resumptionRadius
+            guard left.fix.distance(from: right.fix) <= radius else { continue }
+            let arriving = ArrivalMotion.adjacent(in: points[..<i].reversed(), from: left)
+            let leaving = ArrivalMotion.adjacent(in: points[i...], from: right)
+            let returned = ArrivalMotion.reversesTravel(arriving: points[..<i], arrivalEdge: left,
+                                                       leaving: points[i...], departureEdge: right, at: left.fix)
+            let pedestrianEdge = (left.mode == .stationary || left.mode == .walking || right.mode == .walking) &&
+                !(arriving.includesDriving && leaving.includesDriving)
+            let observedStop = resumed[right.id] != false &&
+                (pedestrianEdge || ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: left.fix) || returned)
+            guard observedStop || seconds >= minimumPausedVisitDuration else { continue }
+            candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate))
+        }
+        // Closed system visits have explicit boundaries. GPS candidates at a different
+        // site cannot displace a system event through an earlier start time.
+        candidates.removeAll { candidate in
+            visits.contains { system in
+                system.start < candidate.end && candidate.start < system.end &&
+                    candidate.coordinate.location.distance(from: system.coordinate.location) > stayRadius
+            }
+        }
+        candidates += visits
+        candidates.sort { $0.start == $1.start ? $0.end > $1.end : $0.start < $1.start }
+        var stays: [StayEvidence<ID>] = []
+        var probe = 0
+        for candidate in candidates where candidate.end > candidate.start {
+            if let last = stays.last {
+                while probe < points.count && points[probe].timestamp <= last.end { probe += 1 }
+                let samePlace = last.coordinate.location.distance(from: candidate.coordinate.location) <= stayRadius
+                var nearby = samePlace
+                var index = probe
+                while nearby, index < points.count, points[index].timestamp < candidate.start {
+                    let point = points[index]
+                    nearby = point.mode != .automotive &&
+                        last.coordinate.location.distance(from: point.fix) <= stayRadius
+                    index += 1
+                }
+                let interval = candidate.start.timeIntervalSince(last.end)
+                let interruptedAtSite = last.inferred && candidate.inferred && interval < minimumPausedVisitDuration
+                if nearby, interval < minimumVisitDuration || interruptedAtSite {
+                    stays[stays.count - 1] = .init(id: last.id, start: last.start, end: max(last.end, candidate.end),
+                                                  coordinate: last.coordinate, inferred: last.inferred && candidate.inferred)
+                    continue
+                }
+                if candidate.start < last.end { continue }
+            }
+            stays.append(candidate)
+        }
+        var episodes: [Episode<ID>] = []
+        var index = 0
+        for stay in stays {
+            let before = index
+            while index < points.count && points[index].timestamp < stay.start { index += 1 }
+            if before < index { episodes.append(.move(Array(points[before..<index]))) }
+            let first = index
+            while index < points.count && points[index].timestamp <= stay.end { index += 1 }
+            episodes.append(.stay(stay, Array(points[first..<index])))
+        }
+        if index < points.count { episodes.append(.move(Array(points[index...]))) }
+        return episodes
+    }
+}

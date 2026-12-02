@@ -311,7 +311,7 @@ extension TripReplay {
 
     @MainActor
     static func predict(_ trace: ReplayTrace) throws -> PredictedTimeline {
-        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
+        let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self, RecordedVisit.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         var observed: [DateInterval] = []
@@ -347,7 +347,13 @@ extension TripReplay {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: trace.timeZone) ?? .current
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt)]))
-        let review = RouteReview(routes: routes, calendar: calendar)
+        var visits = [RecordedVisit]()
+        for item in trace.visits ?? [] {
+            if let visit = try RecordedVisit.receive(arrival: item.arrival ?? .distantPast, departure: item.departure ?? .distantFuture,
+                coordinate: .init(latitude: item.lat, longitude: item.lon), accuracy: item.acc, receivedAt: item.receivedAt,
+                sessionStart: .distantPast, in: context) { visits.append(visit) }
+        }
+        let review = RouteReview(archive: routes, visits: visits, calendar: calendar)
 
         var items: [PredictedTimeline.Item] = []
         var gapKeys = Set<String>()

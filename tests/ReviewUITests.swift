@@ -360,6 +360,32 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.exists, app.debugDescription)
     }
 
+    func testSystemVisitWithoutGPSCanBeNamedAndReopened() {
+        let app = launch(fixture: "system-only-visit")
+        func openDay() {
+            app.tabBars.buttons["回顾"].tap()
+            let day = app.buttons.matching(identifier: "review-day").firstMatch
+            XCTAssertTrue(day.waitForExistence(timeout: 8))
+            day.tap()
+        }
+        openDay()
+        let row = app.buttons.matching(identifier: "timeline-entry").firstMatch
+        XCTAssertTrue(revealTimelineControl(row, in: app))
+        row.tap()
+        let rename = app.buttons["只改这次地点"]
+        XCTAssertTrue(revealTimelineControl(rename, in: app))
+        rename.tap()
+        let alert = app.alerts["只改这次地点"]
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText("Test venue")
+        alert.buttons["保存"].tap()
+        app.terminate()
+        app.launch()
+        openDay()
+        let named = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "label CONTAINS %@", "Test venue")).firstMatch
+        XCTAssertTrue(revealTimelineControl(named, in: app))
+    }
+
     func testConfirmPossibleStopFromReview() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()

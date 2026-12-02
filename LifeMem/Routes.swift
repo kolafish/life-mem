@@ -53,6 +53,48 @@ final class RouteReviewCache {
     private var snapshot: RouteReview?
     private var dayNeighbors: (date: Date, revision: RouteReviewRevision, owners: Set<UUID>)?
 
+    private var archiveKey: RouteReviewRevision?
+    struct VisitVersion: Hashable {
+        let id: UUID
+        let received: Date
+        let revision: UUID?
+
+        init(_ visit: RecordedVisit) {
+            id = visit.id
+            received = visit.receivedAt
+            revision = visit.editRevision
+        }
+    }
+    private var visitVersions: [VisitVersion] = []
+    private var archiveSnapshot: RouteReview?
+
+    func archiveDay(routes: [RecordedRoute], visits: [RecordedVisit], date: Date, calendar: Calendar) -> RouteReview {
+        let day = calendar.dateInterval(of: .day, for: date)!
+        let start = day.start.addingTimeInterval(-ArrivalMotion.maximumResumption)
+        let end = day.end.addingTimeInterval(ArrivalMotion.maximumResumption)
+        let inside = routes.filter { start <= $0.startedAt && $0.startedAt < end }
+        let outside = routes.filter { $0.startedAt < start || $0.startedAt >= end }
+        let revision = RouteReviewRevision(calendar: calendar, routes: outside)
+        if dayNeighbors?.date != day.start || dayNeighbors?.revision != revision {
+            let ids = try? adjacentOwners(in: outside, from: start, to: end, calendar: calendar)
+            dayNeighbors = (day.start, revision, ids ?? Set(outside.map(\.id)))
+        }
+        let subset = inside + outside.filter { dayNeighbors?.owners.contains($0.id) == true }
+        let nearby = visits.filter { ($0.arrivalDate ?? $0.receivedAt) <= end && ($0.departureDate ?? $0.receivedAt) >= start }
+        return archive(routes: subset, visits: nearby, calendar: calendar)
+    }
+
+    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar) -> RouteReview {
+        let key = RouteReviewRevision(calendar: calendar, routes: routes)
+        let versions = visits.map(VisitVersion.init)
+        if archiveKey == key, versions == visitVersions, let archiveSnapshot { return archiveSnapshot }
+        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar)
+        archiveKey = key
+        visitVersions = versions
+        archiveSnapshot = result
+        return result
+    }
+
     func review(routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
         let current = RouteReviewRevision(calendar: calendar, routes: routes)
         if revision == current, let snapshot { return snapshot }
@@ -85,7 +127,7 @@ final class RouteReviewCache {
         let included = Set(subset.map(\.id))
         let linked = Set(subset.compactMap(\.previousAutomaticRouteID)).subtracting(included)
         subset += outside.filter { linked.contains($0.id) }
-        return review(routes: includingLinkedRecords(of: subset, in: routes, calendar: calendar), calendar: calendar)
+        return review(routes: legacyOwners(of: subset, among: routes), calendar: calendar)
     }
 
     /// A route can start well before its first usable fix. Bound the lookup with actual
@@ -159,74 +201,33 @@ final class RouteReviewCache {
 
     func detail(for route: RecordedRoute, among routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
         let source = RouteReview.contribution(for: route, calendar: calendar)
-        let related = includingLinkedRecords(of: [route], in: routes, calendar: calendar)
+        let related = legacyOwners(of: [route], among: routes)
         guard related.count > 1 else { return RouteReview(contributions: [source], calendar: calendar) }
         let context = related.map { $0.id == route.id ? source : RouteReview.contribution(for: $0, calendar: calendar) }
         return RouteReview(contributions: [source], calendar: calendar, keyContext: context)
     }
 
-    private func includingLinkedRecords(of subset: [RecordedRoute], in routes: [RecordedRoute], calendar: Calendar) -> [RecordedRoute] {
-        var included = subset
+    // Only the frozen layout reader uses historical ownership links. Load its connected
+    // records once and let the historical projection resolve all versions of the rows.
+    private func legacyOwners(of selected: [RecordedRoute], among routes: [RecordedRoute]) -> [RecordedRoute] {
         let known = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
-        let successors = Dictionary(grouping: routes.compactMap { route in route.previousAutomaticRouteID.map { ($0, route) } }, by: { $0.0 })
-        var ids = Set(included.map(\.id))
-        selectCalendar(calendar)
-        func contribution(_ route: RecordedRoute) -> RouteReview.Contribution {
-            let version = RouteReviewRevision.RouteVersion(route)
-            if let existing = contributions[version] { return existing }
-            let result = RouteReview.contribution(for: route, calendar: calendar, keepsTodaySlices: keepsTodaySlices)
-            contributions[version] = result
-            return result
-        }
-        var earlierBoundaries: [UUID: [EarlierRouteLayout: AutomaticVisitBoundary?]] = [:]
-        func earlierBoundary(_ route: RecordedRoute, layout: EarlierRouteLayout) -> AutomaticVisitBoundary? {
-            let source = contribution(route)
-            let effective: EarlierRouteLayout = source.earlierLayouts[layout] != nil ? layout : .intermediate
-            if let cached = earlierBoundaries[route.id]?[effective] { return cached }
-            let boundary = source.earlierLayouts[effective]?().boundary ?? source.boundary
-            earlierBoundaries[route.id, default: [:]][effective] = boundary
-            return boundary
-        }
-        func continues(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
-            guard let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary else { return false }
-            if headBoundary.continuesDrive(from: tailBoundary) { return true }
-            guard headBoundary.couldContinueDrive(from: tailBoundary) else { return false }
-            return EarlierRouteLayout.allCases.contains { layout in
-                guard let earlierHead = earlierBoundary(head, layout: layout),
-                      let earlierTail = earlierBoundary(tail, layout: layout) else { return false }
-                return earlierHead.continuesDrive(from: earlierTail, usesStopgapRules: false)
+        var neighbors: [UUID: [UUID]] = [:]
+        for route in routes {
+            if let previous = route.previousAutomaticRouteID {
+                neighbors[route.id, default: []].append(previous)
+                neighbors[previous, default: []].append(route.id)
             }
         }
-        func linksPausedBoundary(_ head: RecordedRoute, after tail: RecordedRoute) -> Bool {
-            guard tail.endedAtRest == true,
-                  let headBoundary = contribution(head).boundary, let tailBoundary = contribution(tail).boundary,
-                  headBoundary.session == tailBoundary.session else { return false }
-            if headBoundary.initialPause != nil || tailBoundary.finalPause != nil { return true }
-            guard (0...ArrivalMotion.maximumResumption).contains(headBoundary.start.timeIntervalSince(tailBoundary.end)),
-                  headBoundary.startsWithVisit || tailBoundary.endsWithVisit else { return false }
-            return EarlierRouteLayout.allCases.contains { layout in
-                earlierBoundary(head, layout: layout)?.initialPause != nil ||
-                    earlierBoundary(tail, layout: layout)?.finalPause != nil
+        var result = selected
+        var seen = Set(selected.map(\.id))
+        var i = 0
+        while i < result.count {
+            for id in neighbors[result[i].id, default: []] where seen.insert(id).inserted {
+                if let route = known[id] { result.append(route) }
             }
+            i += 1
         }
-        var index = included.startIndex
-        while index < included.endIndex {
-            let next = included[index]
-            index += 1
-            // A downstream stop can change the shared owner of an earlier driving leg.
-            if let following = successors[next.id] {
-                for (_, route) in following where !ids.contains(route.id) && continues(route, after: next) {
-                    ids.insert(route.id)
-                    included.append(route)
-                }
-            }
-            guard let id = next.previousAutomaticRouteID, !ids.contains(id), let previous = known[id],
-                  continues(next, after: previous) || linksPausedBoundary(next, after: previous)
-            else { continue }
-            ids.insert(id)
-            included.append(previous)
-        }
-        return included
+        return result
     }
 
     func summaries(
@@ -348,6 +349,7 @@ struct RouteReview {
                         return nil
                     }
                     var entry = entry
+                    entry.sourceRoutes.insert(contribution.routeID)
                     if let key = entry.memoryKey, let shared = sharedKeys[key] { entry.memoryKey = shared }
                     if let ends = entry.endpoints {
                         entry.endpoints = edges.names(for: contribution.boundary, endpoints: ends,
@@ -434,6 +436,10 @@ struct RouteReview {
     /// Resolve once for the full observation, even when several days or drive legs share it.
     static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay]) -> [RouteReviewDay] {
         let parts = days.flatMap(\.entries).flatMap(\.journalParts)
+        var owners: [RouteMemoryKey: Set<UUID>] = [:]
+        for part in parts {
+            if let key = part.memoryKey { owners[key, default: []].formUnion(part.sourceRoutes) }
+        }
         var spans: [RouteMemoryKey: [MemoryAnchor]] = [:]
         for part in parts {
             if let key = part.memoryKey { spans[key, default: []].append(part.semanticAnchor) }
@@ -443,7 +449,7 @@ struct RouteReview {
             guard let anchor = memory.anchor else { continue }
             var best: (key: RouteMemoryKey, seconds: Double)?
             for (key, intervals) in spans {
-                guard key.owner == memory.owner || intervals.contains(where: { $0.source == memory.owner }) else { continue }
+                guard key.owner == memory.owner || owners[key]?.contains(memory.owner) == true || intervals.contains(where: { $0.source == memory.owner }) else { continue }
                 let scores = intervals.compactMap { anchor.overlap(with: $0) }
                 guard !scores.isEmpty else { continue }
                 let score = scores.reduce(0, +)
@@ -490,9 +496,123 @@ struct RouteReview {
         let bound = Set(attached.values.flatMap { $0 }.map(\.value))
         return days.map { day in
             RouteReviewDay(date: day.date, entries: day.entries.map(bind), gaps: day.gaps,
-                           earlierTimelines: day.earlierTimelines, retainedKeys: day.retainedKeys.mapValues { $0.subtracting(bound) },
+                           archiveFallback: day.archiveFallback, earlierTimelines: day.earlierTimelines, retainedKeys: day.retainedKeys.mapValues { $0.subtracting(bound) },
                            journalLayout: day.journalLayout)
         }
+    }
+
+    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar) {
+        // Manual recordings have explicit starts and stops and may overlap one another.
+        let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
+        let automatic = routes.filter { $0.isAutomatic == true }
+        let points = automatic.flatMap(\.points)
+        let owners = Dictionary(uniqueKeysWithValues: points.compactMap { point in
+            point.route.map { (point.persistentModelID, $0.id) }
+        })
+        var annotations = [RouteMemoryKey]()
+        var unanchored = Set<String>()
+        var choices = [RecordedRoute.StayDecision]()
+        var savedGaps = [TimelineGap]()
+        for route in automatic {
+            let data = route.annotations()
+            annotations += data.anchored
+            unanchored.formUnion(data.keys.subtracting(data.anchored.map(\.value)).subtracting(data.gaps.map { $0.key.value }))
+            choices += data.decisions
+            savedGaps += data.gaps
+        }
+        typealias Evidence = SegmentBuilder.StayEvidence<PersistentIdentifier>
+        let visits: [Evidence] = systemVisits.compactMap { visit in
+            guard let start = visit.arrivalDate, let end = visit.departureDate, end > start else { return nil }
+            return .init(id: visit.persistentModelID, start: start, end: end,
+                         coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), inferred: false)
+        }
+        for visit in systemVisits {
+            for memory in visit.memories ?? [] {
+                if let value = memory.stayDecision, let anchor = memory.anchor {
+                    choices.append(.init(anchor: anchor, value: value, name: memory.customName, previous: nil))
+                } else if let key = memory.anchoredKey { annotations.append(key) }
+            }
+        }
+        let ordered = points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+        let events = ordered.compactMap { point in
+            point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
+        }
+        let episodes = SegmentBuilder.segment(points: ordered, visits: visits, events: events)
+        var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
+        var allVisits = manual.places.flatMap(\.visits)
+        var journeys = manual.journeys
+        var windows: [DateInterval] = []
+        var decisions: [PersistentIdentifier: ResolvedVisitGaps.VisitDecision] = [:]
+        var spans: [TimelineGap.Span] = []
+        for route in automatic {
+            spans += TimelineGap.Span.continuous(route.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)[...], route: route.id)
+        }
+        for (index, episode) in episodes.enumerated() {
+            switch episode {
+            case let .stay(evidence, samples):
+                let anchor = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay,
+                                          coordinate: StoredCoordinate(evidence.coordinate))
+                windows.append(.init(start: evidence.start, end: evidence.end))
+                let choice = choices.compactMap { choice in anchor.overlap(with: choice.anchor).map { (choice, $0) } }
+                    .max { $0.1 < $1.1 }?.0
+                if choice?.value == "ignored" { decisions[evidence.id] = .ignored; continue }
+                var visit = RouteVisit(id: evidence.id, date: calendar.startOfDay(for: evidence.start),
+                                       startedAt: evidence.start, endedAt: evidence.end, coordinate: evidence.coordinate)
+                visit.isConfirmed = !evidence.inferred || choice?.value == "confirmed"
+                visit.visitName = choice?.name
+                if visit.isConfirmed { allVisits.append(visit) }
+                let owner = samples.first.flatMap { owners[$0.id] } ?? systemVisits.first { $0.persistentModelID == evidence.id }?.id
+                let key = owner.map { RouteMemoryKey(owner: $0, start: evidence.start) }
+                for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
+                    stay.isInferred = evidence.inferred
+                    stay.isCandidate = !visit.isConfirmed
+                    stay.semanticOwner = owner
+                    stay.fullAnchor = anchor
+                    rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
+                        memoryKey: key, sourceRoutes: Set(samples.compactMap { owners[$0.id] }), kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
+                }
+                decisions[evidence.id] = .visit(evidence.start)
+            case let .move(samples):
+                guard let first = samples.first, let owner = owners[first.id] else { continue }
+                func edge(_ i: Int, first: Bool) -> LocationPoint<PersistentIdentifier>? {
+                    guard episodes.indices.contains(i), case let .stay(_, content) = episodes[i] else { return nil }
+                    return first ? content.first : content.last
+                }
+                let leading = edge(index - 1, first: false)
+                let trailing = edge(index + 1, first: true)
+                let segments = SegmentBuilder.group(sortedPoints: samples, inferModes: true,
+                                                    leadingStayPoint: leading, trailingStayPoint: trailing)
+                let key = RouteMemoryKey(owner: owner, start: first.timestamp)
+                for (date, pieces) in SegmentBuilder.project(segments, by: calendar) {
+                    let moving = pieces.contains { $0.distanceMeters > 0 }
+                    rows[date, default: []].append(.init(journalKey: key.value, memoryKey: moving ? key : nil,
+                        sourceRoutes: Set(samples.compactMap { owners[$0.id] }), kind: moving ? .trip : .fragment, followsGap: false, segments: pieces,
+                        endpoints: Self.endpoints(in: pieces, previousVisit: leading?.coordinate, nextVisit: trailing?.coordinate), stay: nil))
+                }
+                if let result = Self.journey(in: segments, points: samples[...], departure: leading?.coordinate,
+                                            arrival: trailing.map { .init(coordinate: $0.coordinate, time: $0.timestamp) }) {
+                    journeys.append(result.journey)
+                }
+            }
+        }
+        let gaps = TimelineGap.byDay(spans: spans, stays: windows, saved: savedGaps, calendar: calendar)
+        let manualDays = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0) })
+        let archivedLayout = LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
+        let projected = rows.keys.sorted(by: >).map { date in
+            let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
+            var retained = manualDays[date]?.retainedKeys ?? [:]
+            if !unanchored.isEmpty {
+                let missing = unanchored.subtracting(rows[date, default: []].flatMap(\.memoryKeys).map(\.value))
+                for layout in EarlierRouteLayout.allCases { retained[layout, default: []].formUnion(missing) }
+            }
+            return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
+                                  gaps: (manualDays[date]?.gaps ?? []) + dayGaps,
+                                  archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:], retainedKeys: retained)
+        }
+        days = Self.attachMemories(annotations, to: projected)
+        places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
+        self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
+        visitDecisions = decisions
     }
 
     static func summaryRecord(for route: RecordedRoute, calendar: Calendar) -> RouteSummaryRecord {
@@ -1104,6 +1224,22 @@ struct TodayPlaceStay: Identifiable {
     private var lastSeen: Date
     fileprivate var visitID: PersistentIdentifier?
     private let session: Date?
+
+    static func live(in review: RouteReview, routes: [RecordedRoute], now: Date, places: RoutePlaceSnapshot,
+                     activeSession: Date?) -> [Self] {
+        guard let activeSession, let route = routes.first, route.isAutomatic == true,
+              route.automaticSessionStart == activeSession,
+              let last = route.points.max(by: { $0.timestamp < $1.timestamp })?.locationPoint else { return [] }
+        let tail = review.days.first?.entries.last?.stay
+        let stopped = route.automaticPauseAt != nil || (tail?.endedAt == last.timestamp && !route.isFinished)
+        guard var live = Self(run: [last][...], places: places, session: activeSession, stopped: stopped, legacyEnd: false) else { return [] }
+        if let tail, tail.endedAt >= last.timestamp, tail.startedAt <= now,
+           tail.coordinate.location.distance(from: last.fix) <= SegmentBuilder.stayRadius {
+            live.startedAt = tail.fullAnchor?.start ?? tail.startedAt
+            live.visitID = tail.visitID
+        }
+        return [live]
+    }
 
     private func contains(_ point: LocationPoint<PersistentIdentifier>, places: RoutePlaceSnapshot) -> Bool {
         guard center.location.distance(from: point.fix) <= RouteReview.placeRadius else { return false }
