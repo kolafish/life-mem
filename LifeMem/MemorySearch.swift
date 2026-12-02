@@ -102,8 +102,9 @@ enum MemorySearch {
         var destinations: [String: [Destination]] = [:]
         func add(_ day: RouteReviewDay, fullPhotoDay: RouteReviewDay? = nil) {
             for row in day.entries {
-                guard let key = row.memoryKey?.value, keys.contains(key) else { continue }
-                destinations[key, default: []].append(Destination(day: day, row: row, fullPhotoDay: fullPhotoDay))
+                for key in row.memoryKeys where keys.contains(key.value) {
+                    destinations[key.value, default: []].append(Destination(day: day, row: row, fullPhotoDay: fullPhotoDay))
+                }
             }
         }
         for day in days.sorted(by: { $0.date < $1.date }) {

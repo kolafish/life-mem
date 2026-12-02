@@ -5,6 +5,31 @@ import SwiftData
 @main
 struct RouteChecks {
     @MainActor
+    private static func checkAnchorProjection(context: ModelContext, start: Date) throws {
+        let owner = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.0005, .walking, false), (60, 0.001, .walking, false)
+        ])
+        try context.save()
+        defer { context.delete(owner); try! context.save() }
+        let day = RouteReview(routes: [owner], calendar: .current).days[0]
+        let row = day.entries[0]
+        let key = row.memoryKey!
+        precondition(key.anchor?.kind == .trip)
+        let shifted = MemoryAnchor(start: start.addingTimeInterval(-5), end: start.addingTimeInterval(55), kind: .trip)
+        let a = RouteMemoryKey(owner: owner.id, value: "old-A", previous: nil, anchor: shifted)
+        let b = RouteMemoryKey(owner: owner.id, value: "old-B", previous: nil, anchor: shifted)
+        let bound = RouteReview.attachMemories([b, a], to: [day])[0].entries[0]
+        precondition(bound.memoryKeys.map(\.value) == ["old-A", "old-B"])
+        let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [shifted])
+        precondition(edition.project(day).entries.count == 1)
+        let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
+                                coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
+        var distant = stay
+        distant.coordinate = StoredCoordinate(.init(latitude: 0.1, longitude: 0))
+        precondition(stay.overlap(with: distant) == nil && stay.overlap(with: shifted) == nil)
+    }
+
+    @MainActor
     private static func checkSystemVisits(context: ModelContext, at start: Date) throws {
         let end = start.addingTimeInterval(3600)
         let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -138,6 +163,7 @@ struct RouteChecks {
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
+        try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
         let route = routes[0]

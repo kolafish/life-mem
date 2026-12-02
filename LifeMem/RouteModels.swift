@@ -57,8 +57,15 @@ final class RecordedRoute {
         NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
     }
 
-    func annotations() -> (keys: Set<String>, gaps: [TimelineGap]) {
-        guard let container = modelContext?.container else { return ([], []) }
+    struct StayDecision {
+        let anchor: MemoryAnchor
+        let value: String
+        let name: String?
+        let previous: UUID?
+    }
+
+    func annotations() -> (keys: Set<String>, gaps: [TimelineGap], anchored: [RouteMemoryKey], decisions: [StayDecision]) {
+        guard let container = modelContext?.container else { return ([], [], [], []) }
         let reader = ModelContext(container)
         let routeID = id
         let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.owner?.id == routeID })
@@ -67,9 +74,13 @@ final class RecordedRoute {
             guard let start = memory.gapStart, let end = memory.gapEnd, start < end else { return nil }
             let key = RouteMemoryKey(gapFrom: memory.previous?.id ?? routeID, to: routeID, resumingAt: end)
             guard key.value == memory.key else { return nil }
-            return TimelineGap(key: key, interval: DateInterval(start: start, end: end), endpointDistance: memory.gapDistance)
+            return TimelineGap(key: key, interval: DateInterval(start: start, end: end), endpointDistance: memory.gapDistance, isSaved: true)
         }
-        return (Set(records.filter(\.isAnnotated).map(\.key)), gaps)
+        let decisions = records.compactMap { record -> StayDecision? in
+            guard let anchor = record.anchor, let value = record.stayDecision else { return nil }
+            return StayDecision(anchor: anchor, value: value, name: record.customName, previous: record.previous?.id)
+        }
+        return (Set(records.filter(\.isAnnotated).map(\.key)), gaps, records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" }.compactMap(\.anchoredKey), decisions)
     }
 
 }
@@ -146,7 +157,7 @@ enum VisitCorrection {
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
             if ignore {
-                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), remove: removePhotos, in: context)
+                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues ?? [], remove: removePhotos, in: context)
             }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
@@ -158,7 +169,7 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), remove: removePhotos, in: context)
+                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues ?? [], remove: removePhotos, in: context)
                 }
                 if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
@@ -169,14 +180,40 @@ enum VisitCorrection {
             }
             route = owner
         }
+        try saveDecision(for: stay, owner: route, previous: stay.sourceArrivalID, name: savedName,
+                         decision: ignore ? "ignored" : "confirmed", in: context)
         route.visitRevision = UUID()
         try context.save()
     }
 
-    private static func releasePhotos(for key: RouteMemoryKey, remove: Bool, in context: ModelContext) throws {
-        let value = key.value
+    static func saveDecision(for stay: StayEvent, owner: RecordedRoute, previous: UUID?, name: String?,
+                             decision: String, in context: ModelContext) throws {
+        let anchor = stay.fullAnchor ?? MemoryAnchor(start: stay.startedAt, end: stay.endedAt,
+                                                     kind: .stay, coordinate: StoredCoordinate(stay.coordinate))
+        let ownerID = owner.id
+        let query = FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.owner?.id == ownerID && $0.stayDecision != nil })
+        let existing = try context.fetch(query).compactMap { record -> (RouteMemory, Double)? in
+            guard let score = record.anchor?.overlap(with: anchor) else { return nil }
+            return (record, score)
+        }.max { $0.1 < $1.1 }?.0
+        let record: RouteMemory
+        if let existing { record = existing }
+        else {
+            let other = try previous.flatMap { id in
+                try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })).first
+            }
+            record = RouteMemory(key: "decision/" + UUID().uuidString, owner: owner, previous: other)
+            context.insert(record)
+        }
+        record.anchor = anchor
+        record.stayDecision = decision
+        record.customName = name
+    }
+
+    private static func releasePhotos(for key: RouteMemoryKey, also linked: [String], remove: Bool, in context: ModelContext) throws {
+        let values = linked + [key.value]
         let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
-            !$0.hidden && $0.memory?.key == value
+            !$0.hidden && ($0.memory.flatMap { values.contains($0.key) } ?? false)
         }))
         guard photos.isEmpty || remove else { throw Failure.hasAttachedPhotos }
         for photo in photos { context.delete(photo) }
@@ -192,6 +229,17 @@ struct RouteMemoryKey: Hashable {
     let owner: UUID
     let value: String
     var previous: UUID?
+    var anchor: MemoryAnchor?
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value }
+    func hash(into hasher: inout Hasher) { hasher.combine(value) }
+
+    init(owner: UUID, value: String, previous: UUID?, anchor: MemoryAnchor) {
+        self.owner = owner
+        self.value = value
+        self.previous = previous
+        self.anchor = anchor
+    }
 
     init(owner: UUID, start: Date, refined: Bool = false) {
         self.owner = owner
@@ -241,6 +289,7 @@ struct RouteMemoryKey: Hashable {
 
     @MainActor func memory(in context: ModelContext) throws -> RouteMemory {
         if let existing = try existingMemory(in: context) {
+            if existing.anchor == nil { existing.anchor = anchor }
             return existing
         }
         func route(_ id: UUID) throws -> RecordedRoute {
@@ -251,6 +300,7 @@ struct RouteMemoryKey: Hashable {
         let owner = try route(self.owner)
         let previous = try previous.map(route)
         let memory = RouteMemory(key: value, owner: owner, previous: previous)
+        memory.anchor = anchor
         context.insert(memory)
         return memory
     }
@@ -265,6 +315,34 @@ final class RouteMemory {
     var gapStart: Date?
     var gapEnd: Date?
     var gapDistance: Double?
+    var anchorStart: Date?
+    var anchorEnd: Date?
+    var anchorKind: String?
+    var anchorLatitude: Double?
+    var anchorLongitude: Double?
+    var stayDecision: String?
+    var customName: String?
+
+    var anchor: MemoryAnchor? {
+        get {
+            guard let anchorStart, let anchorEnd, anchorEnd >= anchorStart,
+                  let anchorKind, let kind = MemoryAnchor.Kind(rawValue: anchorKind) else { return nil }
+            let coordinate = anchorLatitude.flatMap { lat in anchorLongitude.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
+            return .init(start: anchorStart, end: anchorEnd, kind: kind, coordinate: coordinate.map(StoredCoordinate.init))
+        }
+        set {
+            anchorStart = newValue?.start
+            anchorEnd = newValue?.end
+            anchorKind = newValue?.kind.rawValue
+            anchorLatitude = newValue?.coordinate?.latitude
+            anchorLongitude = newValue?.coordinate?.longitude
+        }
+    }
+
+    var anchoredKey: RouteMemoryKey? {
+        guard let owner, let anchor else { return nil }
+        return RouteMemoryKey(owner: owner.id, value: key, previous: previous?.id, anchor: anchor)
+    }
     @Relationship(deleteRule: .cascade, inverse: \MemoryPhoto.memory)
     var photos: [MemoryPhoto]?
     var owner: RecordedRoute?
@@ -388,6 +466,7 @@ struct GapAccount: Equatable {
     @MainActor func save(for gap: TimelineGap, replacing original: Self, in container: ModelContainer) throws {
         try gap.key.update(in: container) { memory, _ in
             guard GapAccount(memory) == original else { throw Failure.changed }
+            memory.anchor = isEmpty ? nil : MemoryAnchor(start: gap.interval.start, end: gap.interval.end, kind: .gap)
             memory.gapStart = isEmpty ? nil : gap.interval.start
             memory.gapEnd = isEmpty ? nil : gap.interval.end
             memory.gapDistance = isEmpty ? nil : gap.endpointDistance

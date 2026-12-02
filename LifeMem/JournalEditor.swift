@@ -25,6 +25,11 @@ struct JournalEditor: View {
         self.name = name
         self.save = save
         var draft = edition
+        if edition.selectedIntervals != nil {
+            draft.selected = Set(day.entries.flatMap(\.journalParts).filter(edition.includes).map(\.journalKey))
+            draft.selectedIntervals = nil
+            draft.coalescesNearbyStays = true
+        }
         if draft.selected == nil {
             draft.usesIndoorLayout = true
             draft.includesIntermediateStops = true
@@ -84,7 +89,7 @@ struct JournalEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("保存") {
                     do {
                         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        try save(draft)
+                        try save(draft.anchored(in: day))
                         dismiss()
                     } catch { failed = true }
                 } }

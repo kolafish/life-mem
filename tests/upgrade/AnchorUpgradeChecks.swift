@@ -1,0 +1,86 @@
+import Foundation
+import CoreLocation
+import SwiftData
+
+@main struct AnchorUpgradeCheck {
+    @MainActor static func main() throws {
+        let dir = URL(fileURLWithPath: CommandLine.arguments[1])
+        let store = try RouteStore.open(directory: dir)
+        let context = store.mainContext
+        let midnight = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        let start = midnight.addingTimeInterval(-600)
+        #if LEGACY_WRITER
+        let stay = RecordedRoute(startedAt: start)
+        context.insert(stay)
+        for offset in stride(from: 0, through: 1_200, by: 30) {
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0,
+                                 horizontalAccuracy: 5, verticalAccuracy: -1, timestamp: start.addingTimeInterval(Double(offset)))
+            let point = RoutePoint(location: fix, mode: .stationary, startsNewSegment: offset == 0, route: stay)
+            if offset == 0 { point.visitName = "合成地点" }
+            context.insert(point)
+            stay.pointCount += 1
+        }
+        try context.save()
+        let days = RouteReview(routes: [stay], calendar: .current).days
+        precondition(days.count == 2)
+        let row = days[0].entries.first!
+        let memory = try row.memoryKey!.memory(in: context)
+        memory.text = "跨日记录"
+        let photo = try memory.attachment(for: "synthetic", in: context)
+        photo.setVoice(audio: Data([1,2,3]), duration: 2, transcript: "语音")
+        let gap = TimelineGap(key: RouteMemoryKey(gapFrom: stay.id, to: stay.id, resumingAt: midnight),
+                              interval: .init(start: start, end: midnight), endpointDistance: 0)
+        try context.save()
+        try GapAccount(place: "合成补记", details: "经过").save(for: gap, replacing: .init(), in: store)
+        try JournalEditionFile(directory: dir, day: midnight, calendar: .current)
+            .save(JournalEdition(selected: [row.journalKey], usesIndoorLayout: true))
+        for (index, decision) in ["confirmed", "ignored"].enumerated() {
+            let session = midnight.addingTimeInterval(Double(12 + index * 24) * 3600)
+            func leg(_ time: Date, _ positions: [Double]) -> RecordedRoute {
+                let route = RecordedRoute(startedAt: time)
+                route.isAutomatic = true
+                route.automaticSessionStart = session
+                route.isFinished = true
+                context.insert(route)
+                for (i, x) in positions.enumerated() {
+                    let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
+                                         horizontalAccuracy: 5, verticalAccuracy: -1, timestamp: time.addingTimeInterval(Double(i * 60)))
+                    context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
+                    route.pointCount += 1
+                }
+                return route
+            }
+            let a = leg(session, [0, 0.0008])
+            let b = leg(session.addingTimeInterval(3600), [0.0008, 0])
+            a.endedAtRest = true
+            b.previousAutomaticRouteID = a.id
+            b.arrivalDecision = decision
+            b.arrivalName = decision == "confirmed" ? "合成到访" : nil
+        }
+        try context.save()
+        #else
+        let memories = try context.fetch(FetchDescriptor<RouteMemory>())
+        let note = memories.first { $0.text == "跨日记录" }!
+        precondition(note.anchorKind == "stay" && note.anchorStart == start && note.anchorEnd == midnight.addingTimeInterval(600))
+        precondition(note.photos?.first?.voiceAudio == Data([1,2,3]) && note.photos?.first?.voiceTranscript == "语音")
+        precondition(memories.contains { $0.anchorKind == "stay" && $0.customName == "合成地点" })
+        precondition(memories.contains { $0.anchorKind == "gap" && $0.gapPlaceName == "合成补记" && $0.text == "经过" })
+        precondition(memories.contains { $0.stayDecision == "ignored" && $0.anchor?.end.timeIntervalSince($0.anchor!.start) == 3540 })
+        precondition(memories.contains { $0.stayDecision == "confirmed" && $0.customName == "合成到访" && $0.previous != nil })
+        let routes = [note.owner!]
+        let days = RouteReview(routes: routes, calendar: .current).days
+        let edition = try JournalEditionFile(directory: dir, day: midnight, calendar: .current).read()
+        precondition(edition.selectedIntervals?.count == 1 && edition.project(days[0]).entries.count == 1)
+        precondition(days.allSatisfy { $0.entries[0].memoryKeys.contains(where: { $0.value == note.key }) })
+        if CommandLine.arguments.count > 2 {
+            for route in try context.fetch(FetchDescriptor<RecordedRoute>()) {
+                try RecordedRoute.deleteWithMemories(id: route.id, in: store)
+            }
+            let reader = ModelContext(store)
+            let count = try reader.fetchCount(FetchDescriptor<RouteMemory>()) + reader.fetchCount(FetchDescriptor<MemoryPhoto>())
+            precondition(count == 0)
+        }
+        #endif
+        print("Anchor upgrade check passed.")
+    }
+}

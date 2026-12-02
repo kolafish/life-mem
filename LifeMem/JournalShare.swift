@@ -197,11 +197,10 @@ struct JournalShare: View {
         for entry in picked.entries {
             try Task.checkCancellation()
             let entryName = name(entry)
-            let value = entry.memoryKey?.value ?? ""
-            let memory = memories.notes[value]
-            let includeNote = entry.memoryKey.map { placement.includes($0, entry: entry) } ?? false
-            try await cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: includeNote ? memory?.text ?? "" : "")
-            if let key = entry.memoryKey {
+            let notes = entry.memoryKeys.filter { placement.includes($0, entry: entry) }.compactMap { memories.notes[$0.value]?.text }
+            try await cards.entry(entryName, time: clockRange(entry.startedAt, entry.endedAt), note: notes.filter { !$0.isEmpty }.joined(separator: "\n"))
+            for key in entry.memoryKeys {
+                let value = key.value
                 let photos = GalleryPhoto.forJournal(attachments: memories.photos[value] ?? [], key: key, library: source,
                                                      date: day.date, dates: dates[key] ?? [day.date], calendar: calendar,
                                                      placement: placement, entry: entry)

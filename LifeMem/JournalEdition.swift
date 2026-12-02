@@ -1,4 +1,35 @@
+import CoreLocation
 import Foundation
+
+struct MemoryAnchor: Codable, Hashable {
+    enum Kind: String, Codable { case stay, trip, gap }
+    var start: Date
+    var end: Date
+    let kind: Kind
+    var coordinate: StoredCoordinate?
+
+    func overlap(with other: Self) -> TimeInterval? {
+        guard kind == other.kind else { return nil }
+        if kind == .stay, let a = coordinate, let b = other.coordinate,
+           a.coordinate.location.distance(from: b.coordinate.location) > SegmentBuilder.stayRadius { return nil }
+        let seconds = min(end, other.end).timeIntervalSince(max(start, other.start))
+        if seconds == 0, start == end || other.start == other.end { return 0 }
+        return seconds > 0 ? seconds : nil
+    }
+
+    mutating func include(_ other: Self) {
+        start = min(start, other.start)
+        end = max(end, other.end)
+    }
+}
+
+extension RouteReviewEntry {
+    var semanticAnchor: MemoryAnchor {
+        .init(start: startedAt, end: endedAt, kind: stay == nil ? .trip : .stay,
+              coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init))
+    }
+}
+
 
 enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate }
 
@@ -20,6 +51,24 @@ struct JournalEdition: Codable, Equatable {
     // nil follows the whole day, including later recordings. An empty set is a deliberate empty page.
     var selected: Set<String>?
 
+    var selectedIntervals: Set<MemoryAnchor>?
+
+    func anchored(in day: RouteReviewDay) -> Self {
+        guard selectedIntervals == nil, let selected else { return self }
+        let parts = source(for: day).entries.flatMap(\.journalParts)
+        guard selected.isSubset(of: Set(parts.map(\.journalKey))) else { return self }
+        var edition = self
+        edition.selectedIntervals = Set(parts.filter { selected.contains($0.journalKey) }.map(\.semanticAnchor))
+        return edition
+    }
+
+    func includes(_ entry: RouteReviewEntry) -> Bool {
+        if let selectedIntervals {
+            return selectedIntervals.contains { $0.overlap(with: entry.semanticAnchor) != nil }
+        }
+        return selected?.contains(entry.journalKey) ?? true
+    }
+
     var usesIndoorLayout: Bool?
 
     var includesIntermediateStops: Bool?
@@ -27,7 +76,7 @@ struct JournalEdition: Codable, Equatable {
     var coalescesNearbyStays: Bool?
 
     private var earlierLayout: EarlierRouteLayout? {
-        guard selected != nil, coalescesNearbyStays != true else { return nil }
+        guard selectedIntervals == nil, selected != nil, coalescesNearbyStays != true else { return nil }
         if includesIntermediateStops == true { return .intermediate }
         return usesIndoorLayout == true ? .indoor : .original
     }
@@ -39,10 +88,10 @@ struct JournalEdition: Codable, Equatable {
     }
 
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
-        guard let selected else { return day }
+        guard selected != nil || selectedIntervals != nil else { return day }
         let entries = source(for: day).entries.flatMap { entry in
             let parts = entry.journalParts
-            let included = parts.filter { selected.contains($0.journalKey) }
+            let included = parts.filter(includes)
             return included.count == parts.count ? [entry] : included
         }
         return RouteReviewDay(date: day.date, entries: entries, journalLayout: earlierLayout)
@@ -72,7 +121,7 @@ struct JournalMediaPlacement {
         } ?? day
         var groups: [RouteMemoryKey: [RouteReviewEntry]] = [:]
         for entry in day.entries.flatMap(\.journalParts) {
-            if let key = entry.memoryKey { groups[key, default: []].append(entry) }
+            for key in entry.memoryKeys { groups[key, default: []].append(entry) }
         }
         self.groups = groups
         self.picked = picked.journalKeys

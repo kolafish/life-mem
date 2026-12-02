@@ -176,7 +176,7 @@ private struct DailyJournal: View {
                         ForEach(workouts.journalItems(for: entry, choices: health.choices)) { item in
                             journalWorkout(item).padding(.top, 8)
                         }
-                        if let key = entry.memoryKey {
+                        ForEach(entry.memoryKeys, id: \.self) { key in
                             JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback,
                                             placement: placement, entry: entry) { photo in
                                 playback.stop()

@@ -56,6 +56,10 @@ struct TimelineSegmentRow: View {
             } else if let key = entry.memoryKey {
                 EntryPhotosView(entry: entry, key: key, selected: selected || showMemoryActions)
             }
+            ForEach(entry.additionalMemoryKeys, id: \.self) { key in
+                EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
+                                time: clockRange(entry.startedAt, entry.endedAt), selected: false)
+            }
             if selected {
                 if moves.count > 1 {
                     DisclosureGroup("移动片段") {
