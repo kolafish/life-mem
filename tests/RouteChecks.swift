@@ -2823,6 +2823,17 @@ struct RouteChecks {
         let retainedDays = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
         precondition(retainedDays[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
         precondition(retainedDays[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
+        var legacyReads = 0
+        let spy = LegacyJournalTimeline { legacyReads += 1; return [second] }
+        var dayA = firstDate
+        dayA.archiveFallback = spy
+        var rowB = oldArchiveTrip!
+        let keyB = RouteMemoryKey(owner: distantDay.id, start: secondDate)
+        rowB.memoryKey = keyB
+        let dayB = RouteReviewDay(date: secondDate, entries: [rowB], archiveFallback: spy)
+        _ = RouteReview.attachMemories([], to: [dayA, dayB], retainingArchivedKeys: [oldKey.value, keyB.value],
+                                       archiveDayRanges: [oldKey.value: dayA.date...dayA.date, keyB.value: dayB.date...dayB.date])
+        precondition(legacyReads == 0, "Visible notes on different dates must not load the old engine")
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)
@@ -4383,10 +4394,14 @@ struct RouteChecks {
         precondition(firstNightDay.entries.map(\.kind) == [.trip, .visit])
         let sharedNightKey = RouteMemoryKey(owner: firstNightLeg.id, start: firstNightLeg.startedAt)
         try sharedNightKey.update(in: container) { memory, writer in
+            memory.anchor = firstNightDay.entries[0].semanticAnchor
             memory.text = "Overnight drive note"
             try memory.attachment(for: "midnight-leg-photo", in: writer).taken = afterMidnightLeg.startedAt.addingTimeInterval(30)
         }
         let nightRoutes = [afterMidnightLeg, unrelatedBeforeMidnight, beforeMidnightLeg, firstNightLeg]
+        let archiveDayTwo = RouteReview(archive: nightRoutes, visits: [], calendar: calendar).days.first { $0.date == nextMidnight }!
+        let oldRows = EarlierRouteLayout.allCases.compactMap { archiveDayTwo.retainedContent(for: $0)?.day }.flatMap(\.entries)
+        precondition(oldRows.flatMap(\.journalParts).contains { $0.memoryKeys.contains(sharedNightKey) })
         let dayTwoReview = RouteReviewCache().day(routes: nightRoutes, containing: nextMidnight, calendar: calendar)
         let dayTwo = dayTwoReview.days.first { $0.date == nextMidnight }!
         precondition(dayTwo.entries.map(\.kind) == [.visit, .trip])
