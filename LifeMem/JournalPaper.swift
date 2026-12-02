@@ -57,14 +57,7 @@ struct JournalPaper: View {
                                     .frame(height: 128).photoFrame(radius: 12)
                             }
                             if !metrics.isEmpty {
-                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(metrics.count, typeSize.isAccessibilitySize ? 2 : 4)), spacing: 10) {
-                                    ForEach(metrics, id: \.label) { metric in
-                                        VStack(spacing: 3) {
-                                            Text(metric.value).font(.subheadline.weight(.semibold).monospacedDigit())
-                                            Text(metric.label).font(.caption2).foregroundStyle(.secondary)
-                                        }.accessibilityElement(children: .combine)
-                                    }
-                                }.padding(.vertical, 10)
+                                metricRows(metrics).padding(.vertical, 10)
                             }
                         }.padding(6).background(journalSheet, in: .rect(cornerRadius: 18))
                             .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
@@ -87,6 +80,27 @@ struct JournalPaper: View {
             .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: JournalPalette.readingPaper))
+    }
+
+    private func metricRows(_ metrics: [JournalMetric]) -> some View {
+        let columns: Int
+        if typeSize >= .accessibility3 { columns = 1 }
+        else if typeSize.isAccessibilitySize { columns = 2 }
+        else { columns = metrics.count == 5 ? 3 : 4 }
+        return VStack(spacing: 10) {
+            ForEach(Array(stride(from: 0, to: metrics.count, by: columns)), id: \.self) { start in
+                HStack(alignment: .top, spacing: 4) {
+                    ForEach(metrics[start..<min(start + columns, metrics.count)], id: \.label) { metric in
+                        VStack(spacing: 3) {
+                            Text(metric.value).font(.subheadline.weight(.semibold).monospacedDigit())
+                            Text(metric.label).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine).accessibilityIdentifier("journal-cover-metric")
+                    }
+                }
+            }
+        }
     }
 
     private var dateline: some View {
@@ -201,7 +215,7 @@ private struct JournalPhotoSpread: View {
                 image(row.first, grid: false).frame(maxWidth: .infinity)
                 if let saved = row.first.photo.saved, let duration = saved.voiceDuration {
                     MemoPlayButton(playback: playback, id: saved.id.uuidString, duration: duration, journal: true) { saved.voiceAudio }
-                    if let words = saved.voiceTranscript, !words.isEmpty {
+                    if let words = row.first.transcript {
                         Text("“\(words)”").font(journalHeading(.body, size: 17, bold: false)).lineSpacing(4)
                             .textSelection(.enabled).padding(.horizontal, 8).padding(.bottom, 6)
                             .accessibilityLabel("语音转写，\(words)")

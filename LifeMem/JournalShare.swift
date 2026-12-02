@@ -264,7 +264,7 @@ struct JournalShare: View {
                 for item in section.photos {
                     try Task.checkCancellation()
                     let picture = await image(item.photo)
-                    try await story.memory(section: section, picture: picture, transcript: item.photo.saved?.voiceTranscript,
+                    try await story.memory(section: section, picture: picture, transcript: item.transcript,
                                            audio: item.photo.saved?.voiceAudio, time: item.photo.taken, routeSection: item.sectionID)
                 }
             }
@@ -278,21 +278,14 @@ struct JournalShare: View {
         var excerpt: String?
         var featureLabel: String?
         if continuous {
-            let candidates = photosInOrder.filter(\.voiced) + photosInOrder.filter { !$0.voiced }
-            for item in candidates {
-                try Task.checkCancellation()
-                if let picture = await image(item.photo) {
-                    feature = item
-                    lead = picture
-                    break
-                }
-            }
-            if let feature, let owner = layout.sections.first(where: { $0.photos.contains { $0.matches(feature) } }) {
+            if let (owner, item, picture) = try await coverPhoto(in: layout.sections) {
+                feature = item
+                lead = picture
                 var parts = [owner.title]
-                if let taken = feature.photo.taken { parts.append(taken.formatted(.dateTime.hour().minute())) }
-                if let seconds = feature.photo.saved?.voiceDuration { parts.append("原声 \(max(1, Int(seconds.rounded()))) 秒") }
+                if let taken = item.photo.taken { parts.append(taken.formatted(.dateTime.hour().minute())) }
+                if let seconds = item.photo.saved?.voiceDuration { parts.append("原声 \(max(1, Int(seconds.rounded()))) 秒") }
                 featureLabel = parts.joined(separator: " · ")
-                if let text = feature.photo.saved?.voiceTranscript, !text.isEmpty {
+                if let text = item.transcript {
                     excerpt = String(text.prefix(52)) + (text.count > 52 ? "…" : "")
                 }
             }
@@ -305,7 +298,7 @@ struct JournalShare: View {
             for row in section.photoRows(cover: feature) {
                 try Task.checkCancellation()
                 if row.first.matches(feature) {
-                    let fullText = row.first.photo.saved?.voiceTranscript
+                    let fullText = row.first.transcript
                     try await cards.coverReference(fullText == excerpt ? nil : fullText, at: row.first.photo.taken)
                     continue
                 }
@@ -315,13 +308,34 @@ struct JournalShare: View {
                     try await cards.photoPair(first, second: second, entryName: section.title)
                 } else {
                     let saved = row.first.photo.saved
-                    try await cards.photo(first, transcript: saved?.voiceTranscript, duration: saved?.voiceDuration,
+                    try await cards.photo(first, transcript: row.first.transcript, duration: saved?.voiceDuration,
                                           entryName: section.title)
                 }
             }
             await Task.yield()
         }
         return .images(try await cards.finish())
+    }
+
+    // The opening photograph must leave something worth reading in its original chapter.
+    private func coverPhoto(in sections: [JournalSection]) async throws -> (JournalSection, JournalPhoto, UIImage)? {
+        for preferVoice in [true, false] {
+            for section in sections {
+                let hasNote = section.notes.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                guard hasNote || section.photos.count > 1 else { continue }
+                for item in section.photos where item.voiced == preferVoice {
+                    try Task.checkCancellation()
+                    guard let picture = await image(item.photo) else { continue }
+                    if hasNote { return (section, item, picture) }
+                    for other in section.photos where !item.matches(other) {
+                        try Task.checkCancellation()
+                        if other.photo.saved?.voiceAudio != nil || other.transcript != nil { return (section, item, picture) }
+                        if await image(other.photo) != nil { return (section, item, picture) }
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     private func image(_ photo: GalleryPhoto) async -> UIImage? {
