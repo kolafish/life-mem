@@ -150,7 +150,7 @@ private struct HistoryFeedView: View {
                         Spacer()
                         Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
                         Spacer()
-                        journalButton(for: dates.first ?? .now, days: days)
+                        journalButton(for: dates.first ?? .now, days: days, latest: dates.first != nil)
                     }
                     .buttonStyle(.borderless)
                     .font(.subheadline.weight(.medium))
@@ -173,7 +173,7 @@ private struct HistoryFeedView: View {
                                         dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
                                     } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
                                     journalButton(for: date, days: days)
-                                        .font(.caption).buttonStyle(.borderless)
+                                        .font(.subheadline).buttonStyle(.borderless)
                                 }
                                 .id(date)
                             }
@@ -204,8 +204,12 @@ private struct HistoryFeedView: View {
         }
     }
 
-    private func journalButton(for date: Date, days: [Date: RouteReviewDay]) -> some View {
-        Button("日记") { openJournal(days[date], date) }.accessibilityIdentifier("open-journal")
+    private func journalButton(for date: Date, days: [Date: RouteReviewDay], latest: Bool = false) -> some View {
+        Button { openJournal(days[date], date) } label: {
+            Text("日记").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityValue((latest ? "最近记录，" : "") + date.formatted(.dateTime.year().month().day()))
+        .accessibilityIdentifier("open-journal")
     }
 
     private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]], workouts: String?) -> some View {

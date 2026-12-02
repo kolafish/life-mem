@@ -71,7 +71,9 @@ struct RecordView: View {
         })
         GeometryReader { area in
             VStack(spacing: 0) {
-                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest, liveTrack: liveTrack?.entries,
+                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest,
+                                  overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
+                                  liveTrack: liveTrack?.entries,
                                   photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
                     focus(id)
                     if drawer == .compact { changeDrawer(.half) }
@@ -88,14 +90,16 @@ struct RecordView: View {
                 VStack(spacing: 0) {
                     drawerHandle
                     recordingControl
-                    LocationPermissionHint(recorder: recorder)
+                    LocationPermissionHint(recorder: recorder, banner: true)
                     if drawer != .compact {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 10) {
-                                    Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stays.count) 处停留")
-                                        .font(.subheadline.weight(.medium)).monospacedDigit()
-                                        .accessibilityIdentifier("today-metrics")
+                                    if !entries.isEmpty || !stays.isEmpty {
+                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stays.count) 处停留")
+                                            .font(.subheadline.weight(.medium)).monospacedDigit()
+                                            .accessibilityIdentifier("today-metrics")
+                                    }
                                     DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays, loading: loading) { entry in
                                         TimelineSegmentRow(entry: entry, selected: selection == entry.id,
                                                            rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {

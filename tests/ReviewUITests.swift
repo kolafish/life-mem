@@ -664,6 +664,16 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "day")
         app.tabBars.buttons["回顾"].tap()
         app.buttons["地点"].tap()
+        let overview = app.buttons["展开地点地图"]
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        overview.tap()
+        XCTAssertTrue(app.navigationBars["地点地图"].waitForExistence(timeout: 5), app.debugDescription)
+        let pin = app.buttons.matching(identifier: "overview-place").matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5), app.debugDescription)
+        pin.tap()
+        XCTAssertTrue(app.staticTexts["到访记录"].waitForExistence(timeout: 5), app.debugDescription)
+        app.navigationBars.buttons["地点地图"].tap()
+        app.navigationBars.buttons["地点"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
@@ -732,6 +742,14 @@ final class ReviewUITests: XCTestCase {
         drawer.tap()
         XCTAssertEqual(drawer.value as? String, "收起")
         XCTAssertTrue(app.buttons["开始记录"].isHittable)
+        let officePin = app.buttons.matching(identifier: "stay-marker").matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
+        XCTAssertTrue(officePin.waitForExistence(timeout: 5))
+        officePin.tap()
+        XCTAssertEqual(drawer.value as? String, "半屏")
+        let selectedStop = app.buttons.matching(identifier: "today-stop")
+            .matching(NSPredicate(format: "isSelected == true AND label CONTAINS %@", "测试办公室")).firstMatch
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in selectedStop.isHittable }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
 
     }
 
@@ -1260,6 +1278,7 @@ final class ReviewUITests: XCTestCase {
 
     func testEmptyHistory() {
         let app = launch(fixture: "empty")
+        XCTAssertFalse(app.staticTexts["today-metrics"].exists)
         app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.staticTexts["还没有记录"].waitForExistence(timeout: 5))
         app.buttons["设置"].tap()

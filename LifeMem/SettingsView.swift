@@ -92,18 +92,41 @@ struct SettingsView: View {
 
 struct LocationPermissionHint: View {
     let recorder: RouteRecorder
+    var banner = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         let needsPermission = recorder.automaticNeedsSettings || recorder.locationAccessDenied
         if needsPermission || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
-            Label(needsPermission ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
+            let message = Label(needsPermission ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Button("打开系统设置") {
+            let settings = Button("打开系统设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
             .frame(minHeight: 44)
+            if banner {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        message.fixedSize()
+                        Spacer(minLength: 8)
+                        settings.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        message
+                        settings
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(RouteStyle.surface, in: .rect(cornerRadius: 12))
+                .padding(.horizontal, RouteStyle.pageMargin)
+                .padding(.bottom, 6)
+            } else {
+                message
+                settings
+            }
         }
     }
 }

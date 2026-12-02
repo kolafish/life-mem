@@ -7,6 +7,7 @@ struct PlacesView: View {
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var placeSearch = ""
+    @State private var showsOverview = false
 
     var body: some View {
         if review.places.isEmpty {
@@ -24,26 +25,18 @@ struct PlacesView: View {
                 return labels.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
             }
             List {
-                Map {
-                    ForEach(matches) { place in
-                        let suggestion = suggestions.first { $0.place.id == place.id }
-                        let title = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames) ?? "停留地点"
-                        Annotation(title, coordinate: RouteMapProjection.standard.coordinate(for: place.coordinate)) {
-                            NavigationLink {
-                                RoutePlaceReviewView(place: place, days: review.days, suggestedCategory: suggestion?.category)
-                            } label: {
-                                if let suggestion {
-                                    Label("设为" + suggestion.category.title + "？", systemImage: suggestion.category.symbol)
-                                        .font(.caption).padding(6).background(.regularMaterial, in: .capsule)
-                                } else { Image(systemName: "mappin.circle.fill").font(.title2) }
-                            }
-                            .accessibilityLabel(title)
+                overview(matches, suggestions: suggestions, interactive: false)
+                    .frame(height: 210)
+                    .overlay(alignment: .topTrailing) {
+                        Button { showsOverview = true } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .padding(7).background(.regularMaterial, in: .circle)
+                                .frame(width: 44, height: 44)
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("展开地点地图")
                     }
-                }
-                .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
-                .frame(height: 210)
-                .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets())
 
                 if matches.isEmpty { ContentUnavailableView.search(text: query) }
                 if query.isEmpty, !suggestions.isEmpty {
@@ -55,7 +48,7 @@ struct PlacesView: View {
                                 Label {
                                     ReviewTextRow(title: "建议设为\(item.category.title)", detail: "\(item.observedDays) 天有相符的停留")
                                 } icon: {
-                                    Image(systemName: item.category.symbol).foregroundStyle(.indigo)
+                                    Image(systemName: item.category.symbol).foregroundStyle(RouteStyle.accent)
                                 }
                             }
                             .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
@@ -76,7 +69,7 @@ struct PlacesView: View {
                                     detail: name == nil ? lastVisit : "\(visitCount) · \(lastVisit)"
                                 )
                             } icon: {
-                                Image(systemName: "mappin.circle.fill").foregroundStyle(.indigo)
+                                Image(systemName: "mappin.circle.fill").foregroundStyle(RouteStyle.accent)
                             }
                         }
                         .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
@@ -85,7 +78,34 @@ struct PlacesView: View {
             }
             .listStyle(.insetGrouped)
             .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
+            .navigationDestination(isPresented: $showsOverview) {
+                overview(matches, suggestions: suggestions, interactive: true)
+                    .navigationTitle("地点地图")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
         }
+    }
+
+    private func overview(_ matches: [RoutePlace], suggestions: [PlaceSuggestion], interactive: Bool) -> some View {
+        Map(interactionModes: interactive ? .all : []) {
+            ForEach(matches) { place in
+                let suggestion = suggestions.first { $0.place.id == place.id }
+                let title = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames) ?? "停留地点"
+                Annotation(title, coordinate: RouteMapProjection.standard.coordinate(for: place.coordinate)) {
+                    NavigationLink {
+                        RoutePlaceReviewView(place: place, days: review.days, suggestedCategory: suggestion?.category)
+                    } label: {
+                        if let suggestion {
+                            Label("设为" + suggestion.category.title + "？", systemImage: suggestion.category.symbol)
+                                .font(.caption).padding(6).background(.regularMaterial, in: .capsule)
+                        } else { Image(systemName: "mappin.circle.fill").font(.title2) }
+                    }
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("overview-place")
+                }
+            }
+        }
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
     }
 
 }
@@ -173,7 +193,7 @@ struct RoutePlaceReviewView: View {
         let coordinate = RouteMapProjection.standard.coordinate(for: place.coordinate)
         return Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 500, longitudinalMeters: 500)),
                    interactionModes: interactive ? [.pan, .zoom] : []) {
-            Marker(name ?? "停留地点", coordinate: coordinate).tint(.indigo)
+            Marker(name ?? "停留地点", coordinate: coordinate).tint(RouteStyle.accent)
         }
         .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
     }
