@@ -2823,6 +2823,17 @@ struct RouteChecks {
         let retainedDays = RouteReview.attachMemories([], to: [firstDate, second], retainingArchivedKeys: [oldKey.value])
         precondition(retainedDays[0].retainedKeys.values.allSatisfy { !$0.contains(oldKey.value) })
         precondition(retainedDays[1].retainedContent(for: .archive)?.day.entries.first?.memoryKey == oldKey)
+        var legacyReads = 0
+        let spy = LegacyJournalTimeline { legacyReads += 1; return [second] }
+        var dayA = firstDate
+        dayA.archiveFallback = spy
+        var rowB = oldArchiveTrip!
+        let keyB = RouteMemoryKey(owner: distantDay.id, start: secondDate)
+        rowB.memoryKey = keyB
+        let dayB = RouteReviewDay(date: secondDate, entries: [rowB], archiveFallback: spy)
+        _ = RouteReview.attachMemories([], to: [dayA, dayB], retainingArchivedKeys: [oldKey.value, keyB.value],
+                                       archiveDayRanges: [oldKey.value: dayA.date...dayA.date, keyB.value: dayB.date...dayB.date])
+        precondition(legacyReads == 0, "Visible notes on different dates must not load the old engine")
         let retainedTrip = coexist.retainedContent(for: .original)?.day.entries.first { $0.memoryKey == oldKey }
         precondition(retainedTrip?.kind == .trip && retainedTrip?.endedAt == start.addingTimeInterval(990))
         precondition(coexist.entries.first?.kind == .visit && coexist.entries.first?.memoryKey == indoorKey)

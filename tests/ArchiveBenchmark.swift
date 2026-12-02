@@ -17,10 +17,11 @@ enum ArchiveBenchmark {
             writer.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: index == 0, route: route))
             route.pointCount += 1
         }
+        var savedKeys = Set<String>()
         for day in 0..<90 {
             let writer = ModelContext(store)
             writer.autosaveEnabled = false
-            let date = calendar.date(byAdding: .day, value: day, to: session)!.addingTimeInterval(3600)
+            let date = calendar.date(byAdding: .day, value: day, to: session)!.addingTimeInterval(day == 45 ? 23 * 3600 + 60 : 3600)
             let route = RecordedRoute(startedAt: date)
             route.isAutomatic = true
             route.automaticSessionStart = session
@@ -29,6 +30,15 @@ enum ArchiveBenchmark {
             for index in 0..<240 {
                 append(to: route, index: index, longitude: Double(min(index, 239 - index)) * 0.0001, in: writer)
             }
+            var key = RouteMemoryKey(owner: route.id, start: date)
+            key.anchor = .init(start: date, end: date.addingTimeInterval(239 * 15), kind: .trip)
+            let note = RouteMemory(key: key.value, owner: route, previous: nil)
+            savedKeys.insert(key.value)
+            note.anchor = key.anchor
+            note.text = "合成日记"
+            writer.insert(note)
+            let photo = try note.attachment(for: "synthetic-\(day)", in: writer)
+            photo.setVoice(audio: Data([1]), duration: 1, transcript: "合成语音")
             try writer.save()
         }
         let writer = ModelContext(store)
@@ -71,6 +81,10 @@ enum ArchiveBenchmark {
             try await Task.sleep(for: .milliseconds(100))
         }
         precondition(loader.snapshot?.request == final && loader.snapshot?.review.days.count == 90)
+        let days = loader.snapshot!.review.days
+        let visible = days.flatMap(\.entries).flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value)
+        let retained = days.flatMap { $0.retainedKeys.values.flatMap { $0 } }
+        precondition(savedKeys.isSubset(of: Set(visible + retained)), "All 90 annotated observations must remain reachable")
         print("Preview during", delays.count, "saves: median", delays.sorted()[delays.count / 2], "maximum", delays.max()!)
     }
 }

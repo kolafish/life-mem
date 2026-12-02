@@ -423,7 +423,8 @@ struct RouteReview {
 
     /// Resolve once for the full observation, even when several days or drive legs share it.
     static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], preserving existingOwners: Set<UUID> = [],
-                               retainingArchivedKeys: Set<String> = []) -> [RouteReviewDay] {
+                               retainingArchivedKeys: Set<String> = [], archiveDayRanges: [String: ClosedRange<Date>] = [:],
+                               calendar: Calendar = .current) -> [RouteReviewDay] {
         let parts = days.flatMap(\.entries).flatMap(\.journalParts)
         var owners: [RouteMemoryKey: Set<UUID>] = [:]
         for part in parts {
@@ -502,10 +503,28 @@ struct RouteReview {
         // Binding can replace a segment's original storage key with an anchored note.
         // Check the final visible keys so an older, unanchored note remains reachable.
         let visibleByDay = days.map { $0.entries.map(bind) }
-        return zip(days, visibleByDay).map { day, entries in
-            let visible = Set(entries.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
+        let visibleKeys = visibleByDay.map { Set($0.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value)) }
+        let allVisible = visibleKeys.reduce(into: Set<String>()) { $0.formUnion($1) }
+        var ranges = archiveDayRanges
+        for memory in memories where bound.contains(memory.value) && allVisible.contains(memory.value) {
+            // A rebound note belongs to the saved observation, including both dates if it crossed midnight.
+            if let anchor = memory.anchor {
+                ranges[memory.value] = calendar.startOfDay(for: anchor.start)...calendar.startOfDay(for: anchor.end)
+            }
+        }
+        let unscoped = retainingArchivedKeys.subtracting(ranges.keys)
+        var keysByDay: [Date: Set<String>] = [:]
+        for (key, range) in ranges where retainingArchivedKeys.contains(key) {
+            if range.lowerBound == range.upperBound {
+                keysByDay[range.lowerBound, default: []].insert(key)
+            } else {
+                for day in days where range.contains(day.date) { keysByDay[day.date, default: []].insert(key) }
+            }
+        }
+        return days.indices.map { index in
+            let day = days[index], entries = visibleByDay[index]
             var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
-            var remaining = retainingArchivedKeys.subtracting(visible)
+            var remaining = unscoped.union(keysByDay[day.date] ?? []).subtracting(visibleKeys[index])
             if !remaining.isEmpty, let former = day.archiveFallback?.day(day.date) {
                 for layout in EarlierRouteLayout.allCases where !remaining.isEmpty {
                     let historic = layout == .archive ? former : former.earlierTimelines[layout]?.day(day.date)
@@ -568,12 +587,23 @@ struct RouteReview {
         let owners = Dictionary(uniqueKeysWithValues: inputs.flatMap { route, input in input.points.map { ($0.id, route) } })
         var annotations = [RouteMemoryKey]()
         var annotatedKeys = Set<String>()
+        var archiveDayRanges: [String: ClosedRange<Date>] = [:]
+        let linkedOwners = Set(routes.compactMap(\.previousAutomaticRouteID))
         var choices = [(UUID, RecordedRoute.StayDecision)]()
         var savedGaps = [TimelineGap]()
         for route in automatic {
             let data = inputs[route.id]!.annotations
             annotations += data.anchored
-            annotatedKeys.formUnion(data.keys.subtracting(data.gaps.map { $0.key.value }))
+            let keys = data.keys.subtracting(data.gaps.map { $0.key.value })
+            annotatedKeys.formUnion(keys)
+            // Without an old inter-route link, every row in the former layout lies within this shard.
+            if !keys.isEmpty, route.previousAutomaticRouteID == nil, !linkedOwners.contains(route.id) {
+                let times = inputs[route.id]!.points.map(\.timestamp)
+                if let first = times.min(), let last = times.max() {
+                    let range = calendar.startOfDay(for: first)...calendar.startOfDay(for: last)
+                    for key in keys { archiveDayRanges[key] = range }
+                }
+            }
             choices += data.decisions.map { (route.id, $0) }
             savedGaps += data.gaps
         }
@@ -804,7 +834,7 @@ struct RouteReview {
                                   retainedKeys: manualDays[date]?.retainedKeys ?? [:])
         }
         days = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
-                                   retainingArchivedKeys: annotatedKeys)
+                                   retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges, calendar: calendar)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions
