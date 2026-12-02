@@ -111,7 +111,7 @@ private struct DailyJournal: View {
         .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
-            JournalEditor(day: source, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true), name: name) { value in
+            JournalEditor(day: day, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true), name: name) { value in
                 if loadError is DecodingError { try file.recover(with: value) }
                 else { try file.save(value) }
                 edition = value
@@ -138,7 +138,7 @@ private struct DailyJournal: View {
 
     private func pages(_ day: RouteReviewDay, title: String, dates: [RouteMemoryKey: [Date]],
                        workouts: DayWorkoutPlacements, independent: [DayWorkout]) -> some View {
-        let placement = JournalMediaPlacement(day: source, picked: day)
+        let placement = JournalMediaPlacement(day: source, picked: day, calendar: calendar)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -176,7 +176,7 @@ private struct DailyJournal: View {
                         ForEach(workouts.journalItems(for: entry, choices: health.choices)) { item in
                             journalWorkout(item).padding(.top, 8)
                         }
-                        if let key = entry.memoryKey {
+                        ForEach(entry.memoryKeys, id: \.self) { key in
                             JournalMemories(key: key, day: day.date, dates: dates[key] ?? [day.date], playback: playback,
                                             placement: placement, entry: entry) { photo in
                                 playback.stop()

@@ -12,6 +12,7 @@ extension EnvironmentValues {
 }
 
 struct JournalEditor: View {
+    let currentDay: RouteReviewDay
     let day: RouteReviewDay
     let name: (RouteReviewEntry) -> String
     let save: (JournalEdition) throws -> Void
@@ -21,10 +22,16 @@ struct JournalEditor: View {
 
     init(day: RouteReviewDay, edition: JournalEdition, name: @escaping (RouteReviewEntry) -> String,
          save: @escaping (JournalEdition) throws -> Void) {
-        self.day = day
+        currentDay = day
+        self.day = edition.source(for: day)
         self.name = name
         self.save = save
         var draft = edition
+        if edition.selectedIntervals != nil {
+            draft.selected = Set(day.entries.flatMap(\.journalParts).filter(edition.includes).map(\.journalKey))
+            draft.selectedIntervals = nil
+            draft.coalescesNearbyStays = true
+        }
         if draft.selected == nil {
             draft.usesIndoorLayout = true
             draft.includesIntermediateStops = true
@@ -84,7 +91,7 @@ struct JournalEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("保存") {
                     do {
                         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        try save(draft)
+                        try save(draft.anchored(in: currentDay))
                         dismiss()
                     } catch { failed = true }
                 } }

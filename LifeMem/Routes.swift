@@ -284,6 +284,7 @@ struct RouteReview {
         var spans: [TimelineGap.Span] = []
         var annotatedKeys: Set<String> = []
         var approachKeys: Set<RouteMemoryKey> = []
+        var anchoredMemories: [RouteMemoryKey] = []
         var savedGaps: [TimelineGap] = []
         var todaySlices: [SegmentBuilder.Slice<PersistentIdentifier>] = []
         var boundary: AutomaticVisitBoundary?
@@ -398,7 +399,7 @@ struct RouteReview {
             } }
         let gaps = TimelineGap.byDay(spans: contributions.flatMap(\.spans), stays: stayIntervals,
                                      saved: contributions.flatMap(\.savedGaps), calendar: calendar)
-        days = entriesByDay.keys.sorted(by: >).map { date in
+        let projected = entriesByDay.keys.sorted(by: >).map { date in
             var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
                 guard let from = first.endpoints, let to = next.endpoints else { return nil }
                 return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
@@ -423,10 +424,75 @@ struct RouteReview {
             }
             return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained)
         }
+        days = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
             item.journeys.map { (item.boundary?.routeID, edges.applying(to: $0, boundary: item.boundary)) }
         })
+    }
+
+    /// Resolve once for the full observation, even when several days or drive legs share it.
+    static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay]) -> [RouteReviewDay] {
+        let parts = days.flatMap(\.entries).flatMap(\.journalParts)
+        var spans: [RouteMemoryKey: [MemoryAnchor]] = [:]
+        for part in parts {
+            if let key = part.memoryKey { spans[key, default: []].append(part.semanticAnchor) }
+        }
+        var attached: [RouteMemoryKey: [RouteMemoryKey]] = [:]
+        for memory in Set(memories) {
+            guard let anchor = memory.anchor else { continue }
+            var best: (key: RouteMemoryKey, seconds: Double)?
+            for (key, intervals) in spans {
+                guard key.owner == memory.owner || intervals.contains(where: { $0.source == memory.owner }) else { continue }
+                let scores = intervals.compactMap { anchor.overlap(with: $0) }
+                guard !scores.isEmpty else { continue }
+                let score = scores.reduce(0, +)
+                if let best, best.seconds > score ||
+                    (best.seconds == score && (best.key == memory || (key != memory && best.key.value < key.value))) { continue }
+                best = (key, score)
+            }
+            if let best { attached[best.key, default: []].append(memory) }
+            else if let original = spans[memory], original.contains(where: { max(anchor.start, $0.start) <= min(anchor.end, $0.end) }) {
+                // A still-growing observation can change from a trip into a stay.
+                attached[memory, default: []].append(memory)
+            }
+        }
+        let windows = spans.mapValues { intervals in
+            intervals.dropFirst().reduce(into: intervals[0]) { $0.include($1) }
+        }
+        let used = Set(memories.map(\.value))
+        func bind(_ row: RouteReviewEntry) -> RouteReviewEntry {
+            guard var key = row.memoryKey, let anchor = windows[key] else { return row }
+            var copy = row
+            copy.stay?.fullAnchor = anchor
+            let records = (attached[key] ?? []).sorted {
+                if $0 == key { return $1 != key }
+                if $1 == key { return false }
+                return $0.value < $1.value
+            }
+            if let first = records.first {
+                copy.memoryKey = first
+                copy.additionalMemoryKeys = Array(records.dropFirst())
+            } else {
+                // The original storage key may already own a note anchored to a different row.
+                if used.contains(key.value) {
+                    key = .init(owner: key.owner, value: key.value + "/segment/" + String(anchor.start.timeIntervalSinceReferenceDate.bitPattern),
+                                previous: key.previous, anchor: anchor)
+                }
+                key.anchor = anchor
+                copy.memoryKey = key
+            }
+            let values = copy.memoryKeys.map(\.value)
+            copy.stay?.attachedMemoryValues = values
+            copy.journalLegs = row.journalLegs.map(bind)
+            return copy
+        }
+        let bound = Set(attached.values.flatMap { $0 }.map(\.value))
+        return days.map { day in
+            RouteReviewDay(date: day.date, entries: day.entries.map(bind), gaps: day.gaps,
+                           earlierTimelines: day.earlierTimelines, retainedKeys: day.retainedKeys.mapValues { $0.subtracting(bound) },
+                           journalLayout: day.journalLayout)
+        }
     }
 
     static func summaryRecord(for route: RecordedRoute, calendar: Calendar) -> RouteSummaryRecord {
@@ -442,10 +508,12 @@ struct RouteReview {
             contribution.earlierLayouts[.intermediate] = { Self.contribution(for: route, calendar: calendar, layout: .intermediate) }
         }
         let annotations = route.annotations()
+        contribution.anchoredMemories = annotations.anchored
         contribution.savedGaps = annotations.gaps
         contribution.annotatedKeys = annotations.keys
         let points = route.points
-        let edits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
+        var ignoredObservations = Set<PersistentIdentifier>()
+        var edits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
             point.visitName.map { (point.persistentModelID, $0) }
         })
         var pauseEdits = Dictionary(uniqueKeysWithValues: points.compactMap { point in
@@ -520,18 +588,49 @@ struct RouteReview {
                 contribution.earlierLayouts[.indoor] = { Self.contribution(for: route, calendar: calendar, layout: .indoor) }
             }
         }
+        // Decisions follow the strongest overlapping stop if the observed first point moves.
+        if layout == nil {
+            let candidates = runs.flatMap { $0 }.compactMap { slice -> (PersistentIdentifier, MemoryAnchor, Bool)? in
+                guard let first = slice.points.first, let last = slice.points.last else { return nil }
+                let coordinate: CLLocationCoordinate2D
+                let inferred: Bool
+                switch slice {
+                case .pausedStay: coordinate = first.coordinate; inferred = true
+                case .stay: coordinate = slice.visitCoordinate ?? first.coordinate; inferred = false
+                case .move: return nil
+                }
+                return (first.id, .init(start: first.timestamp, end: last.timestamp, kind: .stay,
+                                         coordinate: StoredCoordinate(coordinate)), inferred)
+            }
+            for choice in annotations.decisions where choice.previous == nil {
+                let matching = candidates.compactMap { candidate in
+                    choice.anchor.overlap(with: candidate.1).map { (candidate, $0) }
+                }
+                guard let best = matching.max(by: { $0.1 < $1.1 })?.0 else { continue }
+                if best.2 {
+                    pauseEdits[best.0] = (choice.value, choice.name, intermediatePauses.contains(best.0))
+                } else if choice.value == "ignored" {
+                    ignoredObservations.insert(best.0)
+                } else { edits[best.0] = choice.name }
+            }
+        }
         pauseEdits = pauseEdits.filter { $0.value.intermediate == intermediatePauses.contains($0.key) }
         if keepsTodaySlices, route.isAutomatic == true { contribution.todaySlices = runs.flatMap { $0 } }
         if route.isAutomatic == true, let session = route.automaticSessionStart,
            let first = runs.first?.first, let last = runs.last?.last,
            let start = first.points.first, let end = last.points.last {
+            let choice = layout == nil ? annotations.decisions.first {
+                $0.previous != nil && $0.anchor.start <= start.timestamp &&
+                    abs($0.anchor.end.timeIntervalSince(start.timestamp)) <= LocationSampling.maximumGap &&
+                    ($0.anchor.coordinate?.coordinate.location.distance(from: start.fix) ?? 0) <= RouteReview.placeRadius
+            } : nil
             contribution.boundary = AutomaticVisitBoundary(
                 routeID: route.id, id: route.persistentModelID, previous: route.previousAutomaticRouteID,
                 session: session, start: start.timestamp, end: end.timestamp,
                 origin: StoredCoordinate(start.coordinate), destination: StoredCoordinate(end.coordinate),
                 startsWithVisit: first.visitCoordinate != nil, endsWithVisit: last.visitCoordinate != nil,
                 endedAtRest: route.endedAtRest == true,
-                decision: route.arrivalDecision, name: route.arrivalName)
+                decision: choice?.value ?? route.arrivalDecision, name: choice.map(\.name) ?? route.arrivalName)
             if !legacyJournal, let previous = route.previousAutomaticRouteID {
                 contribution.boundary?.hasArrivalMemory = annotations.keys.contains(RouteMemoryKey(arrival: previous, departure: route.id).value)
             }
@@ -572,6 +671,7 @@ struct RouteReview {
                     continue
                 }
                 if let visit = slice.visitCoordinate {
+                    if ignoredObservations.contains(first.id) { continue }
                     var observation = RouteVisit(id: first.id, date: firstDay, startedAt: first.timestamp, endedAt: last.timestamp, coordinate: visit)
                     observation.visitName = edits[first.id]
                     observation.hasMemory = annotations.keys.contains(key.value)

@@ -39,6 +39,15 @@ struct RouteReviewEntry: Identifiable {
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
+    var additionalMemoryKeys: [RouteMemoryKey] = []
+    var memoryKeys: [RouteMemoryKey] { [memoryKey].compactMap { $0 } + additionalMemoryKeys }
+
+    func displaying(_ key: RouteMemoryKey) -> Self {
+        var copy = self
+        copy.memoryKey = key
+        return copy
+    }
+
     var observedVisits: [RouteVisit] = []
     var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
@@ -46,7 +55,7 @@ struct RouteReviewEntry: Identifiable {
     var followsGap: Bool
     let segments: [RouteActivitySegment]
     var endpoints: Endpoints?
-    let stay: StayEvent?
+    var stay: StayEvent?
 
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
     var editableNoteKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
@@ -71,6 +80,7 @@ struct TimelineGap: Identifiable {
     let key: RouteMemoryKey
     let interval: DateInterval
     let endpointDistance: CLLocationDistance?
+    var isSaved = false
     var id: RouteMemoryKey { key }
 
     struct Span {
@@ -149,6 +159,16 @@ struct RouteReviewDay: Identifiable {
         var result: [Int: [TimelineGap]] = [:]
         var index = 0
         for gap in gaps {
+            if gap.isSaved {
+                let anchor = MemoryAnchor(start: gap.interval.start, end: gap.interval.end, kind: .stay)
+                let matches = entries.indices.compactMap { position in
+                    anchor.overlap(with: entries[position].semanticAnchor).map { (position, $0) }
+                }
+                if let best = matches.max(by: { $0.1 < $1.1 }) {
+                    result[best.0, default: []].append(gap)
+                    continue
+                }
+            }
             while index < entries.count, entries[index].startedAt <= gap.interval.start { index += 1 }
             result[index, default: []].append(gap)
         }
@@ -273,10 +293,10 @@ struct RouteReviewDay: Identifiable {
 
     // An observation can span several day pages. Keep each photo and its voice on one page.
     func journalAttachmentDays(in days: [Self]) -> [RouteMemoryKey: [Date]] {
-        let keys = Set(entries.compactMap(\.memoryKey))
+        let keys = Set(entries.flatMap(\.memoryKeys))
         var result: [RouteMemoryKey: [Date]] = [:]
         for day in days {
-            for key in Set(day.entries.compactMap(\.memoryKey)) where keys.contains(key) {
+            for key in Set(day.entries.flatMap(\.memoryKeys)) where keys.contains(key) {
                 result[key, default: []].append(day.date)
             }
         }
@@ -319,6 +339,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var visitName: String? = nil
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
+    var attachedMemoryValues: [String]?
+    var fullAnchor: MemoryAnchor?
     private let position: StoredCoordinate
     let startedAt: Date
     let endedAt: Date

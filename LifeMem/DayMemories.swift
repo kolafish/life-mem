@@ -20,7 +20,7 @@ struct DayMemories {
 
     static func keys(for day: RouteReviewDay) -> [String] {
         let entryKeys = day.entries.flatMap { entry in
-            ([entry] + entry.journalParts).compactMap { $0.memoryKey?.value }
+            ([entry] + entry.journalParts).flatMap { $0.memoryKeys.map(\.value) }
         }
         return Set(entryKeys + day.gaps.map { $0.key.value }).sorted()
     }

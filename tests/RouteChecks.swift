@@ -5,6 +5,78 @@ import SwiftData
 @main
 struct RouteChecks {
     @MainActor
+    private static func checkAnchorProjection(context: ModelContext, start: Date) throws {
+        let owner = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.0005, .walking, false), (60, 0.001, .walking, false)
+        ])
+        try context.save()
+        defer { context.delete(owner); try! context.save() }
+        let day = RouteReview(routes: [owner], calendar: .current).days[0]
+        let row = day.entries[0]
+        let key = row.memoryKey!
+        precondition(key.anchor?.kind == .trip)
+        let shifted = MemoryAnchor(start: start.addingTimeInterval(-5), end: start.addingTimeInterval(55), kind: .trip)
+        let a = RouteMemoryKey(owner: owner.id, value: "old-A", previous: nil, anchor: shifted)
+        let b = RouteMemoryKey(owner: owner.id, value: "old-B", previous: nil, anchor: shifted)
+        let bound = RouteReview.attachMemories([b, a], to: [day])[0].entries[0]
+        precondition(bound.memoryKeys.map(\.value) == ["old-A", "old-B"])
+        var whole = shifted
+        whole.end = start.addingTimeInterval(60)
+        let edition = JournalEdition(selected: ["retired-row"], selectedIntervals: [whole])
+        precondition(edition.project(day).entries.count == 1)
+        var parallel = row
+        let foreign = UUID()
+        parallel.memoryKey = RouteMemoryKey(owner: foreign, start: start)
+        parallel = RouteReviewEntry(journalKey: parallel.memoryKey!.value, memoryKey: parallel.memoryKey, kind: .trip,
+                                    followsGap: false, segments: parallel.segments, endpoints: parallel.endpoints, stay: nil)
+        let both = RouteReviewDay(date: day.date, entries: [parallel, row])
+        let custom = JournalEdition(selected: [row.journalKey]).anchored(in: both)
+        precondition(custom.project(both).entries.map(\.journalKey) == [row.journalKey])
+        let rebound = RouteReview.attachMemories([a], to: [both])[0]
+        precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
+        var oldKey = a
+        oldKey.anchor?.end = start.addingTimeInterval(1800)
+        let attached = row.displaying(oldKey)
+        let scope = RouteReviewDay(date: day.date, entries: [attached, parallel])
+        let partial = JournalMediaPlacement(day: scope, picked: .init(date: day.date, entries: [attached]))
+        let full = JournalMediaPlacement(day: scope, picked: scope)
+        let later = start.addingTimeInterval(1200)
+        precondition(!partial.includes(oldKey, entry: attached, taken: later))
+        precondition(!partial.includes(oldKey, entry: attached))
+        precondition(full.includes(oldKey, entry: attached, taken: later))
+        // An explicitly attached photo can predate its entire unmodified destination.
+        let originalKey = row.memoryKey!
+        let unchanged = JournalMediaPlacement(day: both, picked: .init(date: day.date, entries: [row]))
+        precondition(unchanged.includes(originalKey, entry: row, taken: start.addingTimeInterval(-300)))
+        let lateOwner = insertRoute(context: context, start: start.addingTimeInterval(1740), samples: [
+            (0, 0.002, .walking, true), (60, 0.0024, .walking, false)
+        ])
+        defer { context.delete(lateOwner) }
+        let lateKey = RouteMemoryKey(owner: owner.id, start: start.addingTimeInterval(1740))
+        let late = RouteReviewEntry(journalKey: lateKey.value, memoryKey: lateKey, kind: .trip, followsGap: true,
+            segments: SegmentBuilder.group(sortedPoints: lateOwner.points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }),
+            endpoints: row.endpoints, stay: nil)
+        oldKey.anchor?.start = start
+        let head = row.displaying(oldKey)
+        let extended = RouteReviewDay(date: day.date, entries: [head, late, parallel])
+        let selectedTrip = JournalMediaPlacement(day: extended, picked: .init(date: day.date, entries: [head, late]))
+        precondition(selectedTrip.includes(oldKey, entry: head) &&
+                     selectedTrip.includes(oldKey, entry: head, taken: late.startedAt))
+        let boundary = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.end,
+                                 startedAt: row.endedAt, endedAt: row.endedAt.addingTimeInterval(600))
+        let nextKey = RouteMemoryKey(owner: owner.id, start: boundary.startedAt)
+        let neighbor = RouteReviewEntry(journalKey: nextKey.value, memoryKey: nextKey, kind: .visit,
+                                        followsGap: false, segments: [], stay: boundary)
+        let adjacent = JournalMediaPlacement(day: .init(date: day.date, entries: [row, neighbor]), picked: day)
+        precondition(adjacent.includes(originalKey, entry: row) && !adjacent.includes(nextKey, entry: neighbor))
+        let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
+                                coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
+        var distant = stay
+        distant.coordinate = StoredCoordinate(.init(latitude: 0.1, longitude: 0))
+        precondition(stay.overlap(with: distant) == nil && stay.overlap(with: shifted) == nil)
+    }
+
+    @MainActor
     private static func checkSystemVisits(context: ModelContext, at start: Date) throws {
         let end = start.addingTimeInterval(3600)
         let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -138,6 +210,7 @@ struct RouteChecks {
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
+        try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
         let route = routes[0]
@@ -3488,7 +3561,12 @@ struct RouteChecks {
                 JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
                 JournalEdition(selected: [secondKey.value])
             ] {
-                let projectedLegacy = edition.project(dayToProject)
+                var renamed = edition
+                renamed.title = "换标题"
+                let saved = renamed.anchored(in: dayToProject)
+                let reopened = try JSONDecoder().decode(JournalEdition.self, from: JSONEncoder().encode(saved))
+                let projectedLegacy = reopened.project(dayToProject)
+                precondition(projectedLegacy.entries.first?.startedAt == secondStart.timestamp)
                 precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
             }
         }

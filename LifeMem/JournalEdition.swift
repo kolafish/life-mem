@@ -1,4 +1,37 @@
+import CoreLocation
 import Foundation
+
+struct MemoryAnchor: Codable, Hashable {
+    enum Kind: String, Codable { case stay, trip, gap }
+    var start: Date
+    var end: Date
+    let kind: Kind
+    var coordinate: StoredCoordinate?
+    var source: UUID?
+
+    func overlap(with other: Self) -> TimeInterval? {
+        guard kind == other.kind else { return nil }
+        if kind == .stay, let a = coordinate, let b = other.coordinate,
+           a.coordinate.location.distance(from: b.coordinate.location) > SegmentBuilder.stayRadius { return nil }
+        let seconds = min(end, other.end).timeIntervalSince(max(start, other.start))
+        if seconds == 0, start == end || other.start == other.end { return 0 }
+        return seconds > 0 ? seconds : nil
+    }
+
+    mutating func include(_ other: Self) {
+        start = min(start, other.start)
+        end = max(end, other.end)
+    }
+}
+
+extension RouteReviewEntry {
+    var semanticAnchor: MemoryAnchor {
+        .init(start: startedAt, end: endedAt, kind: stay == nil ? .trip : .stay,
+              coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init),
+              source: journalKey.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) } ?? memoryKey?.owner)
+    }
+}
+
 
 enum EarlierRouteLayout: CaseIterable { case original, indoor, intermediate }
 
@@ -20,6 +53,36 @@ struct JournalEdition: Codable, Equatable {
     // nil follows the whole day, including later recordings. An empty set is a deliberate empty page.
     var selected: Set<String>?
 
+    var selectedIntervals: Set<MemoryAnchor>?
+
+    func anchored(in day: RouteReviewDay) -> Self {
+        guard selectedIntervals == nil, let selected else { return self }
+        let parts = source(for: day).entries.flatMap(\.journalParts)
+        guard selected.isSubset(of: Set(parts.map(\.journalKey))) else { return self }
+        var edition = self
+        let chosen = parts.filter { selected.contains($0.journalKey) }
+        let intervals = Set(chosen.map(\.semanticAnchor))
+        let current = day.entries.flatMap(\.journalParts)
+        // Keep the historical projection when a merged row would widen a curated selection.
+        guard intervals.allSatisfy({ interval in
+            current.contains { $0.semanticAnchor == interval }
+        }) else { return self }
+        edition.selectedIntervals = intervals
+        return edition
+    }
+
+    func includes(_ entry: RouteReviewEntry) -> Bool {
+        if let selectedIntervals {
+            let current = entry.semanticAnchor
+            return selectedIntervals.contains { interval in
+                (interval.source == nil || interval.source == current.source) &&
+                    interval.start <= current.start && current.end <= interval.end &&
+                    interval.overlap(with: current) != nil
+            }
+        }
+        return selected?.contains(entry.journalKey) ?? true
+    }
+
     var usesIndoorLayout: Bool?
 
     var includesIntermediateStops: Bool?
@@ -27,7 +90,7 @@ struct JournalEdition: Codable, Equatable {
     var coalescesNearbyStays: Bool?
 
     private var earlierLayout: EarlierRouteLayout? {
-        guard selected != nil, coalescesNearbyStays != true else { return nil }
+        guard selectedIntervals == nil, selected != nil, coalescesNearbyStays != true else { return nil }
         if includesIntermediateStops == true { return .intermediate }
         return usesIndoorLayout == true ? .indoor : .original
     }
@@ -39,10 +102,10 @@ struct JournalEdition: Codable, Equatable {
     }
 
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
-        guard let selected else { return day }
+        guard selected != nil || selectedIntervals != nil else { return day }
         let entries = source(for: day).entries.flatMap { entry in
             let parts = entry.journalParts
-            let included = parts.filter { selected.contains($0.journalKey) }
+            let included = parts.filter(includes)
             return included.count == parts.count ? [entry] : included
         }
         return RouteReviewDay(date: day.date, entries: entries, journalLayout: earlierLayout)
@@ -65,17 +128,23 @@ extension RouteReviewDay {
 struct JournalMediaPlacement {
     private let groups: [RouteMemoryKey: [RouteReviewEntry]]
     private let picked: Set<String>
+    private let includesWholeDay: Bool
+    private let dayParts: [RouteReviewEntry]
+    private let dayWindow: DateInterval
 
-    init(day: RouteReviewDay, picked: RouteReviewDay) {
+    init(day: RouteReviewDay, picked: RouteReviewDay, calendar: Calendar = .current) {
+        dayWindow = calendar.dateInterval(of: .day, for: day.date) ?? DateInterval(start: day.date, duration: 86400)
         let day = picked.journalLayout.flatMap {
             (day.earlierTimelines[$0] ?? day.earlierTimelines[.intermediate])?.day(day.date)
         } ?? day
         var groups: [RouteMemoryKey: [RouteReviewEntry]] = [:]
         for entry in day.entries.flatMap(\.journalParts) {
-            if let key = entry.memoryKey { groups[key, default: []].append(entry) }
+            for key in entry.memoryKeys { groups[key, default: []].append(entry) }
         }
         self.groups = groups
         self.picked = picked.journalKeys
+        includesWholeDay = picked.journalKeys == day.journalKeys
+        dayParts = day.entries.flatMap(\.journalParts)
     }
 
     func includes(_ key: RouteMemoryKey, entry: RouteReviewEntry, taken: Date? = nil) -> Bool {
@@ -83,6 +152,25 @@ struct JournalMediaPlacement {
         let parts = entry.journalParts
         func shows(_ row: RouteReviewEntry) -> Bool {
             picked.contains(row.journalKey) && parts.contains { $0.journalKey == row.journalKey }
+        }
+        // A pre-split note and untimed media may describe the entire former trip.
+        // For a partial journal, only share them when the original span is covered.
+        if !includesWholeDay, let anchor = key.anchor {
+            let start = max(anchor.start, dayWindow.start)
+            let end = min(anchor.end, dayWindow.end)
+            guard start <= end else { return false }
+            let original = dayParts.filter { row in
+                guard row.semanticAnchor.source == key.owner || row.memoryKeys.contains(key) else { return false }
+                if start == end { return row.startedAt <= start && start <= row.endedAt }
+                if row.startedAt == row.endedAt { return start <= row.startedAt && row.startedAt < end }
+                return row.startedAt < end && start < row.endedAt
+            }
+            let selected = original.filter { picked.contains($0.journalKey) }
+            let complete = !original.isEmpty && original.count == selected.count &&
+                selected.contains { $0.startedAt <= start } && selected.contains { $0.endedAt >= end }
+            if !complete {
+                guard let taken, selected.contains(where: { $0.startedAt <= taken && taken <= $0.endedAt }) else { return false }
+            }
         }
         if let taken, group.count > 1 {
             let matching = group.filter { $0.startedAt <= taken && taken <= $0.endedAt }
