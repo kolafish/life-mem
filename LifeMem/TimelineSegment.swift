@@ -382,6 +382,7 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     var sourceArrivalID: UUID? = nil
     var sourceDepartureID: UUID?
     var lastDepartureID: UUID?
+    var departurePosition: StoredCoordinate?
     var observedSpans: [DateInterval]?
 
     func observed(at time: Date) -> Bool {

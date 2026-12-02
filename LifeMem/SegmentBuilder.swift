@@ -84,7 +84,8 @@ enum SegmentBuilder {
     static func build<ID: Hashable>(
         _ points: [LocationPoint<ID>], automatic: Bool = false, namedVisitStarts: Set<ID> = [],
         savedPauseStarts: Set<ID> = [], savedIntermediateStarts: Set<ID> = [], preserveIntermediateLegs: Bool = false,
-        legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
+        coalesceStays: Bool = true, legacyJournal: Bool = false, observeRun: ([LocationPoint<ID>]) -> Void = { _ in },
+        didCoalesceStays: () -> Void = {},
         refinedObservation: (ID) -> Void = { _ in },
         keepLegacyEntry: (Slice<ID>) -> Void = { _ in },
         protects: (Slice<ID>, Bool) -> Bool = { _, _ in false }
@@ -92,7 +93,8 @@ enum SegmentBuilder {
         cleanRuns(points.sorted { $0.timestamp < $1.timestamp }, automatic: automatic).map {
             observeRun($0)
             let slices = timelineSlices($0, automatic: automatic, namedVisitStarts: namedVisitStarts,
-                                        legacyJournal: legacyJournal, protects: protects)
+                                        coalesceStays: coalesceStays && !legacyJournal,
+                                        didCoalesceStays: didCoalesceStays, protects: protects)
             guard automatic else { return slices }
             return slices.enumerated().flatMap { outerIndex, slice -> [Slice<ID>] in
                 guard case let .move(points) = slice else { return [slice] }
@@ -248,7 +250,9 @@ enum SegmentBuilder {
                 let arriving = ArrivalMotion.adjacent(in: points[start..<first].reversed(), from: points[first], acrossResumption: true)
                 let leaving = ArrivalMotion.adjacent(in: points[(last + 1)...], from: points[last], acrossResumption: true)
                 let longStay = points[last].timestamp.timeIntervalSince(points[first].timestamp) >= minimumPausedVisitDuration
-                let reversed = ArrivalMotion.reversesTravel(arriving: points[start..<first], leaving: points[(last + 1)...], at: points[first].fix)
+                let reversed = ArrivalMotion.reversesTravel(arriving: points[start..<first], arrivalEdge: points[first],
+                                                            leaving: points[(last + 1)...], departureEdge: points[last],
+                                                            at: points[first].fix)
                 guard longStay || reversed || ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: points[first].fix) else { continue }
                 if start < first { slices.append(.move(points[start..<first])) }
                 slices.append(.stay(points[first...last], center: center))
@@ -304,7 +308,8 @@ enum SegmentBuilder {
         let arriving = ArrivalMotion.adjacent(in: incoming.reversed(), from: anchor) { localGap($0, $1, near: arrivalCenter) }
         let leaving = ArrivalMotion.adjacent(in: points[resume..<end], from: next) { localGap($0, $1, near: departureCenter) }
         if arriving.includesDriving && leaving.includesDriving,
-           !ArrivalMotion.reversesTravel(arriving: points[first..<(resume - 1)], leaving: points[resume..<end], at: anchor.fix) {
+           !ArrivalMotion.reversesTravel(arriving: points[first..<(resume - 1)], arrivalEdge: anchor,
+                                         leaving: points[(resume + 1)..<end], departureEdge: next, at: anchor.fix) {
             guard let entry = arriving.walkOrigin, let exit = leaving.walkOrigin, let departure = leaving.walkEnd else { return false }
             // Only the measured departure can show a walk back to the parking place.
             let towardParking = ArrivalMotion.returnsTowards(arriving.walkEnd, from: exit, to: departure) &&
@@ -557,7 +562,7 @@ enum SegmentBuilder {
 
     private static func timelineSlices<ID: Hashable>(
         _ run: [LocationPoint<ID>], automatic: Bool, namedVisitStarts: Set<ID>,
-        legacyJournal: Bool, protects: (Slice<ID>, Bool) -> Bool
+        coalesceStays: Bool, didCoalesceStays: () -> Void, protects: (Slice<ID>, Bool) -> Bool
     ) -> [Slice<ID>] {
         var candidates: [(Range<Int>, CLLocationCoordinate2D)] = []
         var next = run.startIndex
@@ -587,7 +592,9 @@ enum SegmentBuilder {
                 let duration = run[range.upperBound - 1].timestamp.timeIntervalSince(run[range.lowerBound].timestamp)
                 let arriving = ArrivalMotion.adjacent(in: run[before..<range.lowerBound].reversed(), from: run[range.lowerBound], acrossResumption: true)
                 let leaving = ArrivalMotion.adjacent(in: run[range.upperBound..<after], from: run[range.upperBound - 1], acrossResumption: true)
-                let reversed = ArrivalMotion.reversesTravel(arriving: run[before..<range.lowerBound], leaving: run[range.upperBound..<after], at: run[range.lowerBound].fix)
+                let reversed = ArrivalMotion.reversesTravel(arriving: run[before..<range.lowerBound], arrivalEdge: run[range.lowerBound],
+                                                            leaving: run[range.upperBound..<after], departureEdge: run[range.upperBound - 1],
+                                                            at: run[range.lowerBound].fix)
                 guard duration >= minimumPausedVisitDuration || reversed ||
                         ArrivalMotion.supportsVisit(arriving: arriving, leaving: leaving, at: run[range.lowerBound].fix)
                 else { continue }
@@ -597,17 +604,20 @@ enum SegmentBuilder {
             movementStart = range.upperBound
         }
         if movementStart < run.endIndex { slices.append(.move(run[movementStart...])) }
-        if legacyJournal { return slices }
-        return coalesceSamePlaceStays(slices, in: run, namedVisitStarts: namedVisitStarts, protects: protects)
+        guard coalesceStays else { return slices }
+        return coalesceSamePlaceStays(slices, in: run, namedVisitStarts: namedVisitStarts,
+                                      didCoalesce: didCoalesceStays, protects: protects)
     }
 
     /// Merge adjacent observed stays at the same place when only brief signal drops (< 8 min)
-    /// or short indoor movement remaining within `stayRadius` separates them.
+    /// or short indoor movement (< 8 min and <= 120 m within `stayRadius`) separates them.
     private static func coalesceSamePlaceStays<ID: Hashable>(
         _ slices: [Slice<ID>], in run: [LocationPoint<ID>], namedVisitStarts: Set<ID>,
-        protects: (Slice<ID>, Bool) -> Bool
+        didCoalesce: () -> Void, protects: (Slice<ID>, Bool) -> Bool
     ) -> [Slice<ID>] {
+        let maximumBridgeDistance: CLLocationDistance = stayRadius * 2
         var result: [Slice<ID>] = []
+        var mergedAny = false
         var index = 0
         while index < slices.count {
             guard case let .stay(firstPoints, firstCenter) = slices[index] else {
@@ -643,21 +653,34 @@ enum SegmentBuilder {
                       centerFix.distance(from: secondCenter.location) <= stayRadius
                 else { break }
                 if let bridge {
-                    guard bridge.allSatisfy({
-                        $0.mode != .automotive && $0.mode != .cycling && $0.fix.distance(from: centerFix) <= stayRadius
-                    }) else { break }
+                    // Never absorb an annotated walking entry or sustained indoor laps.
+                    guard !protects(slices[next], false),
+                          bridge.allSatisfy({
+                              $0.mode != .automotive && $0.mode != .cycling && $0.fix.distance(from: centerFix) <= stayRadius
+                          })
+                    else { break }
+                    let bridgeSpan = run[(end - 1)...secondPoints.startIndex]
+                    let bridgeDistance = zip(bridgeSpan, bridgeSpan.dropFirst()).reduce(0.0) { total, pair in
+                        guard pair.1.continuesObservation(after: pair.0) else { return total }
+                        return total + measuredDistance(from: pair.0, to: pair.1)
+                    }
+                    guard bridgeDistance <= maximumBridgeDistance else { break }
                 }
                 let span = run[(end - 1)...secondPoints.startIndex]
-                let continuousEnough = zip(span, span.dropFirst()).allSatisfy { earlier, later in
-                    later.startsRecordingRun != true && later.timestamp.timeIntervalSince(earlier.timestamp) < minimumVisitDuration
-                }
+                let spanDuration = secondFirst.timestamp.timeIntervalSince(run[end - 1].timestamp)
+                let continuousEnough = spanDuration < minimumVisitDuration &&
+                    zip(span, span.dropFirst()).allSatisfy { earlier, later in
+                        later.startsRecordingRun != true && later.timestamp.timeIntervalSince(earlier.timestamp) < minimumVisitDuration
+                    }
                 guard continuousEnough else { break }
                 end = secondPoints.endIndex
                 next = candidateIndex + 1
+                mergedAny = true
             }
             result.append(.stay(run[firstPoints.startIndex..<end], center: firstCenter))
             index = next
         }
+        if mergedAny { didCoalesce() }
         return result
     }
 

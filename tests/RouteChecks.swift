@@ -50,7 +50,7 @@ struct RouteChecks {
         try checkDrivingStops()
         try checkLegacyDrivingEdges()
         checkMapProjection()
-        try checkStopgapSegmentation()
+        try await checkStopgapSegmentation()
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(12 * 3_600)
         let first = location(longitude: 0, at: start)
         let nearby = location(longitude: 0.00012, at: start.addingTimeInterval(10))
@@ -3361,30 +3361,61 @@ struct RouteChecks {
     }
 
     @MainActor
-    private static func checkStopgapSegmentation() throws {
+    private static func checkStopgapSegmentation() async throws {
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: .now).addingTimeInterval(8 * 3600)
 
-        // 1. All travel modes emit a 30s zero-distance heartbeat while waiting in place,
-        // preventing fake 91s gaps at traffic lights, while staying quiet under 30s.
+        // 1. All travel modes emit a 30s heartbeat using the same noise threshold as review distance:
+        // stationary drift counts 0 m on both sides, while slow 20 m / 30 s automotive crawl counts
+        // identical distance in both persisted `route.distanceMeters` and `RouteReview`.
         let origin = location(longitude: 0, at: start)
         let after10s = location(longitude: 0.00002, at: start.addingTimeInterval(10))
-        let after30s = location(longitude: 0.00002, at: start.addingTimeInterval(30))
+        let after30sDrift = location(longitude: 0.00002, at: start.addingTimeInterval(30))
+        let after30sCrawl = location(longitude: 0.00018, at: start.addingTimeInterval(30))
         for mode in [TravelMode.automotive, .walking, .cycling] {
             let sampling = LocationSampling(mode: mode)
             precondition(sampling.assess(after10s, after: origin, mode: mode, previousMode: mode) == nil)
-            let beat = sampling.assess(after30s, after: origin, mode: mode, previousMode: mode)
-            precondition(beat?.startsNewSegment == false && beat?.distance == 0)
+            let driftBeat = sampling.assess(after30sDrift, after: origin, mode: mode, previousMode: mode)
+            precondition(driftBeat?.startsNewSegment == false && driftBeat?.distance == 0)
+            let crawlBeat = sampling.assess(after30sCrawl, after: origin, mode: mode, previousMode: mode)
+            precondition(crawlBeat?.startsNewSegment == false && (crawlBeat?.distance ?? 0) > 18)
+        }
+        do {
+            let crawlStore = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                                configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let recorder = AutomaticTrips(context: crawlStore.mainContext)
+            recorder.sessionStart = start
+            recorder.receiveMotion(.automotive, since: start)
+            var lon = 0.0
+            var t = start
+            try recorder.receive(location(longitude: lon, at: t), stationary: false, receivedAt: t)
+            t = t.addingTimeInterval(10); lon += 0.0004
+            try recorder.receive(location(longitude: lon, at: t), stationary: false, receivedAt: t)
+            let initialDistance = recorder.route!.distanceMeters
+            for _ in 0..<4 {
+                t = t.addingTimeInterval(30); lon += 0.00018
+                try recorder.receive(location(longitude: lon, at: t), stationary: false, receivedAt: t)
+            }
+            let afterCrawl = recorder.route!.distanceMeters
+            precondition(afterCrawl - initialDistance > 75)
+            for i in 0..<3 {
+                t = t.addingTimeInterval(30); lon += (i % 2 == 0 ? 0.00001 : -0.00001)
+                try recorder.receive(location(longitude: lon, at: t), stationary: false, receivedAt: t)
+            }
+            let persisted = recorder.route!.distanceMeters
+            precondition(abs(persisted - afterCrawl) < 0.01)
+            let reviewed = RouteReview(routes: [recorder.route!], calendar: calendar).days[0].movingDistanceMeters
+            precondition(abs(persisted - reviewed) < 0.01)
         }
 
-        // 2. Coalesce observed stays fragmented by short gaps (< 8 min) and brief indoor walks (<= 60 m),
-        // while respecting a user-named second stay.
+        // 2. Coalesce observed stays fragmented by short gaps (< 8 min) and brief indoor walks (<= 60 m, < 8 min, <= 120 m),
+        // while protecting user-named stays, notes on the second stay OR the middle walking entry, legacy custom journals,
+        // and sustained 30-minute indoor loop walks.
         let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self, RouteMemory.self, MemoryPhoto.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         var office: [Sample] = []
         for m in 0...15 { office.append((Double(m * 60), 0, .stationary, m == 0)) }
-        // 2-minute signal drop (120s > 90s maximumGap), then 15m indoor walk, then another 15 min stationary.
         for m in 17...25 { office.append((Double(m * 60), 0.00001, .stationary, m == 17)) }
         office += [(25 * 60 + 30, 0.00014, .walking, true), (26 * 60, 0.00002, .walking, false)]
         for m in 27...42 { office.append((Double(m * 60), 0, .stationary, m == 27)) }
@@ -3393,22 +3424,78 @@ struct RouteChecks {
         let coalesced = RouteReview(routes: [officeRoute], calendar: calendar).days[0]
         precondition(coalesced.entries.map(\.kind) == [.visit] && coalesced.gaps.isEmpty)
         precondition(coalesced.stays[0].observedSpans?.count ?? 0 > 1)
-        // Naming the second stationary block pins it as a separate visit.
+
+        // Legacy custom journals (both v3 and older v1/v2 without layout flags) picking only
+        // the second stay still project it via `.intermediate`.
         let secondStart = officeRoute.points.first { $0.timestamp == start.addingTimeInterval(27 * 60) }!
+        let secondKey = RouteMemoryKey(owner: officeRoute.id, start: secondStart.timestamp)
+        for edition in [
+            JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
+            JournalEdition(selected: [secondKey.value])
+        ] {
+            let projectedLegacy = edition.project(coalesced)
+            precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
+        }
+
+        // Naming the second stationary block pins it as a separate visit.
         secondStart.visitName = "会议室"
         try context.save()
         let separated = RouteReview(routes: [officeRoute], calendar: calendar).days[0]
         precondition(separated.stays.count == 2)
-
         // A saved note on the second stationary block also prevents absorbing it.
-        let secondKey = RouteMemoryKey(owner: officeRoute.id, start: secondStart.timestamp)
         try secondKey.update(in: container) { memory, _ in memory.text = "下午会议" }
         secondStart.visitName = nil
         try context.save()
         let preserved = RouteReview(routes: [officeRoute], calendar: calendar).days[0]
         precondition(preserved.stays.count == 2 && preserved.entries.contains { $0.memoryKey == secondKey })
+        // Putting a note ONLY on the middle indoor walking entry preserves that walking entry.
+        try secondKey.update(in: container) { memory, _ in memory.text = "" }
+        let walkStart = officeRoute.points.first { $0.timestamp == start.addingTimeInterval(25 * 60 + 30) }!
+        let walkKey = RouteMemoryKey(owner: officeRoute.id, start: walkStart.timestamp)
+        try walkKey.update(in: container) { memory, _ in memory.text = "走廊散步" }
+        try context.save()
+        let preservedWalk = RouteReview(routes: [officeRoute], calendar: calendar).days[0]
+        precondition(preservedWalk.entries.contains { $0.kind == .trip && $0.memoryKey == walkKey })
 
-        // 3. Long (>= 30 min) observed stationary dwell between two drives is recognized without walking evidence.
+        // A sustained 30-minute indoor loop walk within 60 m radius is NOT absorbed into a stay.
+        var indoorLoop: [Sample] = []
+        for m in 0...12 { indoorLoop.append((Double(m * 60), 0, .stationary, m == 0)) }
+        for m in 13...42 {
+            let x = (m % 2 == 0) ? 0.0004 : 0.0
+            indoorLoop.append((Double(m * 60), x, .walking, m == 13))
+        }
+        for m in 43...55 { indoorLoop.append((Double(m * 60), 0, .stationary, m == 43)) }
+        let loopRoute = insertRoute(context: context, start: start.addingTimeInterval(14400), samples: indoorLoop)
+        try context.save()
+        let loopDay = RouteReview(routes: [loopRoute], calendar: calendar).days[0]
+        precondition(loopDay.entries.map(\.kind) == [.visit, .trip, .visit] && loopDay.movingDistanceMeters > 1000)
+
+        // 3. Stale v10 RouteSummaryIndex cache on disk is invalidated so ArchiveSummaryReader rebuilds.
+        do {
+            let dir = URL.temporaryDirectory.appending(path: "summary-v10-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let diskStore = try RouteStore.open(directory: dir)
+            let diskRoute = insertRoute(context: diskStore.mainContext, start: start, samples: office)
+            try diskStore.mainContext.save()
+            let cacheFile = dir.appending(path: "daily-summary.json")
+            let revision = RouteReviewRevision(calendar: calendar, routes: [diskRoute])
+            let staleRecord = RouteSummaryRecord(days: [], visits: [], journeys: [], boundary: nil)
+            struct StaleIndex: Codable {
+                let version: Int
+                let calendar: Calendar
+                let records: [RouteReviewRevision.RouteVersion: RouteSummaryRecord]
+            }
+            let stale = StaleIndex(version: 10, calendar: revision.calendar, records: [revision.routes[0]: staleRecord])
+            try JSONEncoder().encode(stale).write(to: cacheFile)
+            let index = RouteSummaryIndex(file: cacheFile)
+            let staleRecords = await index.records(for: revision)
+            precondition(staleRecords.isEmpty)
+            let rebuilt = try await ArchiveSummaryReader().load(revision, container: diskStore, index: index)
+            precondition(rebuilt?.days.flatMap(\.stays).count == 1)
+        }
+
+        // 4. Long (>= 30 min) observed stationary dwell between two drives is recognized without walking evidence.
         var longDwell: [Sample] = [(0, 0, .automotive, true), (60, 0.01, .automotive, false), (120, 0.02, .automotive, false)]
         for m in 3...38 { longDwell.append((Double(m * 60), 0.02, .stationary, m == 3)) }
         longDwell += [(39 * 60, 0.03, .automotive, false), (40 * 60, 0.04, .automotive, false)]
@@ -3416,7 +3503,8 @@ struct RouteChecks {
         try context.save()
         precondition(RouteReview(routes: [longRoute], calendar: calendar).days[0].entries.map(\.kind) == [.trip, .visit, .trip])
 
-        // 4. Driving out, pausing 15 min, and reversing back along the approach is recognized as a stop.
+        // 5. Driving out, pausing 15 min, and reversing back along the approach is recognized as a stop,
+        // whereas isolated driving points separated by a 10-min gap on either side of the stay are NOT.
         let reversedRoute = automaticRecording(in: context, session: start, offset: 3600, samples: [
             (0, 0, .automotive, true), (60, 0.01, .automotive, false), (120, 0.02, .automotive, false),
             (150, 0.02, .stationary, false), (1050, 0.02005, .unknown, true),
@@ -3425,20 +3513,52 @@ struct RouteChecks {
         try context.save()
         precondition(RouteReview(routes: [reversedRoute], calendar: calendar).days[0].entries.map(\.kind) == [.trip, .visit, .trip])
 
-        // 5. Brief (< 8 min) driving interruption with endedAtRest == false continues one drive,
-        // while >= 30 min driving pause with 130 m overnight drift or 200 m campus exit becomes a candidate stay.
-        let legA = automaticRecording(in: context, session: start, offset: 7200, samples: [
-            (0, 0, .automotive, true), (60, 0.01, .automotive, false), (90, 0.0101, .unknown, false)
-        ])
-        legA.endedAtRest = false
-        let legB = automaticRecording(in: context, session: start, offset: 7410, samples: [
-            (0, 0.0103, .automotive, true), (60, 0.02, .automotive, false)
-        ])
-        legB.previousAutomaticRouteID = legA.id
+        var disconnectedDwell: [Sample] = [(0, 0.015, .automotive, true), (60, 0.017, .automotive, false)]
+        for m in 11...23 { disconnectedDwell.append((Double(m * 60), 0.02, .stationary, m == 11)) }
+        disconnectedDwell += [(33 * 60, 0.017, .automotive, true), (34 * 60, 0.015, .automotive, false)]
+        let disconnectedRoute = automaticRecording(in: context, session: start, offset: 5400, samples: disconnectedDwell)
         try context.save()
-        let continued = RouteReview(routes: [legB, legA], calendar: calendar)
-        precondition(continued.days[0].entries.map(\.kind) == [.trip] && continued.journeys.count == 1 && continued.days[0].gaps.isEmpty)
+        precondition(RouteReview(routes: [disconnectedRoute], calendar: calendar).days[0].entries.allSatisfy { $0.kind != .visit })
 
+        // 6. Live AutomaticTrips recorder links a same-session route created after an endedAtRest == false
+        // pause so RouteReview joins a brief (< 8 min) interruption into one drive, while `end()` clears the link.
+        do {
+            let liveStore = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                               configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let recorder = AutomaticTrips(context: liveStore.mainContext)
+            recorder.sessionStart = start
+            recorder.receiveMotion(.automotive, since: start)
+            func send(_ sec: Double, _ lon: Double?, paused: Bool = false) throws {
+                let t = start.addingTimeInterval(sec)
+                try recorder.receive(lon.map { location(longitude: $0, at: t) }, stationary: paused, receivedAt: t)
+            }
+            try send(0, 0)
+            try send(30, 0.005)
+            try send(60, 0.010)
+            // Late nil-location stationary pause (> 90 s after last fix) closes with endedAtRest == false.
+            try send(200, nil, paused: true)
+            let firstRoute = recorder.route!
+            precondition(firstRoute.isFinished && firstRoute.endedAtRest == false && firstRoute.automaticPauseAt != nil)
+            // Simulate a fresh recorder in the same session starting a second leg 3 min after the last fix.
+            recorder.forget()
+            recorder.receiveMotion(.automotive, since: start)
+            try send(240, 0.0104)
+            try send(270, 0.015)
+            let secondRoute = recorder.route!
+            precondition(secondRoute.id != firstRoute.id && secondRoute.previousAutomaticRouteID == firstRoute.id)
+            let joined = RouteReview(routes: [secondRoute, firstRoute], calendar: calendar)
+            precondition(joined.days[0].entries.map(\.kind) == [.trip] && joined.journeys.count == 1 && joined.days[0].gaps.isEmpty)
+            // Explicit user stop (`end()`) clears automaticPauseAt and does not link a later route.
+            try recorder.end()
+            recorder.receiveMotion(.automotive, since: start.addingTimeInterval(300))
+            try send(360, 0.0154)
+            try send(390, 0.020)
+            let afterEnd = recorder.route!
+            precondition(afterEnd.previousAutomaticRouteID == nil)
+        }
+
+        // 7. Large-venue (200 m apart, >= 1 h with driving) candidate stay links BOTH arrival and departure
+        // endpoints (`endName`, `startName`, `arrivalStay`, `departureStay`) once confirmed and named.
         let arriveCampus = automaticRecording(in: context, session: start, offset: 10800, samples: [
             (0, 0, .automotive, true), (60, 0.02, .automotive, false)
         ])
@@ -3450,11 +3570,23 @@ struct RouteChecks {
         try context.save()
         let campusReview = RouteReview(routes: [leaveCampus, arriveCampus], calendar: calendar)
         precondition(campusReview.days[0].entries.map(\.kind) == [.trip, .visit, .trip] && campusReview.days[0].gaps.isEmpty)
+        try VisitCorrection.apply(campusReview.days[0].entries[1].stay!, name: "测试校区", in: context)
+        let namedCampus = RouteReview(routes: [leaveCampus, arriveCampus], calendar: calendar)
+        let campusSummary = RouteSummary(records: [leaveCampus, arriveCampus].map {
+            RouteReview.summaryRecord(for: $0, calendar: calendar)
+        }, calendar: calendar)
+        precondition(namedCampus.days[0].entries[0].endpoints?.endName == "测试校区")
+        precondition(namedCampus.days[0].entries[2].endpoints?.startName == "测试校区")
+        for journeys in [namedCampus.journeys, campusSummary.journeys] {
+            precondition(journeys.count == 2)
+            precondition(journeys[0].endpoints.endName == "测试校区" && journeys[0].arrivalStay != nil)
+            precondition(journeys[1].endpoints.startName == "测试校区" && journeys[1].departureStay != nil)
+        }
 
-        // 6. AutomaticTrips starts a new route after a >= 30 min pause instead of rejoining for 24 hours.
-        let liveStore = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
-                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let trips = AutomaticTrips(context: liveStore.mainContext)
+        // 8. AutomaticTrips starts a new route after a >= 30 min pause instead of rejoining for 24 hours.
+        let pauseStore = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let trips = AutomaticTrips(context: pauseStore.mainContext)
         trips.sessionStart = start
         trips.receiveMotion(.automotive, since: start)
         func send(_ sec: Double, _ lon: Double, paused: Bool = false) throws {

@@ -166,7 +166,8 @@ final class AutomaticTrips {
             resumedAfterRest = nil
             trip = RecordedRoute(startedAt: anchor.timestamp)
             trip.automaticSessionStart = sessionStart
-            if let sessionStart, previous?.automaticSessionStart == sessionStart, previous?.endedAtRest == true {
+            if let sessionStart, previous?.automaticSessionStart == sessionStart,
+               previous?.endedAtRest == true || previous?.automaticPauseAt != nil {
                 trip.previousAutomaticRouteID = previous?.id
             }
             trip.isAutomatic = true

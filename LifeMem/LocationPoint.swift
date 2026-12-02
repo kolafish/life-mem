@@ -130,9 +130,9 @@ struct LocationSampling {
         if previousMode == .stationary { return .newSegment }
         let noiseAllowance = (location.horizontalAccuracy + previous.horizontalAccuracy) * 0.35
         if meters >= max(distanceFilter, noiseAllowance) { return .continuation(distance: meters) }
-        // Keep observation continuous while waiting in place (e.g. a long traffic light)
-        // so the next update past `maximumGap` does not split the timeline into a gap.
-        if seconds >= 30 { return .continuation(distance: 0) }
+        // Keep observation continuous while waiting or crawling slowly so updates past
+        // `maximumGap` do not cut a gap, using the same noise threshold as review distance.
+        if seconds >= 30 { return .continuation(distance: meters >= noiseAllowance ? meters : 0) }
         return nil
     }
 }
@@ -256,31 +256,32 @@ struct ArrivalMotion {
     }
 
     /// True when the departure leg drives back along the approach direction (> 120° reversal)
-    /// over at least 200 m on both sides within the adjacent continuous observations, ruling out
-    /// a same-direction traffic queue.
-    static func reversesTravel<ID>(arriving: ArraySlice<LocationPoint<ID>>, leaving: ArraySlice<LocationPoint<ID>>,
-                                   at stop: CLLocation) -> Bool {
+    /// over at least 200 m on both sides within the adjacent continuous observations starting
+    /// from the stop's own arrival and departure boundary samples.
+    static func reversesTravel<ID>(
+        arriving: ArraySlice<LocationPoint<ID>>, arrivalEdge: LocationPoint<ID>,
+        leaving: ArraySlice<LocationPoint<ID>>, departureEdge: LocationPoint<ID>,
+        at stop: CLLocation
+    ) -> Bool {
         let minimumTravel: CLLocationDistance = 200
         let localGapLimit: TimeInterval = 120
-        func outwardPoint<S: Sequence>(in sequence: S) -> LocationPoint<ID>? where S.Element == LocationPoint<ID> {
-            var previous: LocationPoint<ID>?
+        func outwardPoint<S: Sequence>(in sequence: S, from boundary: LocationPoint<ID>) -> LocationPoint<ID>? where S.Element == LocationPoint<ID> {
+            var previous = boundary
             for point in sequence {
-                if let previous {
-                    let earlier = point.timestamp < previous.timestamp ? point : previous
-                    let later = point.timestamp < previous.timestamp ? previous : point
-                    let gap = later.timestamp.timeIntervalSince(earlier.timestamp)
-                    let continues = later.continuesObservation(after: earlier) ||
-                        (later.startsRecordingRun != true && gap > 0 && gap <= localGapLimit &&
-                         later.fix.distance(from: earlier.fix) <= max(25, earlier.accuracy + later.accuracy))
-                    guard continues else { break }
-                }
+                let earlier = point.timestamp < previous.timestamp ? point : previous
+                let later = point.timestamp < previous.timestamp ? previous : point
+                let gap = later.timestamp.timeIntervalSince(earlier.timestamp)
+                let continues = later.continuesObservation(after: earlier) ||
+                    (later.startsRecordingRun != true && gap > 0 && gap <= localGapLimit &&
+                     later.fix.distance(from: earlier.fix) <= max(25, earlier.accuracy + later.accuracy))
+                guard continues else { break }
                 if point.fix.distance(from: stop) >= minimumTravel { return point }
                 previous = point
             }
             return nil
         }
-        guard let approach = outwardPoint(in: arriving.reversed()),
-              let departure = outwardPoint(in: leaving)
+        guard let approach = outwardPoint(in: arriving.reversed(), from: arrivalEdge),
+              let departure = outwardPoint(in: leaving, from: departureEdge)
         else { return false }
         let radians = Double.pi / 180
         func bearing(from start: CLLocation, to end: CLLocation) -> Double {
