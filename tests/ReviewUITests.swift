@@ -266,6 +266,20 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
     }
 
+    func testManualRecordingControlsOnTodayMap() {
+        let app = launch(fixture: "empty")
+        app.buttons["开始记录"].tap()
+        let pause = app.buttons["暂停记录"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 8))
+        pause.tap()
+        app.buttons["继续记录"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        app.buttons["记录选项"].tap()
+        app.buttons["结束这次记录"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+    }
+
     func testAutomaticRecordingSwitchAndRestore() {
         let app = launch(fixture: "empty")
         let toggle = app.switches["自动记录（试用）"]
@@ -446,9 +460,7 @@ final class ReviewUITests: XCTestCase {
         stay.tap()
         XCTAssertTrue(entries.element(boundBy: collapsed).waitForExistence(timeout: 5), app.debugDescription)
         entries.allElementsBoundByIndex.last?.tap()
-        let done = app.buttons["完成"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
+        XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         XCTAssertTrue(stay.waitForExistence(timeout: 8))
@@ -523,13 +535,19 @@ final class ReviewUITests: XCTestCase {
 
     func testTodayShowsStopsAndOpensSelectedEntry() {
         let app = launch(fixture: "day")
-        let title = app.staticTexts["today-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 8))
-        XCTAssertTrue(title.label.contains("测试办公室"))
+        let drawer = app.buttons["today-drawer"]
+        XCTAssertEqual(drawer.value as? String, "半屏")
+        drawer.tap()
+        XCTAssertEqual(drawer.value as? String, "全屏")
         app.buttons.matching(identifier: "today-entry").firstMatch.tap()
         XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(drawer.value as? String, "半屏")
+        app.buttons["显示全天"].tap()
+        drawer.tap()
+        drawer.tap()
+        XCTAssertEqual(drawer.value as? String, "收起")
+        XCTAssertTrue(app.buttons["开始记录"].isHittable)
+
     }
 
     func testTimelineDisplaysRecordingBreak() {
@@ -705,7 +723,6 @@ final class ReviewUITests: XCTestCase {
         let note = app.buttons.matching(identifier: "entry-note").firstMatch
         XCTAssertTrue(revealTimelineControl(note, in: app))
         XCTAssertTrue(note.label.contains("新版停留留言"))
-        app.buttons["完成"].tap()
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         app.buttons["当天选项"].tap()
@@ -722,10 +739,10 @@ final class ReviewUITests: XCTestCase {
     func testEditingAfterDayReadFailurePreservesTheNoteAndDraft() {
         let app = launch(fixture: "photo-day", failDayRead: true)
         let entry = app.buttons.matching(identifier: "today-entry").firstMatch
-        entry.tap()
         let readFailure = app.alerts["暂时无法读取这一天的文字和照片"]
         XCTAssertTrue(readFailure.waitForExistence(timeout: 8))
         readFailure.buttons["关闭"].tap()
+        entry.tap()
         let note = app.buttons.matching(identifier: "entry-note").firstMatch
         XCTAssertTrue(revealTimelineControl(note, in: app))
         note.tap()
@@ -1035,7 +1052,8 @@ final class ReviewUITests: XCTestCase {
         let map = app.buttons["在地图上看这段记录"]
         XCTAssertTrue(map.waitForExistence(timeout: 5))
         map.tap()
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["today-drawer"].value as? String, "收起")
     }
 
     func testPhotoConsentAndReturn() {
@@ -1205,7 +1223,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["今天"].tap()
 
         let discard = app.buttons["丢弃这次记录"]
-        scrollTo(discard, in: app)
+        app.buttons["记录选项"].tap()
         discard.tap()
         let confirmDiscard = app.buttons["丢弃记录"]
         XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 5))
@@ -1219,10 +1237,13 @@ final class ReviewUITests: XCTestCase {
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmDiscard)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
         XCTAssertTrue(paused.exists)
+        app.buttons["记录选项"].tap()
         discard.tap()
         XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 5))
         confirmDiscard.tap()
+        app.buttons["记录选项"].tap()
         XCTAssertTrue(app.buttons["回看当前路线"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.15)).tap()
 
         app.tabBars.buttons["回顾"].tap()
         app.buttons["设置"].tap()

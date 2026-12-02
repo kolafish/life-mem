@@ -7,6 +7,7 @@ struct RouteMapContainer: View {
     let focusRequest: UUID
     var photo: CLLocationCoordinate2D? = nil
     var groupCoordinate: CLLocationCoordinate2D? = nil
+    var showsUserLocation = false
     var openMap: ((CLLocationCoordinate2D?) -> Void)? = nil
     let selectEntry: (RouteReviewEntry.ID) -> Void
 
@@ -41,6 +42,7 @@ struct RouteMapContainer: View {
         let stops = visibleStayMarkers
         return MapReader { proxy in
             Map(position: $position, interactionModes: openMap == nil ? [.pan, .zoom] : []) {
+                if showsUserLocation { UserAnnotation() }
                 ForEach(stops) { group in
                     let name = group.stays.first?.visitName ?? placeResolver.label(near: group.coordinate, names: placeNames)
                     let focused = selected == nil || group.stays.contains { $0.id == selected?.id }
@@ -102,7 +104,13 @@ struct RouteMapContainer: View {
                                                           latitudinalMeters: 240, longitudinalMeters: 240))
                 } else if let groupCoordinate {
                     position = stayCamera(at: groupCoordinate)
+                } else if entries.isEmpty && showsUserLocation {
+                    position = .userLocation(fallback: .automatic)
                 } else { position = selected.map(camera(for:)) ?? .automatic }
+            }
+            .onChange(of: showsUserLocation && entries.isEmpty) {
+                guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
+                position = showsUserLocation && entries.isEmpty ? .userLocation(fallback: .automatic) : .automatic
             }
             .onChange(of: selected?.endedAt) {
                 if photo == nil, let selected, !position.positionedByUser { position = camera(for: selected) }

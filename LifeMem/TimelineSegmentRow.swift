@@ -15,6 +15,7 @@ struct TimelineSegmentRow: View {
     let entry: RouteReviewEntry
     let selected: Bool
     var showMemoryActions = false
+    var rowIdentifier = "timeline-entry"
     let select: () -> Void
     let nameTarget: (PlaceNamingTarget) -> Void
 
@@ -65,7 +66,7 @@ struct TimelineSegmentRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(RouteRowButtonStyle())
-            .accessibilityIdentifier("timeline-entry")
+            .accessibilityIdentifier(rowIdentifier)
             .accessibilityAddTraits(selected ? .isSelected : [])
             if selected { Divider().padding(.vertical, 4) }
             if let key = entry.memoryKey {
