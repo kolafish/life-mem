@@ -2,6 +2,11 @@ import CoreLocation
 import CoreText
 import UIKit
 
+struct JournalCard: Identifiable {
+    let image: URL
+    var id: URL { image }
+}
+
 enum JournalPalette {
     static let paper = UIColor(red: 0.985, green: 0.98, blue: 0.966, alpha: 1)
     static let ink = UIColor(red: 0.13, green: 0.16, blue: 0.15, alpha: 1)
@@ -36,7 +41,6 @@ actor JournalCards {
     private var y: CGFloat = 52
     private var drawings: [(CGContext) -> Void] = []
     private var coverSpan: String?
-    private var voice: URL?
     private(set) var pages: [JournalCard] = []
 
     init(directory: URL, day: Date, continuous: Bool = false) {
@@ -135,8 +139,8 @@ actor JournalCards {
         if let transcript { try write("“" + transcript + "”", font: Self.heading(size: 15, weight: .regular), inset: 8) }
     }
 
-    private func photoSpace(_ height: CGFloat, entryName: String, newVoice: Bool = false) throws {
-        if (!continuous && newVoice && voice != nil) || y + height > bottom {
+    private func photoSpace(_ height: CGFloat, entryName: String) throws {
+        if y + height > bottom {
             try finishPage()
             if !continuous { continuation(entryName) }
         }
@@ -154,7 +158,7 @@ actor JournalCards {
         y += height + 8
     }
 
-    func photo(_ image: UIImage?, transcript: String?, duration: Double?, audio: Data?, entryName: String) throws {
+    func photo(_ image: UIImage?, transcript: String?, duration: Double?, entryName: String) throws {
         let inset: CGFloat = 6
         let availableWidth = textWidth - 2 * inset
         let ratio = image.map { $0.size.width / max(1, $0.size.height) }
@@ -165,7 +169,7 @@ actor JournalCards {
         let font = Self.heading(size: 15, weight: .regular)
         let base = inset + imageHeight + bandHeight + inset
         let quoteHeight = quote.map { ceil(Self.measure($0, font: font, width: textWidth - 24)) + 9 } ?? 0
-        try photoSpace(base + quoteHeight, entryName: entryName, newVoice: audio != nil)
+        try photoSpace(base + quoteHeight, entryName: entryName)
         let top = y
         let rect = CGRect(x: 24, y: top, width: textWidth, height: min(base + quoteHeight, bottom - top))
         drawings.append { ctx in
@@ -183,11 +187,6 @@ actor JournalCards {
                 Self.label("照片原声 · \(max(1, Int(duration.rounded()))) 秒",
                            in: band.insetBy(dx: 29, dy: 3), size: 11, color: JournalPalette.accent)
             }
-        }
-        if !continuous, let audio {
-            let url = directory.appending(path: UUID().uuidString + ".m4a")
-            try audio.write(to: url, options: .completeFileProtection)
-            voice = url
         }
         y += base
         if let quote { try write(quote, font: font, inset: 12) }
@@ -331,9 +330,8 @@ actor JournalCards {
             let url = directory.appending(path: String(format: "日记-%03d.jpg", index))
             guard let data = rendered.jpegData(compressionQuality: 0.91) else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: url, options: .completeFileProtection)
-            pages.append(JournalCard(image: url, voice: voice))
+            pages.append(JournalCard(image: url))
         }
-        voice = nil
         drawings.removeAll()
         y = continuous ? 0 : 52
     }
@@ -343,6 +341,6 @@ actor JournalCards {
         let url = directory.appending(path: "行程日记.jpg")
         try JournalLongImage.write(strips: strips, width: Self.size.width, background: JournalPalette.paper, to: url)
         for strip in strips { try? FileManager.default.removeItem(at: strip.url) }
-        return [JournalCard(image: url, voice: nil)]
+        return [JournalCard(image: url)]
     }
 }

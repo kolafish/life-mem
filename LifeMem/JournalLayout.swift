@@ -2,6 +2,7 @@ import CoreLocation
 import Foundation
 
 struct JournalPhoto: Identifiable {
+    let sectionID: String
     let key: RouteMemoryKey
     let photo: GalleryPhoto
     var id: String { photo.saved?.id.uuidString ?? photo.id }
@@ -98,7 +99,7 @@ struct JournalLayout {
                     .filter {
                         RouteReviewDay.journalDay(for: $0.taken, on: dates[key] ?? [picked.date], calendar: calendar) == picked.date &&
                             placement.includes(key, entry: entry, taken: $0.taken)
-                    }.map { JournalPhoto(key: key, photo: $0) }
+                    }.map { JournalPhoto(sectionID: entry.journalKey, key: key, photo: $0) }
             }.sorted { $0.order < $1.order }
 
             let moves = entry.moves

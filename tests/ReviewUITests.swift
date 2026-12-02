@@ -478,7 +478,8 @@ final class ReviewUITests: XCTestCase {
             waitForExpectations(timeout: 20)
             appendPoint()
             XCTAssertTrue(share.isEnabled)
-            XCTAssertFalse(app.buttons["有声视频"].exists)
+            XCTAssertTrue(app.buttons["视频"].exists)
+            XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
             app.terminate()
         }
     }
@@ -503,7 +504,8 @@ final class ReviewUITests: XCTestCase {
             let card = app.buttons["journal-system-share"]
             expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: card)
             waitForExpectations(timeout: 20)
-            XCTAssertEqual(app.buttons["有声视频"].exists, historyIndex == 1)
+            XCTAssertTrue(app.buttons["视频"].exists)
+            XCTAssertEqual(app.staticTexts["所选内容含照片原声，视频可收听"].exists, historyIndex == 1)
             app.terminate()
         }
     }
@@ -1122,8 +1124,13 @@ final class ReviewUITests: XCTestCase {
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
-        XCTAssertFalse(app.buttons["有声视频"].exists)
+        XCTAssertTrue(app.buttons["视频"].exists)
+        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
         XCTAssertTrue(app.images["日记长图"].exists)
+        app.buttons["视频"].tap()
+        expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
+        waitForExpectations(timeout: 45)
+        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
         share.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
@@ -1144,6 +1151,12 @@ final class ReviewUITests: XCTestCase {
         let map = app.images["日记长图"]
         XCTAssertTrue(map.waitForExistence(timeout: 20))
         XCTAssertEqual(map.value as? String, "2 段行程，书店，球馆，公园，咖啡馆，1 段原声")
+        app.buttons["视频"].tap()
+        let send = app.buttons["journal-system-share"]
+        expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: send)
+        waitForExpectations(timeout: 75)
+        XCTAssertTrue(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+
     }
 
     func testDamagedJournalCanBeRebuiltFromEmptySelection() {
@@ -1240,10 +1253,10 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
         app.buttons["分享日记"].tap()
-        XCTAssertTrue(app.buttons["有声视频"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["视频"].waitForExistence(timeout: 15))
         let screen = XCTAttachment(screenshot: app.screenshot())
         screen.name = "Share cards"; screen.lifetime = .keepAlways; add(screen)
-        app.buttons["有声视频"].tap()
+        app.buttons["视频"].tap()
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
         waitForExpectations(timeout: 60)
@@ -1310,7 +1323,8 @@ final class ReviewUITests: XCTestCase {
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
-        XCTAssertFalse(app.buttons["有声视频"].exists)
+        XCTAssertTrue(app.buttons["视频"].exists)
+        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
     }
 
     func testJournalCoverFitsAtAccessibilitySize() {

@@ -81,6 +81,16 @@ struct RouteChecks {
         precondition(groupedMap.places.map(\.name) == stops)
         precondition(JournalRoute(day: JournalEdition().project(itinerary), named: { _ in nil }).paths.count == 3)
         let key = row.memoryKey!
+        let cut = start.addingTimeInterval(20)
+        var early = row.semanticAnchor, middle = row.semanticAnchor
+        early.end = cut
+        middle.start = cut
+        middle.end = start.addingTimeInterval(40)
+        let sliced = JournalEdition(selected: [row.journalKey], selectedIntervals: [early, middle])
+        let selectedDay = sliced.project(day)
+        let owners = JournalMediaPlacement(day: sliced.source(for: day), picked: selectedDay)
+        let atCut = selectedDay.entries.filter { owners.includes(key, entry: $0, taken: cut) }
+        precondition(atCut.count == 1 && atCut[0].startedAt == cut)
         precondition(key.anchor?.kind == .trip)
         let shifted = MemoryAnchor(start: start.addingTimeInterval(-5), end: start.addingTimeInterval(55), kind: .trip)
         let a = RouteMemoryKey(owner: owner.id, value: "old-A", previous: nil, anchor: shifted)

@@ -83,12 +83,10 @@ struct JournalShare: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                if hasVoice {
-                    Picker("分享格式", selection: $wantsMovie) {
-                        Text("图片").tag(false)
-                        Text("有声视频").tag(true)
-                    }.pickerStyle(.segmented)
-                }
+                Picker("分享格式", selection: $wantsMovie) {
+                    Text("图片").tag(false)
+                    Text("视频").tag(true)
+                }.pickerStyle(.segmented)
                 if !wantsMovie {
                     Picker("图片排版", selection: $multipleImages) {
                         Text("单张长图").tag(false)
@@ -105,10 +103,11 @@ struct JournalShare: View {
                     }
                 } else if wantsMovie, let player {
                     VideoPlayer(player: player)
-                        .aspectRatio(JournalCards.size, contentMode: .fit)
+                        .aspectRatio(JournalMovie.size, contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 12))
                         .frame(maxHeight: .infinity)
-                        .accessibilityLabel("有声日记预览")
+                        .accessibilityLabel("行程视频预览")
+                        .accessibilityValue(routeDescription)
                 } else if !wantsMovie && !multipleImages && ready == request, let page = pages.first,
                           let image = UIImage(contentsOfFile: page.image.path) {
                     ScrollView {
@@ -142,7 +141,7 @@ struct JournalShare: View {
                 if wantsMovie && previewAudioUnavailable {
                     Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
                 }
-                Text(wantsMovie ? "含所选时段、地点、照片、文字与原声" : "含所选时段、地点、照片与文字")
+                Text(hasVoice ? "所选内容含照片原声，视频可收听" : "所选内容含行程与地点")
                     .font(.caption).foregroundStyle(.secondary)
                 if ready == request && !wantsMovie && multipleImages && pages.count > 1 {
                     if typeSize.isAccessibilitySize {
@@ -172,21 +171,19 @@ struct JournalShare: View {
             do {
                 status = "正在排版…"
                 let output = try ShareFiles()
-                let cards = try await prepare(in: output.directory, continuous: !requested.movie && !requested.multiple, includeAudio: requested.movie)
+                let result = try await prepare(in: output.directory, requested: requested)
                 try Task.checkCancellation()
                 files = output
-                pages = cards
-                if requested.movie {
-                    status = "正在合成原声…"
-                    let url = try await JournalMovie.render(cards, in: output.directory)
-                    try Task.checkCancellation()
+                switch result {
+                case .images(let cards): pages = cards
+                case .movie(let url):
                     movie = url
-                    if let movie {
-                        // A just-finished recording can leave the shared session in record-only mode.
+                    // A just-finished recording can leave the shared session in record-only mode.
+                    if hasVoice {
                         do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
                         catch { previewAudioUnavailable = true }
-                        player = AVPlayer(url: movie)
                     }
+                    player = AVPlayer(url: url)
                 }
                 ready = requested
             } catch {
@@ -226,7 +223,13 @@ struct JournalShare: View {
 
     private struct ShareRequest: Equatable { let movie: Bool; let multiple: Bool; let retry: Int }
 
-    @MainActor private func prepare(in directory: URL, continuous: Bool, includeAudio: Bool) async throws -> [JournalCard] {
+    private enum Output {
+        case images([JournalCard])
+        case movie(URL)
+    }
+
+    @MainActor private func prepare(in directory: URL, requested: ShareRequest) async throws -> Output {
+        let continuous = !requested.movie && !requested.multiple
         let reader = ModelContext(context.container)
         let keys = DayMemories.keys(for: picked)
         let photos = try reader.fetch(DayMemories.photos(for: keys))
@@ -238,12 +241,38 @@ struct JournalShare: View {
         await library.refresh(day, detail: nil, enabled: matchPhotos, assignedIDs: assigned)
         let decisions = try reader.fetch(DayMemories.decisions(for: Array(library.available.keys)))
         let source = DayLibraryContext(assets: library.assets, excluded: Set(decisions.compactMap(\.assetID)))
-        let cards = JournalCards(directory: directory, day: day.date, continuous: continuous)
         try Task.checkCancellation()
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
         let photosInOrder = layout.sections.flatMap(\.photos)
         hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil }
+        let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
+        let map = try await JournalRouteMap.prepare(route, size: requested.movie ? CGSize(width: 344, height: 284) : JournalRouteMap.size)
+        try Task.checkCancellation()
+        let legs = picked.entries.filter { $0.kind == .trip && !$0.moves.isEmpty }.count
+        let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
+        routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
+        if requested.movie {
+            let sources = directory.appending(path: "scenes", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: false,
+                                                    attributes: [.protectionKey: FileProtectionType.complete])
+            defer { try? FileManager.default.removeItem(at: sources) }
+            let story = JournalStory(directory: sources, date: day.date, map: map)
+            try await story.opening(title: layout.coverTitle, summary: layout.summary)
+            for section in layout.sections {
+                try await story.passage(section)
+                for item in section.photos {
+                    try Task.checkCancellation()
+                    let picture = await image(item.photo)
+                    try await story.memory(section: section, picture: picture, transcript: item.photo.saved?.voiceTranscript,
+                                           audio: item.photo.saved?.voiceAudio, time: item.photo.taken, routeSection: item.sectionID)
+                }
+            }
+            try Task.checkCancellation()
+            status = "正在合成视频…"
+            return .movie(try await JournalMovie.render(await story.scenes, in: directory))
+        }
+        let cards = JournalCards(directory: directory, day: day.date, continuous: continuous)
         var feature: JournalPhoto?
         var lead: UIImage?
         var excerpt: String?
@@ -268,12 +297,6 @@ struct JournalShare: View {
                 }
             }
         }
-        let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
-        let map = try await JournalRouteMap.prepare(route)
-        try Task.checkCancellation()
-        let legs = picked.entries.filter { $0.kind == .trip && !$0.moves.isEmpty }.count
-        let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
-        routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
                                      metrics: layout.routeMetrics + layout.mediaMetrics, map: map, lead: lead, excerpt: excerpt, featureLabel: featureLabel)
         for section in layout.sections {
@@ -293,12 +316,12 @@ struct JournalShare: View {
                 } else {
                     let saved = row.first.photo.saved
                     try await cards.photo(first, transcript: saved?.voiceTranscript, duration: saved?.voiceDuration,
-                                          audio: includeAudio ? saved?.voiceAudio : nil, entryName: section.title)
+                                          entryName: section.title)
                 }
             }
             await Task.yield()
         }
-        return try await cards.finish()
+        return .images(try await cards.finish())
     }
 
     private func image(_ photo: GalleryPhoto) async -> UIImage? {
