@@ -7,6 +7,11 @@ struct JournalPhoto: Identifiable {
     let photo: GalleryPhoto
     var id: String { photo.saved?.id.uuidString ?? photo.id }
     var order: (Date, String) { (photo.taken ?? photo.saved?.added ?? .distantPast, id) }
+    var transcript: String? {
+        guard let text = photo.saved?.voiceTranscript?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
     var voiced: Bool { photo.saved?.voiceDuration != nil }
 
     func matches(_ other: JournalPhoto?) -> Bool { id == other?.id && key == other?.key }

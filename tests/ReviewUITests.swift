@@ -1332,6 +1332,43 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
     }
 
+    func testFiveMetricsAndOneVoicedPortrait() throws {
+        let app = launch(fixture: "health-journal-cover")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["回顾"].tap()
+        app.tabBars.buttons["今天"].tap()
+        let journal = app.buttons["open-journal"]
+        scrollTo(journal, in: app)
+        journal.tap()
+        let metrics = app.descendants(matching: .any).matching(identifier: "journal-cover-metric")
+        XCTAssertEqual(metrics.count, 5)
+        let frames = (0..<5).map { metrics.element(boundBy: $0).frame }
+        XCTAssertEqual(frames[0].minY, frames[2].minY, accuracy: 1)
+        XCTAssertGreaterThan(frames[3].minY, frames[2].minY)
+        XCTAssertEqual(frames[3].minY, frames[4].minY, accuracy: 1)
+        XCTAssertEqual(frames[3].midX + frames[4].midX, frames[0].midX + frames[2].midX, accuracy: 2)
+        app.buttons["分享日记"].tap()
+        let longImage = app.images["日记长图"]
+        XCTAssertTrue(longImage.waitForExistence(timeout: 20))
+        // The only magenta portrait belongs in the body below the map, outside the opening preview.
+        let preview = longImage.screenshot().image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let top = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48), format: format).image { _ in
+            preview.draw(in: CGRect(x: 0, y: 0, width: 48, height: 48 * preview.size.height / preview.size.width))
+        }
+        let pixel = try XCTUnwrap(top.cgImage)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 192,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 48, height: 48))
+        let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let magenta = (0..<2304).filter { bytes[4 * $0] > 200 && bytes[4 * $0 + 1] < 60 && bytes[4 * $0 + 2] > 200 }
+        XCTAssertLessThan(magenta.count, 5)
+    }
+
     func testJournalCoverFitsAtAccessibilitySize() {
         let app = launch(fixture: "journal-large", largeType: true)
         let journal = app.buttons["open-journal"]
@@ -1355,6 +1392,8 @@ final class ReviewUITests: XCTestCase {
         scrollTo(last, in: app)
         XCTAssertEqual(last.frame.width / last.frame.height, 1.5, accuracy: 0.03)
         XCTAssertGreaterThan(last.frame.width, photos.element(boundBy: 1).frame.width * 1.6)
+        app.buttons["分享日记"].tap()
+        XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 20))
     }
 
     func testJournalPairsPhotosAfterVoice() {

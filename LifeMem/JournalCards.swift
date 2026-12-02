@@ -59,19 +59,7 @@ actor JournalCards {
             try write(title, font: titleFont)
             if !summary.isEmpty { try write(summary, font: summaryFont, color: JournalPalette.muted) }
         }
-        if let lead {
-            let ratio = lead.size.width / max(1, lead.size.height)
-            let height = min(170, textWidth / ratio)
-            let width = height * ratio
-            try ensure(height + 6)
-            let box = CGRect(x: (Self.size.width - width) / 2, y: y, width: width, height: height)
-            drawings.append { ctx in Self.drawPhoto(lead, in: box, fit: true, context: ctx) }
-            y += height + 6
-        }
-        if let featureLabel {
-            try write(featureLabel, font: .systemFont(ofSize: 11, weight: .medium), color: JournalPalette.accent, inset: 8)
-        }
-        if let excerpt { try write("“" + excerpt + "”", font: Self.heading(size: 16, weight: .regular), color: JournalPalette.accent, inset: 8) }
+        if let lead { try coverPhoto(lead, label: featureLabel, excerpt: excerpt) }
         let routeImage = map?.image()
         let mapHeight: CGFloat = map == nil ? 0 : (textWidth - 10) * JournalRouteMap.size.height / JournalRouteMap.size.width
         guard !metrics.isEmpty || map != nil else { return }
@@ -103,6 +91,59 @@ actor JournalCards {
             try write(title, font: titleFont)
             if !summary.isEmpty { try write(summary, font: summaryFont, color: JournalPalette.muted) }
         }
+    }
+
+    private func coverPhoto(_ image: UIImage, label: String?, excerpt: String?) throws {
+        let inset: CGFloat = 10
+        let width = textWidth - 2 * inset
+        let imageHeight = min(180, width * image.size.height / image.size.width)
+        let imageWidth = imageHeight * image.size.width / image.size.height
+        let quote = excerpt.map { "“" + $0 + "”" }
+        let lines: [(text: String, font: UIFont)] = [
+            label.map { ($0, UIFont.systemFont(ofSize: 11, weight: .medium)) },
+            quote.map { ($0, Self.heading(size: 16, weight: .regular)) }
+        ].compactMap { $0 }
+        let sideWidth = width - imageWidth - 12
+        if imageWidth < width * 0.55, !lines.isEmpty {
+            let captions = lines.map { line in
+                NSAttributedString(string: line.text, attributes: [.font: line.font, .foregroundColor: JournalPalette.accent])
+            }
+            let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+            let heights = captions.map { ceil($0.boundingRect(with: CGSize(width: sideWidth, height: .greatestFiniteMagnitude),
+                                                               options: options, context: nil).height) }
+            let captionHeight = heights.reduce(0, +) + CGFloat(heights.count - 1) * 8
+            if captionHeight <= imageHeight {
+                let height = 2 * inset + imageHeight
+                try ensure(height)
+                let card = CGRect(x: 24, y: y, width: textWidth, height: height)
+                let photo = CGRect(x: card.minX + inset, y: y + inset, width: imageWidth, height: imageHeight)
+                drawings.append { ctx in
+                    Self.paperCard(card, radius: 13)
+                    Self.drawPhoto(image, in: photo, fit: true, context: ctx)
+                    var top = card.midY - captionHeight / 2
+                    for (caption, height) in zip(captions, heights) {
+                        caption.draw(with: CGRect(x: photo.maxX + 12, y: top, width: sideWidth, height: height),
+                                     options: options, context: nil)
+                        top += height + 8
+                    }
+                }
+                y += height + 8
+                return
+            }
+        }
+        let textHeight = lines.reduce(CGFloat.zero) { $0 + ceil(Self.measure($1.text, font: $1.font, width: width)) + 9 }
+        let height = 2 * inset + imageHeight + textHeight
+        // Very long place names can span several strips. Let the normal text writer paginate them.
+        try ensure(min(height, bottom))
+        let card = CGRect(x: 24, y: y, width: textWidth, height: min(height, bottom - y))
+        let photo = CGRect(x: card.minX + inset, y: y + inset, width: imageWidth, height: imageHeight)
+        drawings.append { ctx in
+            Self.paperCard(card, radius: 13)
+            Self.drawPhoto(image, in: photo, fit: true, context: ctx)
+        }
+        y = photo.maxY + 6
+        for line in lines { try write(line.text, font: line.font, color: JournalPalette.accent, inset: inset) }
+        y += inset
     }
 
     func entry(_ section: JournalSection) throws {

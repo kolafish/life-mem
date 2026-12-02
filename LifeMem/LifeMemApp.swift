@@ -700,7 +700,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -773,7 +773,7 @@ enum ReviewTestFixture {
                 try context.save()
             }
         }
-        if ["photo-day", "photo-composition", "journal-cover-order", "voice-day", "arrival-photo"].contains(scenario) {
+        if ["photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []
             let audio = try sampleRecording(in: directory)
@@ -792,10 +792,17 @@ enum ReviewTestFixture {
                     UIColor.systemTeal.setFill()
                     frame.fill(CGRect(x: 0, y: 0, width: 180, height: 120))
                 }
-                if scenario == "arrival-photo" {
+                if scenario == "arrival-photo" || scenario == "health-journal-cover" {
                     let photo = MemoryPhoto(memory: memory, assetID: nil)
-                    photo.image = sample
-                    photo.thumbnail = sample
+                    if scenario == "health-journal-cover" {
+                        photo.image = UIGraphicsImageRenderer(size: CGSize(width: 90, height: 120)).jpegData(withCompressionQuality: 1) { frame in
+                            UIColor.magenta.setFill()
+                            frame.fill(CGRect(x: 0, y: 0, width: 90, height: 120))
+                        }
+                    } else {
+                        photo.image = sample
+                        photo.thumbnail = sample
+                    }
                     photo.taken = entry.endedAt
                     photo.setVoice(audio: audio, duration: 4, transcript: "抵达时的留言")
                     context.insert(photo)
