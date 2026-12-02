@@ -585,7 +585,7 @@ struct RouteReview {
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
             let episodes = SegmentBuilder.segment(points: ordered, visits: visitsBySession[sessionID] ?? [], events: events)
-            var windows: [DateInterval] = []
+            var sites = [TimelineGap.LocatedStay]()
             var spans: [TimelineGap.Span] = []
             for route in shards {
                 spans += TimelineGap.Span.continuous(route.points.sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)[...], route: route.id)
@@ -603,7 +603,7 @@ struct RouteReview {
                 case let .stay(evidence, samples):
                     let anchor = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay,
                                               coordinate: StoredCoordinate(evidence.coordinate))
-                    windows.append(.init(start: evidence.start, end: evidence.end))
+                    sites.append(.init(interval: .init(start: evidence.start, end: evidence.end), coordinate: evidence.coordinate))
                     let existing = decision(for: evidence, samples: samples)
                     let choice = existing?.edit
                     if choice?.value == "ignored" { decisions[evidence.id] = .ignored; continue }
@@ -685,8 +685,8 @@ struct RouteReview {
                 }
             }
             let shardIDs = Set(shards.map(\.id))
-            let sessionGaps = TimelineGap.byDay(spans: spans, stays: windows,
-                                                saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar)
+            let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
+                                                saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
             gaps.merge(sessionGaps, uniquingKeysWith: +)
         }
         let manualDays = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0) })

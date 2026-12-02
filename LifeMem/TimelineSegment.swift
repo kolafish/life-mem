@@ -101,7 +101,13 @@ struct TimelineGap: Identifiable {
         }
     }
 
-    static func byDay(spans: [Span], stays: [DateInterval], saved: [Self], calendar: Calendar) -> [Date: [Self]] {
+    struct LocatedStay {
+        let interval: DateInterval
+        let coordinate: CLLocationCoordinate2D
+    }
+
+    static func byDay(spans: [Span], stays: [DateInterval], saved: [Self], calendar: Calendar,
+                      locatedStays: [LocatedStay] = []) -> [Date: [Self]] {
         let ordered = spans.sorted {
             if $0.first.timestamp != $1.first.timestamp { return $0.first.timestamp < $1.first.timestamp }
             return $0.route.uuidString < $1.route.uuidString
@@ -113,6 +119,8 @@ struct TimelineGap: Identifiable {
             } else { visits.append(stay) }
         }
         var gaps: [RouteMemoryKey: Self] = [:]
+        let sites = locatedStays.sorted { $0.interval.start < $1.interval.start }
+        var siteIndex = 0
         var covered: Span?
         var visitIndex = 0
         for next in ordered {
@@ -121,9 +129,26 @@ struct TimelineGap: Identifiable {
                 if end.timeIntervalSince(start) >= Self.minimumDuration {
                     while visitIndex < visits.count, visits[visitIndex].end <= start { visitIndex += 1 }
                     if visitIndex == visits.count || visits[visitIndex].start > start || visits[visitIndex].end < end {
-                        let key = RouteMemoryKey(gapFrom: previous.route, to: next.route, resumingAt: end)
-                        gaps[key] = Self(key: key, interval: DateInterval(start: start, end: end),
-                                         endpointDistance: next.first.fix.distance(from: previous.last.fix))
+                        var cursor = start
+                        var position = previous.last.fix
+                        func append(until boundary: Date, at destination: CLLocation) {
+                            guard boundary.timeIntervalSince(cursor) >= Self.minimumDuration else { return }
+                            let key = RouteMemoryKey(gapFrom: previous.route, to: next.route, resumingAt: boundary)
+                            gaps[key] = Self(key: key, interval: DateInterval(start: cursor, end: boundary),
+                                             endpointDistance: position.distance(from: destination))
+                        }
+                        while siteIndex < sites.count, sites[siteIndex].interval.end <= start { siteIndex += 1 }
+                        var index = siteIndex
+                        while index < sites.count, sites[index].interval.start < end {
+                            let site = sites[index]
+                            if site.interval.end > cursor {
+                                append(until: site.interval.start, at: site.coordinate.location)
+                                cursor = min(end, site.interval.end)
+                                position = site.coordinate.location
+                            }
+                            index += 1
+                        }
+                        append(until: end, at: next.first.fix)
                     }
                 }
                 if next.last.timestamp <= previous.last.timestamp { continue }

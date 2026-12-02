@@ -204,6 +204,12 @@ struct RouteChecks {
         try speedFix(235, 1.5, 0.00165)
         precondition(recorder.route?.points.max(by: { $0.timestamp < $1.timestamp })?.mode == .walking)
 
+        let interrupted = route(0, [(0, 0, .automotive, true), (60, 0.002, .automotive, false),
+                                   (7200, 0.06, .automotive, true), (7260, 0.062, .automotive, false)])
+        let indoor = try system(1200, 6000, 0.03)
+        let missing = archive([interrupted], [indoor]).days.flatMap(\.gaps)
+        precondition(missing.count == 2 && missing[0].interval.end == indoor.arrivalDate && missing[1].interval.start == indoor.departureDate)
+
         let departure = try system(5000, 6000, 0)
         let arrival = try system(6200, 7200, 0.01)
         let travel = route(6010, [(0, 0, .automotive, true), (60, 0.003, .automotive, false),

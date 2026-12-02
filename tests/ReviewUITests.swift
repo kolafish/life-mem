@@ -269,6 +269,8 @@ final class ReviewUITests: XCTestCase {
     func testAutomaticRecordingSwitchAndRestore() {
         let app = launch(fixture: "empty")
         let toggle = app.switches["自动记录（试用）"]
+        // Core Location may deliver the first raw fix immediately after the switch or relaunch.
+        let automatic = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["等待出发", "正在自动记录"])).firstMatch
         app.tabBars.buttons["回顾"].tap()
         if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
         scrollTo(toggle, in: app)
@@ -276,11 +278,11 @@ final class ReviewUITests: XCTestCase {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.navigationBars.buttons["回顾"].tap()
         app.tabBars.buttons["今天"].tap()
-        XCTAssertTrue(app.staticTexts["等待出发"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["开始记录"].exists)
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.staticTexts["等待出发"].waitForExistence(timeout: 8))
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
         #if targetEnvironment(simulator)
         defer { XCUIDevice.shared.location = nil }
         let recording = app.staticTexts["正在自动记录"]
