@@ -7,6 +7,8 @@ struct JournalPhoto: Identifiable {
     var id: String { photo.saved?.id.uuidString ?? photo.id }
     var order: (Date, String) { (photo.taken ?? photo.saved?.added ?? .distantPast, id) }
     var voiced: Bool { photo.saved?.voiceDuration != nil }
+
+    func matches(_ other: JournalPhoto?) -> Bool { id == other?.id && key == other?.key }
 }
 
 struct JournalPhotoRow: Identifiable {
@@ -37,13 +39,14 @@ struct JournalSection: Identifiable {
         return entry.stay != nil && !home ? .stop : .passage
     }
 
-    var photoRows: [JournalPhotoRow] {
+    func photoRows(cover: JournalPhoto? = nil) -> [JournalPhotoRow] {
         var rows: [JournalPhotoRow] = []
         var index = 0
         while index < photos.count {
             let first = photos[index]
             let next = index + 1 < photos.count ? photos[index + 1] : nil
-            let second = !first.voiced && next?.voiced == false ? next : nil
+            let pairable = !first.voiced && next?.voiced == false && !first.matches(cover) && next?.matches(cover) != true
+            let second = pairable ? next : nil
             rows.append(JournalPhotoRow(first: first, second: second))
             index += second == nil ? 1 : 2
         }

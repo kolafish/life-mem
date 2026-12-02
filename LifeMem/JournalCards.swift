@@ -28,22 +28,46 @@ actor JournalCards {
     private let directory: URL
     private let date: String
     private let textWidth: CGFloat = 312
-    private let bottom: CGFloat = 457
+    private let continuous: Bool
+    private var bottom: CGFloat { continuous ? 900 : 457 }
+    private var strips: [(url: URL, height: CGFloat)] = []
+    private var stripHeight: CGFloat = 0
+    private var sectionTitle: String?
     private var y: CGFloat = 52
     private var drawings: [(CGContext) -> Void] = []
     private var coverSpan: String?
     private var voice: URL?
     private(set) var pages: [JournalCard] = []
 
-    init(directory: URL, day: Date) {
+    init(directory: URL, day: Date, continuous: Bool = false) {
+        self.continuous = continuous
         self.directory = directory
         date = day.formatted(.dateTime.year().month().day().weekday(.wide).locale(Locale(identifier: "zh_CN")))
     }
 
-    func introduction(_ title: String, summary: String, span: String?, metrics: [JournalMetric], map: JournalRouteMap?) throws {
+    func introduction(_ title: String, summary: String, span: String?, metrics: [JournalMetric], map: JournalRouteMap?, lead: UIImage?, excerpt: String?, featureLabel: String?) throws {
         coverSpan = span
-        try write(title, font: Self.heading(size: 30))
-        if !summary.isEmpty { try write(summary, font: .systemFont(ofSize: 13), color: JournalPalette.muted) }
+        let titleFont = Self.heading(size: 30), summaryFont = UIFont.systemFont(ofSize: 13)
+        let openingHeight = Self.measure(title, font: titleFont, width: textWidth) +
+            Self.measure(summary, font: summaryFont, width: textWidth)
+        let mapFirst = map != nil && openingHeight > 145
+        if !mapFirst {
+            try write(title, font: titleFont)
+            if !summary.isEmpty { try write(summary, font: summaryFont, color: JournalPalette.muted) }
+        }
+        if let lead {
+            let ratio = lead.size.width / max(1, lead.size.height)
+            let height = min(170, textWidth / ratio)
+            let width = height * ratio
+            try ensure(height + 6)
+            let box = CGRect(x: (Self.size.width - width) / 2, y: y, width: width, height: height)
+            drawings.append { ctx in Self.drawPhoto(lead, in: box, fit: true, context: ctx) }
+            y += height + 6
+        }
+        if let featureLabel {
+            try write(featureLabel, font: .systemFont(ofSize: 11, weight: .medium), color: JournalPalette.accent, inset: 8)
+        }
+        if let excerpt { try write("“" + excerpt + "”", font: Self.heading(size: 16, weight: .regular), color: JournalPalette.accent, inset: 8) }
         let routeImage = map?.image()
         let mapHeight: CGFloat = map == nil ? 0 : (textWidth - 10) * JournalRouteMap.size.height / JournalRouteMap.size.width
         guard !metrics.isEmpty || map != nil else { return }
@@ -71,9 +95,15 @@ actor JournalCards {
         y += height + 6
         if let map, !map.legend.isEmpty { try write(map.legend, font: .systemFont(ofSize: 11), color: JournalPalette.muted) }
         y += 8
+        if mapFirst {
+            try write(title, font: titleFont)
+            if !summary.isEmpty { try write(summary, font: summaryFont, color: JournalPalette.muted) }
+        }
     }
 
     func entry(_ section: JournalSection) throws {
+        if !continuous && section.weight() == .chapter && !drawings.isEmpty { try finishPage() }
+        sectionTitle = section.title
         let title = section.title, time = section.time
         switch section.weight() {
         case .chapter:
@@ -99,12 +129,16 @@ actor JournalCards {
         }
     }
 
+    func coverReference(_ transcript: String?, at time: Date?) throws {
+        let label = [time?.formatted(.dateTime.hour().minute()), "见封面照片"].compactMap { $0 }.joined(separator: " · ")
+        try write(label, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
+        if let transcript { try write("“" + transcript + "”", font: Self.heading(size: 15, weight: .regular), inset: 8) }
+    }
+
     private func photoSpace(_ height: CGFloat, entryName: String, newVoice: Bool = false) throws {
-        if newVoice && voice != nil || y + height > bottom {
+        if (!continuous && newVoice && voice != nil) || y + height > bottom {
             try finishPage()
-            let rect = CGRect(x: 24, y: y, width: textWidth, height: 20)
-            drawings.append { _ in Self.label(entryName, in: rect, size: 12, color: JournalPalette.accent) }
-            y += 23
+            if !continuous { continuation(entryName) }
         }
     }
 
@@ -150,7 +184,7 @@ actor JournalCards {
                            in: band.insetBy(dx: 29, dy: 3), size: 11, color: JournalPalette.accent)
             }
         }
-        if let audio {
+        if !continuous, let audio {
             let url = directory.appending(path: UUID().uuidString + ".m4a")
             try audio.write(to: url, options: .completeFileProtection)
             voice = url
@@ -207,7 +241,16 @@ actor JournalCards {
     }
 
     private func ensure(_ height: CGFloat) throws {
-        if y + height > bottom && !drawings.isEmpty { try finishPage() }
+        if y + height > bottom && !drawings.isEmpty {
+            try finishPage()
+            if !continuous, let sectionTitle { continuation(sectionTitle) }
+        }
+    }
+
+    private func continuation(_ title: String) {
+        let rect = CGRect(x: 24, y: y, width: textWidth, height: 20)
+        drawings.append { _ in Self.label(title, in: rect, size: 12, color: JournalPalette.accent) }
+        y += 23
     }
 
     private func write(_ string: String, font: UIFont, color: UIColor? = nil, inset: CGFloat = 0) throws {
@@ -242,37 +285,64 @@ actor JournalCards {
             }
             y += height + 6
             offset += count
-            if offset < text.length { try finishPage() }
+            if offset < text.length {
+                try finishPage()
+                if !continuous, let sectionTitle { continuation(sectionTitle) }
+            }
         }
     }
 
     func finishPage() throws {
         try Task.checkCancellation()
         guard !drawings.isEmpty else { return }
-        let index = pages.count + 1
+        let index = continuous ? strips.count + 1 : pages.count + 1
+        let size = continuous ? CGSize(width: Self.size.width, height: ceil(y)) : Self.size
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
+        format.preferredRange = .standard
         format.opaque = true
-        let data = UIGraphicsImageRenderer(size: Self.size, format: format).jpegData(withCompressionQuality: 0.91) { page in
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { page in
             JournalPalette.paper.setFill()
-            page.fill(CGRect(origin: .zero, size: Self.size))
-            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: JournalPalette.accent]
-            (date as NSString).draw(at: CGPoint(x: 24, y: 20), withAttributes: style)
-            if index == 1, let coverSpan {
-                let span = coverSpan as NSString
-                span.draw(at: CGPoint(x: 336 - span.size(withAttributes: style).width, y: 20), withAttributes: style)
+            page.fill(CGRect(origin: .zero, size: size))
+            if !continuous || index == 1 {
+                let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: JournalPalette.accent]
+                (date as NSString).draw(at: CGPoint(x: 24, y: 20), withAttributes: style)
+                if index == 1, let coverSpan {
+                    let span = coverSpan as NSString
+                    span.draw(at: CGPoint(x: 336 - span.size(withAttributes: style).width, y: 20), withAttributes: style)
+                }
+                JournalPalette.rule.setFill()
+                page.fill(CGRect(x: 24, y: 41, width: textWidth, height: 0.6))
             }
-            JournalPalette.rule.setFill()
-            page.fill(CGRect(x: 24, y: 41, width: textWidth, height: 0.6))
-            Self.label(String(format: "%02d", index), in: CGRect(x: 150, y: 463, width: 60, height: 14),
-                       size: 10, color: JournalPalette.muted, centered: true)
+            if !continuous {
+                Self.label(String(format: "%02d", index), in: CGRect(x: 150, y: 463, width: 60, height: 14),
+                           size: 10, color: JournalPalette.muted, centered: true)
+            }
             for draw in drawings { draw(page.cgContext) }
         }
-        let url = directory.appending(path: String(format: "日记-%03d.jpg", index))
-        try data.write(to: url, options: .completeFileProtection)
-        pages.append(JournalCard(image: url, voice: voice))
+        if continuous {
+            stripHeight += size.height
+            guard JournalLongImage.scale(width: Self.size.width, height: stripHeight + 18) != nil else { throw JournalImageError.tooTall }
+            let url = directory.appending(path: "strip-\(index).png")
+            guard let data = rendered.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: url, options: .completeFileProtection)
+            strips.append((url, size.height))
+        } else {
+            let url = directory.appending(path: String(format: "日记-%03d.jpg", index))
+            guard let data = rendered.jpegData(compressionQuality: 0.91) else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: url, options: .completeFileProtection)
+            pages.append(JournalCard(image: url, voice: voice))
+        }
         voice = nil
         drawings.removeAll()
-        y = 52
+        y = continuous ? 0 : 52
+    }
+    func finish() throws -> [JournalCard] {
+        try finishPage()
+        guard continuous else { return pages }
+        let url = directory.appending(path: "行程日记.jpg")
+        try JournalLongImage.write(strips: strips, width: Self.size.width, background: JournalPalette.paper, to: url)
+        for strip in strips { try? FileManager.default.removeItem(at: strip.url) }
+        return [JournalCard(image: url, voice: nil)]
     }
 }

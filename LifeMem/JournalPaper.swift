@@ -118,7 +118,7 @@ struct JournalPaper: View {
                     Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
                 }
                 LazyVStack(spacing: 10) {
-                    ForEach(section.photoRows) { row in
+                    ForEach(section.photoRows()) { row in
                         JournalPhotoSpread(row: row, playback: playback, open: open)
                     }
                 }
