@@ -189,7 +189,7 @@ private struct RootView: View {
                 await health.refresh()
             }
         }
-        .tint(.indigo)
+        .tint(RouteStyle.accent)
         .task(id: request) {
             guard !Task.isCancelled else { return }
             if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {

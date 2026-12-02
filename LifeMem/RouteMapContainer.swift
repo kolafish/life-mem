@@ -209,10 +209,10 @@ struct RouteMapContainer: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .foregroundStyle(selected ? Color.white : Color.primary)
-            .background(selected ? Color.indigo : RouteStyle.surface, in: .capsule)
+            .background(selected ? RouteStyle.accent : RouteStyle.surface, in: .capsule)
             .overlay {
                 if !selected {
-                    Capsule().strokeBorder(category?.mapColor ?? .teal, lineWidth: 1.5)
+                    Capsule().strokeBorder(category?.mapColor ?? RouteStyle.stay, lineWidth: 1.5)
                 }
             }
             .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
@@ -258,11 +258,11 @@ struct RouteMapContainer: View {
             let endName = arrival.endpoints.flatMap { $0.endName ?? placeResolver.label(near: $0.end, names: placeNames) }
             let mapStart = RouteMapProjection.standard.coordinate(for: start)
             if MKMapPoint(start).distance(to: MKMapPoint(end)) < 15 {
-                Marker(startName ?? endName ?? "起点和终点", systemImage: "flag.checkered", coordinate: mapStart).tint(.indigo)
+                Marker(startName ?? endName ?? "起点和终点", systemImage: "flag.checkered", coordinate: mapStart).tint(RouteStyle.accent)
             } else {
                 let mapEnd = RouteMapProjection.standard.coordinate(for: end)
-                Marker(startName ?? "起点", systemImage: "flag", coordinate: mapStart).tint(.indigo)
-                Marker(endName ?? "终点", systemImage: "flag.checkered", coordinate: mapEnd).tint(.indigo)
+                Marker(startName ?? "起点", systemImage: "flag", coordinate: mapStart).tint(RouteStyle.accent)
+                Marker(endName ?? "终点", systemImage: "flag.checkered", coordinate: mapEnd).tint(RouteStyle.accent)
             }
         }
     }
@@ -285,7 +285,7 @@ struct RouteMapContainer: View {
                     .rotationEffect(.radians(direction))
                     .foregroundStyle(.white)
                     .frame(width: 23, height: 23)
-                    .background(.indigo, in: Circle())
+                    .background(RouteStyle.accent, in: Circle())
             }
             .annotationTitles(.hidden)
         }

@@ -1,10 +1,24 @@
 import SwiftUI
 
 enum RouteStyle {
+    static let accent = Color.indigo
+    static let stay = Color.teal
     static let pageMargin: CGFloat = 16
     static let cardRadius: CGFloat = 16
     static let page = Color(uiColor: .systemGroupedBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+}
+
+extension TravelMode {
+    var mapColor: Color {
+        switch self {
+        case .walking: .green
+        case .cycling: .orange
+        case .automotive: .blue
+        case .stationary: RouteStyle.stay
+        case .unknown: .gray
+        }
+    }
 }
 
 extension View {

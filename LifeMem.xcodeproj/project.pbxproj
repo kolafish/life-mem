@@ -18,6 +18,7 @@
 		08CB4EC1A41E45508A65D846 /* HistoryFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */; };
 		75F8600DC87143EF8AA33847 /* FootprintSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */; };
 		9A11F56918A040399B4B28A5 /* PlacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 256AD7E04FA747E8949921C7 /* PlacesView.swift */; };
+		6E0A7F4A4BFE4C69B41BC434 /* DayDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6F6686F97043BA8B1D29B9 /* DayDetailView.swift */; };
 		AA0000000000000000000015 /* RouteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* RouteViews.swift */; };
 		AA0000000000000000000018 /* PlaceNamingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* PlaceNamingView.swift */; };
 		AA0000000000000000000019 /* PlaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* PlaceResolver.swift */; };
@@ -88,6 +89,7 @@
 		7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryFeedView.swift; sourceTree = "<group>"; };
 		4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintSnapshot.swift; sourceTree = "<group>"; };
 		256AD7E04FA747E8949921C7 /* PlacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesView.swift; sourceTree = "<group>"; };
+		7F6F6686F97043BA8B1D29B9 /* DayDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayDetailView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* RouteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteViews.swift; sourceTree = "<group>"; };
 		AA0000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* LifeMem.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LifeMem.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -179,6 +181,7 @@
 				7451BB375FB14768BE7945A3 /* HistoryFeedView.swift */,
 				4F4805AC2811432E81329B39 /* FootprintSnapshot.swift */,
 				256AD7E04FA747E8949921C7 /* PlacesView.swift */,
+				7F6F6686F97043BA8B1D29B9 /* DayDetailView.swift */,
 				AA0000000000000000000005 /* RouteViews.swift */,
 				AA0000000000000000000341 /* RouteInsightCards.swift */,
 				AA0000000000000000000340 /* RouteInsights.swift */,
@@ -310,6 +313,7 @@
 				08CB4EC1A41E45508A65D846 /* HistoryFeedView.swift in Sources */,
 				75F8600DC87143EF8AA33847 /* FootprintSnapshot.swift in Sources */,
 				9A11F56918A040399B4B28A5 /* PlacesView.swift in Sources */,
+				6E0A7F4A4BFE4C69B41BC434 /* DayDetailView.swift in Sources */,
 				AA0000000000000000000015 /* RouteViews.swift in Sources */,
 				AA0000000000000000000441 /* RouteInsightCards.swift in Sources */,
 				AA0000000000000000000440 /* RouteInsights.swift in Sources */,
@@ -407,7 +411,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -427,7 +431,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";

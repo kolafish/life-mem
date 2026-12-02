@@ -25,7 +25,7 @@ struct TimelineSegmentRow: View {
     var body: some View {
         let category = entry.stay.flatMap { $0.visitName == nil ? placeNames.category(for: $0.coordinate) : nil }
         let moves = entry.moves
-        let color = category?.mapColor ?? (entry.kind == .visit ? .teal : moves.first?.mode.mapColor ?? .secondary)
+        let color = category?.mapColor ?? (entry.kind == .visit ? RouteStyle.stay : moves.first?.mode.mapColor ?? .secondary)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 select()
@@ -48,7 +48,7 @@ struct TimelineSegmentRow: View {
                             if let stay = entry.stay {
                                 Text(routeDuration(stay.duration))
                                 if stay.isCandidate == true {
-                                    Text("待确认").font(.caption.weight(.medium)).foregroundStyle(.teal)
+                                    Text("待确认").font(.caption.weight(.medium)).foregroundStyle(RouteStyle.stay)
                                 }
                             } else if let detail = moveDetail(moves) { Text(detail) }
                         }
@@ -58,7 +58,7 @@ struct TimelineSegmentRow: View {
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(RouteStyle.accent)
                             .accessibilityHidden(true)
                     }
                 }
@@ -148,7 +148,7 @@ struct TimelineSegmentRow: View {
         .overlay {
             if selected || entry.stay?.isCandidate == true {
                 RoundedRectangle(cornerRadius: RouteStyle.cardRadius)
-                    .strokeBorder(selected ? Color.indigo : .teal, style: StrokeStyle(lineWidth: 1, dash: entry.stay?.isCandidate == true ? [4, 4] : []))
+                    .strokeBorder(selected ? RouteStyle.accent : RouteStyle.stay, style: StrokeStyle(lineWidth: 1, dash: entry.stay?.isCandidate == true ? [4, 4] : []))
                     .allowsHitTesting(false)
             }
         }

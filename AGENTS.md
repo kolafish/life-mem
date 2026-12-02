@@ -9,13 +9,20 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开�
 | `LifeMem/LifeMemApp.swift`、`LifeMem/RouteStore.swift` | 应用入口、顶层导航和本机 SwiftData 容器 |
 | `LifeMem/RouteModels.swift`、`LifeMem/LocationPoint.swift` | SwiftData 路线模型、值类型定位点和采样规则 |
 | `LifeMem/SegmentBuilder.swift`、`LifeMem/TimelineSegment.swift`、`LifeMem/Routes.swift` | 活动分段、时间轴数据、按日投影与地点分组 |
-| `LifeMem/SavedPlace.swift` | 本机地点别名及分类 |
-| `LifeMem/RouteRecorder.swift` | 记录状态、系统定位与运动回调、保存和中断恢复 |
-| `LifeMem/RecordView.swift`、`LifeMem/RouteViews.swift` | 记录、历史与地图界面 |
+| `LifeMem/RouteRecorder.swift`、`LifeMem/AutomaticTrips.swift` | 手动及自动记录、权限、系统停留、保存与中断恢复 |
+| `LifeMem/RecordView.swift`、`LifeMem/DayTimelineList.swift`、`LifeMem/DayDetailView.swift` | 今天地图和记录面板、共用时间线、日详情和选择状态 |
+| `LifeMem/HistoryFeedView.swift`、`LifeMem/PlacesView.swift`、`LifeMem/SettingsView.swift`、`LifeMem/RouteViews.swift` | 回顾卡片和日历、地点总览、用户设置、原始记录管理及历史到访导航 |
+| `LifeMem/RouteMapContainer.swift`、`LifeMem/FootprintSnapshot.swift`、`LifeMem/RouteMapProjection.swift`、`LifeMem/RouteStyle.swift` | 交互地图、内存快照、坐标投影和界面样式 |
+| `LifeMem/SavedPlace.swift`、`LifeMem/PlaceResolver.swift`、`LifeMem/PlaceSuggestions.swift` | 地点别名、自动地名与分类建议 |
+| `LifeMem/DayMemories.swift`、`LifeMem/MemorySearch.swift`、`LifeMem/MemorySearchView.swift` | 按日读取留言与附件、记忆检索和结果展示 |
+| `LifeMem/DayPhotoLibrary.swift`、`LifeMem/MemoryPhotos.swift`、`LifeMem/PhotoVoiceMemo.swift`、`LifeMem/EntryMemoryView.swift` | 本机照片匹配、附件操作、照片语音及留言编辑 |
+| `LifeMem/DailyJournal.swift`、`LifeMem/JournalEdition.swift`、`LifeMem/JournalShare.swift`、`LifeMem/JournalMovie.swift` | 日记排版、收录范围与图文、视频导出 |
+| `LifeMem/HealthWorkouts.swift`、`LifeMem/WorkoutTiming.swift`、`LifeMem/WorkoutTimeline.swift`、`LifeMem/WorkoutLinks.swift` | 健康授权、训练时间计算、时间线与手动关联 |
+| `LifeMem/RouteSummary.swift`、`LifeMem/RouteAnalytics.swift`、`LifeMem/RouteBehavior.swift`、`LifeMem/RouteInsights.swift`、`LifeMem/AnalyticsView.swift` | 每日摘要、时间覆盖与出行规律、周报和月报 |
 | `tests/RouteChecks.swift` | 可在 Mac 上运行的路线逻辑与持久化回归检查 |
 
 - 视图调用记录器执行采集操作。采样和分段由 `LocationPoint.swift` 与 `SegmentBuilder.swift` 提供，按日投影和地点分组集中在 `Routes.swift`，保证界面和检查程序使用同一套逻辑。
-- Swift 沿用现有风格。使用四空格缩进，类型用 `UpperCamelCase`，方法和属性用 `lowerCamelCase`。将仅供内部使用的成员和辅助类型标为 `private`。采样阈值变更时同步更新 README 中对应的说明。
+- Swift 沿用现有风格。使用四空格缩进，类型用 `UpperCamelCase`，方法和属性用 `lowerCamelCase`。将仅供内部使用的成员和辅助类型标为 `private`。采样阈值变更时同步更新 README 所链接的[采样与分段规则](docs/route-rules.md)。
 - 优先使用已有实现和系统框架。引入新依赖、拆分模块或提高最低系统版本时，在变更说明里写明原因及影响。
 
 ## 记录状态和本机数据
