@@ -43,7 +43,22 @@
 ./tests/replay/eval-fixtures.sh
 ```
 
+## 真实多日轨迹回归集
+
+`tests/replay/real/` 包含一组真实 iPhone 多日自动记录轨迹与人工标注真值，用于行程分段算法的回归测试：
+
+- `tests/replay/real/2026-11-28_4day.trace.json`：真实 4 天连续记录的原始轨迹（共 14 条路由、9087 个定位点，导出时经 `TripReplay export` 对坐标做球面旋转，保留完整时间戳、精度与运动模式）。
+- `tests/replay/real/2026-11-28_4day.truth.json`：由数据本人标注的 4 天真实停留区间（14 处停留、15 趟行程；更早未标注日期记入 `unknown`）。
+
+运行评估命令：
+
+```sh
+./tests/replay/run.sh eval tests/replay/real/2026-11-28_4day.trace.json tests/replay/real/2026-11-28_4day.truth.json
+```
+
+也可在修改算法时带上 `--max-errors` 作为回归门禁（当前 PR #70 后基线为 `ERRORS 7`，其余 3 天为 `0` 误差，剩余 7 处集中在首日无 `automaticSessionStart` 的旧版历史路线上）。
+
 ## 隐私说明
 
-- 从真机拉取的路线库、导出的个人轨迹和标注都放在 `tests/replay/private/`，该目录已加入 `.gitignore`，**切勿提交或包含在 PR 日志中**。
-- 仓库内仅提交使用合成坐标与合成时间的基准样本。
+- 从真机拉取的原始 SQLite 数据库（`routes.store`）及本地临时导出的个人轨迹统一放在 `tests/replay/private/`，该目录已加入 `.gitignore`，**切勿提交**。
+- `tests/replay/real/` 仅收录经数据本人明确授权用于公开测试的 JSON 轨迹与标注样本。

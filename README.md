@@ -109,10 +109,11 @@ App 使用系统定位和运动识别，按运动状态设置定位精度与距�
 
 ### 行程分段回放评估
 
-使用合成基准集量化行程切分误差（被拆行程、误连行程、误报行程、被拆/漏判停留与无效空档），详见 [回放评估说明](tests/replay/README.md)。
+使用合成基准集与真实多日轨迹回归集量化行程切分误差（被拆行程、误连行程、误报行程、被拆/漏判停留与无效空档），详见 [回放评估说明](tests/replay/README.md)。
 
 ```sh
 ./tests/replay/eval-fixtures.sh
+./tests/replay/run.sh eval tests/replay/real/2026-11-28_4day.trace.json tests/replay/real/2026-11-28_4day.truth.json
 ```
 
 ### 模拟器构建
