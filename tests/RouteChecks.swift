@@ -547,14 +547,33 @@ struct RouteChecks {
         try overnightFix(late, -120, 0.01)
         try overnightFix(late, -60, 0.01, paused: true)
         let previousShard = late.route!.id
-        try overnightFix(late, 30, 0.01004)
+        try overnightFix(late, 30, 0.01015)
         precondition(!late.showsMovement && late.route?.id != previousShard && late.route?.pointCount == 1)
         let reopened = AutomaticTrips(context: ModelContext(container))
         reopened.sessionStart = late.sessionStart
         try reopened.restore(now: midnight.addingTimeInterval(35))
         precondition(!reopened.showsMovement)
-        try overnightFix(reopened, 50, 0.01019)
-        precondition(reopened.showsMovement && reopened.route?.pointCount == 2)
+        try overnightFix(reopened, 50, 0.01)
+        precondition(!reopened.showsMovement && reopened.route?.pointCount == 2)
+        try overnightFix(reopened, 70, 0.01031)
+        precondition(reopened.showsMovement && reopened.route?.pointCount == 3)
+        try overnightFix(reopened, 80, 0.01031, paused: true)
+        try overnightFix(reopened, 120, 0.01031, paused: true)
+        let repeatedPause = AutomaticTrips(context: ModelContext(container))
+        repeatedPause.sessionStart = late.sessionStart
+        try repeatedPause.restore(now: midnight.addingTimeInterval(125))
+        repeatedPause.receiveMotion(.walking, since: midnight.addingTimeInterval(100))
+        try overnightFix(repeatedPause, 130, 0.01031)
+        precondition(!repeatedPause.showsMovement)
+        try overnightFix(repeatedPause, 140, 0.01031, paused: true)
+        let afterTwoDays = AutomaticTrips(context: ModelContext(container))
+        afterTwoDays.sessionStart = late.sessionStart
+        try afterTwoDays.restore(now: midnight.addingTimeInterval(2 * 86400))
+        precondition(afterTwoDays.route == nil)
+        try overnightFix(afterTwoDays, 2 * 86400, 0.01031)
+        precondition(!afterTwoDays.showsMovement && afterTwoDays.route?.pointCount == 1)
+        try overnightFix(afterTwoDays, 2 * 86400 + 20, 0.01046)
+        precondition(afterTwoDays.showsMovement)
 
         let beforeMidnight = midnight.timeIntervalSince(start) - 80
         let left = route(beforeMidnight, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
