@@ -34,6 +34,16 @@ struct RouteChecks {
         precondition(custom.project(both).entries.map(\.journalKey) == [row.journalKey])
         let rebound = RouteReview.attachMemories([a], to: [both])[0]
         precondition(rebound.entries[0].memoryKey?.owner == foreign && rebound.entries[1].memoryKey == a)
+        var oldKey = a
+        oldKey.anchor?.end = start.addingTimeInterval(1800)
+        let attached = row.displaying(oldKey)
+        let scope = RouteReviewDay(date: day.date, entries: [attached, parallel])
+        let partial = JournalMediaPlacement(day: scope, picked: .init(date: day.date, entries: [attached]))
+        let full = JournalMediaPlacement(day: scope, picked: scope)
+        let later = start.addingTimeInterval(1200)
+        precondition(!partial.includes(oldKey, entry: attached, taken: later))
+        precondition(!partial.includes(oldKey, entry: attached))
+        precondition(full.includes(oldKey, entry: attached, taken: later))
         let stay = MemoryAnchor(start: start, end: start.addingTimeInterval(600), kind: .stay,
                                 coordinate: StoredCoordinate(.init(latitude: 0, longitude: 0)))
         var distant = stay
@@ -3526,7 +3536,11 @@ struct RouteChecks {
                 JournalEdition(selected: [secondKey.value], usesIndoorLayout: true, includesIntermediateStops: true),
                 JournalEdition(selected: [secondKey.value])
             ] {
-                let projectedLegacy = edition.anchored(in: dayToProject).project(dayToProject)
+                var renamed = edition
+                renamed.title = "换标题"
+                let saved = renamed.anchored(in: dayToProject)
+                let reopened = try JSONDecoder().decode(JournalEdition.self, from: JSONEncoder().encode(saved))
+                let projectedLegacy = reopened.project(dayToProject)
                 precondition(projectedLegacy.entries.first?.startedAt == secondStart.timestamp)
                 precondition(projectedLegacy.entries.count == 1 && projectedLegacy.entries[0].journalKey == secondKey.value)
             }

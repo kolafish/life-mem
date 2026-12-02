@@ -128,6 +128,7 @@ extension RouteReviewDay {
 struct JournalMediaPlacement {
     private let groups: [RouteMemoryKey: [RouteReviewEntry]]
     private let picked: Set<String>
+    private let includesWholeDay: Bool
 
     init(day: RouteReviewDay, picked: RouteReviewDay) {
         let day = picked.journalLayout.flatMap {
@@ -139,6 +140,7 @@ struct JournalMediaPlacement {
         }
         self.groups = groups
         self.picked = picked.journalKeys
+        includesWholeDay = picked.journalKeys == day.journalKeys
     }
 
     func includes(_ key: RouteMemoryKey, entry: RouteReviewEntry, taken: Date? = nil) -> Bool {
@@ -146,6 +148,18 @@ struct JournalMediaPlacement {
         let parts = entry.journalParts
         func shows(_ row: RouteReviewEntry) -> Bool {
             picked.contains(row.journalKey) && parts.contains { $0.journalKey == row.journalKey }
+        }
+        // A pre-split note and untimed media may describe the entire former trip.
+        // For a partial journal, only share them when the original span is covered.
+        if !includesWholeDay, let anchor = key.anchor {
+            let selected = group.filter { picked.contains($0.journalKey) }.sorted { $0.startedAt < $1.startedAt }
+            if let taken {
+                guard selected.contains(where: { $0.startedAt <= taken && taken <= $0.endedAt }) else { return false }
+            } else {
+                var end = anchor.start
+                for part in selected where part.startedAt <= end { end = max(end, part.endedAt) }
+                guard end >= anchor.end else { return false }
+            }
         }
         if let taken, group.count > 1 {
             let matching = group.filter { $0.startedAt <= taken && taken <= $0.endedAt }
