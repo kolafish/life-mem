@@ -40,23 +40,26 @@ actor JournalCards {
         date = day.formatted(.dateTime.year().month().day().weekday(.wide).locale(Locale(identifier: "zh_CN")))
     }
 
-    func introduction(_ title: String, summary: String, span: String?, metrics: [JournalMetric], day: RouteReviewDay) throws {
+    func introduction(_ title: String, summary: String, span: String?, metrics: [JournalMetric], map: JournalRouteMap?) throws {
         coverSpan = span
         try write(title, font: Self.heading(size: 30))
         if !summary.isEmpty { try write(summary, font: .systemFont(ofSize: 13), color: JournalPalette.muted) }
-        let paths = day.entries.flatMap { entry -> [[CLLocationCoordinate2D]] in
-            if let stay = entry.stay { return [[stay.coordinate]] }
-            return entry.segments.map(\.coordinates)
-        }.filter { !$0.isEmpty }
-        let mapHeight: CGFloat = paths.isEmpty ? 0 : 92
-        guard !metrics.isEmpty || !paths.isEmpty else { return }
+        let routeImage = map?.image()
+        let mapHeight: CGFloat = map == nil ? 0 : (textWidth - 10) * JournalRouteMap.size.height / JournalRouteMap.size.width
+        guard !metrics.isEmpty || map != nil else { return }
         let height = mapHeight + (metrics.isEmpty ? 10 : 55)
         try ensure(height)
         let card = CGRect(x: 24, y: y, width: textWidth, height: height)
         drawings.append { _ in
             Self.paperCard(card, radius: 13)
             let map = CGRect(x: card.minX + 5, y: card.minY + 5, width: card.width - 10, height: mapHeight)
-            if !paths.isEmpty { Self.drawRoute(paths, in: map) }
+            if let routeImage {
+                let context = UIGraphicsGetCurrentContext()
+                context?.saveGState()
+                UIBezierPath(roundedRect: map, cornerRadius: 9).addClip()
+                routeImage.draw(in: map)
+                context?.restoreGState()
+            }
             let column = card.width / CGFloat(max(1, metrics.count))
             for (i, metric) in metrics.enumerated() {
                 let x = card.minX + CGFloat(i) * column
@@ -65,7 +68,9 @@ actor JournalCards {
                 Self.label(metric.label, in: value.offsetBy(dx: 0, dy: 19), size: 10, color: JournalPalette.muted, centered: true)
             }
         }
-        y += height + 14
+        y += height + 6
+        if let map, !map.legend.isEmpty { try write(map.legend, font: .systemFont(ofSize: 11), color: JournalPalette.muted) }
+        y += 8
     }
 
     func entry(_ section: JournalSection) throws {
@@ -269,33 +274,5 @@ actor JournalCards {
         voice = nil
         drawings.removeAll()
         y = 52
-    }
-
-    private static func drawRoute(_ paths: [[CLLocationCoordinate2D]], in box: CGRect) {
-        guard let origin = paths.first?.first else { return }
-        let longitudeScale = max(0.01, cos(origin.latitude * .pi / 180))
-        let lines = paths.map { path in path.map { c in
-            CGPoint(x: ((c.longitude - origin.longitude + 540).truncatingRemainder(dividingBy: 360) - 180) * longitudeScale,
-                    y: origin.latitude - c.latitude)
-        } }
-        let bounds = lines.joined().reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
-        let scale = min((box.width - 36) / max(bounds.width, 0.0001), (box.height - 38) / max(bounds.height, 0.0001))
-        UIColor(red: 0.91, green: 0.94, blue: 0.91, alpha: 1).setFill()
-        UIBezierPath(roundedRect: box, cornerRadius: 6).fill()
-        let color = UIColor(red: 0.18, green: 0.37, blue: 0.32, alpha: 1)
-        color.setStroke()
-        color.setFill()
-        for line in lines {
-            let path = UIBezierPath()
-            for (i, point) in line.enumerated() {
-                let p = CGPoint(x: box.midX + (point.x - bounds.midX) * scale, y: box.midY + 6 + (point.y - bounds.midY) * scale)
-                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                if i == 0 || i == line.count - 1 { UIBezierPath(ovalIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)).fill() }
-            }
-            path.lineWidth = 2; path.lineJoinStyle = .round; path.lineCapStyle = .round
-            path.stroke()
-        }
-        ("路线示意" as NSString).draw(at: CGPoint(x: box.minX + 8, y: box.minY + 5),
-                                  withAttributes: [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: color])
     }
 }

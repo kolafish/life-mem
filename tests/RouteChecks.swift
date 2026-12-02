@@ -46,6 +46,36 @@ struct RouteChecks {
         if row.startedAt > window.start {
             precondition(sequence.journalHomeTransition(home: midday, nextTo: row, departure: true, calendar: .current) == nil)
         }
+        let stops = ["书店", "球馆", "公园", "咖啡馆"]
+        var legs: [RouteReviewEntry] = []
+        var extraRoutes: [RecordedRoute] = []
+        for i in 0..<3 {
+            let x = Double(i) * 0.003
+            let route = insertRoute(context: context, start: start.addingTimeInterval(Double(i) * 600),
+                                    samples: [(0, x, .walking, true), (30, x + 0.0015, .walking, false),
+                                              (60, x + 0.003, .walking, false)])
+            extraRoutes.append(route)
+        }
+        try context.save()
+        defer { for route in extraRoutes { context.delete(route) }; try! context.save() }
+        for (i, route) in extraRoutes.enumerated() {
+            var leg = RouteReview(routes: [route], calendar: .current).days[0].entries[0]
+            leg.endpoints?.startName = stops[i]
+            leg.endpoints?.endName = stops[i + 1]
+            legs.append(leg)
+        }
+        let itinerary = RouteReviewDay(date: day.date, entries: legs)
+        let subset = JournalEdition(selected: [legs[0].journalKey, legs[2].journalKey]).project(itinerary)
+        let map = JournalRoute(day: subset) { _ in nil }
+        precondition(map.paths.map(\.section) == [legs[0].journalKey, legs[2].journalKey])
+        precondition(map.paths.allSatisfy { $0.points.count == 3 })
+        precondition(map.places.map(\.name) == stops)
+        var groupedTrip = legs[0]
+        groupedTrip.journalLegs = legs
+        groupedTrip.segments = legs.flatMap(\.segments)
+        let groupedMap = JournalRoute(day: .init(date: day.date, entries: [groupedTrip])) { _ in nil }
+        precondition(groupedMap.places.map(\.name) == stops)
+        precondition(JournalRoute(day: JournalEdition().project(itinerary), named: { _ in nil }).paths.count == 3)
         let key = row.memoryKey!
         precondition(key.anchor?.kind == .trip)
         let shifted = MemoryAnchor(start: start.addingTimeInterval(-5), end: start.addingTimeInterval(55), kind: .trip)

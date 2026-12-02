@@ -392,6 +392,52 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if scenario == "journal-three-trips" {
+            let calendar = Calendar.current
+            let date = calendar.startOfDay(for: .now)
+            let places = ["书店", "球馆", "公园", "咖啡馆"]
+            func location(_ step: Double) -> CLLocationCoordinate2D {
+                CLLocationCoordinate2D(latitude: 37.32 + sin(step * .pi) * 0.0006, longitude: -122 + step * 0.004)
+            }
+            for (i, place) in places.enumerated() { try names.save(place, for: location(Double(i))) }
+            let audio = try sampleRecording(in: directory)
+            for i in 0..<3 {
+                let start = date.addingTimeInterval(Double(8 + i) * 3600)
+                let route = RecordedRoute(startedAt: start)
+                route.isFinished = true
+                context.insert(route)
+                for j in 0...8 {
+                    let point = CLLocation(coordinate: location(Double(i) + Double(j) / 8), altitude: 0,
+                                           horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(j) * 30))
+                    context.insert(RoutePoint(location: point, mode: .walking, startsNewSegment: j == 0, route: route))
+                    route.pointCount += 1
+                }
+                try context.save()
+                let entry = RouteReview(routes: [route], calendar: calendar).days.first?.entries.first
+                if let key = entry?.memoryKey, i < 2 {
+                    let memory = try key.memory(in: context)
+                    let photo = MemoryPhoto(memory: memory, assetID: nil)
+                    let size = CGSize(width: 210, height: 280)
+                    let bytes = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.9) { page in
+                        UIColor(red: 0.18, green: 0.42, blue: 0.34, alpha: 1).setFill()
+                        page.fill(CGRect(origin: .zero, size: size))
+                        UIColor.white.setStroke()
+                        for rect in [CGRect(x: 16, y: 12, width: 178, height: 256), CGRect(x: 31, y: 38, width: 148, height: 204)] {
+                            UIBezierPath(rect: rect).stroke()
+                        }
+                        page.cgContext.move(to: CGPoint(x: 16, y: 140))
+                        page.cgContext.addLine(to: CGPoint(x: 194, y: 140))
+                        page.cgContext.strokePath()
+                    }
+                    photo.image = bytes
+                    photo.taken = start.addingTimeInterval(180)
+                    photo.setVoice(audio: audio, duration: 4, transcript: i == 0 ? "到球馆了。" : "只属于中间一程。")
+                    context.insert(photo)
+                }
+            }
+            try context.save()
+            return
+        }
         if scenario == "history-many" {
             let calendar = Calendar.current
             for offset in 0..<60 {

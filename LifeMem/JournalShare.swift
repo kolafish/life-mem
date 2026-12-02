@@ -69,6 +69,7 @@ struct JournalShare: View {
         let id = UUID()
         let urls: [URL]
     }
+    @State private var routeDescription = ""
     @State private var pageIndex = 0
     @State private var status = "正在排版…"
 
@@ -102,6 +103,7 @@ struct JournalShare: View {
                                     .padding(8)
                                     .tag(i)
                                     .accessibilityLabel("日记第 \(i + 1) 张")
+                                    .accessibilityValue(i == 0 ? routeDescription : "")
                             } else { Color.clear.tag(i) }
                         }
                     }.tabViewStyle(.page(indexDisplayMode: .never))
@@ -212,8 +214,14 @@ struct JournalShare: View {
         try Task.checkCancellation()
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
+        let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
+        let map = try await JournalRouteMap.prepare(route)
+        try Task.checkCancellation()
+        let legs = Set(route.paths.map(\.section)).count
+        let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
+        routeDescription = (["\(legs) 段行程"] + route.places.map(\.name) + ["\(voices) 段原声"]).joined(separator: "，")
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
-                                     metrics: layout.routeMetrics + layout.mediaMetrics, day: picked)
+                                     metrics: layout.routeMetrics + layout.mediaMetrics, map: map)
         for section in layout.sections {
             try Task.checkCancellation()
             try await cards.entry(section)

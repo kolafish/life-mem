@@ -1128,6 +1128,24 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    func testDisjointJournalMapKeepsEndpointsAndSelectedVoice() {
+        let app = launch(fixture: "journal-three-trips")
+        app.buttons["open-journal"].tap()
+        app.buttons["编辑日记"].tap()
+        app.buttons["清空选择"].tap()
+        let choices = app.buttons.matching(identifier: "journal-pick-entry")
+        for (from, to) in [("书店", "球馆"), ("公园", "咖啡馆")] {
+            let entry = choices.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", from, to)).firstMatch
+            scrollTo(entry, in: app)
+            entry.tap()
+        }
+        app.buttons["保存"].tap()
+        app.buttons["分享日记"].tap()
+        let map = app.images["日记第 1 张"]
+        XCTAssertTrue(map.waitForExistence(timeout: 20))
+        XCTAssertEqual(map.value as? String, "2 段行程，书店，球馆，公园，咖啡馆，1 段原声")
+    }
+
     func testDamagedJournalCanBeRebuiltFromEmptySelection() {
         let app = launch(fixture: "damaged-journal")
         app.buttons["open-journal"].tap()
