@@ -414,6 +414,31 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.exists, app.debugDescription)
     }
 
+    func testMidnightAttachmentStaysOnYesterdayInJournalAndShare() {
+        // Today and History both open the current page. Yesterday is the positive control.
+        for historyIndex in [nil, 0, 1] as [Int?] {
+            let app = launch(fixture: "midnight-attachment")
+            if let historyIndex {
+                app.tabBars.buttons["回顾"].tap()
+                let day = app.buttons.matching(identifier: "review-day").element(boundBy: historyIndex)
+                XCTAssertTrue(day.waitForExistence(timeout: 8))
+                day.tap()
+            }
+            app.buttons["open-journal"].tap()
+            let share = app.buttons["分享日记"]
+            XCTAssertTrue(share.waitForExistence(timeout: 8))
+            let transcript = app.staticTexts["语音转写，午夜前的照片留言"]
+            if historyIndex == 1 { scrollTo(transcript, in: app) }
+            XCTAssertEqual(transcript.exists, historyIndex == 1)
+            share.tap()
+            let card = app.buttons["journal-system-share"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: card)
+            waitForExpectations(timeout: 20)
+            XCTAssertEqual(app.buttons["有声视频"].exists, historyIndex == 1)
+            app.terminate()
+        }
+    }
+
     func testManagedRouteLoadsScopedHistory() {
         let app = launch(fixture: "auto-history-gap")
         app.tabBars.buttons["回顾"].tap()

@@ -53,7 +53,6 @@ final class RouteReviewCache {
     private var snapshot: RouteReview?
     private var dayNeighbors: (date: Date, revision: RouteReviewRevision, owners: Set<UUID>)?
 
-    private var archiveKey: RouteReviewRevision?
     struct VisitVersion: Hashable, Sendable {
         let arrival, departure, recording: Date?
         let period: Date
@@ -74,45 +73,6 @@ final class RouteReviewCache {
             received = visit.receivedAt
             revision = visit.editRevision
         }
-    }
-    private var visitVersions: [VisitVersion] = []
-    private var archiveSnapshot: RouteReview?
-
-    func archiveDay(routes: [RecordedRoute], visits: [RecordedVisit], date: Date, calendar: Calendar) -> RouteReview {
-        let day = calendar.dateInterval(of: .day, for: date)!
-        let start = day.start.addingTimeInterval(-ArrivalMotion.maximumResumption)
-        let end = day.end.addingTimeInterval(ArrivalMotion.maximumResumption)
-        let inside = routes.filter { start <= $0.startedAt && $0.startedAt < end }
-        let outside = routes.filter { $0.startedAt < start || $0.startedAt >= end }
-        let revision = RouteReviewRevision(calendar: calendar, routes: outside)
-        if dayNeighbors?.date != day.start || dayNeighbors?.revision != revision {
-            let ids = try? adjacentOwners(in: outside, from: start, to: end, calendar: calendar)
-            dayNeighbors = (day.start, revision, ids ?? Set(outside.map(\.id)))
-        }
-        let subset = inside + outside.filter { dayNeighbors?.owners.contains($0.id) == true }
-        let nearby = visits.filter { ($0.arrivalDate ?? $0.receivedAt) <= end && ($0.departureDate ?? $0.receivedAt) >= start }
-        return archive(routes: subset, visits: nearby, calendar: calendar)
-    }
-
-    func recall(beforeDay date: Date, routes: [RecordedRoute], visits: [RecordedVisit], including recent: RouteReview, calendar: Calendar) -> VisitRecallIndex {
-        let cutoff = calendar.startOfDay(for: date).addingTimeInterval(-ArrivalMotion.maximumResumption)
-        let older = archive(routes: routes.filter { $0.startedAt < cutoff },
-                            visits: visits.filter { ($0.arrivalDate ?? $0.receivedAt) < cutoff }, calendar: calendar)
-        let recentVisits = recent.places.flatMap(\.visits)
-        let currentIDs = Set(recentVisits.map(\.id))
-        let past = older.places.flatMap(\.visits).filter { $0.endedAt < cutoff && !currentIDs.contains($0.id) }
-        return VisitRecallIndex(places: RoutePlace.group(past + recentVisits, within: SegmentBuilder.stayRadius))
-    }
-
-    func archive(routes: [RecordedRoute], visits: [RecordedVisit], calendar: Calendar) -> RouteReview {
-        let key = RouteReviewRevision(calendar: calendar, routes: routes)
-        let versions = visits.map(VisitVersion.init)
-        if archiveKey == key, versions == visitVersions, let archiveSnapshot { return archiveSnapshot }
-        let result = RouteReview(archive: routes, visits: visits, calendar: key.calendar)
-        archiveKey = key
-        visitVersions = versions
-        archiveSnapshot = result
-        return result
     }
 
     func review(routes: [RecordedRoute], calendar: Calendar) -> RouteReview {
@@ -562,9 +522,8 @@ struct RouteReview {
     }
 
     /// Assemble independently segmented recording sessions using the same daily ordering and place grouping.
-    fileprivate init(combining reviews: [RouteReview], within range: DateInterval? = nil) {
-        let selected = reviews.flatMap(\.days).filter { day in range.map { $0.start <= day.date && day.date < $0.end } ?? true }
-        let grouped = Dictionary(grouping: selected, by: \.date)
+    fileprivate init(combining reviews: [RouteReview]) {
+        let grouped = Dictionary(grouping: reviews.flatMap(\.days), by: \.date)
         days = grouped.keys.sorted(by: >).map { date in
             let parts = grouped[date]!
             var retained: [EarlierRouteLayout: Set<String>] = [:]
@@ -1672,7 +1631,7 @@ private struct ArchivePeriods {
 actor AutomaticArchiveReader {
     static let shared = AutomaticArchiveReader()
 
-    enum Scope: Sendable { case all, day(Date), shard(UUID) }
+    enum Scope: Sendable { case all, recent(Date), day(Date), shard(UUID) }
     private enum Group: Hashable { case manual, session(Date) }
     private struct Version: Equatable {
         let routes: [RouteReviewRevision.RouteVersion]
@@ -1687,6 +1646,7 @@ actor AutomaticArchiveReader {
     private var cache: [Group: Block] = [:]
     private var summary: (UUID, RouteSummary)?
     private var whole: (Version, RouteReview, [UUID])?
+    private var recent: (DateInterval, Version, RouteReview, [UUID])?
     private var bounds: [RouteReviewRevision.RouteVersion: DateInterval] = [:]
     private var inputs: [RouteReviewRevision.RouteVersion: RouteReview.ShardInput] = [:]
 
@@ -1710,12 +1670,18 @@ actor AutomaticArchiveReader {
             bounds.removeAll()
             inputs.removeAll()
             whole = nil
+            recent = nil
             summary = nil
             container = store
             calendar = revision.calendar
         }
         let version = Version(routes: revision.routes, visits: expected)
-        if case .all = scope, let whole, whole.0 == version { return (whole.1, whole.2) }
+        if let whole, whole.0 == version {
+            switch scope {
+            case .all, .recent: return (whole.1, whole.2)
+            case .shard, .day: break
+            }
+        }
         if whole?.0 != version { whole = nil; summary = nil }
         let context = ModelContext(store)
         let wanted = Set(revision.routes.map(\.id))
@@ -1750,7 +1716,7 @@ actor AutomaticArchiveReader {
         let range: DateInterval?
         switch scope {
         case .all: range = nil
-        case .day(let date): range = revision.calendar.dateInterval(of: .day, for: date)
+        case .recent(let date), .day(let date): range = revision.calendar.dateInterval(of: .day, for: date)
         case .shard(let id):
             guard let target = routes.first(where: { $0.id == id }) else { throw CancellationError() }
             let span = try window(target)
@@ -1774,6 +1740,22 @@ actor AutomaticArchiveReader {
             }
             neighboringOwners = owners
         } else { neighboringOwners = [] }
+        // The live map needs only nearby observations. Editing and sharing receive the complete
+        // projection separately, since their stable keys can originate much earlier in the session.
+        if case .recent = scope, let range {
+            let lower = range.start.addingTimeInterval(-ArrivalMotion.maximumResumption)
+            let upper = range.end.addingTimeInterval(ArrivalMotion.maximumResumption)
+            let nearby = routes.filter { neighboringOwners.contains($0.id) || $0.id == routes.first?.id }
+            let events = visits.filter { ($0.arrivalDate ?? $0.receivedAt) <= upper && ($0.departureDate ?? $0.receivedAt) >= lower }
+            let local = Version(routes: nearby.map(RouteReviewRevision.RouteVersion.init), visits: events.map(RouteReviewCache.VisitVersion.init))
+            let ids = nearby.map(\.id)
+            if let recent, recent.0 == range, recent.1 == local { return (recent.2, recent.3) }
+            let projection = RouteReview(archive: nearby, visits: events, calendar: revision.calendar)
+            let result = RouteReview(combining: [projection])
+            try Task.checkCancellation()
+            recent = (range, local, result, ids)
+            return (result, ids)
+        }
         var results: [RouteReview] = []
         var ids: [UUID] = []
         for key in keys {
@@ -1809,7 +1791,7 @@ actor AutomaticArchiveReader {
             ids += shards.map(\.id)
         }
         try Task.checkCancellation()
-        let result = RouteReview(combining: results, within: range)
+        let result = RouteReview(combining: results)
         if case .all = scope { whole = (version, result, ids) }
         return (result, ids)
     }
@@ -1836,6 +1818,7 @@ actor AutomaticArchiveReader {
         bounds.removeAll()
         inputs.removeAll()
         whole = nil
+        recent = nil
         summary = nil
     }
 

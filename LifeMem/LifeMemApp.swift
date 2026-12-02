@@ -148,6 +148,7 @@ private struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var historyReader = ArchiveSummaryReader()
     @State private var todayCache = RouteReviewCache()
+    @State private var readyArchive: ArchiveRequest?
     @State private var todayRecall: VisitRecallIndex?
     @State private var todayStays: [TodayPlaceStay] = []
     @State private var todayReview: RouteReview?
@@ -163,11 +164,14 @@ private struct RootView: View {
                               placesRevision: placeNames.snapshot.revision,
                               activeSession: recorder.automaticEnabled && !recorder.automaticNeedsSettings ? recorder.automaticTrips.sessionStart : nil,
                               latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
+        let archiveRequest = ArchiveRequest(routes: request.revision, visits: request.visitVersions)
+        let automatic = routes.contains(where: { $0.isAutomatic == true }) || !systemVisits.isEmpty
+        let preparingArchive = automatic && readyArchive != archiveRequest
         let prefetchRoutes = recentFinishedRoutesForPrefetch
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
         TabView(selection: $selection) {
             NavigationStack {
-                RecordView(date: midnight, recorder: recorder, day: todayReview?.days.first { $0.date == midnight }, loading: todayReview == nil && !routes.isEmpty, stays: todayStays)
+                RecordView(date: midnight, recorder: recorder, day: todayReview?.days.first { $0.date == midnight }, loading: todayReview == nil && !routes.isEmpty, stays: todayStays, preparingArchive: preparingArchive)
             }
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
@@ -180,7 +184,8 @@ private struct RootView: View {
 
 
         }
-        .environment(\.archiveRequest, ArchiveRequest(routes: request.revision, visits: request.visitVersions))
+        .environment(\.archiveRequest, archiveRequest)
+        .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, todayStays)
         .environment(\.visitRecall, (selection == .record ? todayRecall : nil) ?? summary?.recall ?? VisitRecallIndex())
@@ -203,6 +208,7 @@ private struct RootView: View {
             if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
                 await AutomaticArchiveReader.shared.clear(in: modelContext.container)
                 guard !Task.isCancelled else { return }
+                readyArchive = nil
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayRecall = nil
                 todayStays = []
@@ -212,20 +218,25 @@ private struct RootView: View {
                    !Task.isCancelled { summary = value }
             } else {
                 let reader = AutomaticArchiveReader.shared
-                let scope: AutomaticArchiveReader.Scope = request.tab == .record ? .day(today) : .all
-                guard let snapshot = try? await reader.load(request.revision, visits: request.visitVersions, scope: scope,
-                                                            in: modelContext.container), !Task.isCancelled else { return }
+                if request.tab == .record, readyArchive != archiveRequest {
+                    guard let preview = try? await reader.load(request.revision, visits: request.visitVersions,
+                                                               scope: .recent(today), in: modelContext.container),
+                          !Task.isCancelled else { return }
+                    todayReview = preview
+                    todayStays = TodayPlaceStay.live(in: preview, routes: routes, now: .now, places: placeNames.snapshot,
+                                                     activeSession: request.activeSession)
+                }
+                guard let snapshot = try? await reader.load(request.revision, visits: request.visitVersions,
+                                                            scope: .all, in: modelContext.container), !Task.isCancelled else { return }
                 todayReview = snapshot
                 todayStays = TodayPlaceStay.live(in: snapshot, routes: routes, now: .now, places: placeNames.snapshot,
                                                  activeSession: request.activeSession)
-                guard let result = try? await reader.summary(request.revision, visits: request.visitVersions, in: modelContext.container) else { return }
-                guard !Task.isCancelled else { return }
-                if request.tab == .record {
-                    todayRecall = result.recall
-                } else {
-                    review = snapshot
-                    summary = result
-                }
+                review = snapshot
+                readyArchive = archiveRequest
+                guard let result = try? await reader.summary(request.revision, visits: request.visitVersions,
+                                                             in: modelContext.container), !Task.isCancelled else { return }
+                todayRecall = result.recall
+                summary = result
             }
             summaryRevision = request.revision
         }
@@ -507,10 +518,14 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if scenario == "midnight" || scenario == "health-last-route" {
-            let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(-3_600))
+        if ["midnight", "health-last-route", "midnight-attachment"].contains(scenario) {
+            let midnight = Calendar.current.startOfDay(for: scenario == "midnight-attachment" ? .now : .now.addingTimeInterval(-3_600))
             let start = midnight.addingTimeInterval(-20)
             let route = RecordedRoute(startedAt: start)
+            if scenario == "midnight-attachment" {
+                route.isAutomatic = true
+                route.automaticSessionStart = start
+            }
             route.isFinished = true
             context.insert(route)
             for index in 0...1 {
@@ -521,6 +536,20 @@ enum ReviewTestFixture {
                 route.pointCount += 1
             }
             try context.save()
+            if scenario == "midnight-attachment" {
+                let days = RouteReview(archive: [route], visits: [], calendar: .current).days
+                let key = days[1].entries[0].memoryKey!
+                let photo = MemoryPhoto(memory: try key.memory(in: context), assetID: nil)
+                photo.taken = start
+                photo.image = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 30)).jpegData(withCompressionQuality: 0.8) { frame in
+                    UIColor.systemTeal.setFill()
+                    frame.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
+                }
+                photo.thumbnail = photo.image
+                photo.setVoice(audio: try sampleRecording(in: directory), duration: 4, transcript: "午夜前的照片留言")
+                context.insert(photo)
+                try context.save()
+            }
             return
         }
         guard ["health-links", "photo-day", "voice-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }

@@ -8,6 +8,7 @@ struct RecordView: View {
     let day: RouteReviewDay?
     let loading: Bool
     let stays: [TodayPlaceStay]
+    let preparingArchive: Bool
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var selection: RouteReviewEntry.ID?
@@ -97,6 +98,7 @@ struct RecordView: View {
                                             if drawer == .full { changeDrawer(.half) }
                                         } nameTarget: { namingTarget = $0 }
                                     }
+                                    .disabled(preparingArchive)
                                 }
                                 .padding(.horizontal, RouteStyle.pageMargin)
                                 .padding(.bottom, 12)
@@ -119,7 +121,7 @@ struct RecordView: View {
                             category: names.category(for: target.coordinate))
         }
         .environment(\.dayPhotoActions, photoActions)
-        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos))
+        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { $0.name == nil }.map { StoredCoordinate($0.center) }))
         .onChange(of: date) { focus(nil); changeDrawer(.half) }
         .navigationTitle("今天")

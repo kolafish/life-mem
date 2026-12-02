@@ -1,12 +1,26 @@
 import SwiftData
 import SwiftUI
 
+enum JournalArchive {
+    case loading, ready(RouteReview?)
+}
+private struct JournalArchiveKey: EnvironmentKey {
+    static let defaultValue = JournalArchive.ready(nil)
+}
+extension EnvironmentValues {
+    var journalArchive: JournalArchive {
+        get { self[JournalArchiveKey.self] }
+        set { self[JournalArchiveKey.self] = newValue }
+    }
+}
+
 struct JournalLink: View {
     let day: RouteReviewDay?
     var date = Date.now
     var title = "日记"
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
+    @Environment(\.journalArchive) private var archive
     @State private var presented = false
 
     var body: some View {
@@ -15,7 +29,8 @@ struct JournalLink: View {
             .sheet(isPresented: $presented) {
                 NavigationStack {
                     Group {
-                        if let day { DailyJournal(day: day).id(day.date) }
+                        if case .loading = archive { ProgressView("正在读取日记") }
+                        else if let day { DailyJournal(day: day).id(day.date) }
                         else if !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty {
                             DailyJournal(day: RouteReviewDay(date: calendar.startOfDay(for: date), entries: []))
                         }
@@ -58,6 +73,13 @@ private struct DailyJournal: View {
     @State private var sharing = false
     private var file: JournalEditionFile { JournalEditionFile(directory: directory, day: day.date, calendar: calendar) }
 
+    @Environment(\.journalArchive) private var archive
+
+    private var attachmentDays: [RouteReviewDay] {
+        if case .ready(let full?) = archive { return full.days }
+        return review?.days ?? [day]
+    }
+
     private var source: RouteReviewDay { edition?.source(for: day) ?? day }
 
     private func load() {
@@ -73,7 +95,7 @@ private struct DailyJournal: View {
         Group {
             if let edition {
                 let picked = edition.project(day)
-                let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
+                let dates = source.journalAttachmentDays(in: attachmentDays.map { edition.source(for: $0) })
                 let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []

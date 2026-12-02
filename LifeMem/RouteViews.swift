@@ -129,6 +129,7 @@ struct RouteDetailView: View {
 
 struct RouteArchiveView: View {
     let recorder: RouteRecorder
+    private struct Destination: Hashable { let routeID: UUID }
 
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \RecordedRoute.startedAt, order: .reverse)
@@ -148,9 +149,7 @@ struct RouteArchiveView: View {
                     if !routes.isEmpty {
                         Section("路线") {
                             ForEach(routes) { route in
-                                NavigationLink {
-                                    RouteDetailView(route: route)
-                                } label: {
+                                NavigationLink(value: Destination(routeID: route.id)) {
                                     ReviewTextRow(
                                         title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
                                         detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
@@ -183,6 +182,9 @@ struct RouteArchiveView: View {
                 }
                 .listStyle(.insetGrouped)
             }
+        }
+        .navigationDestination(for: Destination.self) { destination in
+            if let route = routes.first(where: { $0.id == destination.routeID }) { RouteDetailView(route: route) }
         }
         .navigationTitle("管理记录")
         .navigationBarTitleDisplayMode(.inline)
