@@ -441,11 +441,11 @@ final class ReviewUITests: XCTestCase {
         office.tap()
         XCTAssertTrue(app.staticTexts["到访记录"].waitForExistence(timeout: 5))
         let preview = app.buttons["place-map-preview"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
         preview.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.28)).tap()
         XCTAssertTrue(app.buttons["返回地点"].waitForExistence(timeout: 5))
         app.buttons["返回地点"].tap()
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testPreviousVisitOpensSourceFromToday() {
@@ -545,7 +545,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["day-metrics"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
 
         let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertGreaterThan(preview.frame.height, 160)
         XCTAssertTrue(app.buttons["展开地图"].isHittable)
         let previewStop = app.buttons.matching(identifier: "stay-marker")
@@ -609,7 +609,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
         let previewGroup = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
         XCTAssertTrue(previewGroup.waitForExistence(timeout: 5), app.debugDescription)
@@ -1039,7 +1039,7 @@ final class ReviewUITests: XCTestCase {
         for index in 0...1 {
             days.element(boundBy: index).tap()
             let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
-            XCTAssertTrue(preview.waitForExistence(timeout: 5))
+            XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
             preview.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.16)).tap()
             XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
             for name in ["起点", "终点"] {

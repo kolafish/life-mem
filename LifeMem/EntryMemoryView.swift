@@ -80,7 +80,7 @@ struct EntryMemoryView: View {
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .lineLimit(1)
-                    .frame(minHeight: 44, alignment: .leading)
+                    .frame(minWidth: 44, minHeight: 44, alignment: compact ? .center : .leading)
             }
             .accessibilityLabel(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note)
             .accessibilityIdentifier(compact && !note.isEmpty ? "edit-entry-note" : "entry-note")

@@ -503,7 +503,6 @@ struct RouteDayReviewView: View {
         }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
-        .accessibilityIdentifier("review-date-\(Int(day.date.timeIntervalSince1970))")
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar {
             if currentReview != nil {

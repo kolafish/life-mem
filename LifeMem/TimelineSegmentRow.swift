@@ -83,7 +83,7 @@ struct TimelineSegmentRow: View {
                 HStack(spacing: 12) {
                     if let key = entry.editableNoteKey { noteButton(key, compact: true) }
                     if let key = entry.memoryKey {
-                        Button { photoActions.pick(key) } label: { Label("照片", systemImage: "photo.badge.plus") }
+                        Button { photoActions.pick(key) } label: { Label("照片", systemImage: "photo.badge.plus").frame(minWidth: 44, minHeight: 44) }
                             .disabled(photoActions.importing)
                             .accessibilityLabel("添加照片")
                     }
@@ -103,7 +103,7 @@ struct TimelineSegmentRow: View {
                             if !moves.isEmpty {
                                 Button(showsMoves ? "收起移动片段" : "移动片段") { showsMoves.toggle() }
                             }
-                        } label: { Label("更多", systemImage: "ellipsis.circle") }
+                        } label: { Label("更多", systemImage: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
                         .disabled(entry.stay == nil && moves.isEmpty)
                     }
                 }
@@ -175,13 +175,13 @@ struct TimelineSegmentRow: View {
                 Button("起点地名") { namePlace("起点地名", at: endpoints.start) }
                 Button("终点地名") { namePlace("终点地名", at: endpoints.end) }
             } label: {
-                Label("地名", systemImage: "tag").frame(minHeight: 44)
+                Label("地名", systemImage: "tag").frame(minWidth: 44, minHeight: 44)
             }
         } else if let coordinate = entry.visitCoordinate {
             Button {
                 namePlace("停留地点", at: coordinate)
             } label: {
-                Label("编辑地名", systemImage: "tag").frame(minHeight: 44)
+                Label("编辑地名", systemImage: "tag").frame(minWidth: 44, minHeight: 44)
             }
         }
     }
