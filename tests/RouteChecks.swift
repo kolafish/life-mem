@@ -5,6 +5,53 @@ import SwiftData
 @main
 struct RouteChecks {
     @MainActor
+    private static func checkSystemVisits(context: ModelContext, at start: Date) throws {
+        let end = start.addingTimeInterval(3600)
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        func receive(_ arrival: Date, _ departure: Date, accuracy: Double = 20) throws -> RecordedVisit? {
+            try RecordedVisit.receive(arrival: arrival, departure: departure, coordinate: site, accuracy: accuracy,
+                                      receivedAt: end, sessionStart: start, in: context)
+        }
+        let pending = try receive(start, .distantFuture)
+        let closed = try receive(start, end, accuracy: 10)
+        let duplicate = try receive(start, .distantFuture)
+        let stale = try receive(.distantPast, start.addingTimeInterval(-60))
+        let inaccurate = try receive(.distantPast, end, accuracy: 201)
+        precondition(stale == nil && inaccurate == nil)
+        precondition(pending != nil && pending?.id == closed?.id && closed?.id == duplicate?.id)
+        let saved = try ModelContext(context.container).fetch(FetchDescriptor<RecordedVisit>())
+        precondition(saved.count == 1 && saved[0].departureDate == end && saved[0].horizontalAccuracy == 10)
+        precondition(RecordedVisit.shouldMonitor(automatic: true, authorization: .authorizedAlways))
+        for status: CLAuthorizationStatus in [.denied, .notDetermined, .restricted] {
+            precondition(!RecordedVisit.shouldMonitor(automatic: true, authorization: status))
+        }
+        let suite = UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        _ = VisitMonitoringPeriod.update(enabled: true, preferences: preferences, now: start)
+        _ = VisitMonitoringPeriod.update(enabled: false, preferences: preferences, now: start.addingTimeInterval(60))
+        let renewed = VisitMonitoringPeriod.update(enabled: true, preferences: preferences, now: end)!
+        let restored = VisitMonitoringPeriod.update(enabled: true, preferences: UserDefaults(suiteName: suite)!,
+                                                   now: end.addingTimeInterval(100))
+        precondition(renewed == end && restored == renewed)
+        var relaunched = VisitMonitoringPeriod()
+        var calls: [String] = []
+        for enabled in [false, false, true, true, false] {
+            relaunched.synchronize(enabled: enabled, preferences: preferences, now: end,
+                                   start: { calls.append("start") }, stop: { calls.append("stop") })
+        }
+        precondition(calls == ["stop", "start", "stop"] && relaunched.since == nil)
+        let staleDeparture = try RecordedVisit.receive(arrival: start, departure: start.addingTimeInterval(30),
+                                                       coordinate: site, accuracy: 10, receivedAt: end,
+                                                       sessionStart: renewed, in: context)
+        let crossing = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site,
+                                                 accuracy: 10, receivedAt: end.addingTimeInterval(100),
+                                                 sessionStart: renewed, in: context)
+        precondition(staleDeparture == nil && crossing?.arrivalDate == nil && crossing?.departureDate == end)
+        precondition(!RecordedVisit.shouldMonitor(automatic: false, authorization: .authorizedAlways))
+    }
+
+    @MainActor
     static func main() async throws {
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
@@ -90,6 +137,7 @@ struct RouteChecks {
 
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
+        try checkSystemVisits(context: context, at: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)
         let route = routes[0]

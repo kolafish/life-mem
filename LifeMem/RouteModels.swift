@@ -396,3 +396,101 @@ struct GapAccount: Equatable {
         }
     }
 }
+
+/// The visit authorization period can be shorter than the automatic GPS session.
+struct VisitMonitoringPeriod {
+    private(set) var since: Date?
+    private var lastEnabled: Bool?
+
+    mutating func synchronize(enabled: Bool, preferences: UserDefaults, now: Date,
+                              start: () -> Void, stop: () -> Void) {
+        guard enabled != lastEnabled else { return }
+        lastEnabled = enabled
+        since = Self.update(enabled: enabled, preferences: preferences, now: now)
+        if enabled { start() } else { stop() }
+    }
+
+    static func update(enabled: Bool, preferences: UserDefaults, now: Date) -> Date? {
+        let key = "visitMonitoringSince"
+        guard enabled else {
+            preferences.removeObject(forKey: key)
+            return nil
+        }
+        if let existing = preferences.object(forKey: key) as? Date { return existing }
+        preferences.set(now, forKey: key)
+        return now
+    }
+}
+
+@Model
+final class RecordedVisit {
+    var id: UUID
+    var arrivalDate: Date?
+    var departureDate: Date?
+    var latitude: Double
+    var longitude: Double
+    var horizontalAccuracy: Double
+    var receivedAt: Date
+    var sessionStart: Date
+    var isAutomaticSession: Bool
+
+    private init(arrival: Date?, departure: Date?, coordinate: CLLocationCoordinate2D,
+                 accuracy: Double, receivedAt: Date, sessionStart: Date) {
+        id = UUID()
+        arrivalDate = arrival
+        departureDate = departure
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
+        horizontalAccuracy = accuracy
+        self.receivedAt = receivedAt
+        self.sessionStart = sessionStart
+        isAutomaticSession = true
+    }
+
+    static func shouldMonitor(automatic: Bool, authorization: CLAuthorizationStatus) -> Bool {
+        automatic && authorization == .authorizedAlways
+    }
+
+    // CLVisit uses distantPast / distantFuture for boundaries the system hasn't observed.
+    @MainActor @discardableResult
+    static func receive(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D,
+                        accuracy: Double, receivedAt: Date, sessionStart: Date,
+                        in context: ModelContext) throws -> RecordedVisit? {
+        guard CLLocationCoordinate2DIsValid(coordinate), (0...200).contains(accuracy) else { return nil }
+        let start = arrival == .distantPast || arrival < sessionStart ? nil : arrival
+        let end = departure == .distantFuture ? nil : departure
+        guard let latest = end ?? start, latest >= sessionStart, latest <= receivedAt,
+              arrival <= departure else { return nil }
+
+        let descriptor = FetchDescriptor<RecordedVisit>(predicate: #Predicate {
+            $0.sessionStart == sessionStart && ($0.arrivalDate == start || $0.departureDate == end)
+        })
+        let nearby = try context.fetch(descriptor).filter { visit in
+            let site = CLLocation(latitude: visit.latitude, longitude: visit.longitude)
+            return site.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+                <= max(60, accuracy + visit.horizontalAccuracy)
+        }
+        let existing = nearby.first {
+            (start != nil && $0.arrivalDate == start) || (end != nil && $0.departureDate == end)
+        }
+        let visit: RecordedVisit
+        if let existing {
+            visit = existing
+            if existing.arrivalDate == nil { existing.arrivalDate = start }
+            if let end { existing.departureDate = end }
+            existing.receivedAt = max(existing.receivedAt, receivedAt)
+            if accuracy < existing.horizontalAccuracy {
+                existing.latitude = coordinate.latitude
+                existing.longitude = coordinate.longitude
+                existing.horizontalAccuracy = accuracy
+            }
+        } else {
+            visit = RecordedVisit(arrival: start, departure: end, coordinate: coordinate,
+                                  accuracy: accuracy, receivedAt: receivedAt, sessionStart: sessionStart)
+            context.insert(visit)
+        }
+        do { try context.save() }
+        catch { context.rollback(); throw error }
+        return visit
+    }
+}
