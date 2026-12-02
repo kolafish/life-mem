@@ -28,15 +28,18 @@ actor JournalStory {
         let time = chapter ? section.time : section.passageTime()
         let headings = JournalCaptions.titles(for: chapter ? section.title : section.passageTitle())
         let title = try leadingTitlePages(headings, time: time, picture: headings.count > 1 ? map?.image(highlighting: section.id) : nil)
-        let words = ([section.detail] + section.notes).filter { !$0.isEmpty }.joined(separator: "\n")
-        let captions = JournalCaptions.pages(for: words)
+        var content = section.notes
         if let map, map.hasPath(for: section.id) {
             for step in 1...5 {
                 try add(title: title, time: time, picture: map.image(highlighting: section.id, progress: CGFloat(step) / 5),
                         captions: [section.detail], seconds: step == 5 ? 0.80 : 0.28)
             }
-            if section.notes.isEmpty { return }
+            if content.isEmpty { return }
+        } else if !section.detail.isEmpty {
+            content.insert(section.detail, at: 0)
         }
+        let words = content.joined(separator: "\n")
+        let captions = JournalCaptions.pages(for: words)
         try add(title: title, time: time, picture: map?.image(highlighting: section.id), captions: captions,
                 seconds: words.isEmpty ? 1.5 : max(2.5, Double(words.count) / 7))
     }
@@ -89,7 +92,7 @@ actor JournalStory {
                               font: .monospacedDigitSystemFont(ofSize: 13, weight: .medium), color: accent)
                     Self.text(title, in: CGRect(x: inset, y: 59, width: 316, height: 87), font: JournalCaptions.headingFont, color: ink)
                     if let picture {
-                        let area = CGRect(x: isMemory ? 12 : 8, y: 140, width: isMemory ? 336 : 344, height: insetMap == nil ? 301 : 270)
+                        let area = CGRect(x: isMemory ? 12 : 8, y: 154, width: isMemory ? 336 : 344, height: insetMap == nil ? 287 : 256)
                         let scale = min(area.width / picture.size.width, area.height / picture.size.height)
                         let width = picture.size.width * scale, height = picture.size.height * scale
                         let rect = CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)

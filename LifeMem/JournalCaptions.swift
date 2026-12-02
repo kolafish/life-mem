@@ -4,7 +4,7 @@ enum JournalCaptions {
     // Keep complete clauses together. Measure the actual caption area for long text and explicit line breaks.
     static let font = UIFont.systemFont(ofSize: 18)
 
-    static let headingFont = UIFont(name: "STSongti-SC-Bold", size: 29) ?? UIFont.systemFont(ofSize: 29, weight: .semibold)
+    static let headingFont = JournalTypography.heading(size: 29)
 
     static func titles(for text: String) -> [String] {
         split(text, font: headingFont, height: 82, spoken: false)

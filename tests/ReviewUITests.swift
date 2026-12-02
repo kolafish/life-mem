@@ -164,7 +164,7 @@ final class ReviewUITests: XCTestCase {
     }
 
     func testWorkoutOnlyJournal() {
-        let app = launch(fixture: "health-midnight")
+        let app = launch(fixture: "health-midnight", locale: "en_US")
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["完成"].tap()
@@ -173,6 +173,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["open-journal"].tap()
         let item = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5) && item.label.contains("户外跑步"), app.debugDescription)
+        XCTAssertTrue(item.label.contains("分钟"), item.label)
         let training = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "运动训练")).firstMatch
         XCTAssertTrue(training.exists)
         XCTAssertFalse(app.buttons["分享日记"].exists)
@@ -479,7 +480,7 @@ final class ReviewUITests: XCTestCase {
             appendPoint()
             XCTAssertTrue(share.isEnabled)
             XCTAssertTrue(app.buttons["视频"].exists)
-            XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+            XCTAssertFalse(app.staticTexts["journal-voice-hint"].exists)
             app.terminate()
         }
     }
@@ -505,7 +506,7 @@ final class ReviewUITests: XCTestCase {
             expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: card)
             waitForExpectations(timeout: 20)
             XCTAssertTrue(app.buttons["视频"].exists)
-            XCTAssertEqual(app.staticTexts["所选内容含照片原声，视频可收听"].exists, historyIndex == 1)
+            XCTAssertEqual(app.staticTexts["journal-voice-hint"].exists, historyIndex == 1)
             app.terminate()
         }
     }
@@ -1125,12 +1126,12 @@ final class ReviewUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
         XCTAssertTrue(app.buttons["视频"].exists)
-        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+        XCTAssertFalse(app.staticTexts["journal-voice-hint"].exists)
         XCTAssertTrue(app.images["日记长图"].exists)
         app.buttons["视频"].tap()
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
         waitForExpectations(timeout: 45)
-        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+        XCTAssertFalse(app.staticTexts["journal-voice-hint"].exists)
         share.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
@@ -1160,7 +1161,7 @@ final class ReviewUITests: XCTestCase {
         let send = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: send)
         waitForExpectations(timeout: 75)
-        XCTAssertTrue(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+        XCTAssertEqual(app.staticTexts["journal-voice-hint"].label, "视频含照片原声")
 
     }
 
@@ -1259,12 +1260,16 @@ final class ReviewUITests: XCTestCase {
         app.buttons["open-journal"].tap()
         app.buttons["分享日记"].tap()
         XCTAssertTrue(app.buttons["视频"].waitForExistence(timeout: 15))
+        let hint = app.staticTexts["journal-voice-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 20))
+        XCTAssertEqual(hint.label, "切换到视频可听照片原声")
         let screen = XCTAttachment(screenshot: app.screenshot())
         screen.name = "Share cards"; screen.lifetime = .keepAlways; add(screen)
         app.buttons["视频"].tap()
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
         waitForExpectations(timeout: 60)
+        XCTAssertEqual(hint.label, "视频含照片原声")
         share.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
@@ -1329,7 +1334,7 @@ final class ReviewUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
         waitForExpectations(timeout: 15)
         XCTAssertTrue(app.buttons["视频"].exists)
-        XCTAssertFalse(app.staticTexts["所选内容含照片原声，视频可收听"].exists)
+        XCTAssertFalse(app.staticTexts["journal-voice-hint"].exists)
     }
 
     func testFiveMetricsAndOneVoicedPortrait() throws {
@@ -1781,9 +1786,9 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
-    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false) -> XCUIApplication {
+    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false, locale: String = "zh_CN") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-AppleLanguages", locale == "en_US" ? "(en)" : "(zh-Hans)", "-AppleLocale", locale]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
         if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }

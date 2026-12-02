@@ -11,13 +11,13 @@ struct DayWorkout: Identifiable {
 
     var fullWorkout: Bool { interval.start == workout.start && interval.end == workout.end }
 
-    var durationLabel: String {
-        if fullWorkout { return routeDuration(workout.duration) }
-        if let duration = workout.timing.duration(on: day) { return "当天训练 · \(routeDuration(duration))" }
-        return "跨日训练 · 全程 \(routeDuration(workout.duration))"
+    func durationLabel(locale: Locale = .autoupdatingCurrent) -> String {
+        if fullWorkout { return routeDuration(workout.duration, locale: locale) }
+        if let duration = workout.timing.duration(on: day) { return "当天训练 · \(routeDuration(duration, locale: locale))" }
+        return "跨日训练 · 全程 \(routeDuration(workout.duration, locale: locale))"
     }
 
-    var metrics: String { fullWorkout ? workout.metrics : durationLabel }
+    var metrics: String { fullWorkout ? workout.metrics : durationLabel() }
 
     static func on(_ date: Date, among workouts: [HealthWorkout], calendar: Calendar) -> [Self] {
         guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }

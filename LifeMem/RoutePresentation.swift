@@ -88,10 +88,10 @@ extension PlaceCategory {
     }
 }
 
-func routeDuration(_ seconds: TimeInterval) -> String {
+func routeDuration(_ seconds: TimeInterval, locale: Locale = .autoupdatingCurrent) -> String {
     if seconds == 0 { return "0 分钟" }
     if seconds < 60 { return "\(Int(seconds.rounded())) 秒" }
-    return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated).locale(locale))
 }
 
 func routeDistance(_ meters: Double) -> String {

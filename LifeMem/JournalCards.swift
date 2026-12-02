@@ -33,6 +33,8 @@ actor JournalCards {
     private let directory: URL
     private let date: String
     private let textWidth: CGFloat = 312
+    private static let textAllowance: CGFloat = 3
+    private static let paragraphGap: CGFloat = 6
     private let continuous: Bool
     private var bottom: CGFloat { continuous ? 900 : 457 }
     private var strips: [(url: URL, height: CGFloat)] = []
@@ -51,7 +53,7 @@ actor JournalCards {
 
     func introduction(_ title: String, summary: String, span: String?, metrics: [JournalMetric], map: JournalRouteMap?, lead: UIImage?, excerpt: String?, featureLabel: String?) throws {
         coverSpan = span
-        let titleFont = Self.heading(size: 30), summaryFont = UIFont.systemFont(ofSize: 13)
+        let titleFont = JournalTypography.heading(size: 30), summaryFont = UIFont.systemFont(ofSize: 13)
         let openingHeight = Self.measure(title, font: titleFont, width: textWidth) +
             Self.measure(summary, font: summaryFont, width: textWidth)
         let mapFirst = map != nil && openingHeight > 145
@@ -101,7 +103,7 @@ actor JournalCards {
         let quote = excerpt.map { "“" + $0 + "”" }
         let lines: [(text: String, font: UIFont)] = [
             label.map { ($0, UIFont.systemFont(ofSize: 11, weight: .medium)) },
-            quote.map { ($0, Self.heading(size: 16, weight: .regular)) }
+            quote.map { ($0, JournalTypography.heading(size: 16, weight: .regular)) }
         ].compactMap { $0 }
         let sideWidth = width - imageWidth - 12
         if imageWidth < width * 0.55, !lines.isEmpty {
@@ -155,29 +157,54 @@ actor JournalCards {
             try ensure(83)
             y += 4
             try write(time, font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium), color: JournalPalette.accent)
-            try write(title, font: Self.heading(size: 22))
+            try write(title, font: JournalTypography.heading(size: 22))
             for note in section.notes { try write(note, font: .systemFont(ofSize: 15)) }
         case .stop:
-            let text = [time, title].joined(separator: " · ")
-            let font = Self.heading(size: 15)
-            let height = ceil(Self.measure(text, font: font, width: textWidth - 20)) + 20
-            if height < bottom - 52 {
-                try ensure(height)
-                let rect = CGRect(x: 24, y: y, width: textWidth, height: height)
-                drawings.append { _ in Self.paperCard(rect, radius: 9) }
-                y += 6
-            }
-            try write(text, font: font, inset: 10)
-            y += 8
+            try stop(title, time: time)
         case .passage:
             try write(section.passageText, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
+        }
+    }
+
+    private func stop(_ title: String, time: String) throws {
+        let inset: CGFloat = 10
+        let width = textWidth - 2 * inset
+        let heading = JournalTypography.heading(size: 15)
+        let clock = UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let afterCard: CGFloat = 8
+        let nameSize = (title as NSString).size(withAttributes: [.font: heading])
+        let timeSize = (time as NSString).size(withAttributes: [.font: clock])
+        if !title.contains(where: \.isNewline), nameSize.width + timeSize.width + 12 <= width {
+            let height = ceil(max(nameSize.height, timeSize.height)) + 2 * inset
+            try ensure(height)
+            let rect = CGRect(x: 24, y: y, width: textWidth, height: height)
+            drawings.append { _ in
+                Self.paperCard(rect, radius: 9)
+                (title as NSString).draw(at: CGPoint(x: rect.minX + inset, y: rect.midY - nameSize.height / 2),
+                                         withAttributes: [.font: heading, .foregroundColor: JournalPalette.ink])
+                (time as NSString).draw(at: CGPoint(x: rect.maxX - inset - timeSize.width, y: rect.midY - timeSize.height / 2),
+                                        withAttributes: [.font: clock, .foregroundColor: JournalPalette.muted])
+            }
+            y += height + afterCard
+        } else {
+            let titleHeight = ceil(Self.measure(title, font: heading, width: width)) + Self.textAllowance
+            let timeHeight = ceil(Self.measure(time, font: clock, width: width)) + Self.textAllowance
+            let height = 2 * inset + titleHeight + Self.paragraphGap + timeHeight
+            try ensure(min(height, bottom - 52))
+            let rect = CGRect(x: 24, y: y, width: textWidth, height: min(height, bottom - y))
+            drawings.append { _ in Self.paperCard(rect, radius: 9) }
+            y += inset
+            try write(title, font: heading, inset: inset)
+            try write(time, font: clock, color: JournalPalette.muted, inset: inset)
+            // The text writer already advanced by one paragraph gap after the clock.
+            y += inset - Self.paragraphGap + afterCard
         }
     }
 
     func coverReference(_ transcript: String?, at time: Date?) throws {
         let label = [time?.formatted(.dateTime.hour().minute()), "见封面照片"].compactMap { $0 }.joined(separator: " · ")
         try write(label, font: .systemFont(ofSize: 11), color: JournalPalette.muted)
-        if let transcript { try write("“" + transcript + "”", font: Self.heading(size: 15, weight: .regular), inset: 8) }
+        if let transcript { try write("“" + transcript + "”", font: JournalTypography.heading(size: 15, weight: .regular), inset: 8) }
     }
 
     private func photoSpace(_ height: CGFloat, entryName: String) throws {
@@ -207,7 +234,7 @@ actor JournalCards {
         let imageWidth = ratio.map { imageHeight * $0 } ?? availableWidth
         let bandHeight: CGFloat = duration == nil ? 0 : 28
         let quote = transcript.flatMap { $0.isEmpty ? nil : "“" + $0 + "”" }
-        let font = Self.heading(size: 15, weight: .regular)
+        let font = JournalTypography.heading(size: 15, weight: .regular)
         let base = inset + imageHeight + bandHeight + inset
         let quoteHeight = quote.map { ceil(Self.measure($0, font: font, width: textWidth - 24)) + 9 } ?? 0
         try photoSpace(base + quoteHeight, entryName: entryName)
@@ -273,13 +300,6 @@ actor JournalCards {
         return CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: width, height: .greatestFiniteMagnitude), nil).height
     }
 
-    private static func heading(size: CGFloat, weight: UIFont.Weight = .semibold) -> UIFont {
-        if let font = UIFont(name: weight == .regular ? "Songti SC Regular" : "Songti SC Bold", size: size) { return font }
-        let base = UIFont.systemFont(ofSize: size, weight: weight)
-        guard let serif = base.fontDescriptor.withDesign(.serif) else { return base }
-        return UIFont(descriptor: serif, size: size)
-    }
-
     private func ensure(_ height: CGFloat) throws {
         if y + height > bottom && !drawings.isEmpty {
             try finishPage()
@@ -300,12 +320,12 @@ actor JournalCards {
         var offset = 0
         while offset < text.length {
             try Task.checkCancellation()
-            try ensure(font.lineHeight + 6)
+            try ensure(font.lineHeight + Self.paragraphGap)
             let remaining = CFRange(location: offset, length: text.length - offset)
             let available = bottom - y
             let needed = CTFramesetterSuggestFrameSizeWithConstraints(setter, remaining, nil,
                 CGSize(width: width, height: .greatestFiniteMagnitude), nil)
-            let height = min(available, ceil(needed.height) + 3)
+            let height = min(available, ceil(needed.height) + Self.textAllowance)
             let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
             let frame = CTFramesetterCreateFrame(setter, remaining, path, nil)
             let count = CTFrameGetVisibleStringRange(frame).length
@@ -323,7 +343,7 @@ actor JournalCards {
                 CTFrameDraw(frame, ctx)
                 ctx.restoreGState()
             }
-            y += height + 6
+            y += height + Self.paragraphGap
             offset += count
             if offset < text.length {
                 try finishPage()
