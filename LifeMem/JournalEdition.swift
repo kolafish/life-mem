@@ -126,25 +126,51 @@ struct JournalEdition: Codable, Equatable {
             for timeline in former.earlierTimelines.values { candidates += timeline.day(day.date).entries.flatMap(\.journalParts) }
         }
         for timeline in day.earlierTimelines.values { candidates += timeline.day(day.date).entries.flatMap(\.journalParts) }
-        var resolved = Set<MemoryAnchor>()
-        for var interval in intervals {
-            if interval.source != nil { resolved.insert(interval); continue }
-            let matching = candidates.filter { interval.overlap(with: $0.semanticAnchor) != nil }
-            let selectedRows = matching.filter { keys.contains($0.journalKey) }
-            let exact = selectedRows.filter { $0.startedAt == interval.start && $0.endedAt == interval.end }
-            var sources = Set(exact.compactMap { $0.semanticAnchor.source })
-            let keyed = keys.filter { savedStart($0) == interval.start }
-            let candidatesForInterval = keyed.isEmpty && keys.count == 1 ? keys : keyed
-            for key in candidatesForInterval {
-                guard let source = owner(of: key), matching.contains(where: {
-                    $0.semanticAnchor.source == source || $0.sourceRoutes.contains(source)
-                }) else { continue }
-                sources.insert(source)
+        var resolved = Set(intervals.filter { $0.source != nil })
+        let missing = intervals.filter { $0.source == nil }
+        // A selected key identifies one original observation. Resolve exact historic rows first;
+        // their intervals cannot be donated to another observation which grew to cover them.
+        var exactIntervals = Set<MemoryAnchor>()
+        var pending: [(UUID, Set<MemoryAnchor>)] = []
+        func choose(_ options: Set<MemoryAnchor>, source: UUID) {
+            guard let first = options.first,
+                  options.allSatisfy({ $0.start == first.start && $0.end == first.end }) else { return }
+            for var option in options { option.source = source; resolved.insert(option) }
+        }
+        for key in keys {
+            let keyedRows = candidates.filter { $0.journalKey == key }
+            let sources = Set(keyedRows.compactMap { $0.semanticAnchor.source })
+            guard let source = owner(of: key) ?? (sources.count == 1 ? sources.first : nil) else { continue }
+            let related = candidates.filter { $0.semanticAnchor.source == source || $0.sourceRoutes.contains(source) }
+            let origins = missing.filter { option in
+                guard let origin = option.coordinate else { return false }
+                return keyedRows.contains { row in
+                    guard row.startedAt == option.start, let site = row.semanticAnchor.coordinate else { return false }
+                    return origin.coordinate.location.distance(from: site.coordinate.location) < 1
+                }
             }
-            for source in sources {
-                interval.source = source
-                resolved.insert(interval)
+            let matchingOrigin = missing.filter { option in
+                !origins.contains(where: { $0.start == option.start }) || origins.contains(option)
             }
+            let exact = matchingOrigin.filter { interval in keyedRows.contains {
+                $0.startedAt == interval.start && $0.endedAt == interval.end && interval.overlap(with: $0.semanticAnchor) != nil
+            } }
+            if !exact.isEmpty {
+                choose(exact, source: source)
+                exactIntervals.formUnion(exact)
+                continue
+            }
+            let options = matchingOrigin.filter { interval in
+                related.contains { row in
+                    interval.overlap(with: row.semanticAnchor) != nil &&
+                        (savedStart(key) == interval.start || keyedRows.contains { $0.journalKey == row.journalKey && $0.startedAt == interval.start } ||
+                         keys.count == 1 && missing.count == 1)
+                }
+            }
+            pending.append((source, options))
+        }
+        for (source, options) in pending {
+            choose(options.subtracting(exactIntervals), source: source)
         }
         var copy = self
         copy.selectedIntervals = resolved

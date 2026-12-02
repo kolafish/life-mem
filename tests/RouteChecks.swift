@@ -71,6 +71,36 @@ struct RouteChecks {
         simultaneous.source = nil
         let pickedTogether = JournalEdition(selected: [row.journalKey, parallel.journalKey], selectedIntervals: [simultaneous]).project(both)
         precondition(Set(pickedTogether.entries.compactMap { $0.memoryKey?.owner }) == [foreign, owner.id])
+        var shortWindow = simultaneous
+        shortWindow.end = start.addingTimeInterval(20)
+        let shortParallel = RouteReviewEntry(journalKey: parallel.journalKey, memoryKey: parallel.memoryKey, kind: .trip, followsGap: false,
+                                             segments: parallel.segments.compactMap { $0.clipped(from: start, to: start.addingTimeInterval(50)) },
+                                             endpoints: parallel.endpoints, stay: nil)
+        var longerWindow = shortParallel.semanticAnchor
+        longerWindow.source = nil
+        let twinDay = RouteReviewDay(date: day.date, entries: [row, shortParallel])
+        let twins = JournalEdition(selected: twinDay.journalKeys, selectedIntervals: [shortWindow, longerWindow])
+        let twoTrips = twins.project(twinDay)
+        let short = twoTrips.entries.first { $0.memoryKey == key }!
+        precondition(short.endedAt == shortWindow.end && twoTrips.entries.first { $0.memoryKey == parallel.memoryKey }?.endedAt == longerWindow.end)
+        let twinMedia = JournalMediaPlacement(day: twins.source(for: twinDay), picked: twoTrips)
+        precondition(!twinMedia.includes(key, entry: short, taken: start.addingTimeInterval(40)))
+        let midnight = Calendar.current.startOfDay(for: start)
+        let overnightOwner = insertRoute(context: context, start: midnight.addingTimeInterval(-10),
+                                         samples: [(0, 0, .walking, true), (20, 0.0004, .walking, false)])
+        defer { context.delete(overnightOwner) }
+        try context.save()
+        let initialDay = RouteReview(routes: [overnightOwner, owner], calendar: .current).days.first { $0.date == midnight }!
+        let oldTrip = initialDay.entries.first { $0.startedAt == midnight }!
+        let legacyAnchors = Set(initialDay.entries.map { row in var a = row.semanticAnchor; a.source = nil; return a })
+        let overnightEdition = JournalEdition(selected: initialDay.journalKeys, selectedIntervals: legacyAnchors)
+        context.insert(RoutePoint(location: location(longitude: 0.0008, at: midnight.addingTimeInterval(30)), mode: .walking,
+                                  startsNewSegment: false, route: overnightOwner))
+        overnightOwner.pointCount += 1
+        try context.save()
+        let newDay = RouteReview(routes: [overnightOwner, owner], calendar: .current).days.first { $0.date == midnight }!
+        let restored = overnightEdition.project(newDay)
+        precondition(restored.entries.count == 2 && restored.entries.first?.endedAt == oldTrip.endedAt)
         var instant = chosenWindow
         instant.start = start
         instant.end = start
