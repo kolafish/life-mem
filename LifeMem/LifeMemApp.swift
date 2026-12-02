@@ -71,7 +71,7 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if shouldSeed {
                 try ReviewTestFixture.seed(context: container.mainContext, names: names, directory: Self.storageDirectory)
-                if ["home-stay", "health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
+                if ReviewTestFixture.usesStationaryRecording {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
                 }
@@ -79,6 +79,14 @@ struct LifeMemApp: App {
             #endif
             let index = RouteSummaryIndex(file: Self.storageDirectory.appending(path: "daily-summary.json"))
             #if DEBUG && targetEnvironment(simulator)
+            if ReviewTestFixture.usesStationaryRecording {
+                // Keep the stored pause until the test resumes sampling or disables recording.
+                let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
+                                             locationManager: ReviewTestFixture.ReplayLocationManager()) { _ in
+                    while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
+                }
+                return AppStorage(container: container, recorder: recorder, index: index)
+            }
             if ReviewTestFixture.scenario == "automatic-revocation" {
                 let recorder = ReviewTestFixture.replayRevocation(context: container.mainContext, index: index, preferences: preferences)
                 return AppStorage(container: container, recorder: recorder, index: index)
@@ -256,7 +264,9 @@ enum ReviewTestFixture {
         ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
         : Date.now.addingTimeInterval(-12 * 3600)
 
-    private final class ReplayLocationManager: CLLocationManager {
+    static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) }
+
+    fileprivate final class ReplayLocationManager: CLLocationManager {
         var access = CLAuthorizationStatus.authorizedWhenInUse
         override var authorizationStatus: CLAuthorizationStatus { access }
     }
@@ -416,7 +426,7 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if ["home-stay", "health-live-court", "health-overnight-court"].contains(scenario) {
+        if usesStationaryRecording {
             let end = scenario == "health-overnight-court" ? Calendar.current.startOfDay(for: .now) : Date.now
             let start = end.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -433,6 +443,15 @@ enum ReviewTestFixture {
                                          timestamp: route.startedAt.addingTimeInterval(Double(i * 60)))
                     context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
                     route.pointCount += 1
+                }
+                if offset == 1200 {
+                    let resumed = CLLocation(coordinate: home, altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                             timestamp: route.startedAt.addingTimeInterval(570))
+                    let point = RoutePoint(location: resumed, mode: .stationary, startsNewSegment: true, startsRecordingRun: true, route: route)
+                    point.resumedAfterStationaryPause = true
+                    context.insert(point)
+                    route.pointCount += 1
+                    route.automaticPauseAt = resumed.timestamp
                 }
             }
             try context.save()
@@ -518,10 +537,11 @@ enum ReviewTestFixture {
             context.insert(route)
 
             func add(_ seconds: Int, offset: Double, mode: TravelMode) {
+                let pause = scenario == "interrupted-day" && seconds >= 630 ? 600 : 0
                 let location = CLLocation(
                     coordinate: .init(latitude: origin.latitude, longitude: origin.longitude + offset),
                     altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
-                    timestamp: start.addingTimeInterval(Double(seconds))
+                    timestamp: start.addingTimeInterval(Double(seconds + pause))
                 )
                 let startsRun = seconds == 0 || (scenario == "interrupted-day" && seconds == 630)
                 let point = RoutePoint(location: location, mode: mode, startsNewSegment: startsRun,
