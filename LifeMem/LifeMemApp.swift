@@ -231,9 +231,18 @@ private struct RootView: View {
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayStays = []
                 if request.tab == .review { review = reviewCache.review(routes: routes, calendar: calendar) }
-                if summaryRevision != request.revision,
-                   let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index),
-                   !Task.isCancelled { summary = value }
+                if summary == nil || summaryRevision != request.revision {
+                    summary = nil
+                    let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index)
+                    guard !Task.isCancelled else { return }
+                    if let value { summary = value }
+                    else if request.tab == .review, let review {
+                        let fallback = await Task.detached(priority: .utility) { RouteSummary(review: review) }.value
+                        guard !Task.isCancelled else { return }
+                        summary = fallback
+                    } else { return }
+                    summaryRevision = request.revision
+                }
             } else {
                 guard request.tab == .record,
                       let preview = try? await previewReader.load(request.revision, visits: request.visitVersions,
@@ -244,7 +253,6 @@ private struct RootView: View {
                 todayStays = TodayPlaceStay.live(in: preview, routes: routes, now: .now, places: placeNames.snapshot,
                                                  activeSession: request.activeSession)
             }
-            summaryRevision = request.revision
         }
         .task(id: prefetch) {
             guard prefetch != nil, let snapshot = displayedReview ?? todayReview else { return }

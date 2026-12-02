@@ -1994,17 +1994,16 @@ struct RouteChecks {
         }
         let firstReport = await report(for: range, at: now)
         precondition(firstReport?.analytics.trackedDuration == analytics.trackedDuration)
-        precondition(firstReport?.insights?.home?.previousShare == insights.home?.previousShare)
-        precondition(firstReport?.insights?.commute?.average == insights.commute?.average)
+        precondition(firstReport?.behavior?.routine.isEmpty == false)
         precondition(firstReport?.placesByVisits.map(\.id) == analytics.topPlaces(by: .visits).map(\.id))
         let later = await report(for: range, at: now.addingTimeInterval(60))
         precondition(later?.analytics.elapsedDuration == analytics.elapsedDuration + 60)
         let filtered = await report(for: singleDay, at: now)
-        precondition(filtered?.scope.range == singleDay && filtered?.insights?.routes.isEmpty == true)
+        precondition(filtered?.scope.range == singleDay && filtered?.behavior?.routine.allSatisfy { singleDay.contains($0.day) } == true)
         try names.save("休闲", category: .leisure, for: home)
         let reclassified = await report(for: range, at: now)
         precondition(reclassified?.scope.placesRevision != firstReport?.scope.placesRevision)
-        precondition(reclassified?.insights?.home == nil && reclassified?.insights?.commute == nil)
+        precondition(reclassified?.behavior?.routine.isEmpty == true)
 
         let cancelled = Task { await report(for: range, at: now) }
         cancelled.cancel()

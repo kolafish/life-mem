@@ -2,8 +2,8 @@ import MapKit
 import SwiftUI
 
 /// Each path is a continuous observation. Keeping paths separate preserves recording gaps.
-struct FootprintDrawing: Hashable {
-    struct Path: Hashable {
+private struct FootprintDrawing {
+    struct Path {
         let mode: TravelMode
         let points: [StoredCoordinate]
     }
@@ -27,9 +27,31 @@ struct FootprintDrawing: Hashable {
 }
 
 struct FootprintSnapshot: View {
-    let drawing: FootprintDrawing
-    var wide = false
-    var density = false
+    private enum Source: Hashable {
+        case days(UUID, Date?, Date?)
+        case places([StoredCoordinate])
+    }
+
+    private let source: Source
+    private let drawing: () -> FootprintDrawing
+    private let wide: Bool
+    private let density: Bool
+
+    init(days: [RouteReviewDay], reviewID: UUID, wide: Bool = false, density: Bool = false) {
+        // Each review is immutable. All call sites select complete, contiguous days from it.
+        source = .days(reviewID, days.first?.date, days.last?.date)
+        drawing = { FootprintDrawing(days: days) }
+        self.wide = wide
+        self.density = density
+    }
+
+    init(places: [RoutePlace], wide: Bool) {
+        source = .places(places.map { StoredCoordinate($0.coordinate) })
+        drawing = { FootprintDrawing(places: places) }
+        self.wide = wide
+        density = false
+    }
+
     @Environment(\.colorScheme) private var scheme
     @State private var result: (Key, UIImage)?
     private static let images: NSCache<CacheKey, UIImage> = {
@@ -39,7 +61,7 @@ struct FootprintSnapshot: View {
     }()
 
     private struct Key: Hashable {
-        let drawing: FootprintDrawing
+        let source: Source
         let wide: Bool
         let dark: Bool
         let density: Bool
@@ -52,7 +74,7 @@ struct FootprintSnapshot: View {
     }
 
     var body: some View {
-        let key = Key(drawing: drawing, wide: wide, dark: scheme == .dark, density: density)
+        let key = Key(source: source, wide: wide, dark: scheme == .dark, density: density)
         ZStack {
             Color(uiColor: .secondarySystemFill)
             if let result, result.0 == key {
@@ -76,11 +98,26 @@ struct FootprintSnapshot: View {
     @MainActor private func load(_ key: Key) async -> Bool {
         let cacheKey = CacheKey(key)
         if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return true }
+        guard await SnapshotSlots.shared.acquire() else { return true }
+        defer { SnapshotSlots.shared.release() }
+        if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return true }
+        guard !Task.isCancelled, let rendered = await Self.render(key, drawing: drawing), !Task.isCancelled else { return true }
+        if rendered.complete, let cg = rendered.image.cgImage {
+            Self.images.setObject(rendered.image, forKey: cacheKey, cost: cg.bytesPerRow * cg.height)
+        }
+        result = (key, rendered.image)
+        return rendered.complete
+    }
+
+    nonisolated private static func render(_ key: Key, drawing makeDrawing: () -> FootprintDrawing) async -> (image: UIImage, complete: Bool)? {
+        let drawing = makeDrawing()
+        let wide = key.wide
+        let density = key.density
         let project = RouteMapProjection.standard.coordinate(for:)
         let paths = drawing.paths.map { ($0.mode, $0.points.map { project($0.coordinate) }) }
         let stops = drawing.stops.map { project($0.coordinate) }
         let coordinates = paths.flatMap(\.1) + stops
-        guard let first = coordinates.first else { return true }
+        guard let first = coordinates.first else { return nil }
         let size = CGSize(width: wide ? 420 : 104, height: wide ? 190 : 100)
         let anchor = MKMapPoint(first)
         var rect = MKMapRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
@@ -101,7 +138,7 @@ struct FootprintSnapshot: View {
         let snapshot = await withTaskCancellationHandler {
             try? await snapshotter.start()
         } onCancel: { Task { @MainActor in snapshotter.cancel() } }
-        guard !Task.isCancelled else { return true }
+        guard !Task.isCancelled else { return nil }
         // Offline maps still show the route on a neutral background.
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
@@ -141,8 +178,36 @@ struct FootprintSnapshot: View {
                 context.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
             }
         }
-        if snapshot != nil, let cg = bitmap.cgImage { Self.images.setObject(bitmap, forKey: cacheKey, cost: cg.bytesPerRow * cg.height) }
-        result = (key, bitmap)
-        return snapshot != nil
+        return (bitmap, snapshot != nil)
+    }
+}
+
+/// A cancelled row relinquishes its place in the queue as soon as it scrolls away.
+@MainActor private final class SnapshotSlots {
+    static let shared = SnapshotSlots()
+    private var available = 2
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if available > 0 {
+            available -= 1
+            return true
+        }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting.append((id, $0)) }
+        } onCancel: {
+            Task { @MainActor in
+                if let index = self.waiting.firstIndex(where: { $0.id == id }) {
+                    self.waiting.remove(at: index).continuation.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    func release() {
+        if waiting.isEmpty { available += 1 }
+        else { waiting.removeFirst().continuation.resume(returning: true) }
     }
 }

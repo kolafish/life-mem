@@ -45,7 +45,6 @@ struct RouteAnalysisReport: Sendable {
     let scope: RouteAnalysisRequest.Scope
     let analytics: RouteAnalytics
     let behavior: RouteBehavior?
-    let insights: RouteInsights?
     let placesByVisits: [RouteAnalytics.PlaceRank]
     let placesByDuration: [RouteAnalytics.PlaceRank]
     let weekly: WeeklyVisits?
@@ -53,20 +52,7 @@ struct RouteAnalysisReport: Sendable {
 }
 
 actor RouteAnalysisWorker {
-    private struct History {
-        let summaryID: UUID
-        let calendar: Calendar
-        let patterns: [RouteBehavior.RoutePattern]
-    }
-
-    private struct Period {
-        let scope: RouteAnalysisRequest.Scope
-        let behavior: RouteBehavior
-        let priorHomeShare: Double?
-    }
-
-    private var history: History?
-    private var period: Period?
+    private var period: (scope: RouteAnalysisRequest.Scope, behavior: RouteBehavior)?
     private var previous: (request: RouteAnalysisRequest, report: RouteAnalysisReport)?
 
     func report(for request: RouteAnalysisRequest, summary: RouteSummary, places: RoutePlaceSnapshot) -> RouteAnalysisReport? {
@@ -76,38 +62,20 @@ actor RouteAnalysisWorker {
         let scope = request.scope
         let data = RouteAnalytics(summary: summary, range: scope.range, calendar: scope.calendar, now: request.now, category: places.category(for:))
         var behavior: RouteBehavior?
-        var insights: RouteInsights?
         if data.trackedDuration > 0 {
-            guard !Task.isCancelled else { return nil }
-            let hasHome = places.hasCategory(.home)
-            let period: Period
-            if let cached = self.period, cached.scope == scope {
-                period = cached
+            if let period, period.scope == scope {
+                behavior = period.behavior
             } else {
-                let behavior = RouteBehavior(summary: summary, range: scope.range, calendar: scope.calendar, category: places.category(for:))
-                let priorShare = hasHome ? RouteInsights.homeShareBefore(scope.range.lowerBound, summary: summary,
-                                                                        calendar: scope.calendar, category: places.category(for:)) : nil
                 guard !Task.isCancelled else { return nil }
-                period = Period(scope: scope, behavior: behavior, priorHomeShare: priorShare)
-                self.period = period
+                let value = RouteBehavior(summary: summary, range: scope.range, calendar: scope.calendar, category: places.category(for:))
+                period = (scope, value)
+                behavior = value
             }
-
-            let patterns: [RouteBehavior.RoutePattern]
-            if let history, history.summaryID == scope.summaryID, history.calendar == scope.calendar {
-                patterns = history.patterns
-            } else {
-                patterns = RouteInsights.routePatterns(in: summary.journeys, calendar: scope.calendar)
-                guard !Task.isCancelled else { return nil }
-                history = History(summaryID: scope.summaryID, calendar: scope.calendar, patterns: patterns)
-            }
-            behavior = period.behavior
-            insights = RouteInsights(summary: summary, analytics: data, range: scope.range, calendar: scope.calendar, now: request.now,
-                                     patterns: patterns, hasHome: hasHome, priorHomeShare: period.priorHomeShare, category: places.category(for:))
         }
 
         guard !Task.isCancelled else { return nil }
         let result = RouteAnalysisReport(
-            scope: scope, analytics: data, behavior: behavior, insights: insights,
+            scope: scope, analytics: data, behavior: behavior,
             placesByVisits: data.topPlaces(by: .visits), placesByDuration: data.topPlaces(by: .duration),
             weekly: scope.calendar.dateInterval(of: .weekOfYear, for: request.now)?.start == scope.range.lowerBound
                 ? WeeklyVisits(summary: summary, calendar: scope.calendar, now: request.now) : nil,

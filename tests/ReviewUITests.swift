@@ -520,6 +520,10 @@ final class ReviewUITests: XCTestCase {
         app.buttons["删除"].tap()
         app.buttons["删除系统停留"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["回顾"].tap()
+        app.buttons["本周报告"].tap()
+        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
         app.terminate()
         app.launch()
         app.tabBars.buttons["回顾"].tap()
@@ -613,6 +617,28 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(next.isHittable)
         next.tap()
         XCTAssertTrue(previous.isHittable)
+    }
+
+    func testHistoryPhotoCountUpdatesAfterHidingAnAttachment() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        let cards = app.buttons.matching(identifier: "review-day")
+        let two = cards.matching(NSPredicate(format: "label CONTAINS %@", "2 张照片")).firstMatch
+        XCTAssertTrue(two.waitForExistence(timeout: 8), app.debugDescription)
+        two.tap()
+        let photos = app.buttons.matching(identifier: "查看照片")
+        XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
+        photos.firstMatch.tap()
+        app.buttons["照片选项"].tap()
+        app.buttons["从记录中隐藏"].tap()
+        let confirm = app.alerts["隐藏照片并移除留言？"].buttons["隐藏并移除留言"]
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        let back = app.navigationBars.buttons["回顾"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.isHittable && photos.count == 1 }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        back.tap()
+        let one = cards.matching(NSPredicate(format: "label CONTAINS %@", "1 张照片")).firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     func testHistoryFeedScrollAndSearchPlace() {

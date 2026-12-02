@@ -1,3 +1,4 @@
+import Photos
 import SwiftData
 import SwiftUI
 
@@ -62,7 +63,7 @@ private struct HistoryIndex {
                 datesByKey[key, default: []].append(day.date)
             }
         }
-        keyDates = datesByKey
+        keyDates = datesByKey.mapValues { $0.sorted() }
     }
 }
 
@@ -77,6 +78,13 @@ private struct HistoryFeedView: View {
     @Environment(HealthWorkouts.self) private var health
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var context
+    @AppStorage("matchDayPhotos") private var matchPhotos = false
+    @State private var photoChanges = PhotoLibraryChanges()
+    @State private var photoCache = HistoryPhotoCache()
+    @State private var photoVersion = 0
+    @State private var photoReadFailed = false
     @State private var week = Date.now
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
@@ -154,9 +162,9 @@ private struct HistoryFeedView: View {
                         ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
                             let dates = weeks[start] ?? []
                             NavigationLink {
-                                AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review, anchor: dates.first ?? start)
+                                AnalyticsView(summary: summary, review: review, anchor: dates.first ?? start)
                             } label: {
-                                HistoryWeekCard(start: start, days: dates.compactMap { days[$0] }, summary: summary)
+                                HistoryWeekCard(reviewID: review.id, start: start, days: dates.compactMap { days[$0] }, summary: summary)
                             }
                             .accessibilityIdentifier("history-week-report")
                             ForEach(dates, id: \.self) { date in
@@ -175,10 +183,23 @@ private struct HistoryFeedView: View {
             }
             .listStyle(.plain)
         }
+        .task(id: scenePhase) {
+            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            photoChanges.observe(scenePhase == .active && (status == .authorized || status == .limited))
+            photoVersion += 1
+        }
+        .onDisappear { photoChanges.observe(false) }
+        .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
+            photoVersion += 1
+        }
+        .alert("暂时无法读取回顾里的文字和照片", isPresented: $photoReadFailed) {
+            Button("重试") { photoVersion += 1 }
+            Button("关闭", role: .cancel) {}
+        }
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
             case .places: PlacesView(review: review).navigationTitle("地点")
-            case .report: AnalyticsView(summary: summary ?? RouteSummary(review: review), review: review)
+            case .report: AnalyticsView(summary: summary, review: review)
             }
         }
     }
@@ -194,7 +215,10 @@ private struct HistoryFeedView: View {
         } label: {
             if let day {
                 VStack(alignment: .leading, spacing: 4) {
-                    HistoryDayCard(day: day, keyDates: keyDates)
+                    HistoryDayCard(day: day, keyDates: keyDates, cache: photoCache,
+                                   request: .init(review: review.id, date: date, calendar: calendar, enabled: matchPhotos,
+                                                  version: photoVersion, libraryVersion: photoChanges.revision),
+                                   active: scenePhase == .active, readFailed: $photoReadFailed)
                     if let workouts { Label(workouts, systemImage: "figure.run").font(.caption) }
                 }
             } else {
@@ -245,59 +269,123 @@ private struct HistoryFeedView: View {
     }
 }
 
-private struct HistoryDayCard: View {
-    let day: RouteReviewDay
-    let keyDates: [String: [Date]]
-    @State private var library = DayPhotoLibrary()
-    @AppStorage("matchDayPhotos") private var enabled = false
+private struct HistoryPhotoRequest: Hashable {
+    let review: UUID
+    let date: Date
+    let calendar: Calendar
+    let enabled: Bool
+    let version: Int
+    let libraryVersion: Int
+}
 
-    var body: some View {
-        HistoryCardContent(day: day, keyDates: keyDates)
-            .modifier(DayPhotoSource(day: day, library: library, enabled: enabled))
+private struct HistoryPhotoPreview: Identifiable {
+    let id: String
+    let asset: PHAsset?
+    let thumbnail: Data?
+
+    @ViewBuilder var image: some View {
+        if let asset { LibraryImage(asset: asset, fullSize: false) }
+        else if let thumbnail, let image = UIImage(data: thumbnail) {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else { Image(systemName: "photo") }
     }
 }
 
-private struct HistoryCardContent: View {
+private struct HistoryPhotoSummary {
+    let count: Int
+    let previews: [HistoryPhotoPreview]
+    let note: String?
+}
+
+@MainActor private final class HistoryPhotoCache {
+    private var recent: [(request: HistoryPhotoRequest, summary: HistoryPhotoSummary)] = []
+
+    func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, keyDates: [String: [Date]], in container: ModelContainer) async throws -> HistoryPhotoSummary {
+        if let entry = recent.first(where: { $0.request == request }) { return entry.summary }
+        let keys = Set(day.entries.flatMap(\.memoryKeys)).sorted { $0.value < $1.value }
+        let memories = try DayMemories.load(keys: keys.map(\.value), in: container)
+        let assigned = Set(memories.photos.values.flatMap { $0.compactMap(\.assetID) })
+        var library = DayLibraryContext()
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if (request.enabled || !assigned.isEmpty), status == .authorized || status == .limited,
+           let interval = request.calendar.dateInterval(of: .day, for: day.date) {
+            let photos = request.enabled ? await DayPhotoAssets.fetchAssets(in: interval) : []
+            library.assets = try await DayPhotoAssets.match(photos, day: day, detail: nil, assignedIDs: assigned)
+            let ids = Array(library.assets.available.keys)
+            if !ids.isEmpty {
+                let reader = ModelContext(container)
+                library.excluded = Set(try reader.fetch(DayMemories.decisions(for: ids)).compactMap(\.assetID))
+            }
+        }
+        try Task.checkCancellation()
+        var seen: Set<String> = []
+        var previews: [HistoryPhotoPreview] = []
+        for key in keys {
+            let dates = keyDates[key.value] ?? []
+            let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
+            for photo in photos where RouteReviewDay.journalDay(for: photo.taken, on: dates, calendar: request.calendar) == day.date {
+                if seen.insert(photo.id).inserted && previews.count < 3 {
+                    previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail))
+                }
+            }
+        }
+        let note = day.entries.lazy.flatMap(\.memoryKeys).compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty }
+        let result = HistoryPhotoSummary(count: seen.count, previews: previews, note: note)
+        recent.append((request, result))
+        if recent.count > 24 { recent.removeFirst() }
+        return result
+    }
+}
+
+private struct HistoryDayCard: View {
     let day: RouteReviewDay
     let keyDates: [String: [Date]]
-    @Environment(\.dayMemories) private var memories
-    @Environment(\.dayLibrary) private var library
-    @Environment(\.calendar) private var calendar
+    let cache: HistoryPhotoCache
+    let request: HistoryPhotoRequest
+    let active: Bool
+    @Binding var readFailed: Bool
+    @Environment(\.modelContext) private var context
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
+    @State private var loaded: (HistoryPhotoRequest, HistoryPhotoSummary)?
 
     var body: some View {
-        let keys = Set(day.entries.flatMap(\.memoryKeys))
-        var seen: Set<String> = []
-        let photos = keys.sorted { $0.value < $1.value }.flatMap { key in
-            GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
-                .filter { RouteReviewDay.journalDay(for: $0.taken, on: (keyDates[key.value] ?? []).sorted(), calendar: calendar) == day.date }
-        }.filter { seen.insert($0.id).inserted }
-        let note = day.entries.flatMap(\.memoryKeys).compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty } ?? ""
+        let summary = loaded.flatMap { active && $0.0 == request ? $0.1 : nil }
         return HStack(alignment: .top, spacing: 12) {
-            FootprintSnapshot(drawing: FootprintDrawing(days: [day]))
+            FootprintSnapshot(days: [day], reviewID: request.review)
                 .frame(width: 90, height: 90).clipShape(.rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
-                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stays.count) 处停留 · \(photos.count) 张照片")
+                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stays.count) 处停留" + (summary.map { " · \($0.count) 张照片" } ?? ""))
                     .font(.caption).foregroundStyle(.secondary)
                 if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
                     Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → ")).font(.subheadline).lineLimit(2)
                 }
-                if !photos.isEmpty {
+                if let summary, !summary.previews.isEmpty {
                     HStack(spacing: 4) {
-                        ForEach(Array(photos.prefix(3))) { photo in
-                            photo.image(full: false).frame(width: 32, height: 32).photoFrame(radius: 5)
+                        ForEach(summary.previews) { photo in
+                            photo.image.frame(width: 32, height: 32).photoFrame(radius: 5)
                         }
                     }
-                } else if !note.isEmpty { Text(note).font(.caption).lineLimit(1) }
+                } else if let note = summary?.note { Text(note).font(.caption).lineLimit(1) }
             }
         }
+        .task(id: active ? request : nil) {
+            guard active else { return }
+            do {
+                let result = try await cache.read(request, day: day, keyDates: keyDates, in: context.container)
+                if !Task.isCancelled { loaded = (request, result) }
+            } catch {
+                if !Task.isCancelled { readFailed = true }
+            }
+        }
+        .onDisappear { loaded = nil }
         .modifier(ItineraryPlaceNames(day: day))
     }
 }
 
 private struct HistoryWeekCard: View {
+    let reviewID: UUID
     let start: Date
     let days: [RouteReviewDay]
     let summary: RouteSummary?
@@ -305,16 +393,16 @@ private struct HistoryWeekCard: View {
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var top: [RoutePlace] = []
-    @State private var newCount = 0
+    @State private var newCount: Int?
 
     var body: some View {
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
         HStack {
-            FootprintSnapshot(drawing: FootprintDrawing(days: days))
+            FootprintSnapshot(days: days, reviewID: reviewID)
                 .frame(width: 90, height: 72).clipShape(.rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 4) {
                 Text(start.formatted(.dateTime.month().day()) + " 当周小结").font(.headline)
-                Text(routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }) + " · " + "\(newCount) 个新地点")
+                Text(routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }) + (newCount.map { " · \($0) 个新地点" } ?? ""))
                     .font(.subheadline)
                 if !top.isEmpty {
                     Text(top.map { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) ?? "停留地点" }.joined(separator: "、"))
@@ -323,6 +411,8 @@ private struct HistoryWeekCard: View {
             }
         }
         .task(id: summary?.id) {
+            top = []
+            newCount = nil
             guard let summary else { return }
             let upper = calendar.startOfDay(for: end.addingTimeInterval(-1))
             let calendar = calendar

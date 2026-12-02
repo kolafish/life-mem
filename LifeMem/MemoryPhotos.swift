@@ -97,15 +97,15 @@ struct GalleryPhoto: Identifiable {
     var coordinate: CLLocationCoordinate2D? { saved?.coordinate ?? asset?.location?.coordinate }
 
     @MainActor static func visible(attachments: [MemoryPhoto], key: RouteMemoryKey?, libraryContext: DayLibraryContext) -> [GalleryPhoto] {
-        let library = libraryContext.library
+        let library = libraryContext.assets
         var result: [GalleryPhoto] = attachments.compactMap { item in
             guard !item.hidden else { return nil }
             if item.thumbnail != nil { return GalleryPhoto(saved: item) }
-            let asset = item.assetID.flatMap { library?.available[$0] }
+            let asset = item.assetID.flatMap { library.available[$0] }
             guard asset != nil || item.voiceDuration != nil else { return nil }
             return GalleryPhoto(saved: item, asset: asset)
         }
-        if let key, let assets = library?.matches[key] {
+        if let key, let assets = library.matches[key] {
             result += assets.filter { !libraryContext.excluded.contains($0.localIdentifier) }.map { GalleryPhoto(asset: $0) }
         }
         return result.sorted { ($0.taken ?? $0.saved?.added ?? .distantPast) < ($1.taken ?? $1.saved?.added ?? .distantPast) }
