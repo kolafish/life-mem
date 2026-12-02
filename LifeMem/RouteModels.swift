@@ -245,7 +245,7 @@ extension Notification.Name {
 }
 
 /// Identifies the original observation, even when midnight splits its presentation.
-struct RouteMemoryKey: Hashable {
+struct RouteMemoryKey: Hashable, Sendable {
     let owner: UUID
     let value: String
     var previous: UUID?

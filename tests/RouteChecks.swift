@@ -558,6 +558,53 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkArchiveReader(at start: Date) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let writer = store.mainContext
+        let calendar = Calendar.current
+        let reader = AutomaticArchiveReader()
+        let first = insertRoute(context: writer, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let next = insertRoute(context: writer, start: start.addingTimeInterval(86400 * 4),
+                               samples: [(0, 0.02, .walking, true), (60, 0.021, .walking, false)])
+        for route in [first, next] { route.isAutomatic = true; route.automaticSessionStart = route.startedAt }
+        try writer.save()
+        let routes = [next, first]
+        let revision = RouteReviewRevision(calendar: calendar, routes: routes)
+        let baseline = RouteReview(archive: routes, visits: [], calendar: calendar)
+        let cold = try await reader.load(revision, visits: [], scope: .all, in: store)
+        precondition(cold.days.map(\.journalKeys) == baseline.days.map(\.journalKeys))
+        let detail = try await reader.detail(next.id, revision: revision, visits: [], in: store)
+        precondition(detail.days.map(\.journalKeys) == baseline.days(forShard: next).map(\.journalKeys))
+        let key = cold.days.last!.entries[0].memoryKey!
+        try key.update(in: store) { memory, _ in memory.text = "缓存修改" }
+        let fresh = ModelContext(store)
+        let all = try fresh.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+        let changed = try await reader.load(.init(calendar: calendar, routes: all), visits: [], scope: .all, in: store)
+        precondition(changed.days.last!.entries[0].memoryKeys.contains(key))
+        let manualA = insertRoute(context: writer, start: start.addingTimeInterval(3600),
+                                  samples: [(0, 0.11, .walking, true), (60, 0.111, .walking, false)])
+        let manualB = insertRoute(context: writer, start: start.addingTimeInterval(10800),
+                                  samples: [(0, 0.15, .walking, true), (60, 0.151, .walking, false)])
+        try writer.save()
+        let mixedContext = ModelContext(store)
+        let mixed = try mixedContext.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+        let mixedReview = try await reader.load(.init(calendar: calendar, routes: mixed), visits: [], scope: .day(start), in: store)
+        let original = RouteReview(archive: mixed, visits: [], calendar: calendar).days.last!
+        precondition(mixedReview.days.count == 1 && mixedReview.days[0].journalKeys == original.journalKeys)
+        precondition(mixedReview.days[0].gaps.map(\.key) == original.gaps.map(\.key))
+        precondition(mixedReview.days[0].entries.map(\.followsGap) == original.entries.map(\.followsGap))
+        writer.delete(manualA)
+        writer.delete(manualB)
+        writer.delete(next)
+        try writer.save()
+        let remaining = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
+        let after = try await reader.load(.init(calendar: calendar, routes: remaining), visits: [], scope: .all, in: store)
+        precondition(after.days.count == 1 && after.days[0].date == calendar.startOfDay(for: start))
+    }
+
+    @MainActor
     static func main() async throws {
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
@@ -645,6 +692,7 @@ struct RouteChecks {
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
         try checkArchiveEvidence(at: start)
+        try await checkArchiveReader(at: start)
         try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)

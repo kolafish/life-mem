@@ -414,6 +414,19 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(title.exists, app.debugDescription)
     }
 
+    func testManagedRouteLoadsScopedHistory() {
+        let app = launch(fixture: "auto-history-gap")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["设置"].tap()
+        scrollTo(app.buttons["管理记录"], in: app)
+        app.buttons["管理记录"].tap()
+        let route = app.buttons.matching(identifier: "managed-route").firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 8))
+        route.tap()
+        XCTAssertTrue(app.buttons["当天选项"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "timeline-entry").firstMatch, in: app))
+    }
+
     func testDeleteSystemVisitFromManagement() {
         let app = launch(fixture: "system-only-visit")
         app.tabBars.buttons["回顾"].tap()

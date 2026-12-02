@@ -148,7 +148,6 @@ private struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var historyReader = ArchiveSummaryReader()
     @State private var todayCache = RouteReviewCache()
-    @State private var olderVisitCache = RouteReviewCache()
     @State private var todayRecall: VisitRecallIndex?
     @State private var todayStays: [TodayPlaceStay] = []
     @State private var todayReview: RouteReview?
@@ -181,6 +180,7 @@ private struct RootView: View {
 
 
         }
+        .environment(\.archiveRequest, ArchiveRequest(routes: request.revision, visits: request.visitVersions))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, todayStays)
         .environment(\.visitRecall, (selection == .record ? todayRecall : nil) ?? summary?.recall ?? VisitRecallIndex())
@@ -201,6 +201,8 @@ private struct RootView: View {
         .task(id: request) {
             guard !Task.isCancelled else { return }
             if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
+                await AutomaticArchiveReader.shared.clear(in: modelContext.container)
+                guard !Task.isCancelled else { return }
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayRecall = nil
                 todayStays = []
@@ -209,17 +211,20 @@ private struct RootView: View {
                    let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index),
                    !Task.isCancelled { summary = value }
             } else {
-                let snapshot = request.tab == .record
-                    ? todayCache.archiveDay(routes: routes, visits: systemVisits, date: today, calendar: calendar)
-                    : reviewCache.archive(routes: routes, visits: systemVisits, calendar: calendar)
+                let reader = AutomaticArchiveReader.shared
+                let scope: AutomaticArchiveReader.Scope = request.tab == .record ? .day(today) : .all
+                guard let snapshot = try? await reader.load(request.revision, visits: request.visitVersions, scope: scope,
+                                                            in: modelContext.container), !Task.isCancelled else { return }
                 todayReview = snapshot
                 todayStays = TodayPlaceStay.live(in: snapshot, routes: routes, now: .now, places: placeNames.snapshot,
                                                  activeSession: request.activeSession)
+                guard let result = try? await reader.summary(request.revision, visits: request.visitVersions, in: modelContext.container) else { return }
+                guard !Task.isCancelled else { return }
                 if request.tab == .record {
-                    todayRecall = olderVisitCache.recall(beforeDay: today, routes: routes, visits: systemVisits, including: snapshot, calendar: calendar)
+                    todayRecall = result.recall
                 } else {
                     review = snapshot
-                    summary = RouteSummary(review: snapshot)
+                    summary = result
                 }
             }
             summaryRevision = request.revision

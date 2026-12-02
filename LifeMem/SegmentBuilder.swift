@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import HHTCore
 
-private struct TrackSample {
+private struct TrackSample: Sendable {
     let timestamp: Date
     let coordinate: CLLocationCoordinate2D
     let distanceFromPrevious: CLLocationDistance
@@ -87,6 +87,8 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
                     distanceMeters: samples.reduce(0) { $0 + $1.distanceFromPrevious }, samples: samples)
     }
 }
+
+extension ActivitySegment: Sendable where ID: Sendable {}
 
 enum SegmentBuilder {
     private static let minimumVisitDuration = AutomaticTrips.shortStop

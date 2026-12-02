@@ -54,12 +54,22 @@ final class RouteReviewCache {
     private var dayNeighbors: (date: Date, revision: RouteReviewRevision, owners: Set<UUID>)?
 
     private var archiveKey: RouteReviewRevision?
-    struct VisitVersion: Hashable {
+    struct VisitVersion: Hashable, Sendable {
+        let arrival, departure, recording: Date?
+        let period: Date
+        let latitude, longitude, accuracy: Double
         let id: UUID
         let received: Date
         let revision: UUID?
 
         init(_ visit: RecordedVisit) {
+            arrival = visit.arrivalDate
+            departure = visit.departureDate
+            recording = visit.recordingSessionStart
+            period = visit.sessionStart
+            latitude = visit.latitude
+            longitude = visit.longitude
+            accuracy = visit.horizontalAccuracy
             id = visit.id
             received = visit.receivedAt
             revision = visit.editRevision
@@ -280,7 +290,7 @@ final class RouteReviewCache {
 }
 
 struct RouteReview {
-    let id = UUID()
+    private(set) var id = UUID()
     static let placeRadius: CLLocationDistance = 100
 
     let days: [RouteReviewDay]
@@ -543,33 +553,59 @@ struct RouteReview {
         }
     }
 
-    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar) {
+    fileprivate init(_ values: ArchiveValues, fallback: LegacyJournalTimeline) {
+        id = values.id
+        days = values.days.map { $0.day(fallback: fallback) }
+        places = values.places
+        journeys = values.journeys
+        visitDecisions = values.decisions
+    }
+
+    /// Assemble independently segmented recording sessions using the same daily ordering and place grouping.
+    fileprivate init(combining reviews: [RouteReview], within range: DateInterval? = nil) {
+        let selected = reviews.flatMap(\.days).filter { day in range.map { $0.start <= day.date && day.date < $0.end } ?? true }
+        let grouped = Dictionary(grouping: selected, by: \.date)
+        days = grouped.keys.sorted(by: >).map { date in
+            let parts = grouped[date]!
+            var retained: [EarlierRouteLayout: Set<String>] = [:]
+            for part in parts {
+                for (layout, keys) in part.retainedKeys { retained[layout, default: []].formUnion(keys) }
+            }
+            let rows = parts.flatMap(\.entries).sorted {
+                $0.startedAt == $1.startedAt ? $0.journalKey < $1.journalKey : $0.startedAt < $1.startedAt
+            }
+            return RouteReviewDay(date: date, entries: rows, gaps: parts.flatMap(\.gaps).sorted { $0.interval.start < $1.interval.start },
+                                  retainedKeys: retained)
+        }
+        places = RoutePlace.group(reviews.flatMap(\.places).flatMap(\.visits), within: SegmentBuilder.stayRadius)
+        journeys = reviews.flatMap(\.journeys).sorted { $0.departedAt < $1.departedAt }
+        visitDecisions = reviews.reduce(into: [:]) { $0.merge($1.visitDecisions, uniquingKeysWith: { old, _ in old }) }
+    }
+
+    struct ShardInput {
+        let points: [LocationPoint<PersistentIdentifier>]
+        let annotations: (keys: Set<String>, gaps: [TimelineGap], anchored: [RouteMemoryKey], decisions: [RecordedRoute.StayDecision])
+
+        init(_ route: RecordedRoute) {
+            points = route.points.map(\.locationPoint)
+            annotations = route.annotations()
+        }
+    }
+
+    init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, knownSession: Date? = nil, prepared: [UUID: ShardInput] = [:]) {
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
         let automatic = routes.filter { $0.isAutomatic == true }
-        let legacyPeriods = Set(systemVisits.filter { $0.recordingSessionStart == nil && $0.sessionStart != .distantPast }.map(\.sessionStart))
-        var periods = Dictionary(uniqueKeysWithValues: legacyPeriods.map { ($0, $0) })
-        // Early databases only recorded the start of Always monitoring. A GPS shard spanning
-        // that grant identifies the already-running automatic recording.
-        for route in automatic {
-            guard let start = route.automaticSessionStart, let last = route.points.map(\.timestamp).max() else { continue }
-            for period in legacyPeriods where start <= period && period <= last {
-                periods[period] = max(periods[period] == period ? start : periods[period] ?? start, start)
-            }
-        }
-        let sessionStarts = Set(automatic.compactMap(\.automaticSessionStart) + systemVisits.compactMap(\.recordingSessionStart) + periods.values).sorted()
-        func session(at time: Date) -> Date { sessionStarts.last { $0 <= time } ?? .distantPast }
-        let sessions = Dictionary(grouping: automatic) { $0.automaticSessionStart ?? session(at: $0.startedAt) }
-        let points = automatic.flatMap(\.points)
-        let owners = Dictionary(uniqueKeysWithValues: points.compactMap { point in
-            point.route.map { (point.persistentModelID, $0.id) }
-        })
+        let periods = knownSession == nil ? ArchivePeriods(routes: automatic, visits: systemVisits) { $0.points.map(\.timestamp).max() } : nil
+        let sessions = Dictionary(grouping: automatic) { knownSession ?? periods!.session(for: $0) }
+        let inputs = Dictionary(uniqueKeysWithValues: automatic.map { ($0.id, prepared[$0.id] ?? ShardInput($0)) })
+        let owners = Dictionary(uniqueKeysWithValues: inputs.flatMap { route, input in input.points.map { ($0.id, route) } })
         var annotations = [RouteMemoryKey]()
         var annotatedKeys = Set<String>()
         var choices = [(UUID, RecordedRoute.StayDecision)]()
         var savedGaps = [TimelineGap]()
         for route in automatic {
-            let data = route.annotations()
+            let data = inputs[route.id]!.annotations
             annotations += data.anchored
             annotatedKeys.formUnion(data.keys.subtracting(data.gaps.map { $0.key.value }))
             choices += data.decisions.map { (route.id, $0) }
@@ -595,10 +631,8 @@ struct RouteReview {
         }
         let visitSources = Dictionary(systemVisits.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first })
         let visitsBySession = Dictionary(grouping: visits) { evidence -> Date in
-            guard let visit = visitSources[evidence.id] else { return session(at: evidence.start) }
-            if let recording = visit.recordingSessionStart { return recording }
-            // Older exports did not include the listening period.
-            return periods[visit.sessionStart] ?? session(at: evidence.start)
+            if let knownSession { return knownSession }
+            return visitSources[evidence.id].map { periods!.session(for: $0) } ?? .distantPast
         }
         let evidenceByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
@@ -608,7 +642,7 @@ struct RouteReview {
         var gaps: [Date: [TimelineGap]] = [:]
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
-            let ordered = SegmentBuilder.automaticPoints(shards.flatMap(\.points).map(\.locationPoint))
+            let ordered = SegmentBuilder.automaticPoints(shards.flatMap { inputs[$0.id]!.points })
             let events = ordered.compactMap { point in
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
@@ -1228,7 +1262,7 @@ struct AutomaticVisitBoundary: Codable, Sendable {
 
 /// A confirmed gap remains editable after a new detector recognizes additional dwell on either edge.
 struct ResolvedVisitGaps {
-    enum VisitDecision { case ignored, visit(Date) }
+    enum VisitDecision: Sendable { case ignored, visit(Date) }
     private(set) var visitDecisions: [PersistentIdentifier: VisitDecision] = [:]
     private let continuing: [UUID: UUID]
     private(set) var incorporated = Set<PersistentIdentifier>()
@@ -1567,5 +1601,263 @@ struct TodayPlaceStay: Identifiable {
             result.append(stay)
         } else { finish() }
         return result
+    }
+}
+
+// Legacy timelines load SwiftData models lazily. Only these immutable fields cross executors.
+private struct ArchiveDayValues: Sendable {
+    let date: Date
+    let entries: [RouteReviewEntry]
+    let gaps: [TimelineGap]
+    let retained: [EarlierRouteLayout: Set<String>]
+
+    init(_ day: RouteReviewDay) {
+        date = day.date
+        entries = day.entries
+        gaps = day.gaps
+        retained = day.retainedKeys
+    }
+
+    func day(fallback: LegacyJournalTimeline? = nil) -> RouteReviewDay {
+        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained)
+    }
+}
+
+private struct ArchiveValues: Sendable {
+    let id: UUID
+    let days: [ArchiveDayValues]
+    let places: [RoutePlace]
+    let journeys: [RouteJourney]
+    let decisions: [PersistentIdentifier: ResolvedVisitGaps.VisitDecision]
+    let routeIDs: [UUID]
+
+    init(_ projection: RouteReview, ids: [UUID]) {
+        id = projection.id
+        days = projection.days.map(ArchiveDayValues.init)
+        places = projection.places
+        journeys = projection.journeys
+        decisions = projection.visitDecisions
+        routeIDs = ids
+    }
+}
+
+private struct ArchivePeriods {
+    private let boundaries: [Date]
+    private let monitoring: [Date: Date]
+
+    init(routes: [RecordedRoute], visits: [RecordedVisit], lastObservation: (RecordedRoute) throws -> Date?) rethrows {
+        let periods = Set(visits.filter { $0.recordingSessionStart == nil && $0.sessionStart != .distantPast }.map(\.sessionStart))
+        var mapped: [Date: Date] = [:]
+        for route in routes {
+            guard let start = route.automaticSessionStart else { continue }
+            let possible = periods.filter { start <= $0 }
+            guard !possible.isEmpty, let last = try lastObservation(route) else { continue }
+            for period in possible where period <= last {
+                mapped[period] = max(mapped[period] ?? start, start)
+            }
+        }
+        for period in periods where mapped[period] == nil { mapped[period] = period }
+        monitoring = mapped
+        boundaries = Set(routes.compactMap(\.automaticSessionStart) + visits.compactMap(\.recordingSessionStart) + mapped.values).sorted()
+    }
+
+    private func session(at date: Date) -> Date { boundaries.last { $0 <= date } ?? .distantPast }
+    func session(for route: RecordedRoute) -> Date { route.automaticSessionStart ?? session(at: route.startedAt) }
+    func session(for visit: RecordedVisit) -> Date {
+        visit.recordingSessionStart ?? monitoring[visit.sessionStart] ?? session(at: visit.arrivalDate ?? visit.receivedAt)
+    }
+}
+
+// This actor owns its contexts and caches only projections made from value types.
+actor AutomaticArchiveReader {
+    static let shared = AutomaticArchiveReader()
+
+    enum Scope: Sendable { case all, day(Date), shard(UUID) }
+    private enum Group: Hashable { case manual, session(Date) }
+    private struct Version: Equatable {
+        let routes: [RouteReviewRevision.RouteVersion]
+        let visits: [RouteReviewCache.VisitVersion]
+    }
+    private struct Block {
+        let version: Version
+        let result: RouteReview
+    }
+    private var container: ModelContainer?
+    private var calendar: Calendar?
+    private var cache: [Group: Block] = [:]
+    private var summary: (UUID, RouteSummary)?
+    private var whole: (Version, RouteReview, [UUID])?
+    private var bounds: [RouteReviewRevision.RouteVersion: DateInterval] = [:]
+    private var inputs: [RouteReviewRevision.RouteVersion: RouteReview.ShardInput] = [:]
+
+    @MainActor func load(_ revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion],
+                         scope: Scope, in store: ModelContainer) async throws -> RouteReview {
+        let result = try await values(revision, visits: visits, scope: scope, in: store)
+        return RouteReview(result, fallback: Self.fallback(ids: result.routeIDs, store: store, calendar: revision.calendar))
+    }
+
+    private func values(_ revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion],
+                        scope: Scope, in store: ModelContainer) throws -> ArchiveValues {
+        let (review, ids) = try project(revision, visits: visits, scope: scope, in: store)
+        return ArchiveValues(review, ids: ids)
+    }
+
+    private func project(_ revision: RouteReviewRevision, visits expected: [RouteReviewCache.VisitVersion],
+                         scope: Scope, in store: ModelContainer) throws -> (RouteReview, [UUID]) {
+        try Task.checkCancellation()
+        if container !== store || calendar != revision.calendar {
+            cache.removeAll()
+            bounds.removeAll()
+            inputs.removeAll()
+            whole = nil
+            summary = nil
+            container = store
+            calendar = revision.calendar
+        }
+        let version = Version(routes: revision.routes, visits: expected)
+        if case .all = scope, let whole, whole.0 == version { return (whole.1, whole.2) }
+        if whole?.0 != version { whole = nil; summary = nil }
+        let context = ModelContext(store)
+        let wanted = Set(revision.routes.map(\.id))
+        let routes = try context.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+            .filter { wanted.contains($0.id) }
+        let visits = try context.fetch(FetchDescriptor<RecordedVisit>(sortBy: [SortDescriptor(\.receivedAt)]))
+        guard Set(routes.map(RouteReviewRevision.RouteVersion.init)) == Set(revision.routes),
+              Set(visits.map(RouteReviewCache.VisitVersion.init)) == Set(expected) else { throw CancellationError() }
+        let current = Set(revision.routes)
+        bounds = bounds.filter { current.contains($0.key) }
+        inputs = inputs.filter { current.contains($0.key) }
+        func window(_ route: RecordedRoute) throws -> DateInterval {
+            let key = RouteReviewRevision.RouteVersion(route)
+            if let known = bounds[key] { return known }
+            let id = route.id
+            var query = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.route?.id == id }, sortBy: [SortDescriptor(\.timestamp)])
+            query.fetchLimit = 1
+            let first = try context.fetch(query).first?.timestamp ?? route.startedAt
+            query.sortBy = [SortDescriptor(\.timestamp, order: .reverse)]
+            let last = try context.fetch(query).first?.timestamp ?? first
+            let result = DateInterval(start: first, end: max(first, last))
+            bounds[key] = result
+            return result
+        }
+        let periods = try ArchivePeriods(routes: routes.filter { $0.isAutomatic == true }, visits: visits) { try window($0).end }
+        let routeGroups = Dictionary(grouping: routes) { route -> Group in
+            route.isAutomatic == true ? .session(periods.session(for: route)) : .manual
+        }
+        let visitGroups = Dictionary(grouping: visits) { Group.session(periods.session(for: $0)) }
+        let keys = Set(routeGroups.keys).union(visitGroups.keys)
+        cache = cache.filter { keys.contains($0.key) }
+        let range: DateInterval?
+        switch scope {
+        case .all: range = nil
+        case .day(let date): range = revision.calendar.dateInterval(of: .day, for: date)
+        case .shard(let id):
+            guard let target = routes.first(where: { $0.id == id }) else { throw CancellationError() }
+            let span = try window(target)
+            range = DateInterval(start: revision.calendar.startOfDay(for: span.start),
+                                 end: revision.calendar.dateInterval(of: .day, for: span.end)!.end)
+        }
+        let neighboringOwners: Set<UUID>
+        if let range {
+            let lower = range.start.addingTimeInterval(-ArrivalMotion.maximumResumption)
+            let upper = range.end.addingTimeInterval(ArrivalMotion.maximumResumption)
+            let fixes = try context.fetch(FetchDescriptor<RoutePoint>(predicate: #Predicate { lower <= $0.timestamp && $0.timestamp <= upper }))
+            var owners = Set(fixes.compactMap { $0.route?.id })
+            let past = Date.distantPast
+            let saved = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
+                (lower <= ($0.gapStart ?? past) && ($0.gapStart ?? past) <= upper) ||
+                (lower <= ($0.gapEnd ?? past) && ($0.gapEnd ?? past) <= upper)
+            }))
+            for gap in saved {
+                if let owner = gap.owner?.id { owners.insert(owner) }
+                if let previous = gap.previous?.id { owners.insert(previous) }
+            }
+            neighboringOwners = owners
+        } else { neighboringOwners = [] }
+        var results: [RouteReview] = []
+        var ids: [UUID] = []
+        for key in keys {
+            try Task.checkCancellation()
+            let shards = routeGroups[key] ?? [], events = visitGroups[key] ?? []
+            let groupVersion = Version(routes: shards.map(RouteReviewRevision.RouteVersion.init), visits: events.map(RouteReviewCache.VisitVersion.init))
+            if let cached = cache[key], cached.version != groupVersion { cache[key] = nil }
+            if let range {
+                if let cached = cache[key] {
+                    guard cached.result.days.contains(where: { range.start <= $0.date && $0.date < range.end }) else { continue }
+                } else {
+                    let padding = ArrivalMotion.maximumResumption
+                    let windowStart = range.start.addingTimeInterval(-padding), windowEnd = range.end.addingTimeInterval(padding)
+                    let touches = shards.contains { neighboringOwners.contains($0.id) }
+                    guard touches || events.contains(where: { ($0.arrivalDate ?? $0.receivedAt) <= windowEnd && ($0.departureDate ?? $0.receivedAt) >= windowStart }) else { continue }
+                }
+            }
+            if cache[key] == nil {
+                let session: Date?
+                switch key { case .session(let start): session = start; case .manual: session = nil }
+                var prepared: [UUID: RouteReview.ShardInput] = [:]
+                for (route, version) in zip(shards, groupVersion.routes) where route.isAutomatic == true {
+                    try Task.checkCancellation()
+                    let input = inputs[version] ?? RouteReview.ShardInput(route)
+                    inputs[version] = input
+                    prepared[route.id] = input
+                }
+                let projection = RouteReview(archive: shards, visits: events, calendar: revision.calendar, knownSession: session, prepared: prepared)
+                // Discard lazy closures capturing models before storing or sending the projection.
+                cache[key] = Block(version: groupVersion, result: RouteReview(combining: [projection]))
+            }
+            results.append(cache[key]!.result)
+            ids += shards.map(\.id)
+        }
+        try Task.checkCancellation()
+        let result = RouteReview(combining: results, within: range)
+        if case .all = scope { whole = (version, result, ids) }
+        return (result, ids)
+    }
+
+    @MainActor func detail(_ id: UUID, revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion], in store: ModelContainer)
+        async throws -> (days: [RouteReviewDay], archive: RouteReview) {
+        let (days, archive) = try await shardValues(id, revision: revision, visits: visits, in: store)
+        return (days.map { $0.day() }, RouteReview(archive, fallback: Self.fallback(ids: archive.routeIDs, store: store, calendar: revision.calendar)))
+    }
+
+    private func shardValues(_ id: UUID, revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion], in store: ModelContainer)
+        throws -> ([ArchiveDayValues], ArchiveValues) {
+        let (review, ids) = try project(revision, visits: visits, scope: .shard(id), in: store)
+        let context = ModelContext(store)
+        var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 1
+        let days = try context.fetch(query).first.map { review.days(forShard: $0) } ?? []
+        return (days.map(ArchiveDayValues.init), ArchiveValues(review, ids: ids))
+    }
+
+    func clear(in store: ModelContainer) {
+        guard container === store else { return }
+        cache.removeAll()
+        bounds.removeAll()
+        inputs.removeAll()
+        whole = nil
+        summary = nil
+    }
+
+    func summary(_ revision: RouteReviewRevision, visits: [RouteReviewCache.VisitVersion], in store: ModelContainer) throws -> RouteSummary {
+        let (review, _) = try project(revision, visits: visits, scope: .all, in: store)
+        if summary?.0 == review.id, let result = summary?.1 { return result }
+        let result = RouteSummary(review: review)
+        summary = (review.id, result)
+        return result
+    }
+
+    @MainActor private static func fallback(ids: [UUID], store: ModelContainer, calendar: Calendar) -> LegacyJournalTimeline {
+        LegacyJournalTimeline(loadDay: { date in
+            let context = ModelContext(store)
+            let selected = Set(ids)
+            let routes = (try? context.fetch(FetchDescriptor<RecordedRoute>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))) ?? []
+            let legacy = RouteReviewCache().day(routes: routes.filter { selected.contains($0.id) }, containing: date, calendar: calendar)
+            guard var day = legacy.days.first(where: { $0.date == date }) else { return RouteReviewDay(date: date, entries: []) }
+            day.earlierTimelines = day.earlierTimelines.mapValues { timeline in
+                LegacyJournalTimeline(loadDay: { target in withExtendedLifetime(context) { timeline.day(target) } })
+            }
+            return day
+        })
     }
 }

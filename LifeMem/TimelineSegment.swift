@@ -4,8 +4,8 @@ import SwiftData
 
 typealias RouteActivitySegment = ActivitySegment<PersistentIdentifier>
 
-struct RouteReviewEntry: Identifiable {
-    enum Kind { case trip, visit, fragment }
+struct RouteReviewEntry: Identifiable, Sendable {
+    enum Kind: Sendable { case trip, visit, fragment }
 
     struct Endpoints: Codable, Sendable {
         var startName: String?
@@ -74,7 +74,7 @@ struct RouteReviewEntry: Identifiable {
 }
 
 /// Kept separate from presentation rows so regrouping a trip does not change its gaps.
-struct TimelineGap: Identifiable {
+struct TimelineGap: Identifiable, Sendable {
     /// Brief signal drops shorter than a visit belong inside the surrounding trip or stay,
     /// not as standalone "轨迹空档" cards. Previously saved user accounts are still retained.
     static let minimumDuration = AutomaticTrips.shortStop
