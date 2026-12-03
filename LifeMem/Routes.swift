@@ -1887,7 +1887,15 @@ actor AutomaticArchiveReader {
             if let cached = cache[key], cached.version != groupVersion { cache[key] = nil }
             if let range {
                 if let cached = cache[key] {
-                    guard cached.result.days.contains(where: { range.start <= $0.date && $0.date < range.end }) else { continue }
+                    let lower = range.start.addingTimeInterval(-LocationSampling.maximumGap)
+                    let upper = range.end.addingTimeInterval(LocationSampling.maximumGap)
+                    let previousDay = revision.calendar.startOfDay(for: lower)
+                    guard cached.result.days.contains(where: { day in
+                        if range.start <= day.date && day.date < range.end { return true }
+                        if day.date == previousDay { return day.entries.contains { $0.endedAt >= lower } }
+                        if day.date == range.end { return day.entries.contains { $0.startedAt <= upper } }
+                        return false
+                    }) else { continue }
                 } else {
                     let padding = ArrivalMotion.maximumResumption
                     let windowStart = range.start.addingTimeInterval(-padding), windowEnd = range.end.addingTimeInterval(padding)

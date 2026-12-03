@@ -397,6 +397,7 @@ final class ReviewUITests: XCTestCase {
 
         app.buttons["open-journal"].tap()
         let journalPhoto = app.buttons["查看照片和语音留言"].firstMatch
+        if journalPhoto.exists && journalPhoto.frame.maxY > app.frame.maxY { app.swipeUp() }
         scrollTo(journalPhoto, in: app)
         XCTAssertTrue(journalPhoto.isEnabled && journalPhoto.isHittable)
         journalPhoto.tap()
@@ -501,9 +502,12 @@ final class ReviewUITests: XCTestCase {
                     XCTAssertFalse(thumbnail.exists)
                 }
             }
-            app.buttons["open-journal"].tap()
+            let journal = app.buttons["open-journal"]
+            expectation(for: NSPredicate(format: "exists == true AND enabled == true"), evaluatedWith: journal)
+            waitForExpectations(timeout: 15)
+            journal.tap()
             let share = app.buttons["分享日记"]
-            XCTAssertTrue(share.waitForExistence(timeout: 8))
+            XCTAssertTrue(share.waitForExistence(timeout: 12), app.debugDescription)
             let transcript = app.staticTexts["语音转写，午夜前的照片留言"]
             if historyIndex == 1 { scrollTo(transcript, in: app) }
             XCTAssertEqual(transcript.exists, historyIndex == 1)

@@ -202,12 +202,13 @@ struct JournalEdition: Codable, Equatable {
     func project(_ day: RouteReviewDay) -> RouteReviewDay {
         if selectedIntervals?.contains(where: { $0.source == nil }) == true { return resolvingSources(in: day).project(day) }
         guard selected != nil || selectedIntervals != nil else { return day }
-        let entries = source(for: day).entries.flatMap { entry in
+        let source = source(for: day)
+        let entries = source.entries.flatMap { entry in
             let parts = entry.journalParts
             let included = parts.filter(includes)
             return included.count == parts.count ? [entry] : included
         }
-        return RouteReviewDay(date: day.date, entries: entries, journalLayout: earlierLayout)
+        return RouteReviewDay(date: day.date, entries: entries, journalLayout: earlierLayout, photoContext: source.photoContext)
     }
 
     mutating func toggle(_ entry: RouteReviewEntry, in day: RouteReviewDay) {
@@ -262,7 +263,7 @@ extension RouteReviewDay {
             let legs = row.journalParts.flatMap(split)
             return legs.contains(where: \.isJournalSlice) ? legs : [row]
         }
-        return RouteReviewDay(date: date, entries: parts, gaps: gaps, journalLayout: journalLayout)
+        return RouteReviewDay(date: date, entries: parts, gaps: gaps, journalLayout: journalLayout, photoContext: photoContext)
     }
 
     var journalKeys: Set<String> { Set(entries.flatMap(\.journalParts).map(\.journalKey)) }

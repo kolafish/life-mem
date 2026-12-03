@@ -297,7 +297,7 @@ private struct HistoryPhotoSummary {
 
     func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, in container: ModelContainer) async throws -> HistoryPhotoSummary {
         if let entry = recent.first(where: { $0.request == request }) { return entry.summary }
-        let keys = Set(day.entries.flatMap(\.memoryKeys)).sorted { $0.value < $1.value }
+        let keys = day.photoKeys.sorted { $0.value < $1.value }
         let memories = try DayMemories.load(keys: keys.map(\.value), in: container)
         let assigned = Set(memories.photos.values.flatMap { $0.compactMap(\.assetID) })
         var library = DayLibraryContext()

@@ -197,12 +197,14 @@ struct RouteReviewDay: Identifiable {
     struct PhotoEdge: Equatable, Sendable {
         let time: Date
         let position: StoredCoordinate?
+        let observation: PersistentIdentifier?
         let key: RouteMemoryKey?
         let isStay: Bool
         let isStart: Bool
 
         init(_ row: RouteReviewEntry, start: Bool) {
             time = start ? row.startedAt : row.endedAt
+            observation = row.stay?.id ?? (start ? row.segments.first?.id : row.segments.last?.id)
             position = row.observedPhotoBoundary(atStart: start).map(StoredCoordinate.init)
             key = row.memoryKey
             isStay = row.stay != nil
@@ -304,7 +306,8 @@ struct RouteReviewDay: Identifiable {
             $0.isStart && $0.time > time && $0.time.timeIntervalSince(time) <= window
         }
         guard let left = before.max(by: { $0.time < $1.time }), let right = after.min(by: { $0.time < $1.time }),
-              before.filter({ $0.time == left.time }).count == 1, after.filter({ $0.time == right.time }).count == 1,
+              !before.contains(where: { $0.time == left.time && $0.observation != left.observation }),
+              !after.contains(where: { $0.time == right.time && $0.observation != right.observation }),
               left.isStay != right.isStay, let from = left.position?.coordinate.location, let to = right.position?.coordinate.location,
               from.distance(from: to) <= Self.photoRadius,
               from.distance(from: coordinate.location) <= Self.photoRadius,
@@ -405,15 +408,18 @@ struct RouteReviewDay: Identifiable {
         return result.isEmpty ? nil : result.joined(separator: " → ")
     }
 
+    var photoKeys: Set<RouteMemoryKey> {
+        Set(entries.flatMap(\.memoryKeys)).union(entries.flatMap(\.journalParts).flatMap(\.memoryKeys))
+            .union(photoContext.dates.keys)
+    }
+
     // Build the index before a day is opened by itself or narrowed to one route shard.
     static func indexingPhotos(_ days: [Self], resolveRetained: Bool = true) -> [Self] {
         var indexed = days
         let ordered = days.indices.sorted { days[$0].date < days[$1].date }
         var dates: [RouteMemoryKey: [Date]] = [:]
         let keysByDay = days.map { day in
-            var keys = Set(day.entries.flatMap(\.journalParts).flatMap(\.memoryKeys))
-            keys.formUnion(day.entries.flatMap(\.memoryKeys))
-            keys.formUnion(day.photoContext.dates.keys)
+            var keys = day.photoKeys
             if resolveRetained {
                 for layout in day.retainedKeys.keys {
                     if let retained = day.retainedContent(for: layout) {
@@ -434,7 +440,8 @@ struct RouteReviewDay: Identifiable {
             let window = LocationSampling.maximumGap
             let ends = days[left].entries.filter { midnight.timeIntervalSince($0.endedAt) <= window }
             let starts = days[right].entries.filter { $0.startedAt.timeIntervalSince(midnight) <= window }
-            guard !ends.isEmpty, !starts.isEmpty else { continue }
+            // The opposite edge must be close to midnight. The local edge only needs
+            // to be close to the photo, which can be farther into the local day.
             indexed[left].photoContext.adjacentEdges += starts.map { PhotoEdge($0, start: true) }
             indexed[right].photoContext.adjacentEdges += ends.map { PhotoEdge($0, start: false) }
         }
