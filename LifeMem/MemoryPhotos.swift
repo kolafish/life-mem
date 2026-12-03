@@ -229,7 +229,7 @@ struct EntryPhotosView: View {
         .fullScreenCover(item: $viewing, onDismiss: {
             if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
         }) { photo in
-            MemoryPhotoViewer(entry: entry, photos: photos, first: photo) { request in
+            MemoryPhotoViewer(entry: entry, photos: photos, first: photo, close: { viewing = nil }) { request in
                 mapRequest = request
                 viewing = nil
             }
@@ -292,7 +292,7 @@ struct DayPhotoPicker: ViewModifier {
 private struct MemoryPhotoViewer: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var actions
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     let entry: RouteReviewEntry
     let photos: [GalleryPhoto]
     let onMap: (PhotoMapRequest) -> Void
@@ -303,9 +303,10 @@ private struct MemoryPhotoViewer: View {
     @State private var voicePhoto: GalleryPhoto?
     @State private var confirmHide: GalleryPhoto?
 
-    init(entry: RouteReviewEntry, photos: [GalleryPhoto], first: GalleryPhoto, onMap: @escaping (PhotoMapRequest) -> Void) {
+    init(entry: RouteReviewEntry, photos: [GalleryPhoto], first: GalleryPhoto, close: @escaping () -> Void, onMap: @escaping (PhotoMapRequest) -> Void) {
         self.entry = entry
         self.photos = photos
+        self.close = close
         self.onMap = onMap
         _selection = State(initialValue: first.id)
     }
@@ -314,13 +315,13 @@ private struct MemoryPhotoViewer: View {
         NavigationStack {
             gallery
                 .onChange(of: photos.map(\.id)) { _, ids in
-                    guard !ids.contains(selection) else { return }
-                    if let first = ids.first { selection = first } else { dismiss() }
+                    guard !moving, !closeAfterMove, !ids.contains(selection) else { return }
+                    if let first = ids.first { selection = first } else { close() }
                 }
                 .navigationTitle(actions.name(entry)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }.tint(.white)
+                        Button("关闭") { close() }.tint(.white)
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -334,7 +335,7 @@ private struct MemoryPhotoViewer: View {
                         .tint(.white)
                     }
                 }
-                .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
+                .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { close() } }) {
                     destinationPicker
                 }
                 .alert("隐藏照片并移除留言？", isPresented: Binding(get: { confirmHide != nil }, set: { if !$0 { confirmHide = nil } }),
@@ -454,7 +455,7 @@ private struct MemoryPhotoViewer: View {
                     try photo.move(to: destination, in: writer)
                 } else { photo.hide(in: writer) }
             }
-            if moving { closeAfterMove = true; moving = false } else { dismiss() }
+            if moving { closeAfterMove = true; moving = false } else { close() }
         } catch MemoryPhoto.MoveError.bothHaveVoice {
             failure = "两段记录中的这张照片各有一条留言。请先移除其中一条，再移动照片。"
         } catch { failure = "请检查可用空间后重试。" }
