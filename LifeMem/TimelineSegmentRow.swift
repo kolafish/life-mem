@@ -15,6 +15,7 @@ struct TimelineSegmentRow: View {
     let day: RouteReviewDay
     let entry: RouteReviewEntry
     let selected: Bool
+    var photosReady = true
     var showMemoryActions = false
     var rowIdentifier = "timeline-entry"
     let select: () -> Void
@@ -73,14 +74,14 @@ struct TimelineSegmentRow: View {
             .accessibilityIdentifier(rowIdentifier)
             .accessibilityAddTraits(selected ? .isSelected : [])
             if selected { Divider().padding(.vertical, 4) }
-            if let key = entry.memoryKey {
+            if photosReady, let key = entry.memoryKey {
                 EntryPhotosView(day: day, entry: entry, key: key)
             }
             if let key = entry.editableNoteKey {
                 noteButton(key, compact: false)
             }
             ForEach(entry.additionalMemoryKeys, id: \.self) { key in
-                EntryPhotosView(day: day, entry: entry.displaying(key), key: key)
+                if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
                 EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
                                 time: clockRange(entry.startedAt, entry.endedAt))
             }
@@ -116,6 +117,10 @@ struct TimelineSegmentRow: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .frame(minHeight: 44)
+                if photosReady, let key = entry.memoryKey, let first = day.photoContext.dates[key]?.first, first != day.date {
+                    Text("没有拍摄日期的照片会显示在\(first.formatted(.dateTime.year().month().day()))。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if selected, let stay = entry.stay, stay.isCandidate == true {
                 HStack {

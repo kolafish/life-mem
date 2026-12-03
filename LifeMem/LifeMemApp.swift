@@ -511,7 +511,7 @@ enum ReviewTestFixture {
             try RouteMemoryKey(owner: route.id, start: start).update(in: context.container) { memory, _ in memory.text = "旧版行程留言" }
             return
         }
-        if ["paused-visit", "mapped-visit", "paused-photo", "intermediate-stop"].contains(scenario) {
+        if ["paused-visit", "mapped-visit", "paused-photo", "photo-move-conflict", "intermediate-stop"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -541,14 +541,18 @@ enum ReviewTestFixture {
                 try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
             }
             try context.save()
-            if scenario == "paused-photo",
-               let trip = RouteReview(routes: [route], calendar: .current).days.first?.entries.first,
-               let key = trip.memoryKey {
-                let memory = try key.memory(in: context)
-                let photo = try memory.attachment(for: nil, in: context)
+            if scenario == "paused-photo" || scenario == "photo-move-conflict",
+               let day = RouteReview(routes: [route], calendar: .current).days.first {
+                let conflict = scenario == "photo-move-conflict"
                 let sample = UIImage(systemName: "leaf.fill")?.pngData()
-                photo.image = sample
-                photo.thumbnail = sample
+                for entry in day.entries.prefix(conflict ? 2 : 1) {
+                    guard let key = entry.memoryKey else { continue }
+                    let memory = try key.memory(in: context)
+                    let photo = try memory.attachment(for: conflict ? "synthetic-leaf" : nil, in: context)
+                    photo.image = sample
+                    photo.thumbnail = sample
+                    if conflict { photo.setVoice(audio: Data([1]), duration: 1, transcript: entry.journalKey) }
+                }
                 try context.save()
             }
             return

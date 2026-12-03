@@ -1555,6 +1555,36 @@ struct RouteChecks {
             precondition(source.memoryKey(forPhotoAt: capture, coordinate: near) == stop.memoryKey)
             precondition(JournalMediaPlacement(day: source, picked: picked).includes(stop.memoryKey!, entry: picked.entries[0], taken: capture))
         }
+        // A partial reader may already know about dates outside its window.
+        let firstDay = Calendar.current.date(byAdding: .day, value: -3, to: day.date)!
+        var partial = day
+        let shared = day.entries[0].memoryKey!
+        partial.photoContext.dates[shared] = [day.date, firstDay, firstDay]
+        let scoped = RouteReviewDay.indexingPhotos([partial], calendar: .current)[0]
+        precondition(scoped.photoContext.dates[shared] == [firstDay, day.date])
+        precondition(RouteReviewDay.journalDay(for: nil, on: scoped.photoContext.dates[shared]!, calendar: .current) == firstDay)
+
+        // Calendar midnights are adjacent on both the 23-hour and the 25-hour day.
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = TimeZone(identifier: "America/New_York")!
+        for (month, number, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let begin = local.date(from: DateComponents(year: 2026, month: month, day: number))!
+            let boundary = local.date(byAdding: .day, value: 1, to: begin)!
+            precondition(boundary.timeIntervalSince(begin) == Double(hours * 3600))
+            let arriving = insertRoute(context: context, start: boundary.addingTimeInterval(-40),
+                                       samples: [(0, 0, .walking, true), (30, 0.0002, .walking, false)])
+            let site = insertRoute(context: context, start: boundary.addingTimeInterval(30), samples: dwell)
+            try context.save()
+            let pair = RouteReview(routes: [arriving, site], calendar: local).days
+            let next = pair.first { $0.date == boundary }!
+            let prior = pair.first { $0.date == begin }!
+            precondition(next.photoContext.adjacentEdges.count == 1 && prior.photoContext.adjacentEdges.count == 1)
+            let gapDay = local.date(byAdding: .day, value: -1, to: begin)!
+            let separated = RouteReviewDay.indexingPhotos([RouteReviewDay(date: gapDay, entries: []), next], calendar: local)
+            precondition(separated.allSatisfy { $0.photoContext.adjacentEdges.isEmpty })
+            let rebuilt = RouteReviewDay.indexingPhotos(pair, calendar: local)
+            precondition(rebuilt.map { $0.photoContext.adjacentEdges } == pair.map { $0.photoContext.adjacentEdges })
+        }
         let early = insertRoute(context: context, start: midnight.addingTimeInterval(-32), samples: [(0, 0, .walking, true), (64, 0.001, .walking, false)])
         let late = insertRoute(context: context, start: midnight.addingTimeInterval(-20), samples: [(0, 1, .walking, true), (40, 1.001, .walking, false)])
         try context.save()

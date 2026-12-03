@@ -365,6 +365,36 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 8))
     }
 
+    func testLaterDayExplainsWhereUndatedPhotosAppear() {
+        let app = launch(fixture: "midnight-attachment")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let entry = app.buttons.matching(identifier: "timeline-entry").firstMatch
+        XCTAssertTrue(revealTimelineControl(entry, in: app))
+        entry.tap()
+        let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "没有拍摄日期的照片会显示在")).firstMatch
+        XCTAssertTrue(revealTimelineControl(hint, in: app))
+    }
+
+    func testMovingPhotoWithTwoVoiceMemosShowsErrorOnDestination() {
+        let app = launch(fixture: "photo-move-conflict")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let photo = app.buttons["查看照片"].firstMatch
+        XCTAssertTrue(revealTimelineControl(photo, in: app))
+        photo.tap()
+        selectPhotoOption("移到其他记录", in: app)
+        let stop = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "可能停留")).firstMatch
+        stop.tap()
+        let error = app.alerts["未能更新照片"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(error.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "各有一条留言")).firstMatch.exists)
+        error.buttons["好"].tap()
+        XCTAssertTrue(app.navigationBars["移到哪段记录"].exists)
+        stop.tap()
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+    }
+
     func testMoveTripPhotoToPossibleStopAndBack() {
         let app = launch(fixture: "paused-photo")
         app.tabBars.buttons["回顾"].tap()

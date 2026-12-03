@@ -361,10 +361,10 @@ private struct MemoryPhotoViewer: View {
                 .sheet(item: $voicePhoto) { photo in
                     if let key = entry.memoryKey { PhotoVoiceEditor(photo: photo, key: key) }
                 }
-                .alert("未能更新照片", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                    Button("好") {}
-                } message: { Text(failure ?? "") }
         }
+        .alert("未能更新照片", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("好") {}
+        } message: { Text(failure ?? "") }
     }
 
     private var gallery: some View {
