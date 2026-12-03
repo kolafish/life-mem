@@ -113,7 +113,8 @@ private struct DailyJournal: View {
         Group {
             if let edition {
                 let picked = edition.project(day)
-                let dates = source.journalAttachmentDays(in: (review?.days ?? [day]).map { edition.source(for: $0) })
+                let editionDates = review.map { source.journalAttachmentDays(in: $0.days.map { edition.source(for: $0) }) } ?? source.photoContext.dates
+                let dates = editionDates.merging(day.photoContext.dates) { _, accessible in accessible }
                 let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []

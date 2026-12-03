@@ -98,7 +98,7 @@ struct RouteDayReviewView: View {
                             DailySummaryCard(day: day)
                             PendingDayPhotosButton()
                             DayTimelineList(date: day.date, day: day, expandedStays: .constant([]), workoutStays: todayStays, includeWorkouts: currentReview != nil) { entry in
-                                TimelineSegmentRow(entry: entry, selected: selection.id == entry.id) {
+                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
                                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
                                 } nameTarget: { namingTarget = $0 }
                             }
@@ -214,7 +214,7 @@ struct RouteDayReviewView: View {
     }
 
     private func mapCard(_ entry: RouteReviewEntry) -> some View {
-        TimelineSegmentRow(entry: entry, selected: false, showMemoryActions: true) {
+        TimelineSegmentRow(day: day, entry: entry, selected: false, showMemoryActions: true) {
             photoRequest = nil
             selection.focus(entry.id)
         } nameTarget: { _ in }

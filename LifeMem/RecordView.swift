@@ -101,7 +101,7 @@ struct RecordView: View {
                                             .accessibilityIdentifier("today-metrics")
                                     }
                                     DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays.filter { !$0.isSystemOnly }, loading: loading) { entry in
-                                        TimelineSegmentRow(entry: entry, selected: selection == entry.id,
+                                        TimelineSegmentRow(day: visibleDay, entry: entry, selected: selection == entry.id,
                                                            rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {
                                             focus(entry.id)
                                             if drawer == .full { changeDrawer(.half) }

@@ -12,6 +12,7 @@ struct TimelineSegmentRow: View {
     @State private var confirmIgnore = false
     @State private var saveError = false
     @State private var draftName = ""
+    let day: RouteReviewDay
     let entry: RouteReviewEntry
     let selected: Bool
     var showMemoryActions = false
@@ -73,13 +74,13 @@ struct TimelineSegmentRow: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
             if selected { Divider().padding(.vertical, 4) }
             if let key = entry.memoryKey {
-                EntryPhotosView(entry: entry, key: key)
+                EntryPhotosView(day: day, entry: entry, key: key)
             }
             if let key = entry.editableNoteKey {
                 noteButton(key, compact: false)
             }
             ForEach(entry.additionalMemoryKeys, id: \.self) { key in
-                EntryPhotosView(entry: entry.displaying(key), key: key)
+                EntryPhotosView(day: day, entry: entry.displaying(key), key: key)
                 EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
                                 time: clockRange(entry.startedAt, entry.endedAt))
             }

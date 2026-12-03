@@ -14,6 +14,7 @@ struct PhotoMapRequest: Identifiable {
 struct DayPhotoActions {
     var pick: (RouteMemoryKey) -> Void = { _ in }
     var importing = false
+    var view: (RouteReviewDay, RouteReviewEntry, RouteMemoryKey, GalleryPhoto) -> Void = { _, _, _, _ in }
     var destinations: (Date?) -> [RouteReviewEntry] = { _ in [] }
     var name: (RouteReviewEntry) -> String = { _ in "" }
     var showMap: (PhotoMapRequest) -> Void = { _ in }
@@ -96,17 +97,22 @@ struct GalleryPhoto: Identifiable {
     var taken: Date? { saved?.taken ?? asset?.creationDate }
     var coordinate: CLLocationCoordinate2D? { saved?.coordinate ?? asset?.location?.coordinate }
 
-    @MainActor static func visible(attachments: [MemoryPhoto], key: RouteMemoryKey?, libraryContext: DayLibraryContext) -> [GalleryPhoto] {
+    @MainActor static func visible(attachments: [MemoryPhoto], key: RouteMemoryKey, libraryContext: DayLibraryContext,
+                                   on day: RouteReviewDay, calendar: Calendar, ownerDays: [Date]? = nil) -> [GalleryPhoto] {
         let library = libraryContext.assets
         var result: [GalleryPhoto] = attachments.compactMap { item in
             guard !item.hidden else { return nil }
-            if item.thumbnail != nil { return GalleryPhoto(saved: item) }
             let asset = item.assetID.flatMap { library.available[$0] }
-            guard asset != nil || item.image != nil || item.voiceDuration != nil else { return nil }
+            guard asset != nil || item.thumbnail != nil || item.image != nil || item.voiceDuration != nil else { return nil }
             return GalleryPhoto(saved: item, asset: asset)
         }
-        if let key, let assets = library.matches[key] {
-            result += assets.filter { !libraryContext.excluded.contains($0.localIdentifier) }.map { GalleryPhoto(asset: $0) }
+        let dates = ownerDays ?? day.photoContext.dates[key] ?? [day.date]
+        result = result.filter { RouteReviewDay.journalDay(for: $0.taken, on: dates, calendar: calendar) == day.date }
+        if let assets = library.matches[key] {
+            result += assets.filter { asset in
+                !libraryContext.excluded.contains(asset.localIdentifier) &&
+                    asset.creationDate.map { calendar.isDate($0, inSameDayAs: day.date) } == true
+            }.map { GalleryPhoto(asset: $0) }
         }
         return result.sorted { ($0.taken ?? $0.saved?.added ?? .distantPast) < ($1.taken ?? $1.saved?.added ?? .distantPast) }
     }
@@ -183,16 +189,17 @@ struct GalleryPhoto: Identifiable {
 }
 
 struct EntryPhotosView: View {
+    let day: RouteReviewDay
+    @Environment(\.calendar) private var calendar
     @Environment(\.dayPhotoActions) private var actions
     @Environment(\.dayLibrary) private var libraryContext
     let entry: RouteReviewEntry
     let key: RouteMemoryKey
     @Environment(\.dayMemories) private var memories
-    @State private var viewing: GalleryPhoto?
-    @State private var mapRequest: PhotoMapRequest?
 
     private var photos: [GalleryPhoto] {
-        GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: entry.memoryKey, libraryContext: libraryContext)
+        GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: libraryContext,
+                             on: day, calendar: calendar)
     }
 
     var body: some View {
@@ -200,7 +207,7 @@ struct EntryPhotosView: View {
             if !photos.isEmpty {
                 HStack(spacing: 5) {
                     ForEach(Array(photos.prefix(3))) { photo in
-                        Button { viewing = photo } label: {
+                        Button { actions.view(day, entry, key, photo) } label: {
                             Color.clear.aspectRatio(1, contentMode: .fit)
                                 .frame(maxWidth: 84)
                                 .overlay { photo.image(full: false) }
@@ -218,19 +225,25 @@ struct EntryPhotosView: View {
                 }
             }
         }
-        .fullScreenCover(item: $viewing, onDismiss: {
-            if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
-        }) { photo in
-            MemoryPhotoViewer(entry: entry, photos: photos, first: photo) { request in
-                mapRequest = request
-                viewing = nil
-            }
-        }
     }
 }
 
-// Keep the picker on the visible presentation, independent of recycled timeline rows.
+// Present from the day, since moving or hiding a photo can recycle the row that opened it.
 struct DayPhotoPicker: ViewModifier {
+    private struct Gallery: Identifiable {
+        let id = UUID()
+        let day: RouteReviewDay
+        let entry: RouteReviewEntry
+        let key: RouteMemoryKey
+        let first: GalleryPhoto
+    }
+
+    @Environment(\.dayPhotoActions) private var actions
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+    @Environment(\.calendar) private var calendar
+    @State private var viewing: Gallery?
+    @State private var mapRequest: PhotoMapRequest?
     @Environment(\.modelContext) private var context
     @State private var destination: RouteMemoryKey?
     @State private var showing = false
@@ -242,9 +255,20 @@ struct DayPhotoPicker: ViewModifier {
         content
             .transformEnvironment(\.dayPhotoActions) { actions in
                 actions.importing = importing
+                actions.view = { day, entry, key, photo in viewing = Gallery(day: day, entry: entry, key: key, first: photo) }
                 actions.pick = { key in
                     destination = key
                     showing = true
+                }
+            }
+            .fullScreenCover(item: $viewing, onDismiss: {
+                if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
+            }) { gallery in
+                let photos = GalleryPhoto.visible(attachments: memories.photos[gallery.key.value] ?? [], key: gallery.key,
+                                                  libraryContext: library, on: gallery.day, calendar: calendar)
+                MemoryPhotoViewer(entry: gallery.entry, photos: photos, first: gallery.first, close: { viewing = nil }) { request in
+                    mapRequest = request
+                    viewing = nil
                 }
             }
             .photosPicker(isPresented: $showing, selection: $picked, maxSelectionCount: nil,
@@ -284,20 +308,20 @@ struct DayPhotoPicker: ViewModifier {
 private struct MemoryPhotoViewer: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var actions
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     let entry: RouteReviewEntry
     let photos: [GalleryPhoto]
     let onMap: (PhotoMapRequest) -> Void
     @State private var selection: String
     @State private var moving = false
-    @State private var closeAfterMove = false
     @State private var failure: String?
     @State private var voicePhoto: GalleryPhoto?
     @State private var confirmHide: GalleryPhoto?
 
-    init(entry: RouteReviewEntry, photos: [GalleryPhoto], first: GalleryPhoto, onMap: @escaping (PhotoMapRequest) -> Void) {
+    init(entry: RouteReviewEntry, photos: [GalleryPhoto], first: GalleryPhoto, close: @escaping () -> Void, onMap: @escaping (PhotoMapRequest) -> Void) {
         self.entry = entry
         self.photos = photos
+        self.close = close
         self.onMap = onMap
         _selection = State(initialValue: first.id)
     }
@@ -306,13 +330,13 @@ private struct MemoryPhotoViewer: View {
         NavigationStack {
             gallery
                 .onChange(of: photos.map(\.id)) { _, ids in
-                    guard !ids.contains(selection) else { return }
-                    if let first = ids.first { selection = first } else { dismiss() }
+                    guard !moving, !ids.contains(selection) else { return }
+                    if let first = ids.first { selection = first } else { close() }
                 }
                 .navigationTitle(actions.name(entry)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }.tint(.white)
+                        Button("关闭") { close() }.tint(.white)
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -326,7 +350,7 @@ private struct MemoryPhotoViewer: View {
                         .tint(.white)
                     }
                 }
-                .sheet(isPresented: $moving, onDismiss: { if closeAfterMove { dismiss() } }) {
+                .navigationDestination(isPresented: $moving) {
                     destinationPicker
                 }
                 .alert("隐藏照片并移除留言？", isPresented: Binding(get: { confirmHide != nil }, set: { if !$0 { confirmHide = nil } }),
@@ -375,24 +399,21 @@ private struct MemoryPhotoViewer: View {
     }
 
     private var destinationPicker: some View {
-        NavigationStack {
-            let destinations = actions.destinations(photos.first { $0.id == selection }?.taken)
-                .filter { $0.memoryKey != entry.memoryKey }
-            List(destinations) { other in
-                Button {
-                    if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
-                } label: {
-                    ReviewTextRow(title: actions.name(other), detail: clockRange(other.startedAt, other.endedAt))
-                }
+        let destinations = actions.destinations(photos.first { $0.id == selection }?.taken)
+            .filter { $0.memoryKey != entry.memoryKey }
+        return List(destinations) { other in
+            Button {
+                if let current = photos.first(where: { $0.id == selection }) { change(current, to: other.memoryKey) }
+            } label: {
+                ReviewTextRow(title: actions.name(other), detail: clockRange(other.startedAt, other.endedAt))
             }
-            .overlay {
-                if destinations.isEmpty {
-                    ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
-                }
-            }
-            .navigationTitle("移到哪段记录")
-            .toolbar { Button("取消") { moving = false } }
         }
+        .overlay {
+            if destinations.isEmpty {
+                ContentUnavailableView("当天没有其他可选记录", systemImage: "list.bullet")
+            }
+        }
+        .navigationTitle("移到哪段记录")
     }
 
     private func photoControls(at index: Int) -> some View {
@@ -446,7 +467,7 @@ private struct MemoryPhotoViewer: View {
                     try photo.move(to: destination, in: writer)
                 } else { photo.hide(in: writer) }
             }
-            if moving { closeAfterMove = true; moving = false } else { dismiss() }
+            close()
         } catch MemoryPhoto.MoveError.bothHaveVoice {
             failure = "两段记录中的这张照片各有一条留言。请先移除其中一条，再移动照片。"
         } catch { failure = "请检查可用空间后重试。" }

@@ -52,18 +52,10 @@ struct RouteHistoryView: View {
 private struct HistoryIndex {
     let review: RouteReview
     let days: [Date: RouteReviewDay]
-    let keyDates: [String: [Date]]
 
     init(_ review: RouteReview) {
         self.review = review
         days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
-        var datesByKey: [String: [Date]] = [:]
-        for day in review.days {
-            for key in Set(day.entries.flatMap(\.memoryKeys).map(\.value)) {
-                datesByKey[key, default: []].append(day.date)
-            }
-        }
-        keyDates = datesByKey.mapValues { $0.sorted() }
     }
 }
 
@@ -104,7 +96,6 @@ private struct HistoryFeedView: View {
             (date, [starts[date].map { "\($0) 次训练" }, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
         let dates = Set(days.keys).union(workoutDates).sorted(by: >)
-        let datesByKey = index.keyDates
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScrollViewReader { proxy in
             List {
@@ -138,7 +129,7 @@ private struct HistoryFeedView: View {
                     }
                     if !matchingDates.isEmpty {
                         Section(term.isEmpty ? "那年今日" : "日期") {
-                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], keyDates: datesByKey, workouts: workoutLabels[date]) }
+                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], workouts: workoutLabels[date]) }
                         }
                     }
                     Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
@@ -170,8 +161,8 @@ private struct HistoryFeedView: View {
                             ForEach(dates, id: \.self) { date in
                                 VStack(alignment: .leading, spacing: 4) {
                                     if let day = days[date] {
-                                        dayLink(date, day: day, keyDates: datesByKey, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
-                                    } else { dayLink(date, day: nil, keyDates: datesByKey, workouts: workoutLabels[date]) }
+                                        dayLink(date, day: day, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
+                                    } else { dayLink(date, day: nil, workouts: workoutLabels[date]) }
                                     journalButton(for: date, days: days)
                                         .font(.subheadline).buttonStyle(.borderless)
                                 }
@@ -212,14 +203,14 @@ private struct HistoryFeedView: View {
         .accessibilityIdentifier("open-journal")
     }
 
-    private func dayLink(_ date: Date, day: RouteReviewDay?, keyDates: [String: [Date]], workouts: String?) -> some View {
+    private func dayLink(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
         NavigationLink {
             if let day { RouteDayReviewView(day: day) }
             else { WorkoutOnlyDay(date: date) }
         } label: {
             if let day {
                 VStack(alignment: .leading, spacing: 4) {
-                    HistoryDayCard(day: day, keyDates: keyDates, cache: photoCache,
+                    HistoryDayCard(day: day, cache: photoCache,
                                    request: .init(review: review.id, date: date, calendar: calendar, enabled: matchPhotos,
                                                   version: photoVersion, libraryVersion: photoChanges.revision),
                                    active: scenePhase == .active, readFailed: $photoReadFailed)
@@ -288,10 +279,10 @@ private struct HistoryPhotoPreview: Identifiable {
     let thumbnail: Data?
 
     @ViewBuilder var image: some View {
-        if let asset { LibraryImage(asset: asset, fullSize: false) }
-        else if let thumbnail, let image = UIImage(data: thumbnail) {
+        if let thumbnail, let image = UIImage(data: thumbnail) {
             Image(uiImage: image).resizable().scaledToFill()
-        } else { Image(systemName: "photo") }
+        } else if let asset { LibraryImage(asset: asset, fullSize: false) }
+        else { Image(systemName: "photo") }
     }
 }
 
@@ -304,9 +295,9 @@ private struct HistoryPhotoSummary {
 @MainActor private final class HistoryPhotoCache {
     private var recent: [(request: HistoryPhotoRequest, summary: HistoryPhotoSummary)] = []
 
-    func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, keyDates: [String: [Date]], in container: ModelContainer) async throws -> HistoryPhotoSummary {
+    func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, in container: ModelContainer) async throws -> HistoryPhotoSummary {
         if let entry = recent.first(where: { $0.request == request }) { return entry.summary }
-        let keys = Set(day.entries.flatMap(\.memoryKeys)).sorted { $0.value < $1.value }
+        let keys = day.photoKeys.sorted { $0.value < $1.value }
         let memories = try DayMemories.load(keys: keys.map(\.value), in: container)
         let assigned = Set(memories.photos.values.flatMap { $0.compactMap(\.assetID) })
         var library = DayLibraryContext()
@@ -325,9 +316,9 @@ private struct HistoryPhotoSummary {
         var seen: Set<String> = []
         var previews: [HistoryPhotoPreview] = []
         for key in keys {
-            let dates = keyDates[key.value] ?? []
-            let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
-            for photo in photos where RouteReviewDay.journalDay(for: photo.taken, on: dates, calendar: request.calendar) == day.date {
+            let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library,
+                                              on: day, calendar: request.calendar)
+            for photo in photos {
                 if seen.insert(photo.id).inserted && previews.count < 3 {
                     previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail ?? photo.saved?.image))
                 }
@@ -343,7 +334,6 @@ private struct HistoryPhotoSummary {
 
 private struct HistoryDayCard: View {
     let day: RouteReviewDay
-    let keyDates: [String: [Date]]
     let cache: HistoryPhotoCache
     let request: HistoryPhotoRequest
     let active: Bool
@@ -377,7 +367,7 @@ private struct HistoryDayCard: View {
         .task(id: active ? request : nil) {
             guard active else { return }
             do {
-                let result = try await cache.read(request, day: day, keyDates: keyDates, in: context.container)
+                let result = try await cache.read(request, day: day, in: context.container)
                 if !Task.isCancelled { loaded = (request, result) }
             } catch {
                 if !Task.isCancelled { readFailed = true }

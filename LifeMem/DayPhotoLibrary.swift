@@ -9,11 +9,26 @@ struct DayLibraryRevision: Equatable {
         let end: Date
         let segments: Int
         let observations: [DateInterval]
+        let isStay: Bool
+        let startPosition: StoredCoordinate?
+        let endPosition: StoredCoordinate?
+
+        init(_ entry: RouteReviewEntry) {
+            key = entry.memoryKey
+            start = entry.startedAt
+            end = entry.endedAt
+            segments = entry.segments.count
+            observations = entry.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+            isStay = entry.stay != nil
+            startPosition = entry.observedPhotoBoundary(atStart: true).map(StoredCoordinate.init)
+            endPosition = entry.observedPhotoBoundary(atStart: false).map(StoredCoordinate.init)
+        }
     }
     let date: Date
     let entries: [Entry]
     let enabled: Bool
-    let visibleKeys: Set<String>?
+    let adjacentEdges: [RouteReviewDay.PhotoEdge]
+    let detail: [Entry]?
     let assignedIDs: Set<String>
     let active: Bool
     let revision: Int
@@ -381,7 +396,6 @@ struct DayPhotoSource: ViewModifier {
 
     func body(content: Content) -> some View {
         let matchingDay = fullPhotoDay ?? day
-        let entryKeys = Set(day.entries.compactMap { $0.memoryKey?.value })
         let keys = DayMemories.keys(for: day)
         let candidateIDs = library.available.keys.sorted()
         let assignedIDs = Set(contents.photos.values.flatMap { $0.compactMap(\.assetID) })
@@ -417,9 +431,9 @@ struct DayPhotoSource: ViewModifier {
                 Button("重试") { version += 1 }
                 Button("关闭", role: .cancel) {}
             }
-            .task(id: DayLibraryRevision(date: matchingDay.date, entries: matchingDay.entries.map {
-                .init(key: $0.memoryKey, start: $0.startedAt, end: $0.endedAt, segments: $0.segments.count, observations: $0.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) })
-            }, enabled: enabled, visibleKeys: fullPhotoDay == nil ? nil : entryKeys, assignedIDs: assignedIDs, active: scenePhase == .active, revision: library.revision)) {
+            .task(id: DayLibraryRevision(date: matchingDay.date, entries: matchingDay.entries.map(DayLibraryRevision.Entry.init),
+                                         enabled: enabled, adjacentEdges: matchingDay.photoContext.adjacentEdges,
+                                         detail: fullPhotoDay == nil ? nil : day.entries.map(DayLibraryRevision.Entry.init), assignedIDs: assignedIDs, active: scenePhase == .active, revision: library.revision)) {
                 if scenePhase == .active { await library.refresh(matchingDay, detail: fullPhotoDay == nil ? nil : day, enabled: enabled, assignedIDs: assignedIDs) }
                 else { library.observe(false) }
             }

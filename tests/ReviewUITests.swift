@@ -376,8 +376,7 @@ final class ReviewUITests: XCTestCase {
             XCTAssertLessThanOrEqual(photo.frame.width, 85)
             XCTAssertEqual(photo.frame.width, photo.frame.height, accuracy: 1)
             photo.tap()
-            app.buttons["照片选项"].tap()
-            app.buttons["移到其他记录"].tap()
+            selectPhotoOption("移到其他记录", in: app)
             let target = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
             target.tap()
@@ -398,6 +397,7 @@ final class ReviewUITests: XCTestCase {
 
         app.buttons["open-journal"].tap()
         let journalPhoto = app.buttons["查看照片和语音留言"].firstMatch
+        if journalPhoto.exists && journalPhoto.frame.maxY > app.frame.maxY { app.swipeUp() }
         scrollTo(journalPhoto, in: app)
         XCTAssertTrue(journalPhoto.isEnabled && journalPhoto.isHittable)
         journalPhoto.tap()
@@ -494,10 +494,20 @@ final class ReviewUITests: XCTestCase {
                 let day = app.buttons.matching(identifier: "review-day").element(boundBy: historyIndex)
                 XCTAssertTrue(day.waitForExistence(timeout: 8))
                 day.tap()
+                XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "timeline-entry").firstMatch, in: app))
+                let thumbnail = app.buttons["查看照片"].firstMatch
+                if historyIndex == 1 {
+                    XCTAssertTrue(revealTimelineControl(thumbnail, in: app))
+                } else {
+                    XCTAssertFalse(thumbnail.exists)
+                }
             }
-            app.buttons["open-journal"].tap()
+            let journal = app.buttons["open-journal"]
+            expectation(for: NSPredicate(format: "exists == true AND enabled == true"), evaluatedWith: journal)
+            waitForExpectations(timeout: 15)
+            journal.tap()
             let share = app.buttons["分享日记"]
-            XCTAssertTrue(share.waitForExistence(timeout: 8))
+            XCTAssertTrue(share.waitForExistence(timeout: 12), app.debugDescription)
             let transcript = app.staticTexts["语音转写，午夜前的照片留言"]
             if historyIndex == 1 { scrollTo(transcript, in: app) }
             XCTAssertEqual(transcript.exists, historyIndex == 1)
@@ -663,22 +673,21 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "photo-day")
         app.tabBars.buttons["回顾"].tap()
         let cards = app.buttons.matching(identifier: "review-day")
-        let two = cards.matching(NSPredicate(format: "label CONTAINS %@", "2 张照片")).firstMatch
-        XCTAssertTrue(two.waitForExistence(timeout: 8), app.debugDescription)
-        two.tap()
+        let before = cards.matching(NSPredicate(format: "label CONTAINS %@", "3 张照片")).firstMatch
+        XCTAssertTrue(before.waitForExistence(timeout: 8), app.debugDescription)
+        before.tap()
         let photos = app.buttons.matching(identifier: "查看照片")
         XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
         photos.firstMatch.tap()
-        app.buttons["照片选项"].tap()
-        app.buttons["从记录中隐藏"].tap()
+        selectPhotoOption("从记录中隐藏", in: app)
         let confirm = app.alerts["隐藏照片并移除留言？"].buttons["隐藏并移除留言"]
         if confirm.waitForExistence(timeout: 2) { confirm.tap() }
         let back = app.navigationBars.buttons["回顾"]
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.isHittable && photos.count == 1 }, object: app)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.isHittable && photos.count == 2 }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
         back.tap()
-        let one = cards.matching(NSPredicate(format: "label CONTAINS %@", "1 张照片")).firstMatch
-        XCTAssertTrue(one.waitForExistence(timeout: 8), app.debugDescription)
+        let after = cards.matching(NSPredicate(format: "label CONTAINS %@", "2 张照片")).firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     func testHistoryFeedScrollAndSearchPlace() {
@@ -1469,29 +1478,22 @@ final class ReviewUITests: XCTestCase {
 
     func testHidingPhotoLeavesOtherPhotoAndItsRoute() {
         let app = launch(fixture: "photo-day")
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        app.buttons["today-drawer"].tap()
         let photos = app.buttons.matching(identifier: "查看照片")
-        XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
+        scrollTo(photos.firstMatch, in: app)
+        XCTAssertTrue(photos.firstMatch.isHittable, app.debugDescription)
         photos.firstMatch.tap()
         let voice = app.buttons["查看语音留言"]
         XCTAssertTrue(voice.waitForExistence(timeout: 5))
-        let options = app.buttons["照片选项"]
-        let hide = app.buttons["从记录中隐藏"]
-        func selectHide() {
-            XCTAssertTrue(options.waitForExistence(timeout: 5))
-            options.tap()
-            XCTAssertTrue(hide.waitForExistence(timeout: 5))
-            hide.tap()
-        }
-        selectHide()
+        selectPhotoOption("从记录中隐藏", in: app)
         let confirmation = app.alerts["隐藏照片并移除留言？"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["取消"].tap()
         XCTAssertTrue(voice.waitForExistence(timeout: 5))
-        selectHide()
+        selectPhotoOption("从记录中隐藏", in: app)
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["隐藏并移除留言"].tap()
-        let remaining = NSPredicate { _, _ in photos.count == 1 }
+        let remaining = NSPredicate { _, _ in photos.count == 2 }
         expectation(for: remaining, evaluatedWith: app)
         waitForExpectations(timeout: 8)
         photos.firstMatch.tap()
@@ -1758,6 +1760,16 @@ final class ReviewUITests: XCTestCase {
         let gap = app.buttons.matching(identifier: "timeline-gap").firstMatch
         XCTAssertTrue(revealTimelineControl(gap, in: app))
         gap.tap()
+    }
+
+    private func selectPhotoOption(_ title: String, in app: XCUIApplication) {
+        let options = app.buttons["照片选项"]
+        let action = app.buttons[title]
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        options.tap()
+        if !action.waitForExistence(timeout: 2) { options.tap() }
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        action.tap()
     }
 
     private func revealTimelineControl(_ element: XCUIElement, in app: XCUIApplication) -> Bool {

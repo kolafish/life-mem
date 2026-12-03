@@ -100,11 +100,9 @@ struct JournalLayout {
                 return text
             }
             let photos = entry.memoryKeys.flatMap { key in
-                GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library)
-                    .filter {
-                        RouteReviewDay.journalDay(for: $0.taken, on: dates[key] ?? [picked.date], calendar: calendar) == picked.date &&
-                            placement.includes(key, entry: entry, taken: $0.taken)
-                    }.map { JournalPhoto(sectionID: entry.journalKey, key: key, photo: $0) }
+                GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library,
+                                     on: picked, calendar: calendar, ownerDays: dates[key])
+                    .filter { placement.includes(key, entry: entry, taken: $0.taken) }.map { JournalPhoto(sectionID: entry.journalKey, key: key, photo: $0) }
             }.sorted { $0.order < $1.order }
 
             let moves = entry.moves
