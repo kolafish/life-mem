@@ -414,10 +414,10 @@ struct RouteReviewDay: Identifiable {
     }
 
     // Build the index before a day is opened by itself or narrowed to one route shard.
-    static func indexingPhotos(_ days: [Self], resolveRetained: Bool = true) -> [Self] {
+    static func indexingPhotos(_ days: [Self], calendar: Calendar, resolveRetained: Bool = true) -> [Self] {
         var indexed = days
         let ordered = days.indices.sorted { days[$0].date < days[$1].date }
-        var dates: [RouteMemoryKey: [Date]] = [:]
+        var dates: [RouteMemoryKey: Set<Date>] = [:]
         let keysByDay = days.map { day in
             var keys = day.photoKeys
             if resolveRetained {
@@ -430,13 +430,20 @@ struct RouteReviewDay: Identifiable {
             return keys
         }
         for index in ordered {
-            for key in keysByDay[index] { dates[key, default: []].append(days[index].date) }
+            let day = days[index]
+            for key in keysByDay[index] {
+                dates[key, default: []].insert(day.date)
+                if let known = day.photoContext.dates[key] { dates[key, default: []].formUnion(known) }
+            }
         }
+        let sortedDates = dates.mapValues { $0.sorted() }
         for index in ordered {
-            indexed[index].photoContext.dates = Dictionary(uniqueKeysWithValues: keysByDay[index].map { ($0, dates[$0]!) })
+            indexed[index].photoContext.dates = Dictionary(uniqueKeysWithValues: keysByDay[index].map { ($0, sortedDates[$0]!) })
+            indexed[index].photoContext.adjacentEdges = []
         }
         for (left, right) in zip(ordered, ordered.dropFirst()) {
             let midnight = days[right].date
+            guard calendar.dateInterval(of: .day, for: days[left].date)?.end == midnight else { continue }
             let window = LocationSampling.maximumGap
             let ends = days[left].entries.filter { midnight.timeIntervalSince($0.endedAt) <= window }
             let starts = days[right].entries.filter { $0.startedAt.timeIntervalSince(midnight) <= window }

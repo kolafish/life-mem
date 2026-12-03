@@ -421,7 +421,7 @@ struct RouteReview {
             return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained)
         }
         let bound = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
-        days = RouteReviewDay.indexingPhotos(bound, resolveRetained: usesStopgapRules)
+        days = RouteReviewDay.indexingPhotos(bound, calendar: calendar, resolveRetained: usesStopgapRules)
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
             item.journeys.map { (item.boundary?.routeID, edges.applying(to: $0, boundary: item.boundary)) }
@@ -545,7 +545,7 @@ struct RouteReview {
     }
 
     /// Assemble independently segmented recording sessions using the same daily ordering and place grouping.
-    fileprivate init(combining reviews: [RouteReview]) {
+    fileprivate init(combining reviews: [RouteReview], calendar: Calendar) {
         let grouped = Dictionary(grouping: reviews.flatMap(\.days), by: \.date)
         let combined = grouped.keys.sorted(by: >).map { date in
             let parts = grouped[date]!
@@ -557,11 +557,13 @@ struct RouteReview {
                 $0.startedAt == $1.startedAt ? $0.journalKey < $1.journalKey : $0.startedAt < $1.startedAt
             }
             var photos = RouteReviewDay.PhotoContext()
-            for part in parts { photos.dates.merge(part.photoContext.dates) { first, _ in first } }
+            for part in parts {
+                photos.dates.merge(part.photoContext.dates) { Set($0).union($1).sorted() }
+            }
             return RouteReviewDay(date: date, entries: rows, gaps: parts.flatMap(\.gaps).sorted { $0.interval.start < $1.interval.start },
                                   retainedKeys: retained, photoContext: photos)
         }
-        days = RouteReviewDay.indexingPhotos(combined, resolveRetained: false)
+        days = RouteReviewDay.indexingPhotos(combined, calendar: calendar, resolveRetained: false)
         places = RoutePlace.group(reviews.flatMap(\.places).flatMap(\.visits), within: SegmentBuilder.stayRadius)
         journeys = reviews.flatMap(\.journeys).sorted { $0.departedAt < $1.departedAt }
         visitDecisions = reviews.reduce(into: [:]) { $0.merge($1.visitDecisions, uniquingKeysWith: { old, _ in old }) }
@@ -839,7 +841,7 @@ struct RouteReview {
         }
         let bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
                                         retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
-        days = RouteReviewDay.indexingPhotos(bound)
+        days = RouteReviewDay.indexingPhotos(bound, calendar: calendar)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions
@@ -1866,7 +1868,7 @@ actor AutomaticArchiveReader {
             let ids = nearby.map(\.id)
             if let recent, recent.0 == range, recent.1 == local { return (recent.2, recent.3) }
             let projection = RouteReview(archive: nearby, visits: events, calendar: revision.calendar)
-            let result = RouteReview(combining: [projection])
+            let result = RouteReview(combining: [projection], calendar: revision.calendar)
             try Task.checkCancellation()
             recent = (range, local, result, ids)
             return (result, ids)
@@ -1915,13 +1917,13 @@ actor AutomaticArchiveReader {
                 }
                 let projection = RouteReview(archive: shards, visits: events, calendar: revision.calendar, knownSession: session, prepared: prepared)
                 // Discard lazy closures capturing models before storing or sending the projection.
-                cache[key] = Block(version: groupVersion, result: RouteReview(combining: [projection]))
+                cache[key] = Block(version: groupVersion, result: RouteReview(combining: [projection], calendar: revision.calendar))
             }
             results.append(cache[key]!.result)
             ids += shards.map(\.id)
         }
         try Task.checkCancellation()
-        let result = RouteReview(combining: results)
+        let result = RouteReview(combining: results, calendar: revision.calendar)
         if case .all = scope { whole = (version, result, ids) }
         return (result, ids)
     }
