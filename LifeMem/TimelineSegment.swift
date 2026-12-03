@@ -194,7 +194,27 @@ struct RouteReviewDay: Identifiable {
     var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
     var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
     var journalLayout: EarlierRouteLayout?
-    var sharedPhotoDays: [RouteMemoryKey: [Date]] = [:]
+    struct PhotoEdge: Equatable, Sendable {
+        let time: Date
+        let position: StoredCoordinate?
+        let key: RouteMemoryKey?
+        let isStay: Bool
+        let isStart: Bool
+
+        init(_ row: RouteReviewEntry, start: Bool) {
+            time = start ? row.startedAt : row.endedAt
+            position = row.observedPhotoBoundary(atStart: start).map(StoredCoordinate.init)
+            key = row.memoryKey
+            isStay = row.stay != nil
+            isStart = start
+        }
+    }
+
+    struct PhotoContext: Sendable {
+        var dates: [RouteMemoryKey: [Date]] = [:]
+        var adjacentEdges: [PhotoEdge] = []
+    }
+    var photoContext = PhotoContext()
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
     var gapRows: [Int: [TimelineGap]] {
@@ -221,12 +241,13 @@ struct RouteReviewDay: Identifiable {
         guard let keys = retainedKeys[layout], !keys.isEmpty else { return nil }
         let former = archiveFallback?.day(date)
         let fullDay = layout == .archive ? former : (earlierTimelines[layout]?.day(date) ?? former?.earlierTimelines[layout]?.day(date) ?? former)
-        guard let fullDay else { return nil }
+        guard var fullDay else { return nil }
+        fullDay.photoContext.dates.merge(photoContext.dates) { _, accessible in accessible }
         let entries = fullDay.entries.flatMap { row -> [RouteReviewEntry] in
             let matches = row.journalParts.filter { !$0.memoryKeys.map(\.value).allSatisfy { !keys.contains($0) } }
             return matches.count == row.journalParts.count ? [row] : matches
         }
-        return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries, sharedPhotoDays: fullDay.sharedPhotoDays), fullDay)
+        return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries, photoContext: fullDay.photoContext), fullDay)
     }
 
     enum PhotoPlacement: Equatable {
@@ -274,19 +295,25 @@ struct RouteReviewDay: Identifiable {
 
     private func borderingStay(forPhotoAt time: Date, coordinate: CLLocationCoordinate2D) -> RouteReviewEntry? {
         let window = LocationSampling.maximumGap
-        let before = entries.filter { $0.endedAt < time && time.timeIntervalSince($0.endedAt) <= window }
-        let after = entries.filter { $0.startedAt > time && $0.startedAt.timeIntervalSince(time) <= window }
-        guard let left = before.max(by: { $0.endedAt < $1.endedAt }),
-              let right = after.min(by: { $0.startedAt < $1.startedAt }),
-              before.filter({ $0.endedAt == left.endedAt }).count == 1,
-              after.filter({ $0.startedAt == right.startedAt }).count == 1,
-              (left.stay == nil) != (right.stay == nil),
-              let from = left.observedPhotoBoundary(atStart: false),
-              let to = right.observedPhotoBoundary(atStart: true),
-              from.location.distance(from: to.location) <= Self.photoRadius,
-              from.location.distance(from: coordinate.location) <= Self.photoRadius,
-              to.location.distance(from: coordinate.location) <= Self.photoRadius else { return nil }
-        return left.stay == nil ? right : left
+        let previous = entries.filter { $0.endedAt < time && time.timeIntervalSince($0.endedAt) <= window }
+        let following = entries.filter { $0.startedAt > time && $0.startedAt.timeIntervalSince(time) <= window }
+        let before = previous.map { PhotoEdge($0, start: false) } + photoContext.adjacentEdges.filter {
+            !$0.isStart && $0.time < time && time.timeIntervalSince($0.time) <= window
+        }
+        let after = following.map { PhotoEdge($0, start: true) } + photoContext.adjacentEdges.filter {
+            $0.isStart && $0.time > time && $0.time.timeIntervalSince(time) <= window
+        }
+        guard let left = before.max(by: { $0.time < $1.time }), let right = after.min(by: { $0.time < $1.time }),
+              before.filter({ $0.time == left.time }).count == 1, after.filter({ $0.time == right.time }).count == 1,
+              left.isStay != right.isStay, let from = left.position?.coordinate.location, let to = right.position?.coordinate.location,
+              from.distance(from: to) <= Self.photoRadius,
+              from.distance(from: coordinate.location) <= Self.photoRadius,
+              to.distance(from: coordinate.location) <= Self.photoRadius else { return nil }
+        // Only the day containing this side of the stay can own the photo.
+        let edge = left.isStay ? left : right
+        return (edge.isStart ? following : previous).first {
+            $0.stay != nil && $0.memoryKey == edge.key && (edge.isStart ? $0.startedAt : $0.endedAt) == edge.time
+        }
     }
 
     private func observedPhotoKey(at time: Date, coordinate: CLLocationCoordinate2D?, entries timed: [RouteReviewEntry]) -> RouteMemoryKey? {
@@ -379,28 +406,50 @@ struct RouteReviewDay: Identifiable {
     }
 
     // Build the index before a day is opened by itself or narrowed to one route shard.
-    static func indexingSharedPhotoDays(_ days: [Self]) -> [Self] {
-        let shared = photoDays(in: days).filter { $0.value.count > 1 }
-        return days.map { original in
-            var day = original
-            day.sharedPhotoDays = shared
-            return day
+    static func indexingPhotos(_ days: [Self], resolveRetained: Bool = true) -> [Self] {
+        var indexed = days
+        let ordered = days.indices.sorted { days[$0].date < days[$1].date }
+        var dates: [RouteMemoryKey: [Date]] = [:]
+        let keysByDay = days.map { day in
+            var keys = Set(day.entries.flatMap(\.journalParts).flatMap(\.memoryKeys))
+            keys.formUnion(day.entries.flatMap(\.memoryKeys))
+            keys.formUnion(day.photoContext.dates.keys)
+            if resolveRetained {
+                for layout in day.retainedKeys.keys {
+                    if let retained = day.retainedContent(for: layout) {
+                        keys.formUnion(retained.day.entries.flatMap(\.memoryKeys))
+                    }
+                }
+            }
+            return keys
         }
+        for index in ordered {
+            for key in keysByDay[index] { dates[key, default: []].append(days[index].date) }
+        }
+        for index in ordered {
+            indexed[index].photoContext.dates = Dictionary(uniqueKeysWithValues: keysByDay[index].map { ($0, dates[$0]!) })
+        }
+        for (left, right) in zip(ordered, ordered.dropFirst()) {
+            let midnight = days[right].date
+            let window = LocationSampling.maximumGap
+            let ends = days[left].entries.filter { midnight.timeIntervalSince($0.endedAt) <= window }
+            let starts = days[right].entries.filter { $0.startedAt.timeIntervalSince(midnight) <= window }
+            guard !ends.isEmpty, !starts.isEmpty else { continue }
+            indexed[left].photoContext.adjacentEdges += starts.map { PhotoEdge($0, start: true) }
+            indexed[right].photoContext.adjacentEdges += ends.map { PhotoEdge($0, start: false) }
+        }
+        return indexed
     }
 
-    // An observation can span several day pages. Keep each photo and its voice on one page.
     func journalAttachmentDays(in days: [Self]) -> [RouteMemoryKey: [Date]] {
-        Self.photoDays(in: days, for: Set(entries.flatMap(\.memoryKeys)))
-    }
-
-    private static func photoDays(in days: [Self], for keys: Set<RouteMemoryKey>? = nil) -> [RouteMemoryKey: [Date]] {
-        var result: [RouteMemoryKey: [Date]] = [:]
-        for day in days.sorted(by: { $0.date < $1.date }) {
-            for key in Set(day.entries.flatMap(\.memoryKeys)) where keys?.contains(key) != false {
-                result[key, default: []].append(day.date)
+        let keys = Set(entries.flatMap(\.memoryKeys))
+        var result: [RouteMemoryKey: Set<Date>] = [:]
+        for day in days {
+            for key in Set(day.entries.flatMap(\.memoryKeys)) where keys.contains(key) {
+                result[key, default: []].formUnion(day.photoContext.dates[key] ?? [day.date])
             }
         }
-        return result
+        return result.mapValues { $0.sorted() }
     }
 
     static func journalDay(for taken: Date?, on dates: [Date], calendar: Calendar) -> Date? {

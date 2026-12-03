@@ -1507,6 +1507,19 @@ struct RouteChecks {
         precondition(allDay.placement(forPhotoAt: time.addingTimeInterval(3600), coordinate: near, in: day) == .outsideDetail)
         precondition(ambiguous.placement(forPhotoAt: time, coordinate: near, in: day) == .pending)
         let midnight = Calendar.current.startOfDay(for: start)
+        for arrivingAtMidnight in [true, false] {
+            let stayStart = midnight.addingTimeInterval(arrivingAtMidnight ? 30 : -630)
+            let tripStart = midnight.addingTimeInterval(arrivingAtMidnight ? -40 : 10)
+            let stay = insertRoute(context: context, start: stayStart, samples: dwell)
+            let trip = insertRoute(context: context, start: tripStart, samples: [(0, 0, .walking, true), (30, 0.0002, .walking, false)])
+            try context.save()
+            let pages = RouteReview(routes: [stay, trip], calendar: .current).days
+            let capture = midnight.addingTimeInterval(arrivingAtMidnight ? 10 : -10)
+            let page = pages.first { Calendar.current.isDate($0.date, inSameDayAs: capture) }!
+            let stop = page.entries.first { $0.stay != nil }!
+            precondition(page.placement(forPhotoAt: capture, coordinate: near, in: nil) == .record(stop.memoryKey!))
+            precondition(page.placement(forPhotoAt: capture, coordinate: nil, in: nil) == .pending)
+        }
         let early = insertRoute(context: context, start: midnight.addingTimeInterval(-32), samples: [(0, 0, .walking, true), (64, 0.001, .walking, false)])
         let late = insertRoute(context: context, start: midnight.addingTimeInterval(-20), samples: [(0, 1, .walking, true), (40, 1.001, .walking, false)])
         try context.save()
@@ -2148,7 +2161,7 @@ struct RouteChecks {
         precondition(keys.count == 2 && keys[0] == keys[1])
         let journalDates = departureDays[0].journalAttachmentDays(in: departureDays)[keys[0]]!
         precondition(journalDates == departureDays.map(\.date).sorted())
-        precondition(departureDays.allSatisfy { $0.sharedPhotoDays[keys[0]] == journalDates })
+        precondition(departureDays.allSatisfy { $0.photoContext.dates[keys[0]] == journalDates })
         precondition(RouteReviewDay.journalDay(for: midnight, on: journalDates, calendar: calendar) == journalDates.last)
         precondition(RouteReviewDay.journalDay(for: midnight.addingTimeInterval(-1), on: journalDates, calendar: calendar) == journalDates.first)
         precondition(RouteReviewDay.journalDay(for: nil, on: journalDates, calendar: calendar) == journalDates.first)
@@ -4717,6 +4730,15 @@ struct RouteChecks {
         let archiveDayTwo = archive.days.first { $0.date == nextMidnight }!
         let oldRows = EarlierRouteLayout.allCases.compactMap { archiveDayTwo.retainedContent(for: $0)?.day }.flatMap(\.entries)
         precondition(oldRows.flatMap(\.journalParts).contains { $0.memoryKeys.contains(sharedNightKey) })
+        let firstPage = archive.days.first { $0.date == calendar.startOfDay(for: firstNightLeg.startedAt) }!
+        let legacyPage = EarlierRouteLayout.allCases.compactMap { archiveDayTwo.retainedContent(for: $0)?.day }
+            .first { $0.entries.flatMap(\.memoryKeys).contains(sharedNightKey) }!
+        let attachment = try context.fetch(DayMemories.photos(for: [sharedNightKey.value])).first!
+        for page in [firstPage, legacyPage] {
+            let dates = page.photoContext.dates[sharedNightKey]!
+            precondition(dates == [firstPage.date, nextMidnight])
+            precondition(RouteReviewDay.journalDay(for: attachment.taken, on: dates, calendar: calendar) == nextMidnight)
+        }
         let dayTwoReview = RouteReviewCache().day(routes: nightRoutes, containing: nextMidnight, calendar: calendar)
         let dayTwo = dayTwoReview.days.first { $0.date == nextMidnight }!
         precondition(dayTwo.entries.map(\.kind) == [.visit, .trip])

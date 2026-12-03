@@ -1474,9 +1474,10 @@ final class ReviewUITests: XCTestCase {
 
     func testHidingPhotoLeavesOtherPhotoAndItsRoute() {
         let app = launch(fixture: "photo-day")
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        app.buttons["today-drawer"].tap()
         let photos = app.buttons.matching(identifier: "查看照片")
-        XCTAssertTrue(revealTimelineControl(photos.firstMatch, in: app))
+        scrollTo(photos.firstMatch, in: app)
+        XCTAssertTrue(photos.firstMatch.isHittable, app.debugDescription)
         photos.firstMatch.tap()
         let voice = app.buttons["查看语音留言"]
         XCTAssertTrue(voice.waitForExistence(timeout: 5))

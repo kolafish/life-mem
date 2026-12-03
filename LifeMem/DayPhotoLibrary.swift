@@ -27,6 +27,7 @@ struct DayLibraryRevision: Equatable {
     let date: Date
     let entries: [Entry]
     let enabled: Bool
+    let adjacentEdges: [RouteReviewDay.PhotoEdge]
     let detail: [Entry]?
     let assignedIDs: Set<String>
     let active: Bool
@@ -431,7 +432,8 @@ struct DayPhotoSource: ViewModifier {
                 Button("关闭", role: .cancel) {}
             }
             .task(id: DayLibraryRevision(date: matchingDay.date, entries: matchingDay.entries.map(DayLibraryRevision.Entry.init),
-                                         enabled: enabled, detail: fullPhotoDay == nil ? nil : day.entries.map(DayLibraryRevision.Entry.init), assignedIDs: assignedIDs, active: scenePhase == .active, revision: library.revision)) {
+                                         enabled: enabled, adjacentEdges: matchingDay.photoContext.adjacentEdges,
+                                         detail: fullPhotoDay == nil ? nil : day.entries.map(DayLibraryRevision.Entry.init), assignedIDs: assignedIDs, active: scenePhase == .active, revision: library.revision)) {
                 if scenePhase == .active { await library.refresh(matchingDay, detail: fullPhotoDay == nil ? nil : day, enabled: enabled, assignedIDs: assignedIDs) }
                 else { library.observe(false) }
             }
