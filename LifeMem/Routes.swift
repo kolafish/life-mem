@@ -420,7 +420,8 @@ struct RouteReview {
             }
             return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained)
         }
-        days = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
+        let bound = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
+        days = RouteReviewDay.indexingSharedPhotoDays(bound)
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
             item.journeys.map { (item.boundary?.routeID, edges.applying(to: $0, boundary: item.boundary)) }
@@ -546,7 +547,7 @@ struct RouteReview {
     /// Assemble independently segmented recording sessions using the same daily ordering and place grouping.
     fileprivate init(combining reviews: [RouteReview]) {
         let grouped = Dictionary(grouping: reviews.flatMap(\.days), by: \.date)
-        days = grouped.keys.sorted(by: >).map { date in
+        let combined = grouped.keys.sorted(by: >).map { date in
             let parts = grouped[date]!
             var retained: [EarlierRouteLayout: Set<String>] = [:]
             for part in parts {
@@ -558,6 +559,7 @@ struct RouteReview {
             return RouteReviewDay(date: date, entries: rows, gaps: parts.flatMap(\.gaps).sorted { $0.interval.start < $1.interval.start },
                                   retainedKeys: retained)
         }
+        days = RouteReviewDay.indexingSharedPhotoDays(combined)
         places = RoutePlace.group(reviews.flatMap(\.places).flatMap(\.visits), within: SegmentBuilder.stayRadius)
         journeys = reviews.flatMap(\.journeys).sorted { $0.departedAt < $1.departedAt }
         visitDecisions = reviews.reduce(into: [:]) { $0.merge($1.visitDecisions, uniquingKeysWith: { old, _ in old }) }
@@ -833,8 +835,9 @@ struct RouteReview {
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
                                   retainedKeys: manualDays[date]?.retainedKeys ?? [:])
         }
-        days = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
-                                   retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
+        let bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
+                                        retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
+        days = RouteReviewDay.indexingSharedPhotoDays(bound)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = decisions
@@ -868,7 +871,8 @@ struct RouteReview {
                 return part
             }
             guard !rows.isEmpty else { return nil }
-            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { $0.key.owner == route.id || $0.key.previous == route.id })
+            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { $0.key.owner == route.id || $0.key.previous == route.id },
+                                  sharedPhotoDays: day.sharedPhotoDays)
         }
     }
 
@@ -1683,16 +1687,18 @@ private struct ArchiveDayValues: Sendable {
     let entries: [RouteReviewEntry]
     let gaps: [TimelineGap]
     let retained: [EarlierRouteLayout: Set<String>]
+    let sharedPhotoDays: [RouteMemoryKey: [Date]]
 
     init(_ day: RouteReviewDay) {
         date = day.date
         entries = day.entries
         gaps = day.gaps
         retained = day.retainedKeys
+        sharedPhotoDays = day.sharedPhotoDays
     }
 
     func day(fallback: LegacyJournalTimeline? = nil) -> RouteReviewDay {
-        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained)
+        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, sharedPhotoDays: sharedPhotoDays)
     }
 }
 

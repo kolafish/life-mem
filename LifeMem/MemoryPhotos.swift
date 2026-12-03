@@ -96,17 +96,22 @@ struct GalleryPhoto: Identifiable {
     var taken: Date? { saved?.taken ?? asset?.creationDate }
     var coordinate: CLLocationCoordinate2D? { saved?.coordinate ?? asset?.location?.coordinate }
 
-    @MainActor static func visible(attachments: [MemoryPhoto], key: RouteMemoryKey?, libraryContext: DayLibraryContext) -> [GalleryPhoto] {
+    @MainActor static func visible(attachments: [MemoryPhoto], key: RouteMemoryKey, libraryContext: DayLibraryContext,
+                                   on day: RouteReviewDay, calendar: Calendar, ownerDays: [Date]? = nil) -> [GalleryPhoto] {
         let library = libraryContext.assets
         var result: [GalleryPhoto] = attachments.compactMap { item in
             guard !item.hidden else { return nil }
-            if item.thumbnail != nil { return GalleryPhoto(saved: item) }
             let asset = item.assetID.flatMap { library.available[$0] }
-            guard asset != nil || item.image != nil || item.voiceDuration != nil else { return nil }
+            guard asset != nil || item.thumbnail != nil || item.image != nil || item.voiceDuration != nil else { return nil }
             return GalleryPhoto(saved: item, asset: asset)
         }
-        if let key, let assets = library.matches[key] {
-            result += assets.filter { !libraryContext.excluded.contains($0.localIdentifier) }.map { GalleryPhoto(asset: $0) }
+        let dates = ownerDays ?? day.sharedPhotoDays[key] ?? [day.date]
+        result = result.filter { RouteReviewDay.journalDay(for: $0.taken, on: dates, calendar: calendar) == day.date }
+        if let assets = library.matches[key] {
+            result += assets.filter { asset in
+                !libraryContext.excluded.contains(asset.localIdentifier) &&
+                    asset.creationDate.map { calendar.isDate($0, inSameDayAs: day.date) } == true
+            }.map { GalleryPhoto(asset: $0) }
         }
         return result.sorted { ($0.taken ?? $0.saved?.added ?? .distantPast) < ($1.taken ?? $1.saved?.added ?? .distantPast) }
     }
@@ -183,6 +188,8 @@ struct GalleryPhoto: Identifiable {
 }
 
 struct EntryPhotosView: View {
+    let day: RouteReviewDay
+    @Environment(\.calendar) private var calendar
     @Environment(\.dayPhotoActions) private var actions
     @Environment(\.dayLibrary) private var libraryContext
     let entry: RouteReviewEntry
@@ -192,7 +199,8 @@ struct EntryPhotosView: View {
     @State private var mapRequest: PhotoMapRequest?
 
     private var photos: [GalleryPhoto] {
-        GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: entry.memoryKey, libraryContext: libraryContext)
+        GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: libraryContext,
+                             on: day, calendar: calendar)
     }
 
     var body: some View {

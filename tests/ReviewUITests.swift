@@ -376,8 +376,13 @@ final class ReviewUITests: XCTestCase {
             XCTAssertLessThanOrEqual(photo.frame.width, 85)
             XCTAssertEqual(photo.frame.width, photo.frame.height, accuracy: 1)
             photo.tap()
-            app.buttons["照片选项"].tap()
-            app.buttons["移到其他记录"].tap()
+            let options = app.buttons["照片选项"]
+            let move = app.buttons["移到其他记录"]
+            XCTAssertTrue(app.buttons["添加语音留言"].waitForExistence(timeout: 5))
+            options.tap()
+            if !move.waitForExistence(timeout: 2) { options.tap() }
+            XCTAssertTrue(move.waitForExistence(timeout: 5))
+            move.tap()
             let target = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             XCTAssertTrue(target.waitForExistence(timeout: 5), app.debugDescription)
             target.tap()
@@ -494,6 +499,13 @@ final class ReviewUITests: XCTestCase {
                 let day = app.buttons.matching(identifier: "review-day").element(boundBy: historyIndex)
                 XCTAssertTrue(day.waitForExistence(timeout: 8))
                 day.tap()
+                XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "timeline-entry").firstMatch, in: app))
+                let thumbnail = app.buttons["查看照片"].firstMatch
+                if historyIndex == 1 {
+                    XCTAssertTrue(revealTimelineControl(thumbnail, in: app))
+                } else {
+                    XCTAssertFalse(thumbnail.exists)
+                }
             }
             app.buttons["open-journal"].tap()
             let share = app.buttons["分享日记"]

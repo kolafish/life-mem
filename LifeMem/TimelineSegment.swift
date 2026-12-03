@@ -62,6 +62,19 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
     var editableNoteKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
 
+    func observedPhotoBoundary(atStart: Bool) -> CLLocationCoordinate2D? {
+        if let stay {
+            guard stay.isCandidate != true else { return nil }
+            let time = atStart ? startedAt : endedAt
+            if let visit = observedVisits.first(where: { $0.observed(at: time) }) { return visit.coordinate }
+            if stay.isInferred == true {
+                return observedPauseSpans.contains { $0.contains(time) } ? stay.coordinate : nil
+            }
+            return stay.coverage.contains { $0.contains(time) } ? stay.coordinate : nil
+        }
+        return atStart ? segments.first?.firstCoordinate : segments.last?.lastCoordinate
+    }
+
     var timeline: [TimelineSegment] {
         if let stay { return [.stay(stay)] }
         return moves.map(TimelineSegment.move)
@@ -181,6 +194,7 @@ struct RouteReviewDay: Identifiable {
     var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
     var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
     var journalLayout: EarlierRouteLayout?
+    var sharedPhotoDays: [RouteMemoryKey: [Date]] = [:]
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
     var gapRows: [Int: [TimelineGap]] {
@@ -212,7 +226,7 @@ struct RouteReviewDay: Identifiable {
             let matches = row.journalParts.filter { !$0.memoryKeys.map(\.value).allSatisfy { !keys.contains($0) } }
             return matches.count == row.journalParts.count ? [row] : matches
         }
-        return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries), fullDay)
+        return entries.isEmpty ? nil : (RouteReviewDay(date: date, entries: entries, sharedPhotoDays: fullDay.sharedPhotoDays), fullDay)
     }
 
     enum PhotoPlacement: Equatable {
@@ -220,10 +234,26 @@ struct RouteReviewDay: Identifiable {
     }
 
     func placement(forPhotoAt time: Date, coordinate: CLLocationCoordinate2D?, in detail: RouteReviewDay?) -> PhotoPlacement {
-        guard let canonical = memoryKey(forPhotoAt: time, coordinate: coordinate) else {
+        func unmatched() -> PhotoPlacement {
             if let detail, !detail.entries.contains(where: { $0.startedAt <= time && time <= $0.endedAt }) { return .outsideDetail }
             return .pending
         }
+
+        let timed = entries.filter { $0.startedAt <= time && time <= $0.endedAt }
+        if timed.isEmpty {
+            guard let coordinate, CLLocationCoordinate2DIsValid(coordinate),
+                  let stay = borderingStay(forPhotoAt: time, coordinate: coordinate), let key = stay.memoryKey else {
+                return unmatched()
+            }
+            // The other side of the gap may belong to a different shard. The visible
+            // stay must still contain the same arrival or departure edge as the full day.
+            if let detail, !detail.entries.contains(where: { row in
+                row.memoryKey == key && row.stay != nil &&
+                    (time < stay.startedAt ? row.startedAt == stay.startedAt : row.endedAt == stay.endedAt)
+            }) { return .outsideDetail }
+            return .record(key)
+        }
+        guard let canonical = observedPhotoKey(at: time, coordinate: coordinate, entries: timed) else { return unmatched() }
         guard let detail else { return .record(canonical) }
         // A raw stop can be folded into a longer confirmed visit in the full day.
         guard let visible = detail.memoryKey(forPhotoAt: time, coordinate: coordinate) else { return .outsideDetail }
@@ -236,7 +266,30 @@ struct RouteReviewDay: Identifiable {
     }
 
     func memoryKey(forPhotoAt time: Date, coordinate: CLLocationCoordinate2D?) -> RouteMemoryKey? {
-        let timed = entries.filter { $0.startedAt <= time && time <= $0.endedAt }
+        guard case let .record(key) = placement(forPhotoAt: time, coordinate: coordinate, in: nil) else { return nil }
+        return key
+    }
+
+    private static let photoRadius: CLLocationDistance = 150
+
+    private func borderingStay(forPhotoAt time: Date, coordinate: CLLocationCoordinate2D) -> RouteReviewEntry? {
+        let window = LocationSampling.maximumGap
+        let before = entries.filter { $0.endedAt < time && time.timeIntervalSince($0.endedAt) <= window }
+        let after = entries.filter { $0.startedAt > time && $0.startedAt.timeIntervalSince(time) <= window }
+        guard let left = before.max(by: { $0.endedAt < $1.endedAt }),
+              let right = after.min(by: { $0.startedAt < $1.startedAt }),
+              before.filter({ $0.endedAt == left.endedAt }).count == 1,
+              after.filter({ $0.startedAt == right.startedAt }).count == 1,
+              (left.stay == nil) != (right.stay == nil),
+              let from = left.observedPhotoBoundary(atStart: false),
+              let to = right.observedPhotoBoundary(atStart: true),
+              from.location.distance(from: to.location) <= Self.photoRadius,
+              from.location.distance(from: coordinate.location) <= Self.photoRadius,
+              to.location.distance(from: coordinate.location) <= Self.photoRadius else { return nil }
+        return left.stay == nil ? right : left
+    }
+
+    private func observedPhotoKey(at time: Date, coordinate: CLLocationCoordinate2D?, entries timed: [RouteReviewEntry]) -> RouteMemoryKey? {
         if let coordinate, !CLLocationCoordinate2DIsValid(coordinate) { return nil }
 
         var stops = Set<RouteMemoryKey>()
@@ -246,7 +299,7 @@ struct RouteReviewDay: Identifiable {
             let observed = entry.observedVisits.first { $0.observed(at: time) }
             if let coordinate {
                 let position = observed?.coordinate ?? stay.coordinate
-                if coordinate.location.distance(from: position.location) <= 150 { stops.insert(key) }
+                if coordinate.location.distance(from: position.location) <= Self.photoRadius { stops.insert(key) }
             } else if (stay.isInferred == true && observed == nil) || stay.observedSpans?.contains(where: { $0.contains(time) }) == false {
                 needsLocation = true
             } else {
@@ -266,7 +319,7 @@ struct RouteReviewDay: Identifiable {
         }
         guard let candidate else { return nil }
         if let coordinate {
-            guard coordinate.location.distance(from: candidate.position.location) <= 150 else { return nil }
+            guard coordinate.location.distance(from: candidate.position.location) <= Self.photoRadius else { return nil }
         }
         return candidate.key
     }
@@ -325,16 +378,29 @@ struct RouteReviewDay: Identifiable {
         return result.isEmpty ? nil : result.joined(separator: " → ")
     }
 
+    // Build the index before a day is opened by itself or narrowed to one route shard.
+    static func indexingSharedPhotoDays(_ days: [Self]) -> [Self] {
+        let shared = photoDays(in: days).filter { $0.value.count > 1 }
+        return days.map { original in
+            var day = original
+            day.sharedPhotoDays = shared
+            return day
+        }
+    }
+
     // An observation can span several day pages. Keep each photo and its voice on one page.
     func journalAttachmentDays(in days: [Self]) -> [RouteMemoryKey: [Date]] {
-        let keys = Set(entries.flatMap(\.memoryKeys))
+        Self.photoDays(in: days, for: Set(entries.flatMap(\.memoryKeys)))
+    }
+
+    private static func photoDays(in days: [Self], for keys: Set<RouteMemoryKey>? = nil) -> [RouteMemoryKey: [Date]] {
         var result: [RouteMemoryKey: [Date]] = [:]
-        for day in days {
-            for key in Set(day.entries.flatMap(\.memoryKeys)) where keys.contains(key) {
+        for day in days.sorted(by: { $0.date < $1.date }) {
+            for key in Set(day.entries.flatMap(\.memoryKeys)) where keys?.contains(key) != false {
                 result[key, default: []].append(day.date)
             }
         }
-        return result.mapValues { $0.sorted() }
+        return result
     }
 
     static func journalDay(for taken: Date?, on dates: [Date], calendar: Calendar) -> Date? {

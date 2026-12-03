@@ -1464,6 +1464,42 @@ struct RouteChecks {
         precondition(atStop.photoDestinations(at: time).first?.memoryKey == stopKey)
         let twoStops = RouteReview(routes: [route, visit, neighbor], calendar: .current).days[0]
         precondition(twoStops.placement(forPhotoAt: time, coordinate: near, in: nil) == .pending)
+        // A geotag in the unsampled transition has to agree with both observed edges.
+        let approach = insertRoute(context: context, start: start.addingTimeInterval(-150),
+                                   samples: [(0, 0.0005, .walking, true), (40, 0.0002, .walking, false)])
+        let departure = insertRoute(context: context, start: start.addingTimeInterval(710),
+                                    samples: [(0, 0.0001, .walking, true), (40, 0.0005, .walking, false)])
+        try context.save()
+        let venueDay = RouteReview(routes: [approach, visit, departure], calendar: .current).days[0]
+        let venue = venueDay.entries.first { $0.stay != nil }!
+        let owner = venue.memoryKey!
+        let justBefore = start.addingTimeInterval(-50)
+        let justAfter = start.addingTimeInterval(650)
+        for instant in [justBefore, justAfter] {
+            precondition(venueDay.placement(forPhotoAt: instant, coordinate: near, in: nil) == .record(owner))
+            precondition(venueDay.placement(forPhotoAt: instant, coordinate: nil, in: nil) == .pending)
+            precondition(venueDay.placement(forPhotoAt: instant, coordinate: far, in: nil) == .pending)
+            let shard = RouteReviewDay(date: venueDay.date, entries: [venue])
+            precondition(venueDay.placement(forPhotoAt: instant, coordinate: near, in: shard) == .record(owner))
+        }
+        precondition(venueDay.memoryKey(forPhotoAt: start.addingTimeInterval(-12), coordinate: near) == nil)
+        let arriving = venueDay.entries.first { $0.kind == .trip }!
+        let onlyApproach = RouteReviewDay(date: venueDay.date, entries: [arriving])
+        precondition(venueDay.placement(forPhotoAt: justBefore, coordinate: near, in: onlyApproach) == .outsideDetail)
+        let onlyVenue = RouteReviewDay(date: venueDay.date, entries: [venue])
+        precondition(onlyVenue.memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
+        var uncertain = venue
+        uncertain.stay?.isCandidate = true
+        let otherVenue = twoStops.entries.first { $0.stay != nil && $0.memoryKey != owner }!
+        for rows in [[arriving, uncertain], [arriving, venue, otherVenue]] {
+            precondition(RouteReviewDay(date: venueDay.date, entries: rows).memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
+        }
+        let remoteApproach = insertRoute(context: context, start: approach.startedAt,
+                                         samples: [(0, 1, .walking, true), (40, 1.0002, .walking, false)])
+        try context.save()
+        let differentSites = RouteReview(routes: [remoteApproach, visit], calendar: .current).days[0]
+        precondition(differentSites.memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
+
         let later = insertRoute(context: context, start: start.addingTimeInterval(3600), samples: samples)
         try context.save()
         let allDay = RouteReviewCache().review(routes: [route, later], calendar: .current).days[0]
@@ -2112,6 +2148,7 @@ struct RouteChecks {
         precondition(keys.count == 2 && keys[0] == keys[1])
         let journalDates = departureDays[0].journalAttachmentDays(in: departureDays)[keys[0]]!
         precondition(journalDates == departureDays.map(\.date).sorted())
+        precondition(departureDays.allSatisfy { $0.sharedPhotoDays[keys[0]] == journalDates })
         precondition(RouteReviewDay.journalDay(for: midnight, on: journalDates, calendar: calendar) == journalDates.last)
         precondition(RouteReviewDay.journalDay(for: midnight.addingTimeInterval(-1), on: journalDates, calendar: calendar) == journalDates.first)
         precondition(RouteReviewDay.journalDay(for: nil, on: journalDates, calendar: calendar) == journalDates.first)
