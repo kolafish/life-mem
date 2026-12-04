@@ -4,6 +4,19 @@ import SwiftData
 
 @main
 struct RouteChecks {
+    private static func checkLocationSources() {
+        let sampler = LocationSampling(mode: .walking)
+        for simulated in [false, true] {
+            for accessory in [false, true] {
+                let source = CLLocationSourceInformation(softwareSimulationState: simulated, andExternalAccessoryState: accessory)
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0, horizontalAccuracy: 5,
+                                     verticalAccuracy: 5, course: 0, courseAccuracy: 1, speed: 0, speedAccuracy: 1,
+                                     timestamp: .now, sourceInfo: source)
+                precondition((sampler.assess(fix, after: nil, mode: .walking) != nil) == !simulated)
+            }
+        }
+    }
+
     @MainActor
     private static func checkAnchorProjection(context: ModelContext, start: Date) throws {
         let owner = insertRoute(context: context, start: start, samples: [
@@ -947,6 +960,7 @@ struct RouteChecks {
             try await ArchiveBenchmark.run()
             return
         }
+        checkLocationSources()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()
