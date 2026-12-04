@@ -678,10 +678,13 @@ enum SegmentBuilder {
                 let displacement = point.fix.distance(from: origin.fix)
                 guard seconds > 0, displacement / seconds <= LocationSampling.speedLimit,
                       displacement < point.fix.distance(from: detached.fix) else { return false }
-                if impossibleTransition(fixes[index - 1], point) { return true }
+                let previous = fixes[index - 1]
+                if impossibleTransition(previous, point) { return true }
                 // A sparse return edge may fit the outage speed limit even though the
                 // next fix confirms that the local trajectory resumed before another jump.
-                guard displacement <= max(2 * stayRadius, jumpDistance * 0.1), index + 1 < fixes.count else { return false }
+                let gap = point.timestamp.timeIntervalSince(previous.timestamp)
+                guard gap > LocationSampling.maximumGap, index + 1 < fixes.count,
+                      previous.fix.distance(from: point.fix) / gap > LocationSampling.speedLimit else { return false }
                 let next = fixes[index + 1]
                 let interval = next.timestamp.timeIntervalSince(point.timestamp)
                 return interval > 0 && interval <= maximumOpenObservationGap &&
@@ -728,8 +731,13 @@ enum SegmentBuilder {
                 }
             }
             previousObserved = point
-            // A hidden fix can still mark a real manual pause. Apply the run boundary above.
-            guard !excluding.contains(point.id), validGeometryFix(point) else { continue }
+            if excluding.contains(point.id) {
+                // Older routes could infer this boundary from the transition into and
+                // out of the bad run, even without a saved manual pause marker.
+                if !automatic, !run.isEmpty { runs.append(run); run = [] }
+                continue
+            }
+            guard validGeometryFix(point) else { continue }
             var accepted = point
             if let previous = run.last ?? runs.last?.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)

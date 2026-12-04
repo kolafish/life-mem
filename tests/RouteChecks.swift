@@ -623,6 +623,13 @@ struct RouteChecks {
         let manualLegs = archive([resumedManually]).days.flatMap(\.entries).filter { $0.kind == .trip }
         precondition(manualLegs.count == 2 && manualLegs.last?.memoryKeys.contains(resumedKey) == true)
         precondition((200...245).contains(manualLegs.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters }))
+        let legacyResume = resumedManually.points.first { $0.timestamp == start.addingTimeInterval(50) }!
+        legacyResume.startsNewSegment = false
+        legacyResume.startsRecordingRun = false
+        try context.save()
+        let legacyLegs = archive([resumedManually]).days.flatMap(\.entries).filter { $0.kind == .trip }
+        precondition(legacyLegs.count == 2 && legacyLegs.last?.memoryKeys.contains(resumedKey) == true)
+        precondition(legacyLegs.flatMap(\.moves).map(\.distanceMeters) == manualLegs.flatMap(\.moves).map(\.distanceMeters))
 
         for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
             let restarted = insertRoute(context: context, start: start, samples: [
@@ -1534,6 +1541,17 @@ struct RouteChecks {
         let sparseReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.2, 5), (200, 0.002, 5),
                                      (230, 0.003, 5), (260, 45, 5), (290, 0.004, 5)])
         precondition(SegmentBuilder.geometryOutliers(sparseReturn) == [2, 5])
+        let movingReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.2, 5), (200, 0.025, 5),
+                                     (230, 0.026, 5), (260, 45, 5), (290, 0.027, 5)])
+        precondition(SegmentBuilder.geometryOutliers(movingReturn) == [2, 5])
+        let continuousSamples = (0...10).map { index -> (Double, Double, Double) in
+            let seconds = Double(1 + index * 30)
+            let longitude = Double(10 - index) / 1_000
+            return (seconds, longitude, 5)
+        }
+        let continuousReturn = geometry([(0, 0, 5)] + continuousSamples)
+        precondition(SegmentBuilder.geometryOutliers(continuousReturn).isEmpty)
+        precondition(SegmentBuilder.automaticPoints(continuousReturn).map(\.id) == Array(1...11))
         let delayedJump = geometry([(0, 0, 5), (30, 45, 5), (1_780, 45, 5), (1_850, 0.5, 150),
                                     (1_900, 0.002, 5), (1_930, 0.0021, 5)])
         precondition(SegmentBuilder.geometryOutliers(delayedJump) == [1, 2])
