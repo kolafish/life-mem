@@ -127,7 +127,7 @@ struct LocationSampling {
     }
 
     func assess(_ location: CLLocation, after previous: CLLocation?, mode: TravelMode, previousMode: TravelMode? = nil) -> RouteStep? {
-        guard CLLocationCoordinate2DIsValid(location.coordinate),
+        guard Self.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
               location.horizontalAccuracy.isFinite,
               (0...maximumAccuracy).contains(location.horizontalAccuracy) else { return nil }
         guard let previous else { return .newSegment }
