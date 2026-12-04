@@ -174,7 +174,6 @@ private struct DailyJournal: View {
             } else { ProgressView() }
         }
         .task(id: file.url) { load() }
-        .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
             JournalEditor(day: day, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true), name: name) { value in
@@ -186,6 +185,7 @@ private struct DailyJournal: View {
             }
         }
         .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
+        .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
     }
 
 }

@@ -965,14 +965,13 @@ final class ReviewUITests: XCTestCase {
     func testGapOnlyDayCanShareJournal() {
         let app = launch(fixture: "auto-history-gap-only")
         app.tabBars.buttons["回顾"].tap()
-        let gapDate = Calendar.current.date(byAdding: .day, value: -2, to: .now)!
-        let dateLabels = [Locale.current, Locale(identifier: "zh_CN")].map {
-            gapDate.formatted(.dateTime.year().month().day().locale($0))
-        }
-        let journal = app.buttons.matching(identifier: "open-journal")
-            .matching(NSPredicate(format: "value IN %@", dateLabels)).firstMatch
-        scrollTo(journal, in: app)
-        XCTAssertTrue(journal.isHittable, app.debugDescription)
+        let gapDay = app.buttons.matching(identifier: "review-day")
+            .matching(NSPredicate(format: "label CONTAINS %@", ", 0 米")).firstMatch
+        scrollTo(gapDay, in: app)
+        XCTAssertTrue(gapDay.isHittable, app.debugDescription)
+        gapDay.press(forDuration: 1)
+        let journal = app.buttons["打开日记"]
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
         journal.tap()
         XCTAssertTrue(app.staticTexts["Garden · Walked there and back"].waitForExistence(timeout: 8))
         let share = app.buttons["分享日记"]
