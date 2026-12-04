@@ -44,7 +44,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     // Uses original observations, even when the photo owner is shared across drive legs.
     var journalKey: String
     var previousTripKey: String?
-    var previousVisitKey: String? = nil
+    var previousVisitKeys: Set<String> = []
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil

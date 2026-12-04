@@ -687,10 +687,11 @@ struct RouteReview {
                 let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
                                                                                       until: cutoff, site: site, accuracy: visit.horizontalAccuracy)
                 let radius = max(SegmentBuilder.stayRadius, visit.horizontalAccuracy)
-                let maximumEnd = min(cutoff ?? .distantFuture, visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption))
+                let latestObservation = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
+                let maximumEnd = min(cutoff ?? .distantFuture, latestObservation)
                 let center = site.location
-                let aroundArrival = ordered.drop(while: { $0.timestamp < visit.arrivalDate! }).prefix(while: { $0.timestamp <= maximumEnd })
-                for (before, after) in zip(aroundArrival, aroundArrival.dropFirst()) {
+                let aroundArrival = ordered.drop(while: { $0.timestamp < visit.arrivalDate! }).prefix(while: { $0.timestamp <= latestObservation })
+                for (before, after) in zip(aroundArrival, aroundArrival.dropFirst()) where before.timestamp < maximumEnd {
                     if after.timestamp.timeIntervalSince(before.timestamp) > SegmentBuilder.maximumOpenObservationGap,
                        before.fix.distance(from: center) <= radius + before.accuracy,
                        after.fix.distance(from: center) <= radius + after.accuracy {
@@ -800,13 +801,13 @@ struct RouteReview {
                 guard let original = closedByID[visit.id], visit.end != original.end else { return nil }
                 return visit.id
             })
-            let revisedStarts = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Date)? in
+            let revisedStarts = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Set<Date>)? in
                 guard let original = closedByID[visit.id], visit.start != original.start else { return nil }
                 let prior = (visitsBySession[sessionID] ?? []).filter {
                     $0.id != visit.id && $0.start < original.start && original.start < $0.end && $0.end < original.end &&
                         $0.coordinate.location.distance(from: original.coordinate.location) > SegmentBuilder.stayRadius
-                }.map(\.end).max()
-                return (visit.id, prior ?? original.start)
+                }.map(\.end)
+                return (visit.id, Set(prior + [original.start]))
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
@@ -845,22 +846,16 @@ struct RouteReview {
                     }.map(\.id)
                     let owner = existing?.owner ?? systemOwners.first ?? samples.first.flatMap { owners[$0.id] }
                     let systemID = owner.flatMap { id in evidence.systemIDs.first { visitSources[$0]?.id == id } }
-                    let revised = systemID.flatMap { revisedStarts[$0] }
-                    let raw = revised != nil ? systemID.flatMap { closedByID[$0]?.start } : nil
+                    let formerStarts = systemID.flatMap { revisedStarts[$0] } ?? []
+                    let formerKeys = owner.map { id in formerStarts.sorted().map { RouteMemoryKey(owner: id, start: $0) } } ?? []
                     let key = owner.map { id in
-                        if let raw {
-                            let untrimmed = RouteMemoryKey(owner: id, start: raw)
-                            if annotatedKeys.contains(untrimmed.value) { return untrimmed }
-                        }
-                        return RouteMemoryKey(owner: id, start: revised ?? evidence.start)
+                        let current = RouteMemoryKey(owner: id, start: evidence.start)
+                        if let annotated = formerKeys.first(where: { annotatedKeys.contains($0.value) }) { return annotated }
+                        return formerStarts.contains(evidence.start) ? current : formerKeys.first ?? current
                     }
-                    // A preceding overlapping visit may have been discarded as through traffic.
-                    // Accept either old start for the same system visit and matching workout interval.
-                    let previous = key.flatMap { selected -> String? in
-                        guard let raw, let revised, raw != revised else { return nil }
-                        let untrimmed = RouteMemoryKey(owner: selected.owner, start: raw).value
-                        return selected.value == untrimmed ? RouteMemoryKey(owner: selected.owner, start: revised).value : untrimmed
-                    }
+                    // Any overlapping visit may have supplied the old trim, depending on which
+                    // visits survived filtering. The key still belongs to this same system visit.
+                    let previous = Set(formerKeys.filter { $0 != key }.map { "visit/" + $0.value })
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
@@ -872,7 +867,7 @@ struct RouteReview {
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            previousVisitKey: previous, memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
+                            previousVisitKeys: previous, memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
                                 var clipped = original
                                 clipped.start = max(original.start, stay.startedAt)

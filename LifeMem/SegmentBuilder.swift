@@ -910,6 +910,7 @@ extension SegmentBuilder {
         var stationaryEvidence = false
         var stationaryFixes = 0
         var quietDuration: TimeInterval = 0
+        var quietStart: LocationPoint<ID>?
         var movingEdges = 0
         var best: LocationPoint<ID>?
         func finish() {
@@ -928,6 +929,7 @@ extension SegmentBuilder {
             stationaryEvidence = false
             stationaryFixes = 0
             quietDuration = 0
+            quietStart = nil
             movingEdges = 0
         }
         for point in points where point.timestamp >= arrival {
@@ -956,12 +958,16 @@ extension SegmentBuilder {
                 if point.accuracy < (best?.accuracy ?? .infinity) { best = point }
             }
             if let last, point.continuesObservation(after: last), !point.excludesPreviousDistance {
-                let displacement = point.fix.distance(from: last.fix)
-                if displacement <= max(4, point.accuracy + last.accuracy) {
-                    quietDuration += point.timestamp.timeIntervalSince(last.timestamp)
+                let reference = quietStart ?? last
+                if point.fix.distance(from: reference.fix) <= max(4, point.accuracy + reference.accuracy) {
+                    quietStart = reference
+                    quietDuration = max(quietDuration, point.timestamp.timeIntervalSince(reference.timestamp))
                 } else {
                     movingEdges += 1
+                    quietStart = point
                 }
+            } else {
+                quietStart = point
             }
             last = point
         }
@@ -976,7 +982,7 @@ extension SegmentBuilder {
         func boundary(at time: Date, arrival: Bool) -> Date? {
             let nearby = points.filter { abs($0.timestamp.timeIntervalSince(time)) <= window }
             let outward = arrival ? Array(nearby.reversed()) : nearby
-            func precedesBoundary(_ point: LocationPoint<ID>) -> Bool { arrival ? point.timestamp > time : point.timestamp < time }
+            func byBoundary(_ point: LocationPoint<ID>) -> Bool { arrival ? point.timestamp >= time : point.timestamp <= time }
             func continuous(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
                 let (before, after) = arrival ? (b, a) : (a, b)
                 return after.continuesObservation(after: before) && !after.excludesPreviousDistance
@@ -1000,8 +1006,8 @@ extension SegmentBuilder {
                     if offset > 0, distance > nearRadius + point.accuracy,
                        distance - originDistance > max(24, near.accuracy + point.accuracy) {
                         let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
-                        let returned = outward.dropFirst(index + offset + 2).prefix(while: precedesBoundary).contains {
-                            $0.fix.distance(from: center) <= stayRadius + $0.accuracy
+                        let returned = outward.dropFirst(index + offset + 2).prefix(while: byBoundary).contains {
+                            $0.fix.distance(from: near.fix) <= stayRadius + max(near.accuracy, $0.accuracy)
                         }
                         if !returned { crossings.append((near.timestamp, close)) }
                         break
@@ -1123,8 +1129,12 @@ extension SegmentBuilder {
                     b.continuesObservation(after: a) && a.fix.distance(from: b.fix) <= max(4, a.accuracy + b.accuracy)
                 }.reduce(0.0) { $0 + $1.1.timestamp.timeIntervalSince($1.0.timestamp) }
                 let walking = inside.filter { $0.mode == .walking }
-                let shortErrand = walking.first.map { first in
-                    walking.contains { $0.fix.distance(from: first.fix) >= max(30, $0.accuracy + first.accuracy) }
+                let site = original.coordinate.location
+                let parkingFix = inside.filter { $0.mode == .stationary }.min {
+                    $0.fix.distance(from: site) < $1.fix.distance(from: site)
+                }
+                let shortErrand = (parkingFix ?? walking.first).map { origin in
+                    walking.contains { $0.fix.distance(from: origin.fix) >= max(30, $0.accuracy + origin.accuracy) }
                 } ?? false
                 let traveledOnRoad = before.mode == .automotive || before.mode == .cycling
                 if moving.count >= 2, let first = inside.first, let last = inside.last,

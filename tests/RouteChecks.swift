@@ -619,6 +619,15 @@ struct RouteChecks {
         let unsupportedNight = archive([farFix], [open]).days
         precondition(unsupportedNight.flatMap(\.entries).compactMap(\.stay).isEmpty)
         precondition(unsupportedNight.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 21_600)
+        let endsDuringGap = route(0, [(0, 0, .stationary, true), (540, 0, .stationary, false), (7_740, 0, .walking, false),
+                                     (7_770, 0.0005, .walking, false), (7_800, 0.001, .walking, false)])
+        endsDuringGap.automaticSessionStart = start
+        let leftDuringGap = try RecordedVisit.receive(arrival: .distantPast, departure: start.addingTimeInterval(660), coordinate: near,
+                                                      accuracy: 8, receivedAt: start.addingTimeInterval(660), sessionStart: start, in: context)!
+        try context.save()
+        let ended = archive([endsDuringGap], [open, leftDuringGap]).days
+        precondition(ended.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_200)
+        precondition(ended.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [540])
 
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
