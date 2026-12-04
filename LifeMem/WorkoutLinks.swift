@@ -140,9 +140,9 @@ extension RouteReviewEntry {
         guard workoutTarget != nil,
               workoutTarget == key || previousTripKey.map({ "trip/" + $0 == key }) == true || previousVisitKeys.contains(key) else { return false }
         if startedAt <= range.start, endedAt >= range.end { return true }
-        // A previously selected interval can extend past a corrected edge of the same visit.
-        guard stay != nil, max(startedAt, range.start) < min(endedAt, range.end) else { return false }
-        return previousVisitSpans.contains { $0.start <= range.start && range.end <= $0.end }
+        // A manual link preserves the interval selected from the old card. Raw system
+        // visits cannot reconstruct it when GPS also contributed to the displayed stop.
+        return stay != nil && visitBoundaryWasCorrected && max(startedAt, range.start) < min(endedAt, range.end)
     }
 
     func workoutLink(during interval: DateInterval) -> WorkoutChoice.Link? {

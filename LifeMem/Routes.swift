@@ -961,13 +961,7 @@ struct RouteReview {
                     let aliases = Set(formerKeys + [current].compactMap { $0 }).filter { $0 != key }.sorted { $0.value < $1.value }
                     let previous = Set(aliases.map { "visit/" + $0.value })
                     let additional = aliases.filter { annotatedKeys.contains($0.value) }
-                    let previousSpans = evidence.systemIDs.compactMap { closedByID[$0] }.map { original in
-                        return DateInterval(start: original.start, end: original.end)
-                    }.sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { spans, span in
-                        if let last = spans.last, span.start <= last.end {
-                            spans[spans.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
-                        } else { spans.append(span) }
-                    }
+                    let correctedBoundary = !formerStarts.isEmpty || system.contains { $0.start < window.start || window.end < $0.end }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
@@ -979,7 +973,7 @@ struct RouteReview {
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            previousVisitKeys: previous, previousVisitSpans: previousSpans, memoryKey: key,
+                            previousVisitKeys: previous, visitBoundaryWasCorrected: correctedBoundary, memoryKey: key,
                             sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
                                 var clipped = original

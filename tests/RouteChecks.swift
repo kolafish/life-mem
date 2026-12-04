@@ -569,7 +569,9 @@ struct RouteChecks {
         precondition(row.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: start, end: end)))
         precondition(row.matchesWorkoutTarget("visit/" + current.value, during: DateInterval(start: start, end: end)))
         precondition(!row.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: start, duration: 20)))
-        precondition(!row.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: session, end: end)))
+        var uncorrected = row
+        uncorrected.visitBoundaryWasCorrected = false
+        precondition(!uncorrected.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: session, end: end)))
         precondition(!row.matchesWorkoutTarget("visit/other", during: DateInterval(start: start, end: end)))
 
         let nextEnd = start.addingTimeInterval(1_800)
@@ -591,6 +593,22 @@ struct RouteChecks {
             .first { $0.stay != nil }!
         let chosen = DateInterval(start: start.addingTimeInterval(1_050), end: end)
         precondition(merged.endedAt == currentEnd && merged.matchesWorkoutTarget(merged.workoutTarget!, during: chosen))
+
+        let separated = try RecordedVisit.receive(arrival: start.addingTimeInterval(760), departure: end, coordinate: site, accuracy: 5,
+                                                 receivedAt: end, sessionStart: session, in: context)!
+        let formerlyMerged = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        let afterCorrection = RouteReview(archive: [route], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        precondition(formerlyMerged.startedAt == start && formerlyMerged.endedAt == end && afterCorrection.startedAt == currentStart)
+        precondition(afterCorrection.matchesWorkoutTarget(formerlyMerged.workoutTarget!, during: DateInterval(start: start, end: end)))
+
+        var formerWithGPS = row
+        formerWithGPS.stay?.startedAt = start
+        formerWithGPS.stay?.endedAt = start.addingTimeInterval(1_800)
+        let previouslyPicked = DateInterval(start: start.addingTimeInterval(20), end: start.addingTimeInterval(1_400))
+        guard case let .entry(savedKey, savedRange) = formerWithGPS.workoutLink(during: previouslyPicked) else { preconditionFailure() }
+        precondition(savedRange == previouslyPicked && row.matchesWorkoutTarget(savedKey, during: savedRange))
     }
 
     @MainActor
