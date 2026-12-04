@@ -1043,21 +1043,33 @@ extension SegmentBuilder {
                 stays[$0].coordinate.location.distance(from: visit.coordinate.location) <= stayRadius + visit.accuracy
             }
             var cursor = visit.start
-            func addRemainder(from start: Date, to end: Date) {
+            var includeStart = true
+            func addRemainder(from start: Date, to end: Date, includeEnd: Bool) {
                 guard end.timeIntervalSince(start) >= minimumVisitDuration else { return }
-                let samples = points.filter { start <= $0.timestamp && $0.timestamp <= end &&
-                    (start == visit.start || $0.timestamp > start) && (end == visit.end || $0.timestamp < end) }
-                guard let first = samples.first, let last = samples.last else { return }
+                let samples = points.filter { point in
+                    (point.timestamp > start || includeStart && point.timestamp == start) &&
+                        (point.timestamp < end || includeEnd && point.timestamp == end) &&
+                        point.fix.distance(from: visit.coordinate.location) <= stayRadius + point.accuracy
+                }
+                guard let first = samples.first, let last = samples.last,
+                      last.timestamp.timeIntervalSince(first.timestamp) >= minimumVisitDuration else { return }
+                // A boundary observation can support both intervals. Use a fix owned by
+                // this remainder for its identity so it cannot reuse an adjacent stop's ID.
+                guard let owned = samples.first(where: { (start == visit.start || $0.timestamp > start) &&
+                    (end == visit.end || $0.timestamp < end) }) else { return }
+                let id = overlapping.isEmpty ? visit.id : owned.id
                 eligible.append(stays.count)
-                stays.append(.init(id: overlapping.isEmpty ? visit.id : first.id, start: start, end: end,
+                stays.append(.init(id: id, start: first.timestamp, end: last.timestamp,
                                    coordinate: visit.coordinate, pointIDs: [first.id, last.id]))
             }
             for index in overlapping {
                 let next = stays[index]
-                addRemainder(from: cursor, to: next.start)
+                let sameSite = next.coordinate.location.distance(from: visit.coordinate.location) <= stayRadius + visit.accuracy
+                addRemainder(from: cursor, to: next.start, includeEnd: sameSite)
                 cursor = max(cursor, next.end)
+                includeStart = sameSite
             }
-            addRemainder(from: cursor, to: visit.end)
+            addRemainder(from: cursor, to: visit.end, includeEnd: true)
             // Keep the arrival on the previously edited interval. With no edit, the first
             // observed site remains the owner even when a later site gathers more samples.
             let primary = eligible.sorted { a, b in

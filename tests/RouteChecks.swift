@@ -503,6 +503,39 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkRevisedArrivalDeparture(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = box.mainContext
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let session = start.addingTimeInterval(-60)
+        let route = insertRoute(context: ctx, start: start, samples: (0...25).map { minute in
+            (Double(minute * 60), minute.isMultiple(of: 2) ? -0.00022 : 0.00022, .walking, minute == 0)
+        })
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let open = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                            receivedAt: start, sessionStart: session, in: ctx)!
+        let departure = start.addingTimeInterval(600)
+        let completed = try RecordedVisit.receive(arrival: start.addingTimeInterval(-10), departure: departure, coordinate: site,
+                                                 accuracy: 10, receivedAt: departure, sessionStart: session, in: ctx)!
+        precondition(open.id != completed.id)
+        let rows = RouteReview(archive: [route], visits: [open, completed], calendar: .current).days.flatMap(\.entries)
+        precondition(rows.compactMap(\.stay).allSatisfy { $0.endedAt <= departure })
+        precondition(rows.contains { $0.kind == .trip && $0.endedAt == start.addingTimeInterval(1500) })
+
+        // A completed visit at another site cuts the open interval across an outage.
+        // Only the last fix remains at the open site, so the time between the sites remains a gap.
+        let sparse = insertRoute(context: ctx, start: start, samples: [(0, -0.00049, .walking, true), (3600, 0.00049, .walking, true)])
+        sparse.isAutomatic = true
+        sparse.automaticSessionStart = session
+        let elsewhere = try RecordedVisit.receive(arrival: start.addingTimeInterval(-20), departure: start.addingTimeInterval(1200),
+            coordinate: .init(latitude: 0, longitude: 0.02), accuracy: 10, receivedAt: start.addingTimeInterval(1210), sessionStart: session, in: ctx)!
+        let gaps = RouteReview(archive: [sparse], visits: [open, elsewhere], calendar: .current).days
+        precondition(gaps.flatMap(\.entries).allSatisfy { $0.stay?.isCandidate != true })
+        precondition(gaps.flatMap(\.gaps).contains { $0.interval.duration == 2400 })
+    }
+
+    @MainActor
     private static func checkRestDriftEdges(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         var trips = AutomaticTrips(context: box.mainContext)
@@ -511,14 +544,15 @@ struct RouteChecks {
             let fix = location(longitude: meters / 111_320, at: start.addingTimeInterval(seconds), accuracy: 10)
             try trips.receive(fix, stationary: paused, receivedAt: fix.timestamp)
         }
-        func reopen(_ seconds: Double) throws -> (Double, Double) {
+        func reopen(_ seconds: Double) throws -> (Double, Double, RouteReviewEntry?) {
             let ctx = ModelContext(box)
             trips = AutomaticTrips(context: ctx)
             trips.sessionStart = start
             try trips.restore(now: start.addingTimeInterval(seconds))
             let route = trips.route!
             let review = RouteReview(archive: [route], visits: [], calendar: .current)
-            return (route.distanceMeters, review.days.reduce(0) { $0 + $1.movingDistanceMeters })
+            return (route.distanceMeters, review.days.reduce(0) { $0 + $1.movingDistanceMeters },
+                    review.days.flatMap(\.entries).first { $0.kind == .trip })
         }
         try send(0, 0)
         try send(30, 0, paused: true)
@@ -530,6 +564,9 @@ struct RouteChecks {
         try send(730, 100)
         let departed = try reopen(740)
         precondition(trips.showsMovement && departed.0 > 100 && abs(departed.0 - departed.1) < 0.01)
+        precondition(departed.2?.startedAt == start.addingTimeInterval(710))
+        let originalKey = RouteMemoryKey(owner: trips.route!.id, start: start.addingTimeInterval(630))
+        precondition(departed.2?.memoryKey == originalKey)
     }
 
     @MainActor
@@ -1170,6 +1207,7 @@ struct RouteChecks {
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
         try checkRestDriftEdges(at: start)
+        try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
         try await checkArchiveReader(at: start)
         try checkAnchorProjection(context: context, start: start)

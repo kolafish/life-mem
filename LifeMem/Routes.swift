@@ -661,7 +661,7 @@ struct RouteReview {
                 let next = arrivals.dropFirst(index + 1).first?.arrivalDate
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
                 let departure = rawVisits.compactMap { event -> Date? in
-                    guard event.arrivalDate == nil, let end = event.departureDate, end > visit.arrivalDate!,
+                    guard let end = event.departureDate, end > visit.arrivalDate!,
                           (0...SegmentBuilder.stayRadius).contains(event.horizontalAccuracy) else { return nil }
                     let distance = CLLocation(latitude: event.latitude, longitude: event.longitude).distance(from: site.location)
                     return distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) ? end : nil
@@ -835,8 +835,12 @@ struct RouteReview {
                     let segments = SegmentBuilder.group(sortedPoints: samples, inferModes: true,
                                                         leadingStayPoint: leading?.point, trailingStayPoint: trailing?.point)
                     let key = RouteMemoryKey(owner: owner, start: first.timestamp)
-                    for (date, pieces) in SegmentBuilder.project(segments, by: calendar) {
-                        let moving = pieces.contains { $0.distanceMeters > 0 }
+                    let excludedEdges = Set(samples.lazy.filter(\.excludesPreviousDistance).map(\.id))
+                    for (date, observedPieces) in SegmentBuilder.project(segments, by: calendar) {
+                        let moving = observedPieces.contains { $0.distanceMeters > 0 }
+                        // Keep the storage key above. A departure begins with its measured edge
+                        // when earlier segments on that day consist solely of rejected drift.
+                        let pieces = moving ? Array(observedPieces.drop { $0.distanceMeters == 0 && excludedEdges.contains($0.id) }) : observedPieces
                         let departure = leading.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         let arrival = trailing.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         var endpoints = Self.endpoints(in: pieces, previousVisit: departure?.stay.coordinate, nextVisit: arrival?.stay.coordinate)
