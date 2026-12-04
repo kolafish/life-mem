@@ -3211,7 +3211,7 @@ struct RouteChecks {
         let searchReader = ModelContext(store)
         let oldMatches = try MemorySearch.read(term: "旧行程", filter: .all, in: searchReader)
         let search = MemorySearch.results(term: "旧行程", filter: .all, content: oldMatches, days: [coexist], calendar: calendar)
-        precondition(search.count == 1 && search[0].entry.memoryKey == oldKey && search[0].fullPhotoDay != nil)
+        precondition(search.count == 1 && search[0].entry?.memoryKey == oldKey && search[0].fullPhotoDay != nil)
         let oldPhoto = try oldKey.memory(in: context).photos?.first
         let newText = try indoorKey.memory(in: context).text
         precondition(oldPhoto?.voiceTranscript == "旧日记的语音" && newText == "新停留的留言")
@@ -3765,6 +3765,11 @@ struct RouteChecks {
         let account = GapAccount(place: " 测试花园 ", details: "步行前往，停留后原路返回")
         try account.save(for: gap, replacing: GapAccount(), in: container)
         let repeatDay = projectedDay()
+        for term in ["测试花园", "原路返回"] {
+            let content = try MemorySearch.read(term: term, filter: .all, in: ModelContext(container))
+            let results = MemorySearch.results(term: term, filter: .all, content: content, days: [repeatDay], calendar: .current)
+            precondition(results.contains { $0.gap?.key == gap.key && $0.snippet.contains(term) })
+        }
         let reloaded = try DayMemories.load(keys: DayMemories.keys(for: repeatDay), in: container)
         precondition(GapAccount(reloaded.notes[repeatDay.gaps.first!.key.value]) == account)
         precondition(repeatDay.movingDistanceMeters == day.movingDistanceMeters && repeatDay.movingDuration == day.movingDuration)

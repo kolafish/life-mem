@@ -299,6 +299,7 @@ struct PendingPhotoPicker: View {
         do {
             try key.update(in: context.container) { memory, writer in
                 let photo = try memory.attachment(for: asset.localIdentifier, in: writer)
+                photo.retainLocation(asset.location?.coordinate)
                 if photo.taken == nil { photo.taken = asset.creationDate }
                 photo.hidden = false
             }

@@ -47,7 +47,7 @@ struct TimelineGapRow: View {
     }
 }
 
-private struct GapAccountEditor: View {
+struct GapAccountEditor: View {
     let gap: TimelineGap
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context

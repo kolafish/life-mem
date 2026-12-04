@@ -59,6 +59,12 @@ struct JournalPaper: View {
                     }
                 }.padding(.bottom, 22)
 
+                ForEach(layout.gapNotes) { note in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("手动补记 · " + note.time).font(.caption).foregroundStyle(.secondary)
+                        Text(note.words)
+                    }.padding(.bottom, 12)
+                }
                 ForEach(Array(layout.sections.enumerated()), id: \.element.id) { index, section in
                     ForEach(independent.filter { $0.interval.start < section.entry.startedAt &&
                         (index == 0 || $0.interval.start >= layout.sections[index - 1].entry.startedAt) }) { item in

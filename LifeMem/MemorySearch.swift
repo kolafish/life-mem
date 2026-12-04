@@ -10,18 +10,20 @@ enum MemorySearchFilter: String, CaseIterable {
 struct MemorySearchResult: Identifiable, Hashable {
     struct ID: Hashable {
         let day: Date
-        let entry: RouteReviewEntry.ID
+        let entry: RouteReviewEntry.ID?
         let storageKey: String
         let legacy: Bool
     }
 
     let day: RouteReviewDay
-    let entry: RouteReviewEntry
+    let entry: RouteReviewEntry?
+    var gap: TimelineGap? = nil
+    var start: Date { gap?.interval.start ?? entry?.startedAt ?? day.date }
     let fullPhotoDay: RouteReviewDay?
     let storageKey: String
     let snippet: String
 
-    var id: ID { ID(day: day.date, entry: entry.id, storageKey: storageKey, legacy: fullPhotoDay != nil) }
+    var id: ID { ID(day: day.date, entry: entry?.id, storageKey: storageKey, legacy: fullPhotoDay != nil) }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -55,11 +57,11 @@ enum MemorySearch {
     static func read(term: String, filter: MemorySearchFilter, in context: ModelContext) throws -> MemorySearchContent {
         let notes: [RouteMemory]
         if term.isEmpty {
-            notes = filter == .all ? try context.fetch(FetchDescriptor(predicate: #Predicate { !$0.text.isEmpty })) : []
+            notes = filter == .all ? try context.fetch(FetchDescriptor(predicate: #Predicate { !$0.text.isEmpty || $0.gapPlaceName != nil })) : []
         } else {
-            notes = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.text.localizedStandardContains(term) }))
+            notes = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.text.localizedStandardContains(term) || ($0.gapPlaceName.flatMap { $0.localizedStandardContains(term) } ?? false) }))
         }
-        let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, $0.text) })
+        let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, [$0.gapPlaceName, $0.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")) })
         let keys = Array(noteText.keys)
         let voiceOnly = filter == .voice
         let predicate: Predicate<MemoryPhoto>
@@ -144,11 +146,21 @@ enum MemorySearch {
                                                   fullPhotoDay: destination.fullPhotoDay, storageKey: key, snippet: excerpt(content, term: term)))
             }
         }
+        if filter == .all {
+            var seen = Set<RouteMemoryKey>()
+            for day in days.sorted(by: { $0.date < $1.date }) {
+                for gap in day.gaps where seen.insert(gap.key).inserted {
+                    if let text = noteText[gap.key.value], !text.isEmpty {
+                        results.append(.init(day: day, entry: nil, gap: gap, fullPhotoDay: nil,
+                                             storageKey: gap.key.value, snippet: excerpt(text, term: term)))
+                    }
+                }
+            }
+        }
         return results.sorted {
             if $0.day.date != $1.day.date { return $0.day.date > $1.day.date }
-            if $0.entry.startedAt != $1.entry.startedAt { return $0.entry.startedAt < $1.entry.startedAt }
-            if $0.entry.journalKey == $1.entry.journalKey { return $0.storageKey < $1.storageKey }
-            return $0.entry.journalKey < $1.entry.journalKey
+            if $0.start != $1.start { return $0.start < $1.start }
+            return ($0.entry?.journalKey ?? "", $0.storageKey) < ($1.entry?.journalKey ?? "", $1.storageKey)
         }
     }
 

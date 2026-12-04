@@ -67,6 +67,12 @@ struct JournalMetric: Sendable {
 
 // Both editions resolve the same selected material before deciding its visual weight.
 struct JournalLayout {
+    struct GapNote: Identifiable {
+        let id: RouteMemoryKey
+        let time: String
+        let words: String
+    }
+    let gapNotes: [GapNote]
     let sections: [JournalSection]
     let routeMetrics: [JournalMetric]
     let mediaMetrics: [JournalMetric]
@@ -81,6 +87,12 @@ struct JournalLayout {
         self.calendar = calendar
         date = picked.date
         coverTitle = title.isEmpty ? Self.dateTitle(picked.date, calendar: calendar) : title
+        gapNotes = picked.gaps.compactMap { gap in
+            let account = GapAccount(memories.notes[gap.key.value])
+            guard !account.isEmpty else { return nil }
+            return GapNote(id: gap.key, time: Self.time(gap.interval.start, gap.interval.end, day: picked.date, calendar: calendar),
+                           words: [account.place, account.details].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
         let placement = JournalMediaPlacement(day: source, picked: picked, calendar: calendar)
         func named(_ coordinate: CLLocationCoordinate2D) -> String? { resolver.label(near: coordinate, names: names) }
 
@@ -165,7 +177,7 @@ struct JournalLayout {
                   (0...120).contains(stay.startedAt.timeIntervalSince(previous.entry.endedAt)) else { continue }
             let arrival = previous.photos.filter { item in
                 guard let taken = item.photo.taken, previous.entry.startedAt <= taken, taken <= previous.entry.endedAt,
-                      (0...120).contains(stay.startedAt.timeIntervalSince(taken)) else { return false }
+                      (0...(item.photo.coordinate == nil ? 120 : 300)).contains(stay.startedAt.timeIntervalSince(taken)) else { return false }
                 return item.photo.coordinate.map { $0.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius } ?? true
             }
             let ids = Set(arrival.map(\.id))

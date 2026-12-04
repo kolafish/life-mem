@@ -276,6 +276,20 @@ struct RouteReviewDay: Identifiable {
             }) { return .outsideDetail }
             return .record(key)
         }
+        if timed.count == 1, let trip = timed.first, trip.kind == .trip,
+           let coordinate, CLLocationCoordinate2DIsValid(coordinate),
+           let index = entries.firstIndex(where: { $0.id == trip.id }), entries.indices.contains(index + 1) {
+            let arrival = entries[index + 1]
+            if let stay = arrival.stay, stay.isCandidate != true, let key = arrival.memoryKey,
+               (0...LocationSampling.maximumGap).contains(stay.startedAt.timeIntervalSince(trip.endedAt)),
+               (0...300).contains(stay.startedAt.timeIntervalSince(time)),
+               let endpoint = trip.endpoints?.end, endpoint.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
+               coordinate.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
+               trip.segments.contains(where: { $0.coordinate(at: time).map { $0.location.distance(from: coordinate.location) <= SegmentBuilder.stayRadius } == true }) {
+                if let detail, !detail.entries.contains(where: { $0.memoryKey == key && $0.startedAt == stay.startedAt }) { return .outsideDetail }
+                return .record(key)
+            }
+        }
         guard let canonical = observedPhotoKey(at: time, coordinate: coordinate, entries: timed) else { return unmatched() }
         guard let detail else { return .record(canonical) }
         // A raw stop can be folded into a longer confirmed visit in the full day.

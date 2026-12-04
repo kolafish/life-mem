@@ -148,6 +148,11 @@ actor JournalCards {
         y += inset
     }
 
+    func gapNote(_ note: JournalLayout.GapNote) throws {
+        try write("手动补记 · " + note.time, font: .systemFont(ofSize: 12), color: JournalPalette.accent)
+        try write(note.words, font: .systemFont(ofSize: 15))
+    }
+
     func entry(_ section: JournalSection) throws {
         if !continuous && section.weight() == .chapter && !drawings.isEmpty { try finishPage() }
         sectionTitle = section.title

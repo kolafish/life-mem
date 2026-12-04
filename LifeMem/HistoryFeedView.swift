@@ -41,10 +41,12 @@ struct RouteHistoryView: View {
             }
         }
         .navigationDestination(for: MemorySearchResult.self) { result in
-            if let full = result.fullPhotoDay {
-                RouteDayReviewView(day: result.day, focus: result.entry.id, fullPhotoDay: full)
+            if let gap = result.gap {
+                GapAccountEditor(gap: gap)
+            } else if let full = result.fullPhotoDay {
+                RouteDayReviewView(day: result.day, focus: result.entry?.id, fullPhotoDay: full)
                     .environment(\.currentRouteReview, nil)
-            } else { RouteDayReviewView(day: result.day, focus: result.entry.id) }
+            } else { RouteDayReviewView(day: result.day, focus: result.entry?.id) }
         }
     }
 }
