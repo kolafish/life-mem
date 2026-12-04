@@ -648,6 +648,7 @@ struct RouteReview {
         var decisions = manual.visitDecisions
         var coverage = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.gpsCoverage) })
         var gaps: [Date: [TimelineGap]] = [:]
+        var distinctOpenGapKeys: Set<RouteMemoryKey> = []
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
             let ordered = SegmentBuilder.automaticPoints(shards.flatMap { inputs[$0.id]!.points })
@@ -657,21 +658,25 @@ struct RouteReview {
             let shardIDs = Set(shards.map(\.id))
             var sessionVisits = visitsBySession[sessionID] ?? []
             let rawVisits = rawBySession[sessionID] ?? []
+            var openGaps: [DateInterval] = []
             let arrivals = rawVisits.filter { $0.arrivalDate != nil }
                 .sorted { $0.arrivalDate! < $1.arrivalDate! }
             for (index, visit) in arrivals.enumerated() where visit.departureDate == nil {
                 let next = arrivals.dropFirst(index + 1).first?.arrivalDate
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                let potential = SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
+                                                             until: next, site: site, accuracy: visit.horizontalAccuracy)
                 let departure = rawVisits.compactMap { event -> Date? in
                     guard let end = event.departureDate, end > visit.arrivalDate!,
                           (0...200).contains(event.horizontalAccuracy) else { return nil }
                     let departureSite = CLLocation(latitude: event.latitude, longitude: event.longitude)
-                    let distance = departureSite.distance(from: site.location)
-                    guard distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) else { return nil }
+                    let reference = potential.last(where: { $0.start < end })?.coordinate ?? site
+                    let distance = departureSite.distance(from: reference.location)
+                    guard distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy) + min(visit.horizontalAccuracy, 30) else { return nil }
                     if event.horizontalAccuracy > SegmentBuilder.stayRadius {
                         let corroborated = ordered.contains { point in
                             abs(point.timestamp.timeIntervalSince(end)) <= LocationSampling.maximumGap &&
-                                point.fix.distance(from: site.location) <= SegmentBuilder.stayRadius + point.accuracy &&
+                                point.fix.distance(from: reference.location) <= SegmentBuilder.stayRadius + point.accuracy &&
                                 point.fix.distance(from: departureSite) <= event.horizontalAccuracy + point.accuracy
                         }
                         guard corroborated else { return nil }
@@ -679,13 +684,17 @@ struct RouteReview {
                     return end
                 }.min()
                 let cutoff = [next, departure].compactMap { $0 }.min()
-                let windows = SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
-                                                         until: cutoff, site: site, accuracy: visit.horizontalAccuracy)
+                let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
+                                                                                      until: cutoff, site: site, accuracy: visit.horizontalAccuracy)
+                for (before, after) in zip(windows, windows.dropFirst()) {
+                    openGaps.append(DateInterval(start: before.end, end: after.start))
+                }
                 for (index, interval) in windows.enumerated() {
                     let id = index == 0 ? visit.persistentModelID : interval.id
                     visitSources[id] = visit
                     sessionVisits.append(.init(id: id, start: interval.start, end: interval.end,
-                                               coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy))
+                                               coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy,
+                                               openArrival: visit.persistentModelID))
                 }
             }
             let evidenceByID = Dictionary(uniqueKeysWithValues: sessionVisits.map { ($0.id, $0) })
@@ -785,10 +794,15 @@ struct RouteReview {
             })
             let revisedStarts = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Date)? in
                 guard let original = closedByID[visit.id], visit.start != original.start else { return nil }
-                return (visit.id, original.start)
+                let prior = (visitsBySession[sessionID] ?? []).filter {
+                    $0.id != visit.id && $0.start < original.start && original.start < $0.end && $0.end < original.end &&
+                        $0.coordinate.location.distance(from: original.coordinate.location) > SegmentBuilder.stayRadius
+                }.map(\.end).max()
+                return (visit.id, prior ?? original.start)
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
-                                                   keepsShortStay: keepsShortStay, savedOverlap: savedOverlap) { evidence, samples in
+                                                   keepsShortStay: keepsShortStay, recordedVisits: closedByID,
+                                                   savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
                 return true
@@ -860,7 +874,10 @@ struct RouteReview {
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
                         let edgeFix = connected ? fix : nil
-                        let reconciled = connected && site.systemIDs.contains { departure ? revisedEnds.contains($0) : revisedStarts[$0] != nil }
+                        let reconciled = connected && site.systemIDs.contains {
+                            guard let closed = closedByID[$0], closed.accuracy <= SegmentBuilder.stayRadius else { return false }
+                            return departure ? revisedEnds.contains($0) : revisedStarts[$0] != nil
+                        }
                         return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true, reconciled)
                     }
                     let leading = edge(at: index - 1, departure: true)
@@ -912,12 +929,15 @@ struct RouteReview {
             }
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
+            for gap in sessionGaps.values.joined() where openGaps.contains(where: { ($0.intersection(with: gap.interval)?.duration ?? 0) > 0 }) {
+                distinctOpenGapKeys.insert(gap.key)
+            }
             gaps.merge(sessionGaps, uniquingKeysWith: +)
         }
         let manualDays = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0) })
         let archivedLayout = archiveFallback ?? LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
         let projected = Set(rows.keys).union(gaps.keys).sorted(by: >).map { date in
-            let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
+            let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || distinctOpenGapKeys.contains($0.key) || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
             return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
                                   gaps: (manualDays[date]?.gaps ?? []) + dayGaps,
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],

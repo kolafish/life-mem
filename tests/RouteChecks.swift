@@ -596,6 +596,33 @@ struct RouteChecks {
             let report = RouteAnalytics(review: projected, range: date...date, calendar: .current, now: start.addingTimeInterval(3600), category: { _ in nil })
             precondition(report.sensorDuration == 240)
         }
+        let near = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let parkedTimes: [Double] = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540]
+        let pauseFixes: [Sample] = parkedTimes.flatMap { time in
+            [(time, 0, .stationary, time == 0), (time + 7_740, 0, .stationary, time == 0)]
+        }
+        let atSite = route(0, pauseFixes)
+        atSite.automaticSessionStart = start
+        let open = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: near,
+                                             accuracy: 16, receivedAt: start, sessionStart: start, in: context)!
+        try context.save()
+        let stayed = archive([atSite], [open]).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(stayed.count == 2 && stayed.allSatisfy { $0.endedAt.timeIntervalSince($0.startedAt) <= 540 })
+
+        let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
+                                  (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
+                                  (120, 0, .stationary, false), (150, 0, .stationary, false),
+                                  (180, 0.00054, .automotive, false), (210, 0.00108, .automotive, false),
+                                  (240, 0.00162, .automotive, false), (270, 0.00216, .automotive, false),
+                                  (300, 0.00270, .automotive, false)]
+        let drive = route(10_800, redLight)
+        drive.automaticSessionStart = drive.startedAt
+        let light = try RecordedVisit.receive(arrival: drive.startedAt.addingTimeInterval(30), departure: drive.startedAt.addingTimeInterval(270),
+                                              coordinate: near, accuracy: 5, receivedAt: drive.startedAt.addingTimeInterval(300),
+                                              sessionStart: drive.startedAt, in: context)!
+        try context.save()
+        precondition(archive([drive], [light]).days.flatMap(\.entries).map(\.kind) == [.trip])
+
         let a = route(300, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
         try context.save()
         let note = archive([a]).days[0].entries[0].memoryKey!
