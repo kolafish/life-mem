@@ -96,8 +96,12 @@ struct MapPlaceSuggestion: Codable {
         var areaNames = Set<String>()
         let areas = address.areasOfInterest.compactMap { localName($0) }.filter { areaNames.insert($0).inserted }
         let area = areas.count == 1 ? areas.first : nil
-        let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
-        let place = trustedPoint ?? street ?? landmarks.first?.name ?? area ?? district
+        let fallback = localName(address.detailed, formatted: true)
+            ?? (landmarks.isEmpty ? ordered.first?.name : nil)
+        let landmark = landmarks.first.flatMap { nearest in
+            landmarks.count == 1 || landmarks[1].distance - nearest.distance >= 12 ? nearest.name : nil
+        }
+        let place = trustedPoint ?? street ?? landmark ?? area ?? district
         let label = (place ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel), district.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
@@ -138,7 +142,8 @@ final class PlaceResolver {
     private static let prefetchPreference = "prefetchPlaceNames"
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
-    private static let mainlandLookupVersion = 4
+    private static let mainlandLookupVersion = 3
+    private static let rankingVersion = 1
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -150,10 +155,12 @@ final class PlaceResolver {
     struct LookupResponse {
         let suggestion: MapPlaceSuggestion?
         let shouldBackOff: Bool
+        let isPartial: Bool
 
-        init(_ suggestion: MapPlaceSuggestion?, shouldBackOff: Bool = false) {
+        init(_ suggestion: MapPlaceSuggestion?, shouldBackOff: Bool = false, isPartial: Bool = false) {
             self.suggestion = suggestion
             self.shouldBackOff = shouldBackOff
+            self.isPartial = isPartial
         }
     }
 
@@ -162,6 +169,7 @@ final class PlaceResolver {
         let longitude: Double
         let suggestion: MapPlaceSuggestion
         let lookupVersion: Int?
+        let rankingVersion: Int?
 
         var location: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
     }
@@ -274,7 +282,8 @@ final class PlaceResolver {
     private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool) -> Int? {
         entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
             let entry = self.entries[index]
-            guard (entry.lookupVersion != version) == stale else { return nil }
+            let fresh = entry.lookupVersion == version && entry.rankingVersion == Self.rankingVersion
+            guard fresh != stale else { return nil }
             let distance = entry.location.distance(from: location)
             guard distance <= Self.cacheRadius,
                   Self.lookupVersion(for: entry.location.coordinate, projection: self.projection) == version else { return nil }
@@ -441,10 +450,13 @@ final class PlaceResolver {
         let staleIndex = cacheIndex(near: current.location, version: lookupVersion, stale: true)
         // A partial response during a Maps error can complement an empty cache.
         // Keep a previous result while waiting for a complete refresh.
-        if result.shouldBackOff, staleIndex != nil { return .completed(nil) }
+        let partial = result.isPartial || result.shouldBackOff
+        if partial, staleIndex != nil { return .completed(nil) }
         let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
-                              suggestion: suggestion, lookupVersion: lookupVersion)
-        if let staleIndex {
+                              suggestion: suggestion, lookupVersion: lookupVersion,
+                              rankingVersion: partial ? nil : Self.rankingVersion)
+        if let staleIndex, entries[staleIndex].latitude == coordinate.latitude,
+           entries[staleIndex].longitude == coordinate.longitude {
             entries[staleIndex] = refreshed
         } else {
             entries.append(refreshed)
@@ -504,7 +516,7 @@ final class PlaceResolver {
         } catch is CancellationError {
             let partial = MapPlaceSuggestion.ranked(points: nearby, address: .init())
             guard !Task.isCancelled, partial.displayName != nil else { throw CancellationError() }
-            return LookupResponse(partial)
+            return LookupResponse(partial, isPartial: true)
         } catch let error as CLError where error.code == .geocodeFoundNoResult {
             address = nil
         } catch let error as MKError where error.code == .placemarkNotFound {
@@ -514,7 +526,7 @@ final class PlaceResolver {
             address = nil
         }
         let suggestion = MapPlaceSuggestion.ranked(points: nearby, address: address ?? .init())
-        if !suggestion.candidates.isEmpty { return LookupResponse(suggestion, shouldBackOff: lookupError != nil) }
+        if !suggestion.candidates.isEmpty { return LookupResponse(suggestion, shouldBackOff: lookupError != nil, isPartial: lookupError != nil) }
         if let lookupError { throw lookupError }
         return LookupResponse(nil)
     }

@@ -2817,6 +2817,11 @@ struct RouteChecks {
         precondition(district.displayName == "城市购物中心附近" && district.candidates.contains("测试街区附近"))
         let ambiguousDistrict = MapPlaceSuggestion.ranked(points: [], address: .init(district: "测试街区", areasOfInterest: ["测试山", "测试公园"]))
         precondition(ambiguousDistrict.displayName == "测试街区附近" && ambiguousDistrict.candidates.contains("测试山附近"))
+        let equalLandmarks = [Point(name: "测试公园", distance: 120, isLandmark: true),
+                              Point(name: "测试山", distance: 120, isLandmark: true)]
+        let broadName = MapPlaceSuggestion.ranked(points: equalLandmarks, address: .init(district: "测试街区"))
+        precondition(broadName.displayName == "测试街区附近" && broadName.candidates.count == 3)
+        precondition(MapPlaceSuggestion.ranked(points: equalLandmarks, address: .init()).displayName == nil)
         let empty = MapPlaceSuggestion.ranked(points: [outside], address: .init())
         precondition(empty.displayName == nil && empty.candidates.isEmpty)
 
@@ -2971,6 +2976,9 @@ struct RouteChecks {
             _ = await legacy.resolve(near: coordinate, automatic: false)
         }
         precondition(legacy.label(near: mainland, names: names) == "偏移地址附近")
+        var oldEntries = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [[String: Any]]
+        for index in oldEntries.indices { oldEntries[index].removeValue(forKey: "rankingVersion") }
+        try JSONSerialization.data(withJSONObject: oldEntries).write(to: file)
         try names.save("手动保存的地名", category: .home, for: named)
 
         let projection = RouteMapProjection(coverageURL: URL(fileURLWithPath: "LifeMem/AMapMainlandCoverage.json"))
@@ -2985,7 +2993,10 @@ struct RouteChecks {
         let partial = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
             .init(.ranked(points: [], address: .init(city: "临时城市")), shouldBackOff: true)
         }
-        for unavailable in [offline, partial] {
+        let cancelledAfterPOI = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            .init(.ranked(points: [], address: .init(street: "取消后仅返回的商户")), isPartial: true)
+        }
+        for unavailable in [offline, partial, cancelledAfterPOI] {
             let suggestion = await unavailable.resolve(near: mainland, automatic: false)
             precondition(suggestion?.displayName == "偏移地址附近")
             precondition(unavailable.cached(near: named)?.displayName == "偏移地址附近")
@@ -3028,6 +3039,13 @@ struct RouteChecks {
         precondition(saved?.displayName == "合成街道附近")
         precondition(reopened.label(near: abroad, names: names) == "海外街道附近")
         precondition(reopened.label(near: named, names: names) == "手动保存的地名")
+        let north = CLLocationCoordinate2D(latitude: abroad.latitude + 0.00018, longitude: abroad.longitude)
+        let south = CLLocationCoordinate2D(latitude: abroad.latitude - 0.00018, longitude: abroad.longitude)
+        let refreshed = await resolver.resolve(near: north, automatic: false)
+        precondition(refreshed?.displayName == "合成街道附近" && queries.count == 4)
+        let final = PlaceResolver(file: file, defaults: defaults, projection: projection)
+        precondition(final.cached(near: north)?.displayName == "合成街道附近")
+        precondition(final.cached(near: south)?.displayName == "海外街道附近")
     }
 
     @MainActor
