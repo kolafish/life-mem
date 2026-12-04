@@ -686,8 +686,16 @@ struct RouteReview {
                 let cutoff = [next, departure].compactMap { $0 }.min()
                 let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
                                                                                       until: cutoff, site: site, accuracy: visit.horizontalAccuracy)
-                for (before, after) in zip(windows, windows.dropFirst()) {
-                    openGaps.append(DateInterval(start: before.end, end: after.start))
+                let radius = max(SegmentBuilder.stayRadius, visit.horizontalAccuracy)
+                let maximumEnd = min(cutoff ?? .distantFuture, visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption))
+                let center = site.location
+                let aroundArrival = ordered.drop(while: { $0.timestamp < visit.arrivalDate! }).prefix(while: { $0.timestamp <= maximumEnd })
+                for (before, after) in zip(aroundArrival, aroundArrival.dropFirst()) {
+                    if after.timestamp.timeIntervalSince(before.timestamp) > SegmentBuilder.maximumOpenObservationGap,
+                       before.fix.distance(from: center) <= radius + before.accuracy,
+                       after.fix.distance(from: center) <= radius + after.accuracy {
+                        openGaps.append(DateInterval(start: before.timestamp, end: after.timestamp))
+                    }
                 }
                 for (index, interval) in windows.enumerated() {
                     let id = index == 0 ? visit.persistentModelID : interval.id
@@ -802,6 +810,7 @@ struct RouteReview {
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
+                                                   unsupportedOpenGaps: openGaps,
                                                    savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
@@ -835,9 +844,22 @@ struct RouteReview {
                         return $0.id.uuidString < $1.id.uuidString
                     }.map(\.id)
                     let owner = existing?.owner ?? systemOwners.first ?? samples.first.flatMap { owners[$0.id] }
+                    let systemID = owner.flatMap { id in evidence.systemIDs.first { visitSources[$0]?.id == id } }
+                    let revised = systemID.flatMap { revisedStarts[$0] }
+                    let raw = revised != nil ? systemID.flatMap { closedByID[$0]?.start } : nil
                     let key = owner.map { id in
-                        let original = evidence.systemIDs.first { visitSources[$0]?.id == id }.flatMap { revisedStarts[$0] }
-                        return RouteMemoryKey(owner: id, start: original ?? evidence.start)
+                        if let raw {
+                            let untrimmed = RouteMemoryKey(owner: id, start: raw)
+                            if annotatedKeys.contains(untrimmed.value) { return untrimmed }
+                        }
+                        return RouteMemoryKey(owner: id, start: revised ?? evidence.start)
+                    }
+                    // A preceding overlapping visit may have been discarded as through traffic.
+                    // Accept either old start for the same system visit and matching workout interval.
+                    let previous = key.flatMap { selected -> String? in
+                        guard let raw, let revised, raw != revised else { return nil }
+                        let untrimmed = RouteMemoryKey(owner: selected.owner, start: raw).value
+                        return selected.value == untrimmed ? RouteMemoryKey(owner: selected.owner, start: revised).value : untrimmed
                     }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
@@ -850,7 +872,7 @@ struct RouteReview {
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
+                            previousVisitKey: previous, memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
                                 var clipped = original
                                 clipped.start = max(original.start, stay.startedAt)

@@ -608,6 +608,17 @@ struct RouteChecks {
         try context.save()
         let stayed = archive([atSite], [open]).days.flatMap(\.entries).compactMap(\.stay)
         precondition(stayed.count == 2 && stayed.allSatisfy { $0.endedAt.timeIntervalSince($0.startedAt) <= 540 })
+        let partial = route(0, [0.0, 540, 4_140, 7_740, 8_280].map { ($0, 0, .stationary, $0 == 0) })
+        partial.automaticSessionStart = start
+        let farFix = route(0, [(0, 0, .stationary, true), (21_600, 0, .stationary, false), (21_630, 0.001, .walking, false)])
+        farFix.automaticSessionStart = start
+        try context.save()
+        let sparseWindows = archive([partial], [open]).days
+        precondition(sparseWindows.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_200)
+        precondition(sparseWindows.flatMap(\.entries).compactMap(\.stay).count == 2)
+        let unsupportedNight = archive([farFix], [open]).days
+        precondition(unsupportedNight.flatMap(\.entries).compactMap(\.stay).isEmpty)
+        precondition(unsupportedNight.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 21_600)
 
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
