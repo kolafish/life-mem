@@ -13,9 +13,11 @@ struct MapPlaceSuggestion: Codable {
 
     struct Address {
         var street: String?
+        var formattedStreet: String?
         var district: String?
         var city: String?
         var cityContext: String?
+        var shortCityContext: String?
         var detailed: String?
     }
 
@@ -52,9 +54,11 @@ struct MapPlaceSuggestion: Codable {
             trustedPoint = nil
         }
         let city = usableName(address.city)
-        func localName(_ raw: String?) -> String? {
-            guard var name = usableName(raw), name != city, name != usableName(address.cityContext) else { return nil }
-            if let city, name.hasPrefix(city + " ") {
+        func localName(_ raw: String?, formatted: Bool = false) -> String? {
+            guard var name = usableName(raw), name != city, name != usableName(address.cityContext),
+                  name != usableName(address.shortCityContext) else { return nil }
+            guard formatted else { return name }
+            if let city, city.hasSuffix("市"), name.hasPrefix(city + " ") {
                 name = String(name.dropFirst(city.count)).trimmingCharacters(in: .whitespaces)
             }
             if let marker = name.lastIndex(where: { $0 == "（" || $0 == "(" }),
@@ -64,8 +68,8 @@ struct MapPlaceSuggestion: Codable {
             }
             return name
         }
-        let street = localName(address.street) ?? localName(address.district)
-        let fallback = localName(address.detailed) ?? ordered.first?.name
+        let street = localName(address.street) ?? localName(address.formattedStreet, formatted: true) ?? localName(address.district)
+        let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
         let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
@@ -487,10 +491,12 @@ final class PlaceResolver {
             guard let request = MKReverseGeocodingRequest(location: location),
                   let item = try await request.mapItems.first else { return nil }
             return .init(
-                street: item.placemark.thoroughfare ?? item.address?.shortAddress,
+                street: item.placemark.thoroughfare,
+                formattedStreet: item.address?.shortAddress,
                 district: item.placemark.subLocality,
                 city: item.addressRepresentations?.cityName,
                 cityContext: item.addressRepresentations?.cityWithContext,
+                shortCityContext: item.addressRepresentations?.cityWithContext(.short),
                 detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
             )
         } else {
