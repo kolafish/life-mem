@@ -3206,6 +3206,18 @@ struct RouteChecks {
                                                   ignore: { _, _ in false })
             precondition(episodes.contains { if case .stay = $0 { return true }; return false })
         }
+        // Motion callbacks can label a discarded indoor displacement as walking.
+        // Those edges agree on mode but supply no evidence of passing through the visit.
+        let drift = (0...6).map { i -> LocationPoint<Int> in
+            var point = fix(i * 30, i.isMultiple(of: 2) ? -15 : 15, .walking)
+            point.excludesPreviousDistance = i > 0
+            return point
+        }
+        let atHome = SegmentBuilder.StayEvidence(id: 1004, start: drift[1].timestamp, end: drift[5].timestamp,
+                                                 coordinate: near, inferred: false)
+        let retainedHome = SegmentBuilder.segment(cleaned: drift, visits: [atHome], events: [], keepsShortStay: { _ in false },
+                                                  ignore: { _, _ in false })
+        precondition(retainedHome.contains { if case .stay = $0 { return true }; return false })
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)
