@@ -546,9 +546,9 @@ struct RouteChecks {
         ])
         route.isAutomatic = true
         route.automaticSessionStart = session
-        let reported = start.addingTimeInterval(30)
+        let reported = start
         let end = start.addingTimeInterval(1_200)
-        let remote = CLLocationCoordinate2D(latitude: 0, longitude: 45)
+        let remote = CLLocationCoordinate2D(latitude: 0, longitude: 0.135)
         let system = try RecordedVisit.receive(arrival: reported, departure: end, coordinate: remote, accuracy: 5,
                                               receivedAt: end, sessionStart: session, in: context)!
         let trips = AutomaticTrips(context: context)
@@ -562,12 +562,24 @@ struct RouteChecks {
         precondition(systemOnly.days.flatMap(\.stays).count == 1)
         let storedCount = try context.fetchCount(FetchDescriptor<RecordedVisit>())
         precondition(storedCount == 1)
+
+        let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
+        let overnight = AutomaticTrips(context: context)
+        overnight.sessionStart = midnight.addingTimeInterval(-100)
+        for seconds in [-50.0, -20.0, 15.0] {
+            let time = midnight.addingTimeInterval(seconds)
+            let fix = location(longitude: seconds * 0.000005, at: time)
+            try overnight.receive(fix, stationary: false, receivedAt: time)
+        }
+        precondition(overnight.route?.startedAt == midnight.addingTimeInterval(15))
+        precondition(overnight.contradictsVisit(arrival: midnight.addingTimeInterval(-20), departure: .distantFuture,
+                                               coordinate: remote, accuracy: 5))
     }
 
     @MainActor
     private static func checkLiveStationaryConflict(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let trips = AutomaticTrips(context: box.mainContext)
+        var trips = AutomaticTrips(context: box.mainContext)
         trips.sessionStart = start
         func send(_ seconds: Double, _ meters: Double, accuracy: Double = 5, stationary: Bool = false) throws {
             let time = start.addingTimeInterval(seconds)
@@ -577,9 +589,17 @@ struct RouteChecks {
         trips.receiveMotion(.walking, since: start)
         try send(0, 0)
         try send(30, 20)
-        try send(40, 35_000, stationary: true)
+        try send(30, 35_000, stationary: true)
         precondition(trips.showsMovement && trips.route?.pointCount == 2)
-        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(50))
+        try send(60, 20)
+        precondition(trips.route?.pointCount == 3)
+        trips = AutomaticTrips(context: ModelContext(box))
+        trips.sessionStart = start
+        try trips.restore(now: start.addingTimeInterval(65))
+        trips.receiveMotion(.walking, since: start)
+        try send(70, 35_000, stationary: true)
+        precondition(trips.showsMovement && trips.route?.pointCount == 3)
+        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(80))
         precondition(trips.route?.isFinished == true)
 
         trips.forget()
@@ -591,6 +611,18 @@ struct RouteChecks {
         precondition(!trips.showsMovement)
         trips.receiveMotion(.walking, since: start.addingTimeInterval(130))
         try send(230, 24)
+        precondition(trips.showsMovement)
+
+        trips.forget()
+        trips.sessionStart = start
+        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(500))
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(520))
+        let late = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0,
+                              horizontalAccuracy: 5, verticalAccuracy: 5, course: -1, courseAccuracy: -1,
+                              speed: 0.8, speedAccuracy: 10, timestamp: start.addingTimeInterval(1_120))
+        try trips.receive(late, stationary: false, receivedAt: late.timestamp)
+        precondition(!trips.showsMovement && trips.route?.pointCount == 1)
+        try send(1_150, 40)
         precondition(trips.showsMovement)
     }
 
@@ -1458,6 +1490,11 @@ struct RouteChecks {
         precondition(clipped.start == arrival.addingTimeInterval(39) && clipped.end == arrival.addingTimeInterval(1_100))
         let returned = SegmentBuilder.reconciledVisit(early, points: crossing + [nearArrival(1_230, 0.00021, .walking)])
         precondition(returned.end == early.end)
+        let loop: [(Int, Double)] = [(1_100, 0), (1_120, 90), (1_140, 160), (1_160, 240), (1_230, 0)]
+        let outbound = loop.map { nearArrival($0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(early, points: outbound).end == early.end)
+        let inbound = loop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(early, points: inbound).start == early.start)
         precondition(PlaceCategory.suggestion(for: "家") == .home)
         precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)

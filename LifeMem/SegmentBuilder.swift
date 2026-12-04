@@ -975,11 +975,13 @@ extension SegmentBuilder {
         let coordinate = site.location
         let nearby = points.drop(while: { $0.timestamp < time.addingTimeInterval(-tolerance) })
             .prefix(while: { $0.timestamp <= time.addingTimeInterval(tolerance) })
-        guard zip(nearby, nearby.dropFirst()).contains(where: { $1.continuesObservation(after: $0) }) else { return false }
-        return nearby.allSatisfy { fix in
+        func cannotReachSite(_ fix: LocationPoint<ID>) -> Bool {
             let transferTime = abs(fix.timestamp.timeIntervalSince(time)) + 5
             let reach = LocationSampling.discontinuousSpeedLimit * transferTime + accuracy + fix.accuracy
             return fix.fix.distance(from: coordinate) > reach
+        }
+        return zip(nearby, nearby.dropFirst()).contains { a, b in
+            b.continuesObservation(after: a) && cannotReachSite(a) && cannotReachSite(b)
         }
     }
 
@@ -1104,7 +1106,7 @@ extension SegmentBuilder {
                        distance - originDistance > max(24, near.accuracy + point.accuracy) {
                         let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
                         func awayFromObservedSite(_ sample: LocationPoint<ID>) -> Bool {
-                            sample.fix.distance(from: near.fix) > stayRadius + max(near.accuracy, sample.accuracy)
+                            sample.fix.distance(from: center) > stayRadius + max(visit.accuracy, sample.accuracy)
                         }
                         let tail = outward.dropFirst(index + offset + 1)
                         let afterCrossing = zip(tail, tail.dropFirst()).prefix { continuous($0, $1) }.map(\.1)
