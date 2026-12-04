@@ -19,6 +19,7 @@
 
 import CoreLocation
 import Foundation
+import MapKit
 
 struct RouteMapProjection {
     static let standard = RouteMapProjection(
@@ -132,5 +133,48 @@ private struct MainlandCoverage {
             }
         }
         return inside
+    }
+}
+
+/// Fits the shortest longitude arc shared by interactive maps and snapshots.
+struct RouteMapBounds {
+    let region: MKCoordinateRegion
+
+    init?(_ coordinates: [CLLocationCoordinate2D]) {
+        let valid = coordinates.filter(CLLocationCoordinate2DIsValid)
+        guard let south = valid.map(\.latitude).min(), let north = valid.map(\.latitude).max() else { return nil }
+        let longitudes = valid.map(\.longitude).sorted()
+        guard let first = longitudes.first, let last = longitudes.last else { return nil }
+        var largestGap = first + 360 - last
+        var west = first
+        for (left, right) in zip(longitudes, longitudes.dropFirst()) where right - left > largestGap {
+            largestGap = right - left
+            west = right
+        }
+        let width = 360 - largestGap
+        let longitude = (west + width / 2 + 540).truncatingRemainder(dividingBy: 360) - 180
+        region = .init(center: .init(latitude: (north + south) / 2, longitude: longitude),
+                       span: .init(latitudeDelta: north - south, longitudeDelta: width))
+    }
+
+    func point(for coordinate: CLLocationCoordinate2D) -> MKMapPoint {
+        let p = MKMapPoint(coordinate)
+        let reference = MKMapPoint(region.center)
+        let world = MKMapRect.world.width
+        let turns = ((reference.x - p.x) / world).rounded()
+        return MKMapPoint(x: p.x + turns * world, y: p.y)
+    }
+
+    func snapshotRect(size: CGSize, padding: Double) -> MKMapRect {
+        let center = region.center
+        let span = region.span
+        let width = span.longitudeDelta / 360 * MKMapRect.world.width
+        let top = MKMapPoint(.init(latitude: center.latitude + span.latitudeDelta / 2, longitude: 0)).y
+        let bottom = MKMapPoint(.init(latitude: center.latitude - span.latitudeDelta / 2, longitude: 0)).y
+        let minimum = 300 * MKMapPointsPerMeterAtLatitude(center.latitude)
+        let height = max(bottom - top, width * size.height / size.width, minimum) * padding
+        let fittedWidth = height * size.width / size.height
+        let midX = MKMapPoint(center).x
+        return .init(x: midX - fittedWidth / 2, y: (top + bottom - height) / 2, width: fittedWidth, height: height)
     }
 }

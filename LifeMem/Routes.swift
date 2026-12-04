@@ -650,7 +650,19 @@ struct RouteReview {
         var gaps: [Date: [TimelineGap]] = [:]
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
-            let ordered = SegmentBuilder.automaticPoints(shards.flatMap { inputs[$0.id]!.points })
+            let raw = shards.flatMap { inputs[$0.id]!.points }.sorted { $0.timestamp < $1.timestamp }
+            let outliers = SegmentBuilder.geometryOutliers(raw)
+            let ordered = SegmentBuilder.automaticPoints(raw.filter { !outliers.contains($0.id) })
+            for (index, point) in raw.enumerated() where outliers.contains(point.id) {
+                guard let owner = owners[point.id] else { continue }
+                let key = RouteMemoryKey(owner: owner, start: point.timestamp)
+                guard annotatedKeys.contains(key.value) else { continue }
+                let run = raw[index...].prefix { outliers.contains($0.id) }
+                let sources = Set(run.compactMap { owners[$0.id] })
+                for (day, entry) in Self.archivedGeometryMemory(run, key: key, sources: sources, calendar: calendar) {
+                    rows[day, default: []].append(entry)
+                }
+            }
             let events = ordered.compactMap { point in
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
@@ -917,7 +929,7 @@ struct RouteReview {
                 }
                 part.segments = row.segments.compactMap { $0.restricted(to: times) }
                 guard part.stay != nil || !part.segments.isEmpty else { return nil }
-                if part.stay == nil, let first = part.segments.first, let last = part.segments.last,
+                if part.stay == nil, !part.isLocationlessMemory, let first = part.segments.first, let last = part.segments.last,
                    part.startedAt != row.startedAt || part.endedAt != row.endedAt {
                     var ends = RouteReviewEntry.Endpoints(start: first.firstCoordinate, end: last.lastCoordinate)
                     ends.startName = part.startedAt == row.startedAt ? row.endpoints?.startName : nil
@@ -982,11 +994,24 @@ struct RouteReview {
         let usesStopgapRules = layout == nil
         var refined = Set<PersistentIdentifier>()
         var coalescedStays = false
-        var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
+        let observations = points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+        let outliers = route.isAutomatic == true ? [] : SegmentBuilder.geometryOutliers(observations)
+        if let origin = SegmentBuilder.isolatedFirstPoint(observations) {
+            let key = RouteMemoryKey(owner: route.id, start: origin.timestamp)
+            if annotations.keys.contains(key.value) {
+                for (day, entry) in archivedGeometryMemory(observations.prefix(1), key: key, sources: [route.id], calendar: calendar) {
+                    contribution.entriesByDay[day, default: []].append(entry)
+                }
+            }
+        }
+        var runs = SegmentBuilder.build(observations, automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), savedPauseStarts: usesIntermediateStops ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
                                         preserveIntermediateLegs: usesIntermediateStops,
                                         usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal,
-                                        observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
+                                        observeRun: {
+                                            let visible = $0.filter { !outliers.contains($0.id) }
+                                            contribution.spans += TimelineGap.Span.continuous(visible[...], route: route.id)
+                                        },
                                         didCoalesceStays: { coalescedStays = true },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false).value) }) { slice, refined in
@@ -1079,6 +1104,14 @@ struct RouteReview {
                 let journalKey = RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
                 let previousTrip = previousTrips[first.id]
                 let key = previousTrip == journalKey ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) : journalKey
+                if slice.points.allSatisfy({ outliers.contains($0.id) }) {
+                    if annotations.keys.contains(key.value) {
+                        for (day, entry) in archivedGeometryMemory(slice.points, key: key, sources: [route.id], calendar: calendar) {
+                            contribution.entriesByDay[day, default: []].append(entry)
+                        }
+                    }
+                    continue
+                }
                 let firstDay = calendar.startOfDay(for: first.timestamp)
                 let last = slice.points[slice.points.endIndex - 1]
                 let lastDay = calendar.startOfDay(for: last.timestamp)
@@ -1192,6 +1225,20 @@ struct RouteReview {
             }
         }
         return contribution
+    }
+
+    private static func archivedGeometryMemory(_ points: ArraySlice<LocationPoint<PersistentIdentifier>>, key: RouteMemoryKey,
+                                               sources: Set<UUID>, calendar: Calendar) -> [Date: RouteReviewEntry] {
+        let fragment = SegmentBuilder.memoryOnly(points)
+        let dates = SegmentBuilder.project([fragment], by: calendar)
+        return Dictionary(uniqueKeysWithValues: dates.map { day, pieces in
+            let bounds = calendar.dateInterval(of: .day, for: day)!
+            let source = MemoryAnchor(start: max(bounds.start, fragment.movementStartedAt), end: min(bounds.end, fragment.endedAt),
+                                      kind: .stay, coordinate: StoredCoordinate(fragment.startCoordinate), source: key.owner)
+            let row = RouteReviewEntry(journalKey: key.value, memoryKey: key, sourceRoutes: sources, sourceAnchors: [source],
+                                       kind: .fragment, followsGap: true, segments: pieces, endpoints: nil, stay: nil)
+            return (day, row)
+        })
     }
 
     private static func journey(
