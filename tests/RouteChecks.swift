@@ -1108,20 +1108,22 @@ struct RouteChecks {
         }
         let approach = [nearArrival(0, 0.0015, .automotive), nearArrival(30, 0, .stationary),
                         nearArrival(600, 0.0001, .walking), nearArrival(660, 0.002, .walking), nearArrival(900, 0, .walking)]
-        let dwell = SegmentBuilder.ongoingStay(approach, arrival: arrival, until: nil, site: site, accuracy: 10)
+        let dwell = SegmentBuilder.ongoingStays(approach, arrival: arrival, until: nil, site: site, accuracy: 10).first
         precondition(dwell?.start == approach[1].timestamp && dwell?.end == approach[2].timestamp)
-        precondition(SegmentBuilder.ongoingStay(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10) == nil)
+        precondition(SegmentBuilder.ongoingStays(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10).isEmpty)
         let daysAtRest = (0...160).map { nearArrival($0 * 600, 0, .stationary) }
-        precondition(SegmentBuilder.ongoingStay(daysAtRest, arrival: arrival, until: nil, site: site, accuracy: 5)?.end ==
+        precondition(SegmentBuilder.ongoingStays(daysAtRest, arrival: arrival, until: nil, site: site, accuracy: 5).first?.end ==
                      arrival.addingTimeInterval(ArrivalMotion.maximumResumption))
         let unsupported = [nearArrival(0, 0, .stationary), nearArrival(540, 0, .stationary),
                            nearArrival(7_740, 0, .walking), nearArrival(8_280, 0, .stationary)]
-        let bounded = SegmentBuilder.ongoingStay(unsupported, arrival: arrival, until: nil, site: site, accuracy: 130)
-        precondition(bounded?.start == unsupported[0].timestamp && bounded?.end == unsupported[1].timestamp)
+        let bounded = SegmentBuilder.ongoingStays(unsupported, arrival: arrival, until: nil, site: site, accuracy: 130)
+        precondition(bounded.count == 2)
+        precondition(bounded[0].start == unsupported[0].timestamp && bounded[0].end == unsupported[1].timestamp)
+        precondition(bounded[1].start == unsupported[2].timestamp && bounded[1].end == unsupported[3].timestamp)
         let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
                        nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
                        nearArrival(680, 0.0002, .stationary)]
-        let arrived = SegmentBuilder.ongoingStay(delayed, arrival: arrival, until: nil, site: site, accuracy: 95)
+        let arrived = SegmentBuilder.ongoingStays(delayed, arrival: arrival, until: nil, site: site, accuracy: 95).first
         precondition(arrived?.start == delayed[1].timestamp && arrived?.end == delayed[4].timestamp)
         let early = SegmentBuilder.StayEvidence(id: 1, start: arrival, end: arrival.addingTimeInterval(1_200),
                                                  coordinate: site, inferred: false)
@@ -3246,6 +3248,21 @@ struct RouteChecks {
         let retainedHome = SegmentBuilder.segment(cleaned: drift, visits: [atHome], events: [], keepsShortStay: { _ in false },
                                                   ignore: { _, _ in false })
         precondition(retainedHome.contains { if case .stay = $0 { return true }; return false })
+        let crossing = [fix(0, -180, .automotive), fix(30, -120, .automotive), fix(60, -60, .automotive),
+                        fix(90, 0, .stationary), fix(120, 0, .stationary), fix(150, 0, .stationary),
+                        fix(180, 60, .automotive), fix(210, 120, .automotive), fix(240, 180, .automotive),
+                        fix(270, 240, .automotive), fix(300, 300, .automotive)]
+        let traffic = SegmentBuilder.StayEvidence(id: 1005, start: crossing[1].timestamp, end: crossing[9].timestamp,
+                                                  coordinate: near, inferred: false)
+        let trafficEpisodes = SegmentBuilder.segment(cleaned: crossing, visits: [traffic], events: [],
+                                                      keepsShortStay: { _ in false }, ignore: { _, _ in false })
+        precondition(trafficEpisodes.allSatisfy { if case .move = $0 { return true }; return false })
+        let shop = (0...10).map { index in fix(index * 30, index.isMultiple(of: 2) ? -10 : 10, .walking) }
+        let storeVisit = SegmentBuilder.StayEvidence(id: 1006, start: shop[1].timestamp, end: shop[9].timestamp,
+                                                     coordinate: near, inferred: false)
+        let shopEpisodes = SegmentBuilder.segment(cleaned: shop, visits: [storeVisit], events: [],
+                                                   keepsShortStay: { _ in false }, ignore: { _, _ in false })
+        precondition(shopEpisodes.contains { if case .stay = $0 { return true }; return false })
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)

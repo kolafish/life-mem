@@ -635,7 +635,7 @@ struct RouteReview {
                 } else if let key = memory.anchoredKey { annotations.append(key) }
             }
         }
-        let visitSources = Dictionary(systemVisits.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first })
+        var visitSources = Dictionary(systemVisits.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first })
         let visitsBySession = Dictionary(grouping: visits) { evidence -> Date in
             if let knownSession { return knownSession }
             return visitSources[evidence.id].map { periods!.session(for: $0) } ?? .distantPast
@@ -679,9 +679,12 @@ struct RouteReview {
                     return end
                 }.min()
                 let cutoff = [next, departure].compactMap { $0 }.min()
-                if let interval = SegmentBuilder.ongoingStay(ordered, arrival: visit.arrivalDate!,
-                                                             until: cutoff, site: site, accuracy: visit.horizontalAccuracy) {
-                    sessionVisits.append(.init(id: visit.persistentModelID, start: interval.start, end: interval.end,
+                let windows = SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
+                                                         until: cutoff, site: site, accuracy: visit.horizontalAccuracy)
+                for (index, interval) in windows.enumerated() {
+                    let id = index == 0 ? visit.persistentModelID : interval.id
+                    visitSources[id] = visit
+                    sessionVisits.append(.init(id: id, start: interval.start, end: interval.end,
                                                coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy))
                 }
             }

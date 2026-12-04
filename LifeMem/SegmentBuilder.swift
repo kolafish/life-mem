@@ -895,20 +895,34 @@ extension SegmentBuilder {
         cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
     }
 
-    /// An arrival without a departure only supports a provisional stay where later fixes agree.
-    static func ongoingStay<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?,
-                                site: CLLocationCoordinate2D, accuracy: Double) -> (start: Date, end: Date, coordinate: CLLocationCoordinate2D)? {
-        guard (0...200).contains(accuracy) else { return nil }
+    /// An open arrival can support more than one observed window at the same site.
+    /// The unsupported gap between those windows remains separate.
+    static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?,
+                                 site: CLLocationCoordinate2D, accuracy: Double) -> [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] {
+        guard (0...200).contains(accuracy) else { return [] }
         let center = site.location
         let maximumArrivalDelay: TimeInterval = 8 * 60
         let maximumUnsupportedGap: TimeInterval = 20 * 60
+        var spans: [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] = []
         var first: LocationPoint<ID>?
         var last: LocationPoint<ID>?
         var stationaryEvidence = false
+        var best: LocationPoint<ID>?
+        func finish() {
+            if let start = first, let end = last, stationaryEvidence,
+               end.timestamp.timeIntervalSince(start.timestamp) >= minimumVisitDuration {
+                let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
+                spans.append((start.id, start.timestamp, end.timestamp, coordinate))
+            }
+            first = nil
+            last = nil
+            best = nil
+            stationaryEvidence = false
+        }
         for point in points where point.timestamp >= arrival {
             if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
             if let next, point.timestamp >= next { break }
-            if first == nil && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
+            if first == nil && spans.isEmpty && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
             let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
             let clustered = accuracy <= stayRadius || first.map {
                 point.fix.distance(from: $0.fix) <= stayRadius + $0.accuracy + point.accuracy
@@ -918,25 +932,19 @@ extension SegmentBuilder {
                     [.automotive, .cycling].contains(point.mode) &&
                     measuredDistance(from: $0, to: point) > max(20, $0.accuracy + point.accuracy)
             } ?? false
-            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumUnsupportedGap { break }
+            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumUnsupportedGap { finish() }
             if !near || !clustered || highSpeedTravel {
-                if let first, let last, stationaryEvidence, last.timestamp.timeIntervalSince(first.timestamp) >= minimumVisitDuration { break }
-                first = nil
-                last = nil
-                stationaryEvidence = false
+                finish()
+                if !spans.isEmpty { break }
                 if !near || highSpeedTravel { continue }
             }
             if first == nil { first = point }
             if point.mode != .automotive && point.mode != .cycling { stationaryEvidence = true }
+            if point.mode == .stationary, point.accuracy < (best?.accuracy ?? .infinity) { best = point }
             last = point
         }
-        guard let first, let last, stationaryEvidence,
-              last.timestamp.timeIntervalSince(first.timestamp) >= minimumVisitDuration else { return nil }
-        let best = points.lazy.filter {
-            (first.timestamp...last.timestamp).contains($0.timestamp) && $0.mode == .stationary &&
-                $0.fix.distance(from: first.fix) <= stayRadius + first.accuracy + $0.accuracy
-        }.min { $0.accuracy < $1.accuracy }
-        return (first.timestamp, last.timestamp, accuracy > stayRadius ? best?.coordinate ?? first.coordinate : site)
+        finish()
+        return spans
     }
 
     static func reconciledVisit<ID>(_ visit: StayEvidence<ID>, points: [LocationPoint<ID>]) -> StayEvidence<ID> {
