@@ -942,9 +942,19 @@ extension SegmentBuilder {
             candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate, pointIDs: [left.id, right.id]))
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
-        let gps = candidates
+        var gps = candidates
         let systems = visits.compactMap { visit -> StayEvidence<ID>? in
-            if visit.inferred && gps.contains(where: { !$0.inferred && $0.start < visit.end && visit.start < $0.end }) { return nil }
+            if visit.inferred {
+                let overlaps = gps.indices.filter { !gps[$0].inferred && gps[$0].start < visit.end && visit.start < gps[$0].end }
+                if !overlaps.isEmpty {
+                    let nearby = overlaps.filter { gps[$0].coordinate.location.distance(from: visit.coordinate.location) <= stayRadius + visit.accuracy }
+                    if let best = nearby.max(by: {
+                        min(gps[$0].end, visit.end).timeIntervalSince(max(gps[$0].start, visit.start)) <
+                            min(gps[$1].end, visit.end).timeIntervalSince(max(gps[$1].start, visit.start))
+                    }) { gps[best].systemIDs.insert(visit.id) }
+                    return nil
+                }
+            }
             var system = visit
             system.systemIDs.insert(visit.id)
             let matches = gps.filter { stop in

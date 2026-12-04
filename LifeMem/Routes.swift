@@ -816,7 +816,13 @@ struct RouteReview {
                               coordinate.location.distance(from: sample.fix) <= Self.placeRadius) else { return nil }
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
-                        return (connected ? fix : nil, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.value == "confirmed")
+                        let edgeFix = fix.flatMap { point -> LocationPoint<PersistentIdentifier>? in
+                            guard connected else { return nil }
+                            let next = departure ? sample : point
+                            if next.startsNewSegment, sample.fix.distance(from: point.fix) <= sample.accuracy + point.accuracy { return nil }
+                            return point
+                        }
+                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.value == "confirmed")
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
