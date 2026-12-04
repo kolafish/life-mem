@@ -781,6 +781,14 @@ struct RouteChecks {
         try context.save()
         let returned = archive([revisited], [confirmedEnd]).days.flatMap(\.entries).compactMap(\.stay)
         precondition(returned.contains { $0.isCandidate == true && $0.startedAt == start.addingTimeInterval(1_860) && $0.duration == 3_600 })
+        let arrivalSession = start.addingTimeInterval(-1)
+        revisited.automaticSessionStart = arrivalSession
+        revisited.points.first { $0.timestamp == start.addingTimeInterval(1_860) }?.startsRecordingRun = true
+        let originalArrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: near, accuracy: 10,
+                                                         receivedAt: start, sessionStart: arrivalSession, in: context)!
+        try context.save()
+        let returnedAfterRestart = archive([revisited], [originalArrival]).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(returnedAfterRestart.contains { $0.isCandidate == true && $0.startedAt == start.addingTimeInterval(1_860) && $0.duration == 3_600 })
 
         let twoSitesStart = start.addingTimeInterval(18_000)
         let walkToNextSite: [Sample] = (1...5).map { (Double(660 + 30 * $0), Double($0) * 0.00029, .walking, false) }

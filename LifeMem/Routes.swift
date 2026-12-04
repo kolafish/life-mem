@@ -762,7 +762,7 @@ struct RouteReview {
                 for (before, after) in outages where observedArrival <= before.timestamp {
                     let spanStart = spanStarts[before.id] ?? before.timestamp
                     guard spanStart <= maximumEnd,
-                          staysNearSite(from: max(observedArrival, spanStart), to: before.timestamp, near: center) else { continue }
+                          staysNearSite(from: observedArrival, to: before.timestamp, near: center) else { continue }
                     keepGap(between: before, and: after, near: center, radius: radius)
                 }
                 for (index, interval) in windows.enumerated() {
