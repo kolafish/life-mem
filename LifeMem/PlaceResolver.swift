@@ -90,20 +90,39 @@ struct MapPlaceSuggestion: Codable {
             }
             return name
         }
-        let street = localName(address.street) ?? localName(address.formattedStreet, formatted: true) ?? localName(address.district)
+        let district = localName(address.district)
+        let street = [localName(address.street), localName(address.formattedStreet, formatted: true)]
+            .compactMap { $0 }.first { $0 != district }
         var areaNames = Set<String>()
         let areas = address.areasOfInterest.compactMap { localName($0) }.filter { areaNames.insert($0).inserted }
         let area = areas.count == 1 ? areas.first : nil
-        let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
-        let place = trustedPoint ?? street ?? landmarks.first?.name ?? area
+        let fallback = localName(address.detailed, formatted: true)
+            ?? (landmarks.isEmpty ? ordered.first?.name : nil)
+        let landmark = landmarks.first.flatMap { nearest in
+            landmarks.count == 1 || landmarks[1].distance - nearest.distance >= 12 ? nearest.name : nil
+        }
+        let place = trustedPoint ?? street ?? landmark ?? area ?? district
         let label = (place ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
-        let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
+        let choices = [label, usableName(address.detailed), street.map(nearbyLabel), district.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
         var result = Self(pointOfInterestNames: [], streetOrArea: nil, district: nil, city: nil)
         result.rankedNames = RankedNames(label: label, choices: choices.filter { seen.insert($0).inserted })
         return result
+    }
+
+    func retainingPartialCandidates(from earlier: Self) -> Self {
+        let earlierLabel = earlier.displayName
+        let incomingLabel = displayName
+        let olderIsCity = earlierLabel?.hasSuffix("（城市范围）") == true
+        let incomingIsSpecific = incomingLabel.map { !$0.hasSuffix("（城市范围）") } == true
+        let label = olderIsCity && incomingIsSpecific ? incomingLabel : earlierLabel ?? incomingLabel
+        var combined = self
+        var seen: Set<String> = []
+        let choices = (earlier.candidates + candidates).filter { seen.insert($0).inserted }
+        combined.rankedNames = RankedNames(label: label, choices: choices)
+        return combined
     }
 
     private static func nearbyLabel(_ name: String) -> String {
@@ -137,6 +156,7 @@ final class PlaceResolver {
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
     private static let mainlandLookupVersion = 3
+    private static let rankingVersion = 1
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -148,10 +168,12 @@ final class PlaceResolver {
     struct LookupResponse {
         let suggestion: MapPlaceSuggestion?
         let shouldBackOff: Bool
+        let isPartial: Bool
 
-        init(_ suggestion: MapPlaceSuggestion?, shouldBackOff: Bool = false) {
+        init(_ suggestion: MapPlaceSuggestion?, shouldBackOff: Bool = false, isPartial: Bool = false) {
             self.suggestion = suggestion
             self.shouldBackOff = shouldBackOff
+            self.isPartial = isPartial
         }
     }
 
@@ -160,6 +182,8 @@ final class PlaceResolver {
         let longitude: Double
         let suggestion: MapPlaceSuggestion
         let lookupVersion: Int?
+        let rankingVersion: Int?
+        let partial: Bool?
 
         var location: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
     }
@@ -237,10 +261,7 @@ final class PlaceResolver {
             automaticMode = .off
         }
         let data = try? Data(contentsOf: file)
-        let stored = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-        entries = stored.filter { entry in
-            entry.lookupVersion == Self.lookupVersion(for: entry.location.coordinate, projection: projection)
-        }
+        entries = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 
     func setAutomaticEnabled(_ enabled: Bool, includesPrefetch: Bool = false) {
@@ -267,17 +288,27 @@ final class PlaceResolver {
     }
 
     func cached(near coordinate: CLLocationCoordinate2D) -> MapPlaceSuggestion? {
-        guard !entries.isEmpty else { return nil }
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        return cached(near: location, lookupVersion: Self.lookupVersion(for: coordinate, projection: projection))
+        let version = Self.lookupVersion(for: coordinate, projection: projection)
+        return suggestion(near: location, version: version) ?? suggestion(near: location, version: version, stale: true)
     }
 
-    private func cached(near location: CLLocation, lookupVersion: Int?) -> MapPlaceSuggestion? {
-        let nearest = entries.lazy.filter { $0.lookupVersion == lookupVersion }
-            .map { (suggestion: $0.suggestion, distance: $0.location.distance(from: location)) }
-            .min { $0.distance < $1.distance }
-        guard let nearest, nearest.distance <= Self.cacheRadius else { return nil }
-        return nearest.suggestion
+    private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool, partial: Bool = false) -> Int? {
+        entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
+            let entry = self.entries[index]
+            let fresh = entry.lookupVersion == version && entry.rankingVersion == Self.rankingVersion
+            guard fresh != stale, (entry.partial == true) == partial else { return nil }
+            let distance = entry.location.distance(from: location)
+            guard distance <= Self.cacheRadius,
+                  Self.lookupVersion(for: entry.location.coordinate, projection: self.projection) == version else { return nil }
+            return (index, distance)
+        }.min { $0.distance < $1.distance }?.index
+    }
+
+    private func suggestion(near location: CLLocation, version: Int?, stale: Bool = false) -> MapPlaceSuggestion? {
+        let index = cacheIndex(near: location, version: version, stale: stale)
+            ?? (stale ? cacheIndex(near: location, version: version, stale: true, partial: true) : nil)
+        return index.map { entries[$0].suggestion }
     }
 
     func label(near coordinate: CLLocationCoordinate2D, names: RoutePlaceNames) -> String? {
@@ -316,8 +347,9 @@ final class PlaceResolver {
             guard isPrefetchEnabled, names.loadIssue == nil, remaining > 0, !Task.isCancelled,
                   cache == cacheRevision, permission == automaticRevision else { return }
             if let retryAfter, clock.now < retryAfter { return }
+            let version = Self.lookupVersion(for: visit.coordinate, projection: projection)
             guard visit.visitName == nil, !prefetchedVisits.contains(visit.id), names.name(for: visit.coordinate) == nil,
-                  cached(near: visit.coordinate) == nil else { continue }
+                  suggestion(near: visit.coordinate.location, version: version) == nil else { continue }
             await resolveAutomatically(near: visit.coordinate, names: names)
             guard !Task.isCancelled, cache == cacheRevision, permission == automaticRevision else { return }
             if let retryAfter, clock.now < retryAfter { return }
@@ -340,8 +372,10 @@ final class PlaceResolver {
         let revision = cacheRevision
         return await withTaskCancellationHandler {
             while !Task.isCancelled, revision == cacheRevision, isEligible(demand) {
-                if let cached = cached(near: demand.location, lookupVersion: lookupVersion) { return cached }
-                if let retryAfter, clock.now < retryAfter { return nil }
+                if let cached = suggestion(near: demand.location, version: lookupVersion) { return cached }
+                if let retryAfter, clock.now < retryAfter {
+                    return automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true)
+                }
                 let task: Task<LookupOutcome, Never>
                 if let active {
                     task = active.task
@@ -356,7 +390,9 @@ final class PlaceResolver {
                     active = ActiveLookup(id: id, location: demand.location, lookupVersion: lookupVersion, task: task, demands: [id: demand])
                 }
                 if case let .completed(result) = await task.value {
-                    return !Task.isCancelled && revision == cacheRevision && isEligible(demand) ? result : nil
+                    guard !Task.isCancelled, revision == cacheRevision, isEligible(demand) else { return nil }
+                    if let fresh = suggestion(near: demand.location, version: lookupVersion) { return fresh }
+                    return automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true) ?? result
                 }
             }
             return nil
@@ -428,8 +464,20 @@ final class PlaceResolver {
             retryAfter = nil
         }
         guard let suggestion = result.suggestion, !suggestion.candidates.isEmpty else { return .completed(nil) }
-        entries.append(Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
-                             suggestion: suggestion, lookupVersion: lookupVersion))
+        // Complete and partial results cover their own query centers. A shared lookup
+        // may fill one caller's blank while other callers continue using a complete name.
+        let partial = result.isPartial || result.shouldBackOff
+        func sameCoordinate(_ entry: Entry) -> Bool {
+            entry.latitude == coordinate.latitude && entry.longitude == coordinate.longitude
+        }
+        let previousPartial = entries.first { sameCoordinate($0) && $0.partial == true }
+        let merged = partial ? previousPartial.map { suggestion.retainingPartialCandidates(from: $0.suggestion) } ?? suggestion : suggestion
+        let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
+                              suggestion: merged, lookupVersion: lookupVersion,
+                              rankingVersion: partial ? nil : Self.rankingVersion,
+                              partial: partial ? true : nil)
+        entries.removeAll { sameCoordinate($0) && (!partial || $0.partial == true) }
+        entries.append(refreshed)
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
@@ -485,7 +533,7 @@ final class PlaceResolver {
         } catch is CancellationError {
             let partial = MapPlaceSuggestion.ranked(points: nearby, address: .init())
             guard !Task.isCancelled, partial.displayName != nil else { throw CancellationError() }
-            return LookupResponse(partial)
+            return LookupResponse(partial, isPartial: true)
         } catch let error as CLError where error.code == .geocodeFoundNoResult {
             address = nil
         } catch let error as MKError where error.code == .placemarkNotFound {
@@ -495,7 +543,7 @@ final class PlaceResolver {
             address = nil
         }
         let suggestion = MapPlaceSuggestion.ranked(points: nearby, address: address ?? .init())
-        if !suggestion.candidates.isEmpty { return LookupResponse(suggestion, shouldBackOff: lookupError != nil) }
+        if !suggestion.candidates.isEmpty { return LookupResponse(suggestion, shouldBackOff: lookupError != nil, isPartial: lookupError != nil) }
         if let lookupError { throw lookupError }
         return LookupResponse(nil)
     }
