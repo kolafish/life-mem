@@ -624,12 +624,21 @@ struct RouteChecks {
         let endsDuringGap = route(0, [(0, 0, .stationary, true), (540, 0, .stationary, false), (7_740, 0.00063, .walking, false),
                                      (7_770, 0.00113, .walking, false), (7_800, 0.00163, .walking, false)])
         endsDuringGap.automaticSessionStart = start
-        let leftDuringGap = try RecordedVisit.receive(arrival: .distantPast, departure: start.addingTimeInterval(660), coordinate: near,
-                                                      accuracy: 8, receivedAt: start.addingTimeInterval(660), sessionStart: start, in: context)!
         try context.save()
-        let ended = archive([endsDuringGap], [open, leftDuringGap]).days
-        precondition(ended.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_200)
-        precondition(ended.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [540])
+        for seconds in [540.0, 660] {
+            let departure = start.addingTimeInterval(seconds)
+            let leftDuringGap = try RecordedVisit.receive(arrival: .distantPast, departure: departure, coordinate: near,
+                                                          accuracy: 8, receivedAt: departure, sessionStart: start, in: context)!
+            let ended = archive([endsDuringGap], [open, leftDuringGap]).days
+            precondition(ended.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_200)
+            precondition(ended.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [540])
+            context.delete(leftDuringGap)
+            try context.save()
+        }
+        let confirmedEnd = try system(0, 660, 0)
+        let confirmedNight = archive([endsDuringGap], [confirmedEnd]).days
+        precondition(confirmedNight.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_080)
+        precondition(confirmedNight.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [660])
 
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),

@@ -899,7 +899,7 @@ extension SegmentBuilder {
 
     /// An open arrival can support more than one observed window at the same site.
     /// The unsupported gap between those windows remains separate.
-    static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?,
+    static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?, includesEnd: Bool = false,
                                  site: CLLocationCoordinate2D, accuracy: Double) -> [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] {
         guard (0...200).contains(accuracy) else { return [] }
         let center = site.location
@@ -911,6 +911,7 @@ extension SegmentBuilder {
         var stationaryFixes = 0
         var quietDuration: TimeInterval = 0
         var quietStart: LocationPoint<ID>?
+        var quietWindow: (first: LocationPoint<ID>, last: LocationPoint<ID>)?
         var movingEdges = 0
         var best: LocationPoint<ID>?
         func finish() {
@@ -919,8 +920,14 @@ extension SegmentBuilder {
                     end.fix.distance(from: start.fix) <= max(4, 0.5 * (start.accuracy + end.accuracy))
                 let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints
                 if atSite {
-                    let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
-                    spans.append((start.id, start.timestamp, end.timestamp, coordinate))
+                    if accuracy > stayRadius, movingEdges > 0, let quietWindow {
+                        if quietWindow.last.timestamp.timeIntervalSince(quietWindow.first.timestamp) >= minimumVisitDuration {
+                            spans.append((quietWindow.first.id, quietWindow.first.timestamp, quietWindow.last.timestamp, quietWindow.first.coordinate))
+                        }
+                    } else {
+                        let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
+                        spans.append((start.id, start.timestamp, end.timestamp, coordinate))
+                    }
                 }
             }
             first = nil
@@ -930,11 +937,12 @@ extension SegmentBuilder {
             stationaryFixes = 0
             quietDuration = 0
             quietStart = nil
+            quietWindow = nil
             movingEdges = 0
         }
         for point in points where point.timestamp >= arrival {
             if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
-            if let next, point.timestamp >= next { break }
+            if let next, point.timestamp > next || (point.timestamp == next && !includesEnd) { break }
             if first == nil && spans.isEmpty && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
             let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
             let clustered = accuracy <= stayRadius || first.map {
@@ -961,7 +969,11 @@ extension SegmentBuilder {
                 let reference = quietStart ?? last
                 if point.fix.distance(from: reference.fix) <= max(4, point.accuracy + reference.accuracy) {
                     quietStart = reference
-                    quietDuration = max(quietDuration, point.timestamp.timeIntervalSince(reference.timestamp))
+                    let duration = point.timestamp.timeIntervalSince(reference.timestamp)
+                    if duration > quietDuration {
+                        quietDuration = duration
+                        quietWindow = (reference, point)
+                    }
                 } else {
                     movingEdges += 1
                     quietStart = point
@@ -1006,9 +1018,12 @@ extension SegmentBuilder {
                     if offset > 0, distance > nearRadius + point.accuracy,
                        distance - originDistance > max(24, near.accuracy + point.accuracy) {
                         let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
-                        let returned = outward.dropFirst(index + offset + 2).prefix(while: byBoundary).contains {
-                            $0.fix.distance(from: near.fix) <= stayRadius + max(near.accuracy, $0.accuracy)
+                        func awayFromObservedSite(_ sample: LocationPoint<ID>) -> Bool {
+                            sample.fix.distance(from: near.fix) > stayRadius + max(near.accuracy, sample.accuracy)
                         }
+                        let afterCrossing = outward.dropFirst(index + offset + 2).prefix(while: byBoundary)
+                        let afterLeaving = awayFromObservedSite(point) ? afterCrossing : afterCrossing.drop(while: { !awayFromObservedSite($0) })
+                        let returned = afterLeaving.contains { !awayFromObservedSite($0) }
                         if !returned { crossings.append((near.timestamp, close)) }
                         break
                     }
@@ -1033,7 +1048,7 @@ extension SegmentBuilder {
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
                             recordedVisits: [ID: StayEvidence<ID>] = [:],
-                            unsupportedOpenGaps: [DateInterval] = [],
+                            unsupportedVisitGaps: [DateInterval] = [],
                             savedOverlap: (ID, DateInterval) -> TimeInterval = { _, _ in 0 },
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
@@ -1082,7 +1097,7 @@ extension SegmentBuilder {
         }
         // Independent same-site windows must not be joined by a generic GPS-gap inference.
         let openWindows = Dictionary(grouping: visits.filter { $0.openArrival != nil }, by: \.openArrival)
-        let unsupported = unsupportedOpenGaps + openWindows.values.flatMap { windows in
+        let unsupported = unsupportedVisitGaps + openWindows.values.flatMap { windows in
             let sorted = windows.sorted { $0.start < $1.start }
             return zip(sorted, sorted.dropFirst()).compactMap { before, after -> DateInterval? in
                 guard before.end < after.start else { return nil }
@@ -1133,9 +1148,13 @@ extension SegmentBuilder {
                 let parkingFix = inside.filter { $0.mode == .stationary }.min {
                     $0.fix.distance(from: site) < $1.fix.distance(from: site)
                 }
-                let shortErrand = (parkingFix ?? walking.first).map { origin in
+                let walked = edges.contains { a, b in
+                    a.mode == .walking && b.mode == .walking && b.continuesObservation(after: a) &&
+                        measuredDistance(from: a, to: b) > max(4, (a.accuracy + b.accuracy) * 0.35)
+                }
+                let shortErrand = walked && (parkingFix ?? walking.first).map { origin in
                     walking.contains { $0.fix.distance(from: origin.fix) >= max(30, $0.accuracy + origin.accuracy) }
-                } ?? false
+                } == true
                 let traveledOnRoad = before.mode == .automotive || before.mode == .cycling
                 if moving.count >= 2, let first = inside.first, let last = inside.last,
                    first.continuesObservation(after: before),
