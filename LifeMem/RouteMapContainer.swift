@@ -211,8 +211,14 @@ struct RouteMapContainer: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     private func markerLabel(_ title: String, category: PlaceCategory?, selected: Bool) -> some View {
-        Label(title, systemImage: category?.symbol ?? "mappin")
+        Group {
+            if textSize.isAccessibilitySize && !selected {
+                Image(systemName: category?.symbol ?? "mappin")
+            } else { Label(title, systemImage: category?.symbol ?? "mappin") }
+        }
             .font(.caption.weight(.semibold).monospacedDigit())
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)

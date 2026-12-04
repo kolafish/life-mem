@@ -6,6 +6,8 @@ struct RouteHistoryView: View {
     let review: RouteReview?
     let summary: RouteSummary?
     let recorder: RouteRecorder
+    let archiveFailed: Bool
+    let retry: () -> Void
     @State private var query = ""
     private struct PresentedJournal: Identifiable {
         let id: Date
@@ -22,7 +24,16 @@ struct RouteHistoryView: View {
                     journal = PresentedJournal(id: date, day: day, review: index.review)
                 }
             }
-            else { ProgressView() }
+            else if archiveFailed {
+                ContentUnavailableView {
+                    Label("暂时无法读取回顾", systemImage: "exclamationmark.circle")
+                } actions: { Button("重试", action: retry) }
+            } else { ProgressView() }
+        }
+        .safeAreaInset(edge: .top) {
+            if archiveFailed && review != nil {
+                Button("回顾更新失败，点此重试", action: retry).padding(6)
+            }
         }
         .task(id: review?.id) { index = review.map(HistoryIndex.init) }
         .sheet(item: $journal) { sheet in
@@ -65,6 +76,8 @@ private struct HistoryFeedView: View {
     let query: String
     let index: HistoryIndex
     let openJournal: (RouteReviewDay?, Date) -> Void
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.isSearching) private var searching
     @Environment(\.calendar) private var calendar
     @Environment(HealthWorkouts.self) private var health
@@ -124,7 +137,9 @@ private struct HistoryFeedView: View {
                             return !calendar.isDateInToday(date) && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
                                 && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
                         }
-                        return date.formatted(.dateTime.year().month().day().weekday(.wide)).localizedStandardContains(term)
+                        let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
+                        return date.formatted(style.locale(locale)).localizedStandardContains(term)
+                            || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
                             || String(format: "%04d-%02d-%02d", calendar.component(.year, from: date), calendar.component(.month, from: date), calendar.component(.day, from: date)).contains(term)
                     }
                     if !matchingDates.isEmpty {
@@ -136,7 +151,8 @@ private struct HistoryFeedView: View {
                         MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
                     }
                 } else {
-                    HStack {
+                    let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    layout {
                         Button { shortcut = .places } label: { Label("地点", systemImage: "mappin") }
                         Spacer()
                         Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
@@ -236,7 +252,8 @@ private struct HistoryFeedView: View {
     private func weekBar(days: [Date: RouteReviewDay], dates: Set<Date>, select: @escaping (Date) -> Void) -> some View {
         let start = calendar.dateInterval(of: .weekOfYear, for: week)?.start ?? week
         return VStack {
-            HStack {
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+            layout {
                 Button { moveWeek(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel("上一周")
                 Spacer()
@@ -255,7 +272,7 @@ private struct HistoryFeedView: View {
                         Button { select(date) } label: {
                             VStack(spacing: 4) {
                                 Text(date, format: .dateTime.weekday(.narrow)).font(.caption)
-                                Text(date, format: .dateTime.day()).monospacedDigit()
+                                Text(date, format: .dateTime.day()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
                                 Circle().fill(dates.contains(date) ? RouteStyle.accent.opacity(0.45 + min((days[date]?.movingDistanceMeters ?? 0) / 10000, 0.55)) : .clear)
                                     .frame(width: 6, height: 6)
                             }.frame(maxWidth: .infinity, minHeight: 44)

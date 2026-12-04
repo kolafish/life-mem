@@ -178,7 +178,7 @@ struct TimelineGap: Identifiable, Sendable {
             let startDay = calendar.startOfDay(for: gap.interval.start)
             let endDay = calendar.startOfDay(for: gap.interval.end)
             days[startDay, default: []].append(gap)
-            if startDay != endDay { days[endDay, default: []].append(gap) }
+            if startDay != endDay && gap.interval.end > endDay { days[endDay, default: []].append(gap) }
         }
         return days
     }

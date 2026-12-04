@@ -3,6 +3,7 @@ import UIKit
 import CoreLocation
 
 struct RecordView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
@@ -118,7 +119,7 @@ struct RecordView: View {
                         }
                     }
                 }
-                .frame(maxHeight: drawer == .compact ? nil : drawer == .half ? area.size.height * 0.53 : .infinity, alignment: .top)
+                .frame(maxHeight: drawer == .compact ? nil : drawer == .half ? area.size.height * (textSize.isAccessibilitySize ? 0.76 : 0.53) : .infinity, alignment: .top)
                 .frame(maxWidth: .infinity)
                 .background(RouteStyle.page)
             }
@@ -212,7 +213,7 @@ struct RecordView: View {
                 .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(status).font(.headline)
+                Text(status).font(.headline).fixedSize(horizontal: false, vertical: true)
                     .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
                 Text(statusDetail).font(.caption).foregroundStyle(.secondary)
             }
