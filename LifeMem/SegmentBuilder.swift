@@ -670,6 +670,10 @@ enum SegmentBuilder {
             guard impossibleTransition(origin, detached) else { originIndex = start; continue }
             let jumpDistance = origin.fix.distance(from: detached.fix)
             let horizon = max(3_600, min(10_800, jumpDistance / LocationSampling.discontinuousSpeedLimit))
+            let supportedOrigin = fixes[..<originIndex].last { !excluded.contains($0.id) }.map { previous in
+                origin.continuesObservation(after: previous) &&
+                    origin.fix.distance(from: previous.fix) / origin.timestamp.timeIntervalSince(previous.timestamp) <= LocationSampling.speedLimit
+            } == true
             let returned = fixes.indices.dropFirst(start + 1).prefix {
                 fixes[$0].timestamp.timeIntervalSince(origin.timestamp) <= horizon
             }.first { index in
@@ -683,8 +687,8 @@ enum SegmentBuilder {
                 // A sparse return edge may fit the outage speed limit even though the
                 // next fix confirms that the local trajectory resumed before another jump.
                 let gap = point.timestamp.timeIntervalSince(previous.timestamp)
-                guard gap > LocationSampling.maximumGap, index + 1 < fixes.count,
-                      previous.fix.distance(from: point.fix) / gap > LocationSampling.speedLimit else { return false }
+                guard supportedOrigin, gap > LocationSampling.maximumGap, index + 1 < fixes.count,
+                      previous.fix.distance(from: detached.fix) < previous.fix.distance(from: origin.fix) else { return false }
                 let next = fixes[index + 1]
                 let interval = next.timestamp.timeIntervalSince(point.timestamp)
                 return interval > 0 && interval <= maximumOpenObservationGap &&
@@ -733,8 +737,14 @@ enum SegmentBuilder {
             previousObserved = point
             if excluding.contains(point.id) {
                 // Older routes could infer this boundary from the transition into and
-                // out of the bad run, even without a saved manual pause marker.
-                if !automatic, !run.isEmpty { runs.append(run); run = [] }
+                // out of a coherent bad run. An isolated bad fix never formed a run.
+                if !automatic, !run.isEmpty,
+                   let next = points.dropFirst(index + 1).first(where: validGeometryFix), excluding.contains(next.id),
+                   next.continuesObservation(after: point),
+                   next.fix.distance(from: point.fix) / next.timestamp.timeIntervalSince(point.timestamp) <= LocationSampling.speedLimit {
+                    runs.append(run)
+                    run = []
+                }
                 continue
             }
             guard validGeometryFix(point) else { continue }

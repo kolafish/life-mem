@@ -630,6 +630,15 @@ struct RouteChecks {
         let legacyLegs = archive([resumedManually]).days.flatMap(\.entries).filter { $0.kind == .trip }
         precondition(legacyLegs.count == 2 && legacyLegs.last?.memoryKeys.contains(resumedKey) == true)
         precondition(legacyLegs.flatMap(\.moves).map(\.distanceMeters) == manualLegs.flatMap(\.moves).map(\.distanceMeters))
+        let isolatedManual = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (10, 45, .walking, false), (30, 0.001, .walking, false)
+        ])
+        try context.save()
+        let isolatedKey = RouteMemoryKey(owner: isolatedManual.id, start: start)
+        try isolatedKey.update(in: container) { memory, _ in memory.text = "原行程留言" }
+        let isolatedRows = archive([isolatedManual]).days.flatMap(\.entries).filter { $0.kind == .trip }
+        precondition(isolatedRows.count == 1 && isolatedRows[0].memoryKeys.contains(isolatedKey))
+        precondition((105...118).contains(isolatedRows[0].moves.reduce(0) { $0 + $1.distanceMeters }))
 
         for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
             let restarted = insertRoute(context: context, start: start, samples: [
@@ -1544,6 +1553,9 @@ struct RouteChecks {
         let movingReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.2, 5), (200, 0.025, 5),
                                      (230, 0.026, 5), (260, 45, 5), (290, 0.027, 5)])
         precondition(SegmentBuilder.geometryOutliers(movingReturn) == [2, 5])
+        let laterMovingReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.2, 5), (500, 0.025, 5),
+                                          (530, 0.026, 5), (560, 45, 5), (590, 0.027, 5)])
+        precondition(SegmentBuilder.geometryOutliers(laterMovingReturn) == [2, 5])
         let continuousSamples = (0...10).map { index -> (Double, Double, Double) in
             let seconds = Double(1 + index * 30)
             let longitude = Double(10 - index) / 1_000
