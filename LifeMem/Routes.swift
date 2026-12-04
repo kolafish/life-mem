@@ -920,7 +920,8 @@ struct RouteReview {
                     $0.id != visit.id && $0.start < original.start && original.start < $0.end && $0.end < original.end &&
                         $0.coordinate.location.distance(from: original.coordinate.location) > SegmentBuilder.stayRadius
                 }
-                guard revisedStarts.contains(visit.id) || preceding.contains(where: { revisedEnds.contains($0.id) }) else { return nil }
+                let precedingBoundaryChanged = preceding.contains { revisedEnds.contains($0.id) || !acceptedVisits.contains($0.id) }
+                guard revisedStarts.contains(visit.id) || precedingBoundaryChanged else { return nil }
                 return (visit.id, Set(preceding.map(\.end) + [original.start]))
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
@@ -1186,10 +1187,18 @@ struct RouteReview {
         var coalescedStays = false
         let observations = points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
         let outliers = route.isAutomatic == true ? [] : SegmentBuilder.geometryOutliers(observations)
-        if let origin = SegmentBuilder.isolatedFirstPoint(observations) {
-            let key = RouteMemoryKey(owner: route.id, start: origin.timestamp)
-            if annotations.keys.contains(key.value) {
-                for (day, entry) in archivedGeometryMemory(observations.prefix(1), key: key, sources: [route.id], calendar: calendar) {
+        var hidden = outliers
+        if let origin = SegmentBuilder.isolatedFirstPoint(observations) { hidden.insert(origin.id) }
+        for (index, point) in observations.enumerated() where hidden.contains(point.id) {
+            let legacy = [RouteMemoryKey(owner: route.id, start: point.timestamp),
+                          RouteMemoryKey(owner: route.id, start: point.timestamp, refined: true),
+                          RouteMemoryKey(owner: route.id, pauseAt: point.timestamp),
+                          RouteMemoryKey(owner: route.id, pauseAt: point.timestamp, intermediate: true)]
+            var keys = Set(annotations.anchored.filter { $0.anchor?.start == point.timestamp && annotations.keys.contains($0.value) })
+            keys.formUnion(legacy.filter { annotations.keys.contains($0.value) })
+            let run = observations[index...].prefix { hidden.contains($0.id) }
+            for key in keys.sorted(by: { $0.value < $1.value }) {
+                for (day, entry) in archivedGeometryMemory(run, key: key, sources: [route.id], calendar: calendar) {
                     contribution.entriesByDay[day, default: []].append(entry)
                 }
             }
@@ -1197,11 +1206,8 @@ struct RouteReview {
         var runs = SegmentBuilder.build(observations, automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), savedPauseStarts: usesIntermediateStops ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
                                         preserveIntermediateLegs: usesIntermediateStops,
-                                        usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal,
-                                        observeRun: {
-                                            let visible = $0.filter { !outliers.contains($0.id) }
-                                            contribution.spans += TimelineGap.Span.continuous(visible[...], route: route.id)
-                                        },
+                                        usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal, excluding: hidden,
+                                        observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
                                         didCoalesceStays: { coalescedStays = true },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false).value) }) { slice, refined in
@@ -1294,14 +1300,6 @@ struct RouteReview {
                 let journalKey = RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
                 let previousTrip = previousTrips[first.id]
                 let key = previousTrip == journalKey ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) : journalKey
-                if slice.points.allSatisfy({ outliers.contains($0.id) }) {
-                    if annotations.keys.contains(key.value) {
-                        for (day, entry) in archivedGeometryMemory(slice.points, key: key, sources: [route.id], calendar: calendar) {
-                            contribution.entriesByDay[day, default: []].append(entry)
-                        }
-                    }
-                    continue
-                }
                 let firstDay = calendar.startOfDay(for: first.timestamp)
                 let last = slice.points[slice.points.endIndex - 1]
                 let lastDay = calendar.startOfDay(for: last.timestamp)

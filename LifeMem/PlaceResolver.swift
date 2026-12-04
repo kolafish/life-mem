@@ -27,16 +27,18 @@ struct MapPlaceSuggestion: Codable {
         let choices: [String]
 
         init(label: String?, choices: [String]) {
-            self.label = label
-            self.choices = choices
+            self.label = label.map(MapPlaceSuggestion.withoutNavigationNote)
+            var seen: Set<String> = []
+            self.choices = choices.map(MapPlaceSuggestion.withoutNavigationNote).filter { seen.insert($0).inserted }
         }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            choices = try values.decode([String].self, forKey: .choices)
+            let choices = try values.decode([String].self, forKey: .choices)
             // Older caches omitted the label when only nearby choices were saved.
-            label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
+            let label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
                 : choices.first.map(MapPlaceSuggestion.nearbyLabel)
+            self.init(label: label, choices: choices)
         }
 
         func encode(to encoder: Encoder) throws {
@@ -83,12 +85,7 @@ struct MapPlaceSuggestion: Codable {
             if let city, city.hasSuffix("市"), name.hasPrefix(city + " ") {
                 name = String(name.dropFirst(city.count)).trimmingCharacters(in: .whitespaces)
             }
-            if let marker = name.lastIndex(where: { $0 == "（" || $0 == "(" }),
-               let last = name.last, last == "）" || last == ")",
-               name[marker...].contains("入口") || name[marker...].contains("步行") {
-                return usableName(String(name[..<marker])) ?? name
-            }
-            return name
+            return withoutNavigationNote(name)
         }
         let district = localName(address.district)
         let street = [localName(address.street), localName(address.formattedStreet, formatted: true)]
@@ -104,7 +101,8 @@ struct MapPlaceSuggestion: Codable {
         let place = trustedPoint ?? street ?? landmark ?? area ?? district
         let label = (place ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
-        let choices = [label, usableName(address.detailed), street.map(nearbyLabel), district.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
+        let detailedChoice = usableName(address.detailed).map(withoutNavigationNote)
+        let choices = [label, detailedChoice, street.map(nearbyLabel), district.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
         var result = Self(pointOfInterestNames: [], streetOrArea: nil, district: nil, city: nil)
@@ -134,16 +132,47 @@ struct MapPlaceSuggestion: Codable {
         return name
     }
 
+    private static func withoutNavigationNote(_ name: String) -> String {
+        let suffix = name.hasSuffix("附近") ? "附近" : ""
+        let body = name.dropLast(suffix.count)
+        guard let close = body.last, close == "）" || close == ")" else { return name }
+        var openings: [Character] = []
+        var start: String.Index?
+        for index in body.indices.reversed() {
+            switch body[index] {
+            case "）": openings.append("（")
+            case ")": openings.append("(")
+            case "（", "(":
+                guard openings.last == body[index] else { return name }
+                openings.removeLast()
+                if openings.isEmpty { start = index }
+            default: break
+            }
+            if start != nil { break }
+        }
+        guard let marker = start,
+              let subject = usableName(String(body[..<marker])) else { return name }
+        let note = body[body.index(after: marker)..<body.index(before: body.endIndex)]
+        let relative = ["旁", "对面", "附近", "隔壁"].contains { note.hasSuffix($0) }
+        let entryDirections = note.hasSuffix("入口说明") ||
+            ((note.hasPrefix("从") || note.hasPrefix("由")) && note.contains("入口") &&
+             ["步行", "进入", "左转", "右转"].contains { note.contains($0) })
+        let walkingDirections = note.contains("步行") && ["米", "公里", "分钟"].contains { note.hasSuffix($0) }
+        let directions = entryDirections || walkingDirections
+        guard relative || directions else { return name }
+        return suffix.isEmpty ? subject : nearbyLabel(subject)
+    }
+
     var candidates: [String] {
         if let rankedNames { return rankedNames.choices }
         var seen: Set<String> = []
-        let nearby = (streetOrArea ?? district ?? city).map { "\($0)附近" }
-        return (pointOfInterestNames + [nearby].compactMap { $0 }).filter { seen.insert($0).inserted }
+        let nearby = (streetOrArea ?? district ?? city).map { Self.nearbyLabel(Self.withoutNavigationNote($0)) }
+        return (pointOfInterestNames.map(Self.withoutNavigationNote) + [nearby].compactMap { $0 }).filter { seen.insert($0).inserted }
     }
 
     var displayName: String? {
         if let rankedNames { return rankedNames.label }
-        if let poi = pointOfInterestNames.first { return "\(poi)附近" }
+        if let poi = pointOfInterestNames.first { return Self.nearbyLabel(Self.withoutNavigationNote(poi)) }
         return candidates.first
     }
 }
@@ -177,6 +206,11 @@ final class PlaceResolver {
         }
     }
 
+    private struct AlternateCenter: Codable, Hashable {
+        let coordinate: StoredCoordinate
+        let partial: Bool
+    }
+
     private struct Entry: Codable {
         let latitude: Double
         let longitude: Double
@@ -184,6 +218,7 @@ final class PlaceResolver {
         let lookupVersion: Int?
         let rankingVersion: Int?
         let partial: Bool?
+        var alternateCenters: [AlternateCenter]?
 
         var location: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
     }
@@ -297,10 +332,14 @@ final class PlaceResolver {
         entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
             let entry = self.entries[index]
             let fresh = entry.lookupVersion == version && entry.rankingVersion == Self.rankingVersion
-            guard fresh != stale, (entry.partial == true) == partial else { return nil }
-            let distance = entry.location.distance(from: location)
-            guard distance <= Self.cacheRadius,
-                  Self.lookupVersion(for: entry.location.coordinate, projection: self.projection) == version else { return nil }
+            var centers: [StoredCoordinate] = []
+            if fresh != stale, (entry.partial == true) == partial { centers.append(StoredCoordinate(entry.location.coordinate)) }
+            // Reuse the result, while preserving the older centers' fallback order.
+            if stale { centers += (entry.alternateCenters ?? []).filter { $0.partial == partial }.map(\.coordinate) }
+            let distance = centers.lazy.filter {
+                Self.lookupVersion(for: $0.coordinate, projection: self.projection) == version
+            }.map { $0.coordinate.location.distance(from: location) }.min()
+            guard let distance, distance <= Self.cacheRadius else { return nil }
             return (index, distance)
         }.min { $0.distance < $1.distance }?.index
     }
@@ -472,11 +511,44 @@ final class PlaceResolver {
         }
         let previousPartial = entries.first { sameCoordinate($0) && $0.partial == true }
         let merged = partial ? previousPartial.map { suggestion.retainingPartialCandidates(from: $0.suggestion) } ?? suggestion : suggestion
-        let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
+        var refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
                               suggestion: merged, lookupVersion: lookupVersion,
                               rankingVersion: partial ? nil : Self.rankingVersion,
                               partial: partial ? true : nil)
-        entries.removeAll { sameCoordinate($0) && (!partial || $0.partial == true) }
+        let refreshedChoices = merged.candidates
+        let center = refreshed.location
+        var sharedCenters: Set<AlternateCenter> = []
+        var archivedCenters: [Entry] = []
+        entries.removeAll { entry in
+            let exact = sameCoordinate(entry)
+            if partial { return exact && entry.partial == true }
+            let equivalent = entry.suggestion.displayName == merged.displayName && entry.suggestion.candidates == refreshedChoices
+            if !exact {
+                guard equivalent, entry.partial == true || entry.rankingVersion != Self.rankingVersion || entry.lookupVersion != lookupVersion,
+                      entry.location.distance(from: center) <= 8,
+                      Self.lookupVersion(for: entry.location.coordinate, projection: projection) == lookupVersion else { return false }
+            }
+            if equivalent {
+                sharedCenters.insert(.init(coordinate: StoredCoordinate(entry.location.coordinate), partial: entry.partial == true))
+                sharedCenters.formUnion(entry.alternateCenters ?? [])
+            } else if let alternatives = entry.alternateCenters, let first = alternatives.first {
+                archivedCenters.append(.init(latitude: first.coordinate.latitude, longitude: first.coordinate.longitude, suggestion: entry.suggestion,
+                                             lookupVersion: entry.lookupVersion, rankingVersion: nil, partial: first.partial ? true : nil,
+                                             alternateCenters: Array(alternatives.dropFirst())))
+            }
+            return true
+        }
+        let queryCoordinate = StoredCoordinate(coordinate)
+        sharedCenters = sharedCenters.filter { $0.coordinate != queryCoordinate }
+        if !sharedCenters.isEmpty {
+            refreshed.alternateCenters = sharedCenters.sorted { lhs, rhs in
+                let a = lhs.coordinate, b = rhs.coordinate
+                if a.latitude != b.latitude { return a.latitude < b.latitude }
+                if a.longitude != b.longitude { return a.longitude < b.longitude }
+                return !lhs.partial && rhs.partial
+            }
+        }
+        entries += archivedCenters
         entries.append(refreshed)
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
