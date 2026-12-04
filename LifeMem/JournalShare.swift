@@ -262,8 +262,14 @@ struct JournalShare: View {
             defer { try? FileManager.default.removeItem(at: sources) }
             let story = JournalStory(directory: sources, date: day.date, map: map)
             try await story.opening(title: layout.coverTitle, summary: layout.summary)
-            for note in layout.gapNotes { try await story.gapNote(note) }
-            for section in layout.sections {
+            for passage in layout.passages {
+                let section: JournalSection
+                switch passage {
+                case let .gap(note):
+                    try await story.gapNote(note)
+                    continue
+                case let .section(_, value): section = value
+                }
                 try await story.passage(section)
                 for item in section.photos {
                     try Task.checkCancellation()
@@ -296,8 +302,14 @@ struct JournalShare: View {
         }
         try await cards.introduction(layout.coverTitle, summary: layout.summary, span: layout.span(),
                                      metrics: layout.routeMetrics + layout.mediaMetrics, map: map, lead: lead, excerpt: excerpt, featureLabel: featureLabel)
-        for note in layout.gapNotes { try await cards.gapNote(note) }
-        for section in layout.sections {
+        for passage in layout.passages {
+            let section: JournalSection
+            switch passage {
+            case let .gap(note):
+                try await cards.gapNote(note)
+                continue
+            case let .section(_, value): section = value
+            }
             try Task.checkCancellation()
             try await cards.entry(section)
             for row in section.photoRows(cover: feature) {

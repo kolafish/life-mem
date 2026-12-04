@@ -62,6 +62,16 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
     var editableNoteKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
 
+    // A photo already assigned to the trip keeps its chapter outside the original
+    // two-minute arrival layout. Five-minute attribution only applies to unassigned assets.
+    func presentsPhotoAtArrival(taken: Date?, coordinate: CLLocationCoordinate2D?, at stay: StayEvent) -> Bool {
+        guard let taken, startedAt <= taken, taken <= endedAt, let end = endpoints?.end,
+              (0...120).contains(stay.startedAt.timeIntervalSince(endedAt)),
+              (0...120).contains(stay.startedAt.timeIntervalSince(taken)),
+              end.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius else { return false }
+        return coordinate.map { $0.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius } ?? true
+    }
+
     func observedPhotoBoundary(atStart: Bool) -> CLLocationCoordinate2D? {
         if let stay {
             guard stay.isCandidate != true else { return nil }
@@ -278,15 +288,20 @@ struct RouteReviewDay: Identifiable {
         }
         if timed.count == 1, let trip = timed.first, trip.kind == .trip,
            let coordinate, CLLocationCoordinate2DIsValid(coordinate),
-           let index = entries.firstIndex(where: { $0.id == trip.id }), entries.indices.contains(index + 1) {
-            let arrival = entries[index + 1]
-            if let stay = arrival.stay, stay.isCandidate != true, let key = arrival.memoryKey,
-               (0...LocationSampling.maximumGap).contains(stay.startedAt.timeIntervalSince(trip.endedAt)),
-               (0...300).contains(stay.startedAt.timeIntervalSince(time)),
-               let endpoint = trip.endpoints?.end, endpoint.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
-               coordinate.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
-               trip.segments.contains(where: { $0.coordinate(at: time).map { $0.location.distance(from: coordinate.location) <= SegmentBuilder.stayRadius } == true }) {
-                if let detail, !detail.entries.contains(where: { $0.memoryKey == key && $0.startedAt == stay.startedAt }) { return .outsideDetail }
+           let endpoint = trip.endpoints?.end,
+           let arrival = entries.lazy.map(\.startedAt).filter({ $0 > time }).min(),
+           (0...LocationSampling.maximumGap).contains(arrival.timeIntervalSince(trip.endedAt)),
+           (0...300).contains(arrival.timeIntervalSince(time)),
+           trip.segments.contains(where: { $0.coordinate(at: time).map { $0.location.distance(from: coordinate.location) <= SegmentBuilder.stayRadius } == true }) {
+            let destinations = Set(entries.compactMap { row -> RouteMemoryKey? in
+                guard row.startedAt == arrival, let stay = row.stay, stay.isCandidate != true,
+                      endpoint.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
+                      coordinate.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius else { return nil }
+                return row.memoryKey
+            })
+            if destinations.count > 1 { return unmatched() }
+            if let key = destinations.first {
+                if let detail, !detail.entries.contains(where: { $0.memoryKey == key && $0.stay != nil && $0.startedAt == arrival }) { return .outsideDetail }
                 return .record(key)
             }
         }

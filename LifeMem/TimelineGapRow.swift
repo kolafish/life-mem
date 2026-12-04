@@ -48,7 +48,7 @@ struct TimelineGapRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
-        .sheet(isPresented: $editing) { GapAccountEditor(gap: gap) }
+        .sheet(isPresented: $editing) { NavigationStack { GapAccountEditor(gap: gap) } }
     }
 }
 
@@ -64,43 +64,41 @@ struct GapAccountEditor: View {
     @State private var removing = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if original != nil {
-                    Form {
-                        Section {
-                            Text(gap.timeRange)
-                                .monospacedDigit()
-                        } footer: {
-                            Text("这段时间缺少连续定位。可以按回忆填写地点和经过，步行往返也可以一起记下。")
-                        }
-                        Section("到访地点") {
-                            TextField("地点名称", text: $place)
-                        }
-                        Section("经过") {
-                            TextField("你记得这段时间做了什么？", text: $details, axis: .vertical)
-                                .lineLimit(3...10)
-                                .accessibilityIdentifier("gap-details")
-                        }
-                        if original?.isEmpty == false {
-                            Button("移除补记", role: .destructive) { removing = true }
-                        }
+        Group {
+            if original != nil {
+                Form {
+                    Section {
+                        Text(gap.timeRange)
+                            .monospacedDigit()
+                    } footer: {
+                        Text("这段时间缺少连续定位。可以按回忆填写地点和经过，步行往返也可以一起记下。")
                     }
-                } else {
-                    ContentUnavailableView {
-                        Label("暂时无法读取补记", systemImage: "exclamationmark.circle")
-                    } actions: { Button("重试", action: load) }
+                    Section("到访地点") {
+                        TextField("地点名称", text: $place)
+                    }
+                    Section("经过") {
+                        TextField("你记得这段时间做了什么？", text: $details, axis: .vertical)
+                            .lineLimit(3...10)
+                            .accessibilityIdentifier("gap-details")
+                    }
+                    if original?.isEmpty == false {
+                        Button("移除补记", role: .destructive) { removing = true }
+                    }
                 }
+            } else {
+                ContentUnavailableView {
+                    Label("暂时无法读取补记", systemImage: "exclamationmark.circle")
+                } actions: { Button("重试", action: load) }
             }
-            .navigationTitle("补记轨迹空档")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    let account = GapAccount(place: place, details: details)
-                    Button("保存") { save(account) }
-                        .disabled(original == nil || account.isEmpty || original == account)
-                }
+        }
+        .navigationTitle("补记轨迹空档")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                let account = GapAccount(place: place, details: details)
+                Button("保存") { save(account) }
+                    .disabled(original == nil || account.isEmpty || original == account)
             }
         }
         .onAppear(perform: load)

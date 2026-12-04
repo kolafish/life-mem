@@ -27,6 +27,7 @@ struct JournalPaper: View {
         let layout = JournalLayout(source: source, picked: day, title: title, dates: dates, memories: memories,
                                    library: library, names: names, resolver: resolver, calendar: calendar)
         let attached = layout.sections.map { workouts.journalItems(for: $0.entry, choices: health.choices) }
+        let passages = layout.passages
         let included = attached.flatMap { $0 } + independent
         let training = JournalMetric(label: "运动训练", value: "\(Set(included.map(\.id)).count) 次")
         let metrics = layout.routeMetrics + (included.isEmpty ? [] : [training]) + layout.mediaMetrics
@@ -59,20 +60,22 @@ struct JournalPaper: View {
                     }
                 }.padding(.bottom, 22)
 
-                ForEach(layout.gapNotes) { note in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("手动补记 · " + note.time).font(.caption).foregroundStyle(.secondary)
-                        Text(note.words)
-                    }.padding(.bottom, 12)
-                }
-                ForEach(Array(layout.sections.enumerated()), id: \.element.id) { index, section in
-                    ForEach(independent.filter { $0.interval.start < section.entry.startedAt &&
-                        (index == 0 || $0.interval.start >= layout.sections[index - 1].entry.startedAt) }) { item in
+                ForEach(Array(passages.enumerated()), id: \.element.id) { index, passage in
+                    ForEach(independent.filter { $0.interval.start < passage.start &&
+                        (index == 0 || $0.interval.start >= passages[index - 1].start) }) { item in
                         JournalWorkoutTicket(item: item).padding(.bottom, 14)
                     }
-                    sectionView(section, attached: attached[index])
+                    switch passage {
+                    case let .gap(note):
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("手动补记 · " + note.time).font(.caption).foregroundStyle(.secondary)
+                            Text(note.words)
+                        }.padding(.bottom, 12)
+                    case let .section(index, section):
+                        sectionView(section, attached: attached[index])
+                    }
                 }
-                ForEach(independent.filter { item in day.entries.last.map { item.interval.start >= $0.startedAt } ?? true }) { item in
+                ForEach(independent.filter { item in passages.last.map { item.interval.start >= $0.start } ?? true }) { item in
                     JournalWorkoutTicket(item: item).padding(.bottom, 14)
                 }
             }

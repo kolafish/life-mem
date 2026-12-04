@@ -69,8 +69,30 @@ struct JournalMetric: Sendable {
 struct JournalLayout {
     struct GapNote: Identifiable {
         let id: RouteMemoryKey
+        let start: Date
         let time: String
         let words: String
+    }
+    enum Passage: Identifiable {
+        case section(Int, JournalSection), gap(GapNote)
+
+        var id: String {
+            switch self {
+            case let .section(_, section): "section/" + section.id
+            case let .gap(note): "gap/" + note.id.value
+            }
+        }
+
+        var start: Date {
+            switch self {
+            case let .section(_, section): section.entry.startedAt
+            case let .gap(note): note.start
+            }
+        }
+    }
+
+    var passages: [Passage] {
+        (sections.enumerated().map { Passage.section($0.offset, $0.element) } + gapNotes.map(Passage.gap)).sorted { $0.start < $1.start }
     }
     let gapNotes: [GapNote]
     let sections: [JournalSection]
@@ -90,7 +112,7 @@ struct JournalLayout {
         gapNotes = picked.gaps.compactMap { gap in
             let account = GapAccount(memories.notes[gap.key.value])
             guard !account.isEmpty else { return nil }
-            return GapNote(id: gap.key, time: Self.time(gap.interval.start, gap.interval.end, day: picked.date, calendar: calendar),
+            return GapNote(id: gap.key, start: max(picked.date, gap.interval.start), time: Self.time(gap.interval.start, gap.interval.end, day: picked.date, calendar: calendar),
                            words: [account.place, account.details].filter { !$0.isEmpty }.joined(separator: " · "))
         }
         let placement = JournalMediaPlacement(day: source, picked: picked, calendar: calendar)
@@ -172,13 +194,9 @@ struct JournalLayout {
             let previous = sections[i - 1], next = sections[i]
             guard previous.notes.isEmpty, !previous.photos.isEmpty,
                   let neighbors = following[previous.id], neighbors.count == 1, neighbors.first?.1.journalKey == next.id,
-                  let end = previous.entry.endpoints?.end, let stay = next.entry.stay,
-                  end.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius,
-                  (0...120).contains(stay.startedAt.timeIntervalSince(previous.entry.endedAt)) else { continue }
+                  let stay = next.entry.stay else { continue }
             let arrival = previous.photos.filter { item in
-                guard let taken = item.photo.taken, previous.entry.startedAt <= taken, taken <= previous.entry.endedAt,
-                      (0...(item.photo.coordinate == nil ? 120 : 300)).contains(stay.startedAt.timeIntervalSince(taken)) else { return false }
-                return item.photo.coordinate.map { $0.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius } ?? true
+                previous.entry.presentsPhotoAtArrival(taken: item.photo.taken, coordinate: item.photo.coordinate, at: stay)
             }
             let ids = Set(arrival.map(\.id))
             sections[i - 1].photos.removeAll { ids.contains($0.id) }

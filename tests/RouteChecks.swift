@@ -1536,6 +1536,26 @@ struct RouteChecks {
         for rows in [[arriving, uncertain], [arriving, venue, otherVenue]] {
             precondition(RouteReviewDay(date: venueDay.date, entries: rows).memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
         }
+        // Two eligible, simultaneous arrivals must stay undecided in either display order.
+        let arrivalSamples: [Sample] = [(0, 0.0004, .walking, true), (60, 0.0003, .walking, false),
+                                        (120, 0.0002, .walking, false), (180, 0.0001, .walking, false),
+                                        (240, 0, .walking, false)]
+        let finalLeg = insertRoute(context: context, start: start.addingTimeInterval(-270), samples: arrivalSamples)
+        try context.save()
+        let finalTrip = RouteReview(routes: [finalLeg], calendar: .current).days[0].entries.first { $0.kind == .trip }!
+        let photo = start.addingTimeInterval(-40)
+        for rows in [[finalTrip, venue, otherVenue], [finalTrip, otherVenue, venue]] {
+            let tied = RouteReviewDay(date: venueDay.date, entries: rows)
+            precondition(tied.placement(forPhotoAt: photo, coordinate: near, in: nil) == .pending)
+        }
+        let earlyPhoto = start.addingTimeInterval(-240)
+        let confirmed = RouteReviewDay(date: venueDay.date, entries: [finalTrip, venue])
+        precondition(confirmed.memoryKey(forPhotoAt: earlyPhoto, coordinate: near) == owner)
+        let provisional = RouteReviewDay(date: venueDay.date, entries: [finalTrip, uncertain])
+        precondition(provisional.memoryKey(forPhotoAt: earlyPhoto, coordinate: near) == finalTrip.memoryKey)
+        precondition(!finalTrip.presentsPhotoAtArrival(taken: earlyPhoto, coordinate: near, at: uncertain.stay!))
+        precondition(!finalTrip.presentsPhotoAtArrival(taken: earlyPhoto, coordinate: near, at: venue.stay!))
+        precondition(finalTrip.presentsPhotoAtArrival(taken: photo, coordinate: near, at: venue.stay!))
         let remoteApproach = insertRoute(context: context, start: approach.startedAt,
                                          samples: [(0, 1, .walking, true), (40, 1.0002, .walking, false)])
         try context.save()
