@@ -55,6 +55,9 @@ struct PlaceNamingView: View {
                     }
                 }
                 Section("地点分类") {
+                    if category == nil, let suggested = PlaceCategory.suggestion(for: name) {
+                        Button("采用建议分类 · " + suggested.title) { category = suggested }
+                    }
                     Picker("分类", selection: $category) {
                         Text("未分类").tag(nil as PlaceCategory?)
                         ForEach(PlaceCategory.allCases) { item in

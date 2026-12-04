@@ -960,6 +960,10 @@ struct RouteChecks {
             try await ArchiveBenchmark.run()
             return
         }
+        precondition(PlaceCategory.suggestion(for: "家") == .home)
+        precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
+        precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
+        precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
