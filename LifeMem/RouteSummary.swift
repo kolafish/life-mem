@@ -6,22 +6,27 @@ struct DailySummary: Codable, Sendable {
     let movement: [DateInterval]
     let stays: [StayEvent]
 
+    let sensorStays: [DateInterval]
+
     var movingDuration: TimeInterval { movement.reduce(0) { $0 + $1.duration } }
 
     init(date: Date, inferredStay: StayEvent) {
         self.date = date
         movement = []
         stays = [inferredStay]
+        sensorStays = inferredStay.sensorCoverage
     }
 
     init(day: RouteReviewDay) {
         date = day.date
         movement = day.movementIntervals
         stays = day.stays
+        sensorStays = day.entries.compactMap(\.stay).flatMap(\.sensorCoverage)
     }
 
     init(date: Date, combining summaries: [DailySummary], excluding incorporated: Set<PersistentIdentifier>) {
         self.date = date
+        sensorStays = summaries.flatMap(\.sensorStays)
         movement = summaries.flatMap(\.movement)
         stays = summaries.flatMap(\.stays).filter { !incorporated.contains($0.visitID) }
     }
@@ -78,7 +83,7 @@ struct RouteSummary: Sendable {
 
 actor RouteSummaryIndex {
     // Increment when the stored fields or the segmentation and projection rules change.
-    private static let version = 12
+    private static let version = 14
 
     private struct Index: Codable {
         let version: Int

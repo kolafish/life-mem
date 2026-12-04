@@ -511,6 +511,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var endedAt: Date
 
     var coordinate: CLLocationCoordinate2D { position.coordinate }
+    var inferredSensorSpans: [DateInterval]?
+    var sensorCoverage: [DateInterval] { isInferred == true ? inferredSensorSpans ?? observedSpans ?? [] : coverage }
     var observedSpans: [DateInterval]?
     var coverage: [DateInterval] { observedSpans ?? [DateInterval(start: startedAt, end: endedAt)] }
     var duration: TimeInterval { observedSpans?.reduce(0) { $0 + $1.duration } ?? endedAt.timeIntervalSince(startedAt) }

@@ -745,18 +745,16 @@ struct RouteReview {
                                            startedAt: evidence.start, endedAt: evidence.end, coordinate: evidence.coordinate)
                     visit.isConfirmed = !evidence.inferred || choice?.value == "confirmed"
                     visit.visitName = choice?.name
-                    if !evidence.inferred {
-                        let gps = samples.first.flatMap { owners[$0.id] }.map { owner in
-                            TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
-                        } ?? []
-                        let system = evidence.systemIDs.compactMap { evidenceByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
-                        let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
-                            if let last = coverage.last, last.end >= interval.start {
-                                coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
-                            } else { coverage.append(interval) }
-                        }
-                        visit.observedSpans = covered
+                    let gps = samples.first.flatMap { owners[$0.id] }.map { owner in
+                        TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
+                    } ?? []
+                    let system = evidence.systemIDs.compactMap { evidenceByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
+                    let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
+                        if let last = coverage.last, last.end >= interval.start {
+                            coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+                        } else { coverage.append(interval) }
                     }
+                    if !evidence.inferred { visit.observedSpans = covered }
                     if visit.isConfirmed { allVisits.append(visit) }
                     let systemOwners = evidence.systemIDs.compactMap { visitSources[$0] }.sorted {
                         if $0.arrivalDate != $1.arrivalDate { return ($0.arrivalDate ?? .distantPast) < ($1.arrivalDate ?? .distantPast) }
@@ -767,6 +765,7 @@ struct RouteReview {
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
+                        if evidence.inferred { stay.inferredSensorSpans = covered.compactMap { $0.intersection(with: daySpan) } }
                         stay.isInferred = evidence.inferred
                         stay.isCandidate = !visit.isConfirmed
                         stay.semanticOwner = owner
@@ -860,6 +859,7 @@ struct RouteReview {
                     part.stay?.endedAt = min(end, row.endedAt)
                     if let stay = part.stay {
                         let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
+                        part.stay?.inferredSensorSpans = stay.inferredSensorSpans?.compactMap { $0.intersection(with: window) }
                         part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: window) }
                     }
                 }

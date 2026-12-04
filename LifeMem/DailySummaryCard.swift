@@ -30,7 +30,7 @@ struct DailySummaryCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("停留分布").font(.subheadline).foregroundStyle(.secondary)
             if categories.isEmpty {
-                Text("当天没有观测到持续停留").font(.footnote).foregroundStyle(.secondary)
+                Text(day.stays.isEmpty ? "当天没有观测到持续停留" : "已有停留记录，当天缺少可累计的观测时长").font(.footnote).foregroundStyle(.secondary)
             } else {
                 GeometryReader { geometry in
                     let available = max(0, geometry.size.width - CGFloat(categories.count - 1) * 2)

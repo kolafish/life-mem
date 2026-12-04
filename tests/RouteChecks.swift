@@ -3897,6 +3897,18 @@ struct RouteChecks {
         let possibleKey = possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate)
         precondition(possible.places.isEmpty && possibleKey != nil)
         precondition(possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: nil) == nil)
+        let firstProjection = RouteReview(archive: [a, b], visits: [], calendar: calendar)
+        let candidate = firstProjection.days.flatMap(\.entries).compactMap(\.stay).first { $0.isCandidate == true }!
+        let coverageRange = midnight.addingTimeInterval(-86400)...midnight
+        func coverageReport(_ projection: RouteReview) -> RouteAnalytics {
+            RouteAnalytics(review: projection, range: coverageRange, calendar: calendar,
+                           now: midnight.addingTimeInterval(86400), category: { _ in nil })
+        }
+        let prior = coverageReport(firstProjection)
+        try VisitCorrection.apply(candidate, name: nil, in: context)
+        let updated = coverageReport(RouteReview(archive: [a, b], visits: [], calendar: calendar))
+        precondition(prior.sensorDuration == 120 && updated.sensorDuration == prior.sensorDuration)
+        precondition(prior.confirmedAdditionalDuration == 0 && updated.confirmedAdditionalDuration == 3540)
         try VisitCorrection.apply(projected[0], name: "测试书店", in: context)
         let confirmed = RouteReview(routes: [b, a], calendar: calendar)
         precondition(confirmed.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate) == possibleKey)
