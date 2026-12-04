@@ -44,6 +44,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     // Uses original observations, even when the photo owner is shared across drive legs.
     var journalKey: String
     var previousTripKey: String?
+    var previousVisitKeys: Set<String> = []
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil
@@ -613,7 +614,13 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var sensorCoverage: [DateInterval] { isInferred == true ? inferredSensorSpans ?? observedSpans ?? [] : coverage }
     var observedSpans: [DateInterval]?
     var coverage: [DateInterval] { observedSpans ?? [DateInterval(start: startedAt, end: endedAt)] }
-    var duration: TimeInterval { observedSpans?.reduce(0) { $0 + $1.duration } ?? endedAt.timeIntervalSince(startedAt) }
+    var duration: TimeInterval {
+        guard let observedSpans else { return endedAt.timeIntervalSince(startedAt) }
+        let observed = observedSpans.reduce(0) { $0 + $1.duration }
+        guard explicitlyConfirmedTime == true, let confirmedInterval else { return observed }
+        let overlap = observedSpans.reduce(0) { $0 + ($1.intersection(with: confirmedInterval)?.duration ?? 0) }
+        return observed + max(0, confirmedInterval.duration - overlap)
+    }
 
     init(id: PersistentIdentifier, visitID: PersistentIdentifier, coordinate: CLLocationCoordinate2D, startedAt: Date, endedAt: Date) {
         self.id = id

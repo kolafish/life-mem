@@ -138,7 +138,8 @@ extension RouteReviewEntry {
 
     func matchesWorkoutTarget(_ key: String, during range: DateInterval) -> Bool {
         guard workoutTarget != nil, startedAt <= range.start, endedAt >= range.end else { return false }
-        return workoutTarget == key || previousTripKey.map { "trip/" + $0 == key } == true
+        return workoutTarget == key || previousTripKey.map { "trip/" + $0 == key } == true ||
+            previousVisitKeys.contains(key)
     }
 
     func workoutLink(during interval: DateInterval) -> WorkoutChoice.Link? {
