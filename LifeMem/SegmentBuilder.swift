@@ -27,6 +27,14 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
     var lastCoordinate: CLLocationCoordinate2D { samples[samples.count - 1].coordinate }
     var coordinates: [CLLocationCoordinate2D] { mode == .stationary ? [startCoordinate] : samples.map(\.coordinate) }
 
+    var sensorIntervals: [DateInterval] {
+        zip(samples, samples.dropFirst()).compactMap { previous, next in
+            let elapsed = next.timestamp.timeIntervalSince(previous.timestamp)
+            guard elapsed > 0, elapsed <= LocationSampling.maximumGap else { return nil }
+            return DateInterval(start: previous.timestamp, end: next.timestamp)
+        }
+    }
+
     func coordinate(at time: Date) -> CLLocationCoordinate2D? {
         guard movementStartedAt <= time, time <= endedAt else { return nil }
         var low = 0, high = samples.count - 1
