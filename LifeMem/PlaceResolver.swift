@@ -170,6 +170,7 @@ final class PlaceResolver {
         let suggestion: MapPlaceSuggestion
         let lookupVersion: Int?
         let rankingVersion: Int?
+        let partial: Bool?
 
         var location: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
     }
@@ -279,11 +280,11 @@ final class PlaceResolver {
         return suggestion(near: location, version: version) ?? suggestion(near: location, version: version, stale: true)
     }
 
-    private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool) -> Int? {
+    private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool, partial: Bool = false) -> Int? {
         entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
             let entry = self.entries[index]
             let fresh = entry.lookupVersion == version && entry.rankingVersion == Self.rankingVersion
-            guard fresh != stale else { return nil }
+            guard fresh != stale, (entry.partial == true) == partial else { return nil }
             let distance = entry.location.distance(from: location)
             guard distance <= Self.cacheRadius,
                   Self.lookupVersion(for: entry.location.coordinate, projection: self.projection) == version else { return nil }
@@ -292,7 +293,9 @@ final class PlaceResolver {
     }
 
     private func suggestion(near location: CLLocation, version: Int?, stale: Bool = false) -> MapPlaceSuggestion? {
-        cacheIndex(near: location, version: version, stale: stale).map { entries[$0].suggestion }
+        let index = cacheIndex(near: location, version: version, stale: stale)
+            ?? (stale ? cacheIndex(near: location, version: version, stale: true, partial: true) : nil)
+        return index.map { entries[$0].suggestion }
     }
 
     func label(near coordinate: CLLocationCoordinate2D, names: RoutePlaceNames) -> String? {
@@ -375,7 +378,8 @@ final class PlaceResolver {
                 }
                 if case let .completed(result) = await task.value {
                     guard !Task.isCancelled, revision == cacheRevision, isEligible(demand) else { return nil }
-                    return result ?? (automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true))
+                    if let fresh = suggestion(near: demand.location, version: lookupVersion) { return fresh }
+                    return automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true) ?? result
                 }
             }
             return nil
@@ -447,17 +451,17 @@ final class PlaceResolver {
             retryAfter = nil
         }
         guard let suggestion = result.suggestion, !suggestion.candidates.isEmpty else { return .completed(nil) }
-        let staleIndex = cacheIndex(near: current.location, version: lookupVersion, stale: true)
-        // A partial response during a Maps error can complement an empty cache.
-        // Keep a previous result while waiting for a complete refresh.
+        // A partial result can fill an unnamed location without shadowing complete
+        // cached names that also cover callers at nearby coordinates.
         let partial = result.isPartial || result.shouldBackOff
-        if partial, staleIndex != nil { return .completed(nil) }
+        let complete = cacheIndex(near: current.location, version: lookupVersion, stale: true)
+        if partial, complete != nil { return .completed(nil) }
         let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
                               suggestion: suggestion, lookupVersion: lookupVersion,
-                              rankingVersion: partial ? nil : Self.rankingVersion)
-        if let staleIndex, entries[staleIndex].latitude == coordinate.latitude,
-           entries[staleIndex].longitude == coordinate.longitude {
-            entries[staleIndex] = refreshed
+                              rankingVersion: partial ? nil : Self.rankingVersion,
+                              partial: partial ? true : nil)
+        if let same = entries.firstIndex(where: { $0.latitude == coordinate.latitude && $0.longitude == coordinate.longitude }) {
+            entries[same] = refreshed
         } else {
             entries.append(refreshed)
         }

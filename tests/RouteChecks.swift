@@ -3046,6 +3046,20 @@ struct RouteChecks {
         let final = PlaceResolver(file: file, defaults: defaults, projection: projection)
         precondition(final.cached(near: north)?.displayName == "合成街道附近")
         precondition(final.cached(near: south)?.displayName == "海外街道附近")
+        let shifted = CLLocationCoordinate2D(latitude: abroad.latitude - 0.00028, longitude: abroad.longitude)
+        let overlapping = CLLocationCoordinate2D(latitude: abroad.latitude - 0.00017, longitude: abroad.longitude)
+        let spillover = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            .init(.ranked(points: [], address: .init(city: "临时城市")), isPartial: true)
+        }
+        let incomplete = await spillover.resolve(near: shifted, automatic: false)
+        precondition(incomplete?.displayName == "临时城市（城市范围）")
+        precondition(spillover.cached(near: overlapping)?.displayName == "海外街道附近")
+        let newest = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            throw CLError(.network)
+        }
+        let withoutNetwork = await newest.resolve(near: overlapping, automatic: false)
+        precondition(withoutNetwork?.displayName == "海外街道附近")
+        precondition(newest.cached(near: shifted)?.displayName == "临时城市（城市范围）")
     }
 
     @MainActor
