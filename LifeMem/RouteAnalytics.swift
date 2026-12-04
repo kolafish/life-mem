@@ -163,8 +163,8 @@ struct RouteAnalytics: Sendable {
         while day <= lastDay, day < now, let interval = calendar.dateInterval(of: .day, for: day) {
             let elapsed = DateInterval(start: day, end: min(interval.end, now))
             if let summary = summariesByDate[day] {
-                let sensors = summary.movement + summary.sensorStays
-                let confirmed = summary.stays.filter { $0.isInferred == true }.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+                let sensors = summary.sensorIntervals
+                let confirmed = summary.stays.compactMap(\.confirmedInterval)
                 let measured = Self.mergedIntervals(sensors, during: elapsed).reduce(0) { $0 + $1.duration }
                 sensorSeconds += measured
                 if !confirmed.isEmpty {
@@ -229,7 +229,7 @@ struct RouteAnalytics: Sendable {
 
     static func observedIntervals(_ day: DailySummary?, during interval: DateInterval) -> [DateInterval] {
         guard let day else { return [] }
-        return mergedIntervals(day.movement + day.sensorStays, during: interval)
+        return mergedIntervals(day.sensorIntervals, during: interval)
     }
 
     private static func mergedIntervals(_ intervals: [DateInterval], during interval: DateInterval) -> [DateInterval] {

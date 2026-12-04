@@ -6,7 +6,7 @@ struct DailySummary: Codable, Sendable {
     let movement: [DateInterval]
     let stays: [StayEvent]
 
-    let sensorStays: [DateInterval]
+    let sensorIntervals: [DateInterval]
 
     var movingDuration: TimeInterval { movement.reduce(0) { $0 + $1.duration } }
 
@@ -14,19 +14,21 @@ struct DailySummary: Codable, Sendable {
         self.date = date
         movement = []
         stays = [inferredStay]
-        sensorStays = inferredStay.sensorCoverage
+        sensorIntervals = inferredStay.sensorCoverage
     }
 
     init(day: RouteReviewDay) {
         date = day.date
         movement = day.movementIntervals
         stays = day.stays
-        sensorStays = day.entries.compactMap(\.stay).flatMap(\.sensorCoverage)
+        sensorIntervals = day.entries.flatMap { entry in
+            entry.stay?.sensorCoverage ?? entry.segments.flatMap(\.sensorIntervals)
+        }
     }
 
     init(date: Date, combining summaries: [DailySummary], excluding incorporated: Set<PersistentIdentifier>) {
         self.date = date
-        sensorStays = summaries.flatMap(\.sensorStays)
+        sensorIntervals = summaries.flatMap(\.sensorIntervals)
         movement = summaries.flatMap(\.movement)
         stays = summaries.flatMap(\.stays).filter { !incorporated.contains($0.visitID) }
     }

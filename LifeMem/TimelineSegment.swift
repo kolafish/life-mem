@@ -503,6 +503,15 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
     var decisionAnchor: MemoryAnchor?
+    var confirmedInterval: DateInterval? {
+        guard isCandidate != true else { return nil }
+        if let anchor = decisionAnchor {
+            let start = max(anchor.start, startedAt), end = min(anchor.end, endedAt)
+            return start < end ? DateInterval(start: start, end: end) : nil
+        }
+        return isInferred == true ? DateInterval(start: startedAt, end: endedAt) : nil
+    }
+    func continuesFromPreviousDay(_ day: Date) -> Bool { fullAnchor.map { $0.start < day } == true }
     var semanticOwner: UUID?
     var attachedMemoryValues: [String]?
     var fullAnchor: MemoryAnchor?
