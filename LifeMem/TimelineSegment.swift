@@ -45,6 +45,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var journalKey: String
     var previousTripKey: String?
     var previousVisitKeys: Set<String> = []
+    var visitBoundaryWasCorrected = false
     var journalLegs: [RouteReviewEntry] = []
     var journalParts: [RouteReviewEntry] { journalLegs.isEmpty ? [self] : journalLegs }
     var memoryKey: RouteMemoryKey? = nil

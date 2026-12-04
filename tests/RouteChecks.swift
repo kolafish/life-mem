@@ -729,6 +729,82 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkCorrectedStayLinks(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let session = start.addingTimeInterval(-60)
+        let route = insertRoute(context: context, start: start, samples: [
+            (5, -0.002, .automotive, true), (18, -0.00135, .automotive, false),
+            (39, -0.0003, .automotive, false), (90, -0.0002, .stationary, false),
+            (1_100, 0.00021, .stationary, true), (1_120, 0.00115, .automotive, false), (1_140, 0.002, .automotive, false)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let end = start.addingTimeInterval(1_200)
+        let visit = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site, accuracy: 5,
+                                             receivedAt: end, sessionStart: session, in: context)!
+        let currentStart = start.addingTimeInterval(39)
+        let currentEnd = start.addingTimeInterval(1_100)
+        var old = RouteMemoryKey(owner: visit.id, start: start)
+        old.anchor = MemoryAnchor(start: start, end: end, kind: .stay, coordinate: StoredCoordinate(site), source: visit.id)
+        let current = RouteMemoryKey(owner: visit.id, start: currentStart)
+        try old.update(in: box) { memory, _ in memory.text = "原边界" }
+        try current.update(in: box) { memory, _ in memory.text = "校正边界" }
+
+        let review = RouteReview(archive: [route], visits: [visit], calendar: .current)
+        let row = review.days.flatMap(\.entries).first { $0.stay != nil }!
+        precondition(row.startedAt == currentStart && row.endedAt == currentEnd)
+        let spans = review.places.flatMap(\.visits).flatMap { $0.observedSpans ?? [] }
+        precondition(spans == [DateInterval(start: currentStart, end: currentEnd)])
+        precondition(row.memoryKey == current && row.memoryKeys.contains(old))
+        precondition(row.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: start, end: end)))
+        precondition(row.matchesWorkoutTarget("visit/" + current.value, during: DateInterval(start: start, end: end)))
+        precondition(!row.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: start, duration: 20)))
+        var uncorrected = row
+        uncorrected.visitBoundaryWasCorrected = false
+        precondition(!uncorrected.matchesWorkoutTarget("visit/" + old.value, during: DateInterval(start: session, end: end)))
+        precondition(!row.matchesWorkoutTarget("visit/other", during: DateInterval(start: start, end: end)))
+
+        let nextEnd = start.addingTimeInterval(1_800)
+        let next = try RecordedVisit.receive(arrival: start.addingTimeInterval(1_090), departure: nextEnd,
+                                             coordinate: .init(latitude: 0, longitude: 0.002), accuracy: 5,
+                                             receivedAt: nextEnd, sessionStart: session, in: context)!
+        let trimmedKey = RouteMemoryKey(owner: next.id, start: end)
+        try trimmedKey.update(in: box) { memory, _ in memory.text = "原重叠裁切" }
+        let both = RouteReview(archive: [route], visits: [visit, next], calendar: .current)
+        let later = both.days.flatMap(\.entries).first { $0.stay != nil && $0.sourceRoutes.contains(next.id) }!
+        precondition(later.startedAt < end && later.memoryKeys.contains(trimmedKey))
+
+        let firstEnd = start.addingTimeInterval(700)
+        let early = try RecordedVisit.receive(arrival: start, departure: firstEnd, coordinate: site, accuracy: 5,
+                                             receivedAt: firstEnd, sessionStart: session, in: context)!
+        let second = try RecordedVisit.receive(arrival: start.addingTimeInterval(650), departure: end, coordinate: site, accuracy: 5,
+                                              receivedAt: end, sessionStart: session, in: context)!
+        let merged = RouteReview(archive: [route], visits: [early, second], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        let chosen = DateInterval(start: start.addingTimeInterval(1_050), end: end)
+        precondition(merged.endedAt == currentEnd && merged.matchesWorkoutTarget(merged.workoutTarget!, during: chosen))
+
+        let separated = try RecordedVisit.receive(arrival: start.addingTimeInterval(760), departure: end, coordinate: site, accuracy: 5,
+                                                 receivedAt: end, sessionStart: session, in: context)!
+        let formerlyMerged = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        let afterCorrection = RouteReview(archive: [route], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        precondition(formerlyMerged.startedAt == start && formerlyMerged.endedAt == end && afterCorrection.startedAt == currentStart)
+        precondition(afterCorrection.matchesWorkoutTarget(formerlyMerged.workoutTarget!, during: DateInterval(start: start, end: end)))
+
+        var formerWithGPS = row
+        formerWithGPS.stay?.startedAt = start
+        formerWithGPS.stay?.endedAt = start.addingTimeInterval(1_800)
+        let previouslyPicked = DateInterval(start: start.addingTimeInterval(20), end: start.addingTimeInterval(1_400))
+        guard case let .entry(savedKey, savedRange) = formerWithGPS.workoutLink(during: previouslyPicked) else { preconditionFailure() }
+        precondition(savedRange == previouslyPicked && row.matchesWorkoutTarget(savedKey, during: savedRange))
+    }
+
+    @MainActor
     private static func checkRestDriftEdges(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         var trips = AutomaticTrips(context: box.mainContext)
@@ -1752,6 +1828,7 @@ struct RouteChecks {
         try checkConfirmedLowAccuracyRest(at: start, continuous: true)
         try checkConflictingSystemVisit(at: start)
         try checkLiveStationaryConflict(at: start)
+        try checkCorrectedStayLinks(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
