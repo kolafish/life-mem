@@ -112,6 +112,19 @@ struct MapPlaceSuggestion: Codable {
         return result
     }
 
+    func retainingPartialCandidates(from earlier: Self) -> Self {
+        let earlierLabel = earlier.displayName
+        let incomingLabel = displayName
+        let olderIsCity = earlierLabel?.hasSuffix("（城市范围）") == true
+        let incomingIsSpecific = incomingLabel.map { !$0.hasSuffix("（城市范围）") } == true
+        let label = olderIsCity && incomingIsSpecific ? incomingLabel : earlierLabel ?? incomingLabel
+        var combined = self
+        var seen: Set<String> = []
+        let choices = (earlier.candidates + candidates).filter { seen.insert($0).inserted }
+        combined.rankedNames = RankedNames(label: label, choices: choices)
+        return combined
+    }
+
     private static func nearbyLabel(_ name: String) -> String {
         name.hasSuffix("附近") || name.hasSuffix("院内") || name.hasSuffix("园内") ? name : "\(name)附近"
     }
@@ -451,20 +464,20 @@ final class PlaceResolver {
             retryAfter = nil
         }
         guard let suggestion = result.suggestion, !suggestion.candidates.isEmpty else { return .completed(nil) }
-        // A partial result can fill an unnamed location without shadowing complete
-        // cached names that also cover callers at nearby coordinates.
+        // Complete and partial results cover their own query centers. A shared lookup
+        // may fill one caller's blank while other callers continue using a complete name.
         let partial = result.isPartial || result.shouldBackOff
-        let complete = cacheIndex(near: current.location, version: lookupVersion, stale: true)
-        if partial, complete != nil { return .completed(nil) }
+        func sameCoordinate(_ entry: Entry) -> Bool {
+            entry.latitude == coordinate.latitude && entry.longitude == coordinate.longitude
+        }
+        let previousPartial = entries.first { sameCoordinate($0) && $0.partial == true }
+        let merged = partial ? previousPartial.map { suggestion.retainingPartialCandidates(from: $0.suggestion) } ?? suggestion : suggestion
         let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
-                              suggestion: suggestion, lookupVersion: lookupVersion,
+                              suggestion: merged, lookupVersion: lookupVersion,
                               rankingVersion: partial ? nil : Self.rankingVersion,
                               partial: partial ? true : nil)
-        if let same = entries.firstIndex(where: { $0.latitude == coordinate.latitude && $0.longitude == coordinate.longitude }) {
-            entries[same] = refreshed
-        } else {
-            entries.append(refreshed)
-        }
+        entries.removeAll { sameCoordinate($0) && (!partial || $0.partial == true) }
+        entries.append(refreshed)
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }

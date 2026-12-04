@@ -3071,6 +3071,19 @@ struct RouteChecks {
         let withoutNetwork = await newest.resolve(near: overlapping, automatic: false)
         precondition(withoutNetwork?.displayName == "海外街道附近")
         precondition(newest.cached(near: shifted)?.displayName == "临时城市（城市范围）")
+        let alternativePartial = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            .init(.ranked(points: [.init(name: "合成博物馆", distance: 10, isLandmark: true)], address: .init()),
+                  shouldBackOff: true, isPartial: true)
+        }
+        _ = await alternativePartial.resolve(near: shifted, automatic: false)
+        let cityAgain = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            .init(.ranked(points: [], address: .init(city: "另一个临时城市")), shouldBackOff: true, isPartial: true)
+        }
+        _ = await cityAgain.resolve(near: shifted, automatic: false)
+        let reopenedPartial = PlaceResolver(file: file, defaults: defaults, projection: projection)
+        precondition(reopenedPartial.cached(near: shifted)?.displayName == "合成博物馆附近")
+        precondition(reopenedPartial.cached(near: shifted)?.candidates.contains("另一个临时城市（城市范围）") == true)
+        precondition(reopenedPartial.cached(near: overlapping)?.displayName == "海外街道附近")
     }
 
     @MainActor
