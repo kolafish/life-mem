@@ -668,8 +668,15 @@ struct RouteReview {
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
             let shardIDs = Set(shards.map(\.id))
-            var sessionVisits = visitsBySession[sessionID] ?? []
-            let rawVisits = rawBySession[sessionID] ?? []
+            let rawVisits = (rawBySession[sessionID] ?? []).filter { visit in
+                if editedVisits.contains(visit.persistentModelID) { return true }
+                let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                return ![visit.arrivalDate, visit.departureDate].compactMap { $0 }.contains {
+                    SegmentBuilder.contradictsVisit(at: $0, site: site, accuracy: visit.horizontalAccuracy, points: ordered)
+                }
+            }
+            let acceptedVisits = Set(rawVisits.map(\.persistentModelID))
+            var sessionVisits = (visitsBySession[sessionID] ?? []).filter { acceptedVisits.contains($0.id) }
             let outages = zip(ordered, ordered.dropFirst()).filter {
                 $1.timestamp.timeIntervalSince($0.timestamp) > SegmentBuilder.maximumOpenObservationGap
             }

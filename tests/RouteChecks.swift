@@ -536,6 +536,65 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkConflictingSystemVisit(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let session = start.addingTimeInterval(-60)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.0002, .walking, false), (60, 0.0004, .walking, false)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let reported = start.addingTimeInterval(30)
+        let end = start.addingTimeInterval(1_200)
+        let remote = CLLocationCoordinate2D(latitude: 0, longitude: 45)
+        let system = try RecordedVisit.receive(arrival: reported, departure: end, coordinate: remote, accuracy: 5,
+                                              receivedAt: end, sessionStart: session, in: context)!
+        let trips = AutomaticTrips(context: context)
+        trips.sessionStart = session
+        try trips.restore(now: end)
+        precondition(trips.contradictsVisit(arrival: reported, departure: end, coordinate: remote, accuracy: 5))
+        precondition(!trips.contradictsVisit(arrival: end, departure: .distantFuture, coordinate: remote, accuracy: 5))
+        let reviewed = RouteReview(archive: [route], visits: [system], calendar: .current)
+        precondition(reviewed.days.flatMap(\.stays).isEmpty && reviewed.places.isEmpty)
+        let systemOnly = RouteReview(archive: [], visits: [system], calendar: .current)
+        precondition(systemOnly.days.flatMap(\.stays).count == 1)
+        let storedCount = try context.fetchCount(FetchDescriptor<RecordedVisit>())
+        precondition(storedCount == 1)
+    }
+
+    @MainActor
+    private static func checkLiveStationaryConflict(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let trips = AutomaticTrips(context: box.mainContext)
+        trips.sessionStart = start
+        func send(_ seconds: Double, _ meters: Double, accuracy: Double = 5, stationary: Bool = false) throws {
+            let time = start.addingTimeInterval(seconds)
+            let fix = location(longitude: meters / 111_320, at: time, accuracy: accuracy)
+            try trips.receive(fix, stationary: stationary, receivedAt: time)
+        }
+        trips.receiveMotion(.walking, since: start)
+        try send(0, 0)
+        try send(30, 20)
+        try send(40, 35_000, stationary: true)
+        precondition(trips.showsMovement && trips.route?.pointCount == 2)
+        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(50))
+        precondition(trips.route?.isFinished == true)
+
+        trips.forget()
+        trips.sessionStart = start
+        try send(60, 10, accuracy: 45)
+        try send(90, 10, accuracy: 45, stationary: true)
+        trips.receiveMotion(.stationary, since: start.addingTimeInterval(100))
+        try send(120, 0)
+        precondition(!trips.showsMovement)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(130))
+        try send(230, 24)
+        precondition(trips.showsMovement)
+    }
+
+    @MainActor
     private static func checkRestDriftEdges(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         var trips = AutomaticTrips(context: box.mainContext)
@@ -1390,12 +1449,15 @@ struct RouteChecks {
         precondition(arrived?.start == delayed[1].timestamp && arrived?.end == delayed[4].timestamp)
         let early = SegmentBuilder.StayEvidence(id: 1, start: arrival, end: arrival.addingTimeInterval(1_200),
                                                  coordinate: site, inferred: false)
-        let clipped = SegmentBuilder.reconciledVisit(early, points: [
+        let crossing = [
             nearArrival(5, -0.002, .automotive), nearArrival(18, -0.00135, .automotive),
             nearArrival(39, -0.0003, .automotive), nearArrival(90, -0.0002, .stationary),
             nearArrival(1100, 0.00021, .stationary), nearArrival(1120, 0.00115, .automotive),
-            nearArrival(1140, 0.002, .automotive)])
+            nearArrival(1140, 0.002, .automotive)]
+        let clipped = SegmentBuilder.reconciledVisit(early, points: crossing)
         precondition(clipped.start == arrival.addingTimeInterval(39) && clipped.end == arrival.addingTimeInterval(1_100))
+        let returned = SegmentBuilder.reconciledVisit(early, points: crossing + [nearArrival(1_230, 0.00021, .walking)])
+        precondition(returned.end == early.end)
         precondition(PlaceCategory.suggestion(for: "家") == .home)
         precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
@@ -1518,6 +1580,8 @@ struct RouteChecks {
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
+        try checkConflictingSystemVisit(at: start)
+        try checkLiveStationaryConflict(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)

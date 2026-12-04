@@ -968,6 +968,21 @@ extension SegmentBuilder {
         cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
     }
 
+    static func contradictsVisit<ID>(at time: Date, site: CLLocationCoordinate2D, accuracy: Double,
+                                     points: [LocationPoint<ID>]) -> Bool {
+        guard CLLocationCoordinate2DIsValid(site), (0...200).contains(accuracy) else { return false }
+        let tolerance = LocationSampling.maximumGap
+        let coordinate = site.location
+        let nearby = points.drop(while: { $0.timestamp < time.addingTimeInterval(-tolerance) })
+            .prefix(while: { $0.timestamp <= time.addingTimeInterval(tolerance) })
+        guard zip(nearby, nearby.dropFirst()).contains(where: { $1.continuesObservation(after: $0) }) else { return false }
+        return nearby.allSatisfy { fix in
+            let transferTime = abs(fix.timestamp.timeIntervalSince(time)) + 5
+            let reach = LocationSampling.discontinuousSpeedLimit * transferTime + accuracy + fix.accuracy
+            return fix.fix.distance(from: coordinate) > reach
+        }
+    }
+
     /// An open arrival can support more than one observed window at the same site.
     /// The unsupported gap between those windows remains separate.
     static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?, includesEnd: Bool = false,
@@ -1065,7 +1080,6 @@ extension SegmentBuilder {
         func boundary(at time: Date, arrival: Bool) -> Date? {
             let nearby = points.filter { abs($0.timestamp.timeIntervalSince(time)) <= window }
             let outward = arrival ? Array(nearby.reversed()) : nearby
-            func byBoundary(_ point: LocationPoint<ID>) -> Bool { arrival ? point.timestamp >= time : point.timestamp <= time }
             func continuous(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
                 let (before, after) = arrival ? (b, a) : (a, b)
                 return after.continuesObservation(after: before) && !after.excludesPreviousDistance
@@ -1092,8 +1106,9 @@ extension SegmentBuilder {
                         func awayFromObservedSite(_ sample: LocationPoint<ID>) -> Bool {
                             sample.fix.distance(from: near.fix) > stayRadius + max(near.accuracy, sample.accuracy)
                         }
-                        let afterCrossing = outward.dropFirst(index + offset + 2).prefix(while: byBoundary)
-                        let afterLeaving = awayFromObservedSite(point) ? afterCrossing : afterCrossing.drop(while: { !awayFromObservedSite($0) })
+                        let tail = outward.dropFirst(index + offset + 1)
+                        let afterCrossing = zip(tail, tail.dropFirst()).prefix { continuous($0, $1) }.map(\.1)
+                        let afterLeaving = awayFromObservedSite(point) ? afterCrossing[...] : afterCrossing.drop(while: { !awayFromObservedSite($0) })
                         let returned = afterLeaving.contains { !awayFromObservedSite($0) }
                         if !returned { crossings.append((near.timestamp, close)) }
                         break

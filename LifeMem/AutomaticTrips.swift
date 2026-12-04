@@ -23,6 +23,7 @@ final class AutomaticTrips {
     private var lastTrustedFix: CLLocation?
     private var relocation = RelocationCheck()
     private var lastMode = TravelMode.unknown
+    private var lastMeasuredMovementAt: Date?
     private var latestUpdate: Date?
     private var speed = SpeedModeEstimate()
     private var mode = TravelMode.unknown
@@ -49,6 +50,7 @@ final class AutomaticTrips {
     }
 
     func restore(now: Date) throws {
+        lastMeasuredMovementAt = nil
         var candidate = try newestAutomaticRoute(in: sessionStart)
         if let sessionStart, let legacy = try newestAutomaticRoute(in: nil),
            legacy.belongsToAutomaticSession(sessionStart), candidate.map({ legacy.startedAt > $0.startedAt }) ?? true {
@@ -84,6 +86,12 @@ final class AutomaticTrips {
             lastFix = last.locationPoint.fix
             mode = last.mode
             lastMode = mode
+            if let previous = saved.points.lazy.filter({ $0.timestamp < last.timestamp }).max(by: { $0.timestamp < $1.timestamp }),
+               last.locationPoint.continuesObservation(after: previous.locationPoint), !last.locationPoint.excludesPreviousDistance,
+               let step = LocationSampling(mode: last.mode).assess(last.locationPoint.fix, after: previous.locationPoint.fix,
+                                                                    mode: last.mode, previousMode: previous.mode), step.distance > 0 {
+                lastMeasuredMovementAt = last.timestamp
+            }
             if waitingSince == nil, last.startsRecordingRun == true, last.resumedAfterStationaryPause != nil,
                last.mode == .unknown || last.mode == .stationary {
                 waitingSince = last.timestamp
@@ -107,6 +115,17 @@ final class AutomaticTrips {
             time >= (latestUpdate ?? .distantPast)
     }
 
+    func contradictsVisit(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D, accuracy: Double) -> Bool {
+        guard let route else { return false }
+        let points = route.points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+        let outliers = SegmentBuilder.geometryOutliers(points)
+        let reliable = SegmentBuilder.automaticPoints(points.filter { !outliers.contains($0.id) })
+        return [arrival, departure].contains {
+            $0 != .distantPast && $0 != .distantFuture &&
+                SegmentBuilder.contradictsVisit(at: $0, site: coordinate, accuracy: accuracy, points: reliable)
+        }
+    }
+
     func receive(_ incoming: CLLocation?, stationary: Bool, receivedAt: Date) throws {
         let time = incoming?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
@@ -116,6 +135,7 @@ final class AutomaticTrips {
         let accuracy = LocationSampling(mode: stationary ? .stationary : reportedMode ?? (afterGap ? .unknown : mode)).maximumAccuracy
         var location: CLLocation?
         var trustChanged = false
+        var rejectedRelocation = false
         if let incoming, CLLocationCoordinate2DIsValid(incoming.coordinate),
            (0...accuracy).contains(incoming.horizontalAccuracy) {
             let repeatsStationaryFix = stationary && incoming.timestamp == lastTrustedFix?.timestamp
@@ -124,12 +144,22 @@ final class AutomaticTrips {
                 trustChanged = relocated
                 if relocated {
                     lastFix = nil
+                    lastMeasuredMovementAt = nil
                     mode = .unknown
                     speed = SpeedModeEstimate()
                 }
+            } else {
+                rejectedRelocation = true
             }
         }
         if stationary {
+            if rejectedRelocation, !afterGap, route?.isFinished == false,
+               let lastMeasuredMovementAt, (0...LocationSampling.maximumGap).contains(time.timeIntervalSince(lastMeasuredMovementAt)),
+               let reportedMode, [.walking, .cycling, .automotive].contains(reportedMode) {
+                // The rejected fix conflicts with fresh movement evidence. A standalone
+                // stationary update can still stop the route when the system sends one.
+                return
+            }
             let alreadyPaused = route?.isFinished != false
             if var route, !route.isFinished {
                 if let location, let step = LocationSampling(mode: .stationary).assess(location, after: lastFix, mode: .stationary, previousMode: lastMode) {
@@ -148,6 +178,7 @@ final class AutomaticTrips {
                 try save()
             }
             lastFix = nil
+            lastMeasuredMovementAt = nil
             relocation = RelocationCheck()
             speed = SpeedModeEstimate()
             mode = .unknown
@@ -168,6 +199,11 @@ final class AutomaticTrips {
         let gap = lastFix.map { time.timeIntervalSince($0.timestamp) >= Self.shortStop } ?? false
         let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : (gap ? false : nil)
         if let since = waitingSince {
+            if sampleMode == .stationary, let restingFix,
+               location.horizontalAccuracy * 2 <= restingFix.horizontalAccuracy,
+               location.distance(from: restingFix) <= restingFix.horizontalAccuracy {
+                self.restingFix = location
+            }
             if supportsDeparture(location, since: since) {
                 waitingSince = nil
                 restingFix = nil
@@ -196,11 +232,13 @@ final class AutomaticTrips {
 
     private func supportsDeparture(_ fix: CLLocation, since pause: Date) -> Bool {
         if let motionActivity, motionActivity.since > pause,
-           (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(motionActivity.since)),
+           motionActivity.since <= fix.timestamp,
            [.walking, .cycling, .automotive].contains(motionActivity.mode) {
-            guard let restingFix else { return true }
-            return fix.distance(from: restingFix) > max(LocationSampling(mode: .walking).distanceFilter,
-                                                        restingFix.horizontalAccuracy + fix.horizontalAccuracy)
+            if let restingFix {
+                return fix.distance(from: restingFix) > max(LocationSampling(mode: .walking).distanceFilter,
+                                                            restingFix.horizontalAccuracy + fix.horizontalAccuracy)
+            }
+            if fix.timestamp.timeIntervalSince(motionActivity.since) <= LocationSampling.maximumGap || fix.speed >= 0.7 { return true }
         }
         guard let departureProbe else { return false }
         func moved(from origin: CLLocation) -> Bool {
@@ -246,6 +284,7 @@ final class AutomaticTrips {
         departureProbe = nil
         lastFix = nil
         lastTrustedFix = nil
+        lastMeasuredMovementAt = nil
         relocation = RelocationCheck()
         latestUpdate = nil
         speed = SpeedModeEstimate()
@@ -275,6 +314,9 @@ final class AutomaticTrips {
         context.insert(point)
         route.pointCount += 1
         route.distanceMeters += step.distance
+        if !excludesPreviousDistance, step.distance > 0, [.walking, .cycling, .automotive].contains(mode) {
+            lastMeasuredMovementAt = fix.timestamp
+        }
         lastFix = fix
         lastTrustedFix = fix
         lastMode = mode
