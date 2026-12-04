@@ -1268,6 +1268,7 @@ struct RouteChecks {
         precondition(resolve(3720, 3990, motion: .atPlace, choices: beforeConfirmation) == nil)
         try VisitCorrection.apply(candidate, name: "测试场馆", in: store.mainContext)
         let confirmed = joinedEntries()
+        precondition(beforeConfirmation.map(RouteReviewEntry.PhotoMatchingRevision.init) != confirmed.map(RouteReviewEntry.PhotoMatchingRevision.init))
         let indoor = resolve(3720, 3990, motion: .atPlace, choices: confirmed)
         precondition(indoor?.entry.stay?.visitID == candidate.visitID && indoor?.observed.map(\.duration) == [270])
         precondition(resolve(600, 1200, motion: .atPlace, choices: confirmed) == nil)
@@ -1542,10 +1543,42 @@ struct RouteChecks {
         precondition(onlyVenue.memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
         var uncertain = venue
         uncertain.stay?.isCandidate = true
+        // An inferred stop can be confirmed without gaining any observed edge.
+        var inferred = uncertain
+        inferred.observedVisits = []
+        inferred.observedPauseSpans = []
+        inferred.stay?.isInferred = true
+        var accepted = inferred
+        accepted.stay?.isCandidate = false
+        let pendingRevision = RouteReviewEntry.PhotoMatchingRevision(inferred)
+        let acceptedRevision = RouteReviewEntry.PhotoMatchingRevision(accepted)
+        precondition(pendingRevision.startPosition == nil && acceptedRevision.startPosition == nil)
+        precondition(pendingRevision.endPosition == nil && acceptedRevision.endPosition == nil)
+        precondition(pendingRevision != acceptedRevision)
         let otherVenue = twoStops.entries.first { $0.stay != nil && $0.memoryKey != owner }!
         for rows in [[arriving, uncertain], [arriving, venue, otherVenue]] {
             precondition(RouteReviewDay(date: venueDay.date, entries: rows).memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
         }
+        // Two eligible, simultaneous arrivals must stay undecided in either display order.
+        let arrivalSamples: [Sample] = [(0, 0.0004, .walking, true), (60, 0.0003, .walking, false),
+                                        (120, 0.0002, .walking, false), (180, 0.0001, .walking, false),
+                                        (240, 0, .walking, false)]
+        let finalLeg = insertRoute(context: context, start: start.addingTimeInterval(-270), samples: arrivalSamples)
+        try context.save()
+        let finalTrip = RouteReview(routes: [finalLeg], calendar: .current).days[0].entries.first { $0.kind == .trip }!
+        let photo = start.addingTimeInterval(-40)
+        for rows in [[finalTrip, venue, otherVenue], [finalTrip, otherVenue, venue]] {
+            let tied = RouteReviewDay(date: venueDay.date, entries: rows)
+            precondition(tied.placement(forPhotoAt: photo, coordinate: near, in: nil) == .pending)
+        }
+        let earlyPhoto = start.addingTimeInterval(-240)
+        let confirmed = RouteReviewDay(date: venueDay.date, entries: [finalTrip, venue])
+        precondition(confirmed.memoryKey(forPhotoAt: earlyPhoto, coordinate: near) == owner)
+        let provisional = RouteReviewDay(date: venueDay.date, entries: [finalTrip, uncertain])
+        precondition(provisional.memoryKey(forPhotoAt: earlyPhoto, coordinate: near) == finalTrip.memoryKey)
+        precondition(!finalTrip.presentsPhotoAtArrival(taken: earlyPhoto, coordinate: near, at: uncertain.stay!))
+        precondition(!finalTrip.presentsPhotoAtArrival(taken: earlyPhoto, coordinate: near, at: venue.stay!))
+        precondition(finalTrip.presentsPhotoAtArrival(taken: photo, coordinate: near, at: venue.stay!))
         let remoteApproach = insertRoute(context: context, start: approach.startedAt,
                                          samples: [(0, 1, .walking, true), (40, 1.0002, .walking, false)])
         try context.save()
@@ -3249,7 +3282,7 @@ struct RouteChecks {
         let searchReader = ModelContext(store)
         let oldMatches = try MemorySearch.read(term: "旧行程", filter: .all, in: searchReader)
         let search = MemorySearch.results(term: "旧行程", filter: .all, content: oldMatches, days: [coexist], calendar: calendar)
-        precondition(search.count == 1 && search[0].entry.memoryKey == oldKey && search[0].fullPhotoDay != nil)
+        precondition(search.count == 1 && search[0].entry?.memoryKey == oldKey && search[0].fullPhotoDay != nil)
         let oldPhoto = try oldKey.memory(in: context).photos?.first
         let newText = try indoorKey.memory(in: context).text
         precondition(oldPhoto?.voiceTranscript == "旧日记的语音" && newText == "新停留的留言")
@@ -3803,6 +3836,11 @@ struct RouteChecks {
         let account = GapAccount(place: " 测试花园 ", details: "步行前往，停留后原路返回")
         try account.save(for: gap, replacing: GapAccount(), in: container)
         let repeatDay = projectedDay()
+        for term in ["测试花园", "原路返回"] {
+            let content = try MemorySearch.read(term: term, filter: .all, in: ModelContext(container))
+            let results = MemorySearch.results(term: term, filter: .all, content: content, days: [repeatDay], calendar: .current)
+            precondition(results.contains { $0.gap?.key == gap.key && $0.snippet.contains(term) })
+        }
         let reloaded = try DayMemories.load(keys: DayMemories.keys(for: repeatDay), in: container)
         precondition(GapAccount(reloaded.notes[repeatDay.gaps.first!.key.value]) == account)
         precondition(repeatDay.movingDistanceMeters == day.movingDistanceMeters && repeatDay.movingDuration == day.movingDuration)

@@ -481,6 +481,12 @@ final class MemoryPhoto {
         if !origin.isAnnotated { origin.owner?.visitRevision = UUID() }
     }
 
+    func retainLocation(_ coordinate: CLLocationCoordinate2D?) {
+        guard self.coordinate == nil, let coordinate, CLLocationCoordinate2DIsValid(coordinate) else { return }
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
+    }
+
     var coordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude else { return nil }
         let point = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
