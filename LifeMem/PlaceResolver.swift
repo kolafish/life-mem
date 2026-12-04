@@ -15,6 +15,7 @@ struct MapPlaceSuggestion: Codable {
         var street: String?
         var district: String?
         var city: String?
+        var cityContext: String?
         var detailed: String?
     }
 
@@ -52,12 +53,19 @@ struct MapPlaceSuggestion: Codable {
         }
         let city = usableName(address.city)
         func localName(_ raw: String?) -> String? {
-            guard let name = usableName(raw), name != city else { return nil }
-            guard let city, name.hasPrefix(city), city.hasSuffix("市") else { return name }
-            return usableName(String(name.dropFirst(city.count)))
+            guard var name = usableName(raw), name != city, name != usableName(address.cityContext) else { return nil }
+            if let city, name.hasPrefix(city + " ") {
+                name = String(name.dropFirst(city.count)).trimmingCharacters(in: .whitespaces)
+            }
+            if let marker = name.lastIndex(where: { $0 == "（" || $0 == "(" }),
+               let last = name.last, last == "）" || last == ")",
+               name[marker...].contains("入口") || name[marker...].contains("步行") {
+                return usableName(String(name[..<marker])) ?? name
+            }
+            return name
         }
         let street = localName(address.street) ?? localName(address.district)
-        let fallback = ordered.first?.name ?? localName(address.detailed)
+        let fallback = localName(address.detailed) ?? ordered.first?.name
         let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
@@ -69,9 +77,7 @@ struct MapPlaceSuggestion: Codable {
     }
 
     private static func nearbyLabel(_ name: String) -> String {
-        let trimmed = name.components(separatedBy: CharacterSet(charactersIn: "（(")).first ?? name
-        let short = usableName(trimmed) ?? name
-        return short.hasSuffix("附近") || short.hasSuffix("院内") || short.hasSuffix("园内") ? short : "\(short)附近"
+        name.hasSuffix("附近") || name.hasSuffix("院内") || name.hasSuffix("园内") ? name : "\(name)附近"
     }
 
     private static func usableName(_ name: String?) -> String? {
@@ -484,6 +490,7 @@ final class PlaceResolver {
                 street: item.placemark.thoroughfare ?? item.address?.shortAddress,
                 district: item.placemark.subLocality,
                 city: item.addressRepresentations?.cityName,
+                cityContext: item.addressRepresentations?.cityWithContext,
                 detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
             )
         } else {
@@ -492,6 +499,7 @@ final class PlaceResolver {
                 street: place.thoroughfare,
                 district: place.subLocality,
                 city: place.locality,
+                cityContext: [place.locality, place.administrativeArea].compactMap { $0 }.joined(separator: ", "),
                 detailed: [place.postalAddress?.street, place.name].compactMap { $0 }.first { !$0.isEmpty }
             )
         }
