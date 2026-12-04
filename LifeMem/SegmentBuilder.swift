@@ -964,7 +964,9 @@ extension SegmentBuilder {
                     a.mode == before.mode && b.mode == before.mode &&
                         a.fix.distance(from: b.fix) > a.accuracy + b.accuracy
                 }
-                if moving.count >= 2, edges.allSatisfy({ $1.continuesObservation(after: $0) }),
+                if moving.count >= 2, let first = inside.first, let last = inside.last,
+                   first.continuesObservation(after: before), after.continuesObservation(after: last),
+                   edges.allSatisfy({ $1.continuesObservation(after: $0) }),
                    !inside.contains(where: { $0.mode == .stationary }) { return nil }
             }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),

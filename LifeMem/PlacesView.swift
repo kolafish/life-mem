@@ -190,7 +190,7 @@ struct RoutePlaceReviewView: View {
                 ForEach(place.visits.reversed()) { visit in
                     if let day = daysByDate[visit.date] {
                         NavigationLink {
-                            RouteDayReviewView(day: day, focus: visit.id, allowsAutomaticLookup: suggestedCategory == nil)
+                            RouteDayReviewView(day: day, focus: .visit(visit.id), allowsAutomaticLookup: suggestedCategory == nil)
                         } label: {
                             ReviewTextRow(
                                 title: visit.startedAt.formatted(.dateTime.year().month().day().weekday(.abbreviated)),

@@ -28,7 +28,7 @@ struct RouteChecks {
         let row = day.entries[0]
         let window = Calendar.current.dateInterval(of: .day, for: day.date)!
         func home(_ id: String, at point: CLLocationCoordinate2D, from first: Date, to last: Date) -> RouteReviewEntry {
-            let stay = StayEvent(id: row.id, visitID: row.id, coordinate: point, startedAt: first, endedAt: last)
+            let stay = StayEvent(id: row.segments[0].id, visitID: row.segments[0].id, coordinate: point, startedAt: first, endedAt: last)
             return RouteReviewEntry(journalKey: id, kind: .visit, followsGap: false, segments: [], stay: stay)
         }
         let morning = home("morning", at: row.endpoints!.start, from: window.start, to: row.startedAt)
@@ -220,14 +220,14 @@ struct RouteChecks {
         precondition(restored.entries.count == 2 && restored.entries.first?.endedAt == oldTrip.endedAt)
         var departing = row
         departing.journalKey = RouteMemoryKey(owner: owner.id, start: start.addingTimeInterval(30)).value
-        let stop = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.start, startedAt: start.addingTimeInterval(-600), endedAt: start)
+        let stop = StayEvent(id: row.segments[0].id, visitID: row.segments[0].id, coordinate: row.endpoints!.start, startedAt: start.addingTimeInterval(-600), endedAt: start)
         let stopKey = RouteMemoryKey(owner: owner.id, pauseAt: stop.startedAt)
         let stopRow = RouteReviewEntry(journalKey: stopKey.value, memoryKey: stopKey, kind: .visit, followsGap: false, segments: [], stay: stop)
         let departingDay = RouteReviewDay(date: day.date, entries: [stopRow, departing])
         func nearbyStop(_ meters: Double, named name: String? = nil) -> StayEvent {
             let coordinate = CLLocationCoordinate2D(latitude: stop.coordinate.latitude + meters / 111_000,
                                                     longitude: stop.coordinate.longitude)
-            var visit = StayEvent(id: departing.id, visitID: departing.id, coordinate: coordinate, startedAt: start, endedAt: start)
+            var visit = StayEvent(id: departing.segments[0].id, visitID: departing.segments[0].id, coordinate: coordinate, startedAt: start, endedAt: start)
             visit.visitName = name
             return visit
         }
@@ -277,7 +277,7 @@ struct RouteChecks {
         let selectedTrip = JournalMediaPlacement(day: extended, picked: .init(date: day.date, entries: [head, late]))
         precondition(selectedTrip.includes(oldKey, entry: head) &&
                      selectedTrip.includes(oldKey, entry: head, taken: late.startedAt))
-        let boundary = StayEvent(id: row.id, visitID: row.id, coordinate: row.endpoints!.end,
+        let boundary = StayEvent(id: row.segments[0].id, visitID: row.segments[0].id, coordinate: row.endpoints!.end,
                                  startedAt: row.endedAt, endedAt: row.endedAt.addingTimeInterval(600))
         let nextKey = RouteMemoryKey(owner: owner.id, start: boundary.startedAt)
         let neighbor = RouteReviewEntry(journalKey: nextKey.value, memoryKey: nextKey, kind: .visit,
@@ -1830,7 +1830,7 @@ struct RouteChecks {
         precondition(today[3].segments[1].coordinates.map(\.longitude) == [0.04, 0.0402])
         precondition(review.places.map { $0.visits.count } == [2])
         precondition(review.places[0].visits.map(\.date) == [previousDay, day])
-        precondition(review.places[0].mostRecentVisit.id == today[1].id)
+        precondition(review.places[0].mostRecentVisit.id == today[1].stay!.id)
 
         let crossMidnight = insertRoute(
             context: context,
@@ -1937,6 +1937,23 @@ struct RouteChecks {
             let route = insertRoute(context: context, start: start, samples: samples)
             route.isAutomatic = automatic
             return RouteReview(routes: [route], calendar: .current).days.flatMap(\.entries)
+        }
+        let midnight = Calendar.current.startOfDay(for: start)
+        let origin = midnight.addingTimeInterval(-30)
+        let approach: [Sample] = [(0, 0, .unknown, true), (10, 0.00036, .unknown, false),
+                                  (20, 0.00072, .unknown, false), (25, 0.00090, .unknown, false)]
+        let arrived = 0.00171
+        for automatic in [false, true] {
+            let times = automatic ? [35, 3635] : Array(stride(from: 35, through: 815, by: 30))
+            let dwell: [Sample] = times.map { (Double($0), arrived, .stationary, false) }
+            let route = automaticRecording(in: context, session: origin, offset: 0, samples: approach + dwell)
+            route.isAutomatic = automatic
+            try context.save()
+            let result = RouteReview(archive: [route], visits: [], calendar: .current)
+            let nextDay = result.days.first { $0.date == midnight }!
+            precondition(nextDay.entries.first?.kind == .trip && nextDay.entries.contains { $0.kind == .visit },
+                         "Unexpected midnight entries for automatic=\(automatic): \(nextDay.entries.map(\.kind))")
+            precondition(result.days.allSatisfy { Set($0.entries.map(\.id)).count == $0.entries.count })
         }
         let traffic = entries(approaching + sparse + [(510, 0.004, .automotive, false)])
         precondition(traffic.map(\.kind) == [.trip] && traffic[0].moves.count == 2)
@@ -2955,6 +2972,16 @@ struct RouteChecks {
         let retained = SegmentBuilder.segment(cleaned: interrupted, visits: [visit], events: [],
                                               keepsShortStay: { _ in false }, ignore: { _, _ in false })
         precondition(retained.contains { if case .stay = $0 { return true }; return false })
+        for startGap in [true, false] {
+            let seconds = startGap ? [0, 370, 380, 390, 400, 420] : [0, 20, 30, 40, 50, 420]
+            let meters = startGap ? [0, 0, 30, 60, 90, 120] : [0, 30, 60, 90, 120, 120]
+            let path = zip(seconds, meters).map { fix($0, Double($1), .automotive, restart: $0 == (startGap ? 370 : 420)) }
+            let stop = SegmentBuilder.StayEvidence(id: 1003, start: start.addingTimeInterval(10), end: start.addingTimeInterval(410),
+                                                   coordinate: path[2].coordinate, inferred: false)
+            let episodes = SegmentBuilder.segment(cleaned: path, visits: [stop], events: [], keepsShortStay: { _ in false },
+                                                  ignore: { _, _ in false })
+            precondition(episodes.contains { if case .stay = $0 { return true }; return false })
+        }
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)
@@ -3386,7 +3413,7 @@ struct RouteChecks {
         precondition(venue.endedAt == second.startedAt.addingTimeInterval(3100))
         precondition(meal.startedAt == second.startedAt.addingTimeInterval(Double(mealStart)))
         precondition(meal.endedAt == second.startedAt.addingTimeInterval(Double(time - 30)))
-        precondition(day.stays.map(\.id) == [meal.id])
+        precondition(day.stays.map(\.id) == [meal.stay!.id])
         precondition(meal.stay!.duration == meal.endedAt.timeIntervalSince(meal.startedAt) - 100)
         try VisitCorrection.apply(venue.stay!, name: "测试场馆", in: store.mainContext)
         let confirmed = review()
@@ -3396,7 +3423,7 @@ struct RouteChecks {
         precondition(confirmed.days[0].entries[1].memoryKey == venue.memoryKey)
 
         try VisitCorrection.apply(venue.stay!, name: nil, ignore: true, in: store.mainContext)
-        precondition(review().days[0].entries.compactMap(\.stay).map(\.id) == [meal.id])
+        precondition(review().days[0].entries.compactMap(\.stay).map(\.id) == [meal.stay!.id])
 
         // An explicitly reviewed older internal pause keeps its own decision and timestamp.
         let original = second.points.first { $0.timestamp == second.startedAt.addingTimeInterval(1040) }!
