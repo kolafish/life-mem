@@ -1111,9 +1111,26 @@ struct RouteChecks {
         let dwell = SegmentBuilder.ongoingStay(approach, arrival: arrival, until: nil, site: site, accuracy: 10)
         precondition(dwell?.start == approach[1].timestamp && dwell?.end == approach[2].timestamp)
         precondition(SegmentBuilder.ongoingStay(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10) == nil)
-        let daysAtRest = (0...12).map { nearArrival($0 * 21600, 0, .stationary) }
+        let daysAtRest = (0...160).map { nearArrival($0 * 600, 0, .stationary) }
         precondition(SegmentBuilder.ongoingStay(daysAtRest, arrival: arrival, until: nil, site: site, accuracy: 5)?.end ==
                      arrival.addingTimeInterval(ArrivalMotion.maximumResumption))
+        let unsupported = [nearArrival(0, 0, .stationary), nearArrival(540, 0, .stationary),
+                           nearArrival(7_740, 0, .walking), nearArrival(8_280, 0, .stationary)]
+        let bounded = SegmentBuilder.ongoingStay(unsupported, arrival: arrival, until: nil, site: site, accuracy: 130)
+        precondition(bounded?.start == unsupported[0].timestamp && bounded?.end == unsupported[1].timestamp)
+        let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
+                       nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
+                       nearArrival(680, 0.0002, .stationary)]
+        let arrived = SegmentBuilder.ongoingStay(delayed, arrival: arrival, until: nil, site: site, accuracy: 95)
+        precondition(arrived?.start == delayed[1].timestamp && arrived?.end == delayed[4].timestamp)
+        let early = SegmentBuilder.StayEvidence(id: 1, start: arrival, end: arrival.addingTimeInterval(1_200),
+                                                 coordinate: site, inferred: false)
+        let clipped = SegmentBuilder.reconciledVisit(early, points: [
+            nearArrival(5, -0.002, .automotive), nearArrival(18, -0.00135, .automotive),
+            nearArrival(39, -0.0003, .automotive), nearArrival(90, -0.0002, .stationary),
+            nearArrival(1100, 0.00021, .stationary), nearArrival(1120, 0.00115, .automotive),
+            nearArrival(1140, 0.002, .automotive)])
+        precondition(clipped.start == arrival.addingTimeInterval(39) && clipped.end == arrival.addingTimeInterval(1_100))
         precondition(PlaceCategory.suggestion(for: "家") == .home)
         precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)

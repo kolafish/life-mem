@@ -664,15 +664,25 @@ struct RouteReview {
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
                 let departure = rawVisits.compactMap { event -> Date? in
                     guard let end = event.departureDate, end > visit.arrivalDate!,
-                          (0...SegmentBuilder.stayRadius).contains(event.horizontalAccuracy) else { return nil }
-                    let distance = CLLocation(latitude: event.latitude, longitude: event.longitude).distance(from: site.location)
-                    return distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) ? end : nil
+                          (0...200).contains(event.horizontalAccuracy) else { return nil }
+                    let departureSite = CLLocation(latitude: event.latitude, longitude: event.longitude)
+                    let distance = departureSite.distance(from: site.location)
+                    guard distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) else { return nil }
+                    if event.horizontalAccuracy > SegmentBuilder.stayRadius {
+                        let corroborated = ordered.contains { point in
+                            abs(point.timestamp.timeIntervalSince(end)) <= LocationSampling.maximumGap &&
+                                point.fix.distance(from: site.location) <= SegmentBuilder.stayRadius + point.accuracy &&
+                                point.fix.distance(from: departureSite) <= event.horizontalAccuracy + point.accuracy
+                        }
+                        guard corroborated else { return nil }
+                    }
+                    return end
                 }.min()
                 let cutoff = [next, departure].compactMap { $0 }.min()
                 if let interval = SegmentBuilder.ongoingStay(ordered, arrival: visit.arrivalDate!,
                                                              until: cutoff, site: site, accuracy: visit.horizontalAccuracy) {
                     sessionVisits.append(.init(id: visit.persistentModelID, start: interval.start, end: interval.end,
-                                               coordinate: site, accuracy: visit.horizontalAccuracy))
+                                               coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy))
                 }
             }
             let evidenceByID = Dictionary(uniqueKeysWithValues: sessionVisits.map { ($0.id, $0) })
@@ -763,7 +773,18 @@ struct RouteReview {
                     max(0, min(anchor.end, span.end).timeIntervalSince(max(anchor.start, span.start)))
                 }.max() ?? 0
             }
-            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events,
+            let reconciledVisits = sessionVisits.map {
+                $0.inferred ? $0 : SegmentBuilder.reconciledVisit($0, points: ordered)
+            }
+            let revisedEnds = Set(reconciledVisits.compactMap { visit -> PersistentIdentifier? in
+                guard let original = closedByID[visit.id], visit.end != original.end else { return nil }
+                return visit.id
+            })
+            let revisedStarts = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Date)? in
+                guard let original = closedByID[visit.id], visit.start != original.start else { return nil }
+                return (visit.id, original.start)
+            })
+            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
@@ -797,7 +818,10 @@ struct RouteReview {
                         return $0.id.uuidString < $1.id.uuidString
                     }.map(\.id)
                     let owner = existing?.owner ?? systemOwners.first ?? samples.first.flatMap { owners[$0.id] }
-                    let key = owner.map { RouteMemoryKey(owner: $0, start: evidence.start) }
+                    let key = owner.map { id in
+                        let original = evidence.systemIDs.first { visitSources[$0]?.id == id }.flatMap { revisedStarts[$0] }
+                        return RouteMemoryKey(owner: id, start: original ?? evidence.start)
+                    }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
@@ -820,7 +844,7 @@ struct RouteReview {
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
                     guard let first = samples.first, let owner = owners[first.id] else { continue }
-                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?, confirmed: Bool)? {
+                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?, confirmed: Bool, reconciled: Bool)? {
                         guard episodes.indices.contains(i), case let .stay(site, content) = episodes[i],
                               let sample = departure ? samples.first : samples.last else { return nil }
                         let time = departure ? site.end : site.start
@@ -833,7 +857,8 @@ struct RouteReview {
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
                         let edgeFix = connected ? fix : nil
-                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true)
+                        let reconciled = connected && site.systemIDs.contains { departure ? revisedEnds.contains($0) : revisedStarts[$0] != nil }
+                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true, reconciled)
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
@@ -852,6 +877,11 @@ struct RouteReview {
                         let departure = leading.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         let arrival = trailing.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         var endpoints = Self.endpoints(in: pieces, previousVisit: departure?.stay.coordinate, nextVisit: arrival?.stay.coordinate)
+                        if let existing = endpoints {
+                            let start = departure.flatMap { $0.reconciled ? $0.stay.coordinate : nil }
+                            let end = arrival.flatMap { $0.reconciled ? $0.stay.coordinate : nil }
+                            endpoints = .init(start: start ?? existing.start, end: end ?? existing.end)
+                        }
                         endpoints?.startName = departure?.name
                         endpoints?.endName = arrival?.name
                         rows[date, default: []].append(.init(journalKey: key.value, memoryKey: moving ? key : nil,
@@ -861,6 +891,9 @@ struct RouteReview {
                     if let result = Self.journey(in: segments, points: samples[...], departure: leading?.confirmed == true ? leading?.stay.coordinate : nil,
                                                 arrival: trailing?.confirmed == true ? trailing?.stay : nil, clippedDeparture: leading?.stay.time) {
                         var journey = result.journey
+                        let revisedStart = leading.flatMap { $0.reconciled && journey.departureStay != nil ? $0.stay.coordinate : nil }
+                        let revisedEnd = trailing.flatMap { $0.reconciled && journey.arrivalStay != nil ? $0.stay.coordinate : nil }
+                        journey.endpoints = .init(start: revisedStart ?? journey.endpoints.start, end: revisedEnd ?? journey.endpoints.end)
                         if journey.departureStay != nil {
                             journey.departureStay = leading?.stay
                             journey.endpoints.startName = leading?.name

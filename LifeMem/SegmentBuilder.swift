@@ -897,28 +897,88 @@ extension SegmentBuilder {
 
     /// An arrival without a departure only supports a provisional stay where later fixes agree.
     static func ongoingStay<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?,
-                                site: CLLocationCoordinate2D, accuracy: Double) -> DateInterval? {
-        guard (0...stayRadius).contains(accuracy) else { return nil }
+                                site: CLLocationCoordinate2D, accuracy: Double) -> (start: Date, end: Date, coordinate: CLLocationCoordinate2D)? {
+        guard (0...200).contains(accuracy) else { return nil }
         let center = site.location
-        var first: Date?
-        var last: Date?
+        let maximumArrivalDelay: TimeInterval = 8 * 60
+        let maximumUnsupportedGap: TimeInterval = 20 * 60
+        var first: LocationPoint<ID>?
+        var last: LocationPoint<ID>?
+        var stationaryEvidence = false
         for point in points where point.timestamp >= arrival {
             if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
             if let next, point.timestamp >= next { break }
-            if first == nil && point.timestamp.timeIntervalSince(arrival) > 300 { break }
-            let near = point.fix.distance(from: center) <= stayRadius + point.accuracy
-            if !near || point.mode == .automotive || point.mode == .cycling {
-                if let first, let last, last.timeIntervalSince(first) >= minimumVisitDuration { break }
+            if first == nil && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
+            let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
+            let clustered = accuracy <= stayRadius || first.map {
+                point.fix.distance(from: $0.fix) <= stayRadius + $0.accuracy + point.accuracy
+            } != false
+            let highSpeedTravel = last.map {
+                point.continuesObservation(after: $0) &&
+                    [.automotive, .cycling].contains(point.mode) &&
+                    measuredDistance(from: $0, to: point) > max(20, $0.accuracy + point.accuracy)
+            } ?? false
+            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumUnsupportedGap { break }
+            if !near || !clustered || highSpeedTravel {
+                if let first, let last, stationaryEvidence, last.timestamp.timeIntervalSince(first.timestamp) >= minimumVisitDuration { break }
                 first = nil
                 last = nil
-                continue
+                stationaryEvidence = false
+                if !near || highSpeedTravel { continue }
             }
-            if let last, point.timestamp.timeIntervalSince(last) > 12 * 3600 { break }
-            if first == nil { first = point.timestamp }
-            last = point.timestamp
+            if first == nil { first = point }
+            if point.mode != .automotive && point.mode != .cycling { stationaryEvidence = true }
+            last = point
         }
-        guard let first, let last, last.timeIntervalSince(first) >= minimumVisitDuration else { return nil }
-        return DateInterval(start: first, end: last)
+        guard let first, let last, stationaryEvidence,
+              last.timestamp.timeIntervalSince(first.timestamp) >= minimumVisitDuration else { return nil }
+        let best = points.lazy.filter {
+            (first.timestamp...last.timestamp).contains($0.timestamp) && $0.mode == .stationary &&
+                $0.fix.distance(from: first.fix) <= stayRadius + first.accuracy + $0.accuracy
+        }.min { $0.accuracy < $1.accuracy }
+        return (first.timestamp, last.timestamp, accuracy > stayRadius ? best?.coordinate ?? first.coordinate : site)
+    }
+
+    static func reconciledVisit<ID>(_ visit: StayEvidence<ID>, points: [LocationPoint<ID>]) -> StayEvidence<ID> {
+        let window = LocationSampling.maximumGap * 2
+        let center = visit.coordinate.location
+        let nearRadius = max(stayRadius * 2, visit.accuracy)
+        func boundary(at time: Date, arrival: Bool) -> Date? {
+            let nearby = points.filter { abs($0.timestamp.timeIntervalSince(time)) <= window }
+            let outward = arrival ? Array(nearby.reversed()) : nearby
+            func continuous(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
+                let (before, after) = arrival ? (b, a) : (a, b)
+                return after.continuesObservation(after: before) && !after.excludesPreviousDistance
+            }
+            var crossings: [(time: Date, close: Bool)] = []
+            for (index, near) in outward.dropLast(2).enumerated() {
+                let timeInVisit = arrival ? near.timestamp > time && near.timestamp < visit.end
+                                          : near.timestamp < time && near.timestamp > visit.start
+                guard timeInVisit else { continue }
+                let first = outward[index + 1], next = outward[index + 2]
+                let originDistance = near.fix.distance(from: center)
+                let firstDistance = first.fix.distance(from: center)
+                let nextDistance = next.fix.distance(from: center)
+                guard originDistance <= nearRadius + near.accuracy,
+                      continuous(near, first), continuous(first, next),
+                      firstDistance - originDistance > max(12, near.accuracy + first.accuracy),
+                      nextDistance - firstDistance > max(12, first.accuracy + next.accuracy),
+                      nextDistance > nearRadius + next.accuracy else { continue }
+                let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
+                crossings.append((near.timestamp, close))
+            }
+            return crossings.min {
+                if $0.close != $1.close { return $0.close }
+                return abs($0.time.timeIntervalSince(time)) < abs($1.time.timeIntervalSince(time))
+            }?.time
+        }
+        let start = boundary(at: visit.start, arrival: true) ?? visit.start
+        let end = boundary(at: visit.end, arrival: false) ?? visit.end
+        guard end > start else { return visit }
+        var adjusted = visit
+        adjusted.start = start
+        adjusted.end = end
+        return adjusted
     }
 
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
@@ -993,19 +1053,24 @@ extension SegmentBuilder {
                let after = points.first(where: { $0.timestamp > visit.end }),
                visit.start.timeIntervalSince(before.timestamp) <= LocationSampling.maximumGap,
                after.timestamp.timeIntervalSince(visit.end) <= LocationSampling.maximumGap,
-               before.mode == after.mode, [.automotive, .walking].contains(before.mode),
-               before.mode != .stationary {
+               before.mode == after.mode, [.automotive, .cycling, .walking].contains(before.mode),
+               measuredDistance(from: before, to: after) > max(2 * stayRadius, before.accuracy + after.accuracy) {
                 let inside = points.filter { visit.start <= $0.timestamp && $0.timestamp <= visit.end }
                 let edges = zip(inside, inside.dropFirst())
                 let moving = edges.filter { a, b in
                     a.mode == before.mode && b.mode == before.mode &&
                         measuredDistance(from: a, to: b) > a.accuracy + b.accuracy
                 }
+                let resting = edges.filter { $0.mode == .stationary && $1.mode == .stationary }.reduce(0.0) {
+                    $0 + $1.1.timestamp.timeIntervalSince($1.0.timestamp)
+                }
+                let traveledOnRoad = before.mode == .automotive || before.mode == .cycling
                 if moving.count >= 2, let first = inside.first, let last = inside.last,
                    first.continuesObservation(after: before),
                    !after.excludesPreviousDistance, after.continuesObservation(after: last),
                    edges.allSatisfy({ $1.continuesObservation(after: $0) }),
-                   !inside.contains(where: { $0.mode == .stationary || $0.excludesPreviousDistance }) { return nil }
+                   !inside.contains(where: \.excludesPreviousDistance),
+                   traveledOnRoad ? resting <= 120 : !inside.contains(where: { $0.mode == .stationary }) { return nil }
             }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
                matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {
