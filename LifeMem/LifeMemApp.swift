@@ -400,6 +400,24 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if scenario == "fragmented-open-arrival" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
+            let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+            let route = RecordedRoute(startedAt: start)
+            route.isAutomatic = true
+            route.automaticSessionStart = start
+            context.insert(route)
+            for seconds in [0, 600, 2_400, 3_000, 4_800, 5_400] {
+                let fix = CLLocation(coordinate: site, altitude: 0, horizontalAccuracy: 5,
+                                     verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(seconds)))
+                context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: true, route: route))
+                route.pointCount += 1
+            }
+            try names.save("合成停留地点", for: site)
+            try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
+                                      accuracy: 10, receivedAt: start, sessionStart: start, in: context)
+            return
+        }
         if scenario == "journal-three-trips" {
             let calendar = Calendar.current
             let date = calendar.startOfDay(for: .now)

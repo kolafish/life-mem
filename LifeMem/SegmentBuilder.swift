@@ -983,6 +983,10 @@ extension SegmentBuilder {
         var quietDuration: TimeInterval = 0
         var quietStart: LocationPoint<ID>?
         var quietWindow: (first: LocationPoint<ID>, last: LocationPoint<ID>)?
+        var restStart: LocationPoint<ID>?
+        var restEnd: LocationPoint<ID>?
+        var restObserved: TimeInterval = 0
+        var restFixes = 0
         var movingEdges = 0
         var best: LocationPoint<ID>?
         func finish() {
@@ -991,9 +995,12 @@ extension SegmentBuilder {
                     end.fix.distance(from: start.fix) <= max(4, 0.5 * (start.accuracy + end.accuracy))
                 let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints
                 if atSite {
-                    if accuracy > stayRadius, movingEdges > 0, let quietWindow {
-                        if quietWindow.last.timestamp.timeIntervalSince(quietWindow.first.timestamp) >= minimumVisitDuration {
+                    if accuracy > stayRadius, movingEdges > 0 {
+                        if let quietWindow, quietDuration >= minimumVisitDuration {
                             spans.append((quietWindow.first.id, quietWindow.first.timestamp, quietWindow.last.timestamp, quietWindow.first.coordinate))
+                        } else if let restStart, let restEnd, restFixes >= 3, restObserved >= 120,
+                                  restEnd.timestamp.timeIntervalSince(restStart.timestamp) >= minimumVisitDuration {
+                            spans.append((restStart.id, restStart.timestamp, restEnd.timestamp, restStart.coordinate))
                         }
                     } else {
                         let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
@@ -1009,12 +1016,17 @@ extension SegmentBuilder {
             quietDuration = 0
             quietStart = nil
             quietWindow = nil
+            restStart = nil
+            restEnd = nil
+            restObserved = 0
+            restFixes = 0
             movingEdges = 0
         }
         for point in points where point.timestamp >= arrival {
             if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
             if let next, point.timestamp > next || (point.timestamp == next && !includesEnd) { break }
             if first == nil && spans.isEmpty && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
+            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumOpenObservationGap { finish() }
             let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
             let clustered = accuracy <= stayRadius || first.map {
                 point.fix.distance(from: $0.fix) <= stayRadius + $0.accuracy + point.accuracy
@@ -1024,7 +1036,6 @@ extension SegmentBuilder {
                     [.automotive, .cycling].contains(point.mode) &&
                     measuredDistance(from: $0, to: point) > max(20, $0.accuracy + point.accuracy)
             } ?? false
-            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumOpenObservationGap { finish() }
             if !near || !clustered || highSpeedTravel {
                 finish()
                 if !spans.isEmpty { break }
@@ -1035,6 +1046,23 @@ extension SegmentBuilder {
             if point.mode == .stationary {
                 stationaryFixes += 1
                 if point.accuracy < (best?.accuracy ?? .infinity) { best = point }
+            }
+            if accuracy > stayRadius {
+                if let origin = restStart, point.fix.distance(from: origin.fix) > max(4, 0.5 * (origin.accuracy + point.accuracy)) {
+                    // Only evidence collected around the current measured site can corroborate rest.
+                    restStart = nil
+                    restEnd = nil
+                    restObserved = 0
+                    restFixes = 0
+                }
+                if point.mode == .stationary {
+                    if restFixes == 0 { restStart = point }
+                    if let restEnd, restEnd.id == last?.id, point.continuesObservation(after: restEnd), !point.excludesPreviousDistance {
+                        restObserved += point.timestamp.timeIntervalSince(restEnd.timestamp)
+                    }
+                    restEnd = point
+                    restFixes += 1
+                }
             }
             if let last, point.continuesObservation(after: last), !point.excludesPreviousDistance {
                 let reference = quietStart ?? last

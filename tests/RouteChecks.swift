@@ -503,6 +503,36 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkCandidateArrivalGroups(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let session = start.addingTimeInterval(-60)
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .stationary, true), (600, 0, .stationary, true),
+            (2_400, 0, .stationary, true), (3_000, 0, .stationary, true),
+            (4_800, 0, .stationary, true), (5_400, 0, .stationary, true)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                               receivedAt: start, sessionStart: session, in: context)!
+        let day = RouteReview(archive: [route], visits: [arrival], calendar: .current).days[0]
+        let parts = day.entries.filter { $0.stay?.isCandidate == true }
+        precondition(parts.count == 3 && day.candidateEntries.count == 1)
+        precondition(day.timelineGroups.first?.map(\.id) == parts.map(\.id))
+        precondition(day.gpsCoverage.isEmpty && day.gaps.contains { $0.interval.duration == 1_800 })
+
+        // A second arrival keeps its own candidate even at the same coordinate.
+        let returned = start.addingTimeInterval(4_800)
+        let next = try RecordedVisit.receive(arrival: returned, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                            receivedAt: returned, sessionStart: session, in: context)!
+        let revisited = RouteReview(archive: [route], visits: [arrival, next], calendar: .current).days[0]
+        precondition(revisited.candidateEntries.count == 2)
+    }
+
+    @MainActor
     private static func checkRevisedArrivalDeparture(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = box.mainContext
@@ -1383,6 +1413,13 @@ struct RouteChecks {
         precondition(bounded.count == 2)
         precondition(bounded[0].start == unsupported[0].timestamp && bounded[0].end == unsupported[1].timestamp)
         precondition(bounded[1].start == unsupported[2].timestamp && bounded[1].end == unsupported[3].timestamp)
+        let shifted = [nearArrival(0, 0, .stationary), nearArrival(540, 0, .stationary),
+                       nearArrival(2_100, 0.00072, .stationary), nearArrival(2_640, 0.00072, .stationary)]
+        precondition(SegmentBuilder.ongoingStays(shifted, arrival: arrival, until: nil, site: site, accuracy: 130).count == 2)
+        let rested = [nearArrival(0, 0, .walking), nearArrival(30, 0.00018, .walking)] +
+            [60, 120, 300, 360, 540, 600].map { nearArrival($0, 0.00018, .stationary) }
+        let quiet = SegmentBuilder.ongoingStays(rested, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(quiet.count == 1 && quiet[0].start == rested[2].timestamp && quiet[0].end == rested[7].timestamp)
         let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
                        nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
                        nearArrival(680, 0.0002, .stationary)]
@@ -1518,6 +1555,7 @@ struct RouteChecks {
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
+        try checkCandidateArrivalGroups(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
