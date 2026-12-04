@@ -647,9 +647,13 @@ enum SegmentBuilder {
     }
 
     static func isolatedFirstPoint<ID>(_ points: [LocationPoint<ID>]) -> LocationPoint<ID>? {
-        guard points.count >= 2, points[1].startsRecordingRun == true, points[1].excludesPreviousDistance,
-              impossibleTransition(points[0], points[1]) else { return nil }
-        return points.first
+        guard points.count >= 2, points[1].startsRecordingRun == true, points[1].excludesPreviousDistance else { return nil }
+        let first = points[0], restart = points[1]
+        let seconds = restart.timestamp.timeIntervalSince(first.timestamp)
+        guard seconds > 0, restart.fix.distance(from: first.fix) / seconds > LocationSampling.maximumPlausibleSpeed(after: seconds) else {
+            return nil
+        }
+        return first
     }
 
     static func geometryOutliers<ID>(_ points: [LocationPoint<ID>]) -> Set<ID> {
@@ -706,8 +710,7 @@ enum SegmentBuilder {
             if let previous = run.last ?? runs.last?.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)
                 guard seconds > 0 else { continue }
-                let maximumSpeed = seconds > LocationSampling.maximumGap
-                    ? LocationSampling.discontinuousSpeedLimit : LocationSampling.speedLimit
+                let maximumSpeed = LocationSampling.maximumPlausibleSpeed(after: seconds)
                 if (!run.isEmpty || seconds > LocationSampling.maximumGap),
                    point.fix.distance(from: previous.fix) / seconds > maximumSpeed {
                     // Retain a coherent historic run and its attachments, even when the

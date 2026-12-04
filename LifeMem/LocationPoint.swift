@@ -80,6 +80,10 @@ struct LocationSampling {
     static let speedLimit: CLLocationSpeed = 200 / 3.6
     static let discontinuousSpeedLimit: CLLocationSpeed = 350
 
+    static func maximumPlausibleSpeed(after seconds: TimeInterval) -> CLLocationSpeed {
+        seconds > maximumGap ? discontinuousSpeedLimit : speedLimit
+    }
+
     // Keep simulator fixtures usable while excluding Xcode-injected fixes on a physical phone.
     static func acceptsSource(_ fix: CLLocation) -> Bool {
         #if targetEnvironment(simulator)
@@ -204,8 +208,7 @@ struct RelocationCheck {
         guard let previous else { pending = nil; return false }
         let elapsed = fix.timestamp.timeIntervalSince(previous.timestamp)
         guard elapsed > 0 else { return nil }
-        let limit = elapsed > LocationSampling.maximumGap
-            ? LocationSampling.discontinuousSpeedLimit : LocationSampling.speedLimit
+        let limit = LocationSampling.maximumPlausibleSpeed(after: elapsed)
         if fix.distance(from: previous) / elapsed <= limit {
             pending = nil
             return false

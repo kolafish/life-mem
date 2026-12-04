@@ -604,17 +604,19 @@ struct RouteChecks {
         precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
         precondition(outliers.points.count == 6)
 
-        let restarted = insertRoute(context: context, start: start, samples: [
-            (0, 45, .walking, true), (60, 0.002, .walking, true)])
-        let trusted = restarted.points.max { $0.timestamp < $1.timestamp }!
-        trusted.startsRecordingRun = true
-        trusted.excludesPreviousDistance = true
-        try context.save()
-        let oldOrigin = RouteMemoryKey(owner: restarted.id, start: start)
-        try oldOrigin.update(in: container) { memory, _ in memory.text = "起点留言" }
-        let recovered = archive([restarted]).days.flatMap(\.entries)
-        precondition(recovered.flatMap(\.segments).flatMap(\.coordinates).map(\.longitude) == [0.002])
-        precondition(recovered.contains { $0.isLocationlessMemory && $0.memoryKeys.contains(oldOrigin) })
+        for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
+            let restarted = insertRoute(context: context, start: start, samples: [
+                (0, wrongLongitude, .walking, true), (seconds, 0.002, .walking, true)])
+            let trusted = restarted.points.max { $0.timestamp < $1.timestamp }!
+            trusted.startsRecordingRun = true
+            trusted.excludesPreviousDistance = true
+            try context.save()
+            let oldOrigin = RouteMemoryKey(owner: restarted.id, start: start)
+            try oldOrigin.update(in: container) { memory, _ in memory.text = "起点留言" }
+            let recovered = archive([restarted]).days.flatMap(\.entries)
+            precondition(recovered.flatMap(\.segments).flatMap(\.coordinates).map(\.longitude) == [0.002])
+            precondition(recovered.contains { $0.isLocationlessMemory && $0.memoryKeys.contains(oldOrigin) })
+        }
 
         let early = automaticRecording(in: context, session: start, offset: 0, samples: [
             (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .walking, true)])
