@@ -604,10 +604,25 @@ struct RouteChecks {
         precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
         precondition(outliers.points.count == 6)
         outliers.isAutomatic = false
+        let oldPauseKey = RouteMemoryKey(owner: outliers.id, pauseAt: start.addingTimeInterval(180))
+        try oldPauseKey.update(in: container) { memory, _ in memory.text = "旧暂停留言" }
         let manual = archive([outliers]).days.flatMap(\.entries)
         precondition(manual.contains { $0.memoryKeys.contains(oldKey) && $0.kind == .fragment })
+        precondition(manual.contains { $0.memoryKeys.contains(oldPauseKey) && $0.kind == .fragment })
         precondition(manual.flatMap(\.segments).flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 1 })
         precondition(manual.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters } > 150)
+
+        let resumedManually = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (50, 45, .walking, true),
+            (60, 45, .walking, false), (80, 0.002, .walking, false), (100, 0.003, .walking, false)
+        ])
+        for point in resumedManually.points { point.startsRecordingRun = point.startsNewSegment }
+        try context.save()
+        let resumedKey = RouteMemoryKey(owner: resumedManually.id, start: start.addingTimeInterval(80))
+        try resumedKey.update(in: container) { memory, _ in memory.text = "继续记录后的留言" }
+        let manualLegs = archive([resumedManually]).days.flatMap(\.entries).filter { $0.kind == .trip }
+        precondition(manualLegs.count == 2 && manualLegs.last?.memoryKeys.contains(resumedKey) == true)
+        precondition((200...245).contains(manualLegs.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters }))
 
         for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
             let restarted = insertRoute(context: context, start: start, samples: [
@@ -1516,6 +1531,9 @@ struct RouteChecks {
         let repeatedJump = geometry([(0, 0, 5), (30, 45, 5), (60, 45, 5), (90, 0.002, 5),
                                      (120, 0.0021, 5), (150, 45, 5), (180, 0.0022, 5)])
         precondition(SegmentBuilder.geometryOutliers(repeatedJump) == [1, 2, 5])
+        let sparseReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.2, 5), (200, 0.002, 5),
+                                     (230, 0.003, 5), (260, 45, 5), (290, 0.004, 5)])
+        precondition(SegmentBuilder.geometryOutliers(sparseReturn) == [2, 5])
         let delayedJump = geometry([(0, 0, 5), (30, 45, 5), (1_780, 45, 5), (1_850, 0.5, 150),
                                     (1_900, 0.002, 5), (1_930, 0.0021, 5)])
         precondition(SegmentBuilder.geometryOutliers(delayedJump) == [1, 2])
@@ -1524,6 +1542,12 @@ struct RouteChecks {
         precondition(SegmentBuilder.automaticPoints(realTransfer).map(\.id) == [0, 1, 2])
         let staleFirst = geometry([(0, 45, 5), (30, 0, 5), (120, 45, 150), (540, 0.0001, 5)])
         precondition(SegmentBuilder.automaticPoints(staleFirst).map(\.id) == [1, 3])
+        let overspeedSupport = geometry([(0, 0, 5), (30, 1, 5), (30.05, 1.0004, 5)])
+        precondition(SegmentBuilder.automaticPoints(overspeedSupport).map(\.id) == [0])
+        let inaccurateRestart = [geometry([(0, 0, 5)])[0],
+                                LocationPoint(id: 1, timestamp: start.addingTimeInterval(30), coordinate: .init(latitude: 0, longitude: 45),
+                                              accuracy: 150, mode: .walking, startsNewSegment: true, startsRecordingRun: true, excludesPreviousDistance: true)]
+        precondition(SegmentBuilder.isolatedFirstPoint(inaccurateRestart) == nil)
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)
