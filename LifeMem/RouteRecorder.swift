@@ -173,6 +173,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 try await liveLocations { location, stationary in
                     guard !Task.isCancelled, automaticStreamID == streamID, !isDeletingRoute else { return }
                     let now = Date.now
+                    if let location, !LocationSampling.acceptsSource(location) { return }
                     guard automaticTrips.acceptsUpdate(at: location?.timestamp ?? now, receivedAt: now) else { return }
                     locationUnavailable = location == nil && !stationary
                     try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
@@ -345,7 +346,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         guard state == .recording, let route = activeRoute, let recordingStartedAt else { return }
         let latestAllowed = Date().addingTimeInterval(5)
         for location in locations where location.timestamp >= recordingStartedAt && location.timestamp <= latestAllowed {
-            guard CLLocationCoordinate2DIsValid(location.coordinate),
+            guard LocationSampling.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
                   (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy) else { continue }
             if let lastPoint, location.timestamp <= lastPoint.location.timestamp { continue }
             updateMode(from: location)

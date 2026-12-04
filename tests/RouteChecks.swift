@@ -4,6 +4,29 @@ import SwiftData
 
 @main
 struct RouteChecks {
+    private static func checkRemoteDetour() {
+        let start = Date(timeIntervalSinceReferenceDate: 100_000)
+        func point(_ time: Int, longitude: Double) -> LocationPoint<Int> {
+            .init(id: time, timestamp: start.addingTimeInterval(Double(time)),
+                  coordinate: .init(latitude: 0, longitude: longitude), accuracy: 5, mode: .walking,
+                  startsNewSegment: true, startsRecordingRun: false)
+        }
+        let local = point(0, longitude: 0)
+        let remote = point(155, longitude: 100)
+        let cluster = [local, remote, point(185, longitude: 100.0001)]
+        let nearby = point(900, longitude: 0.001)
+        precondition(SegmentBuilder.automaticPoints(cluster + [nearby]).map(\.id) == [0, 900])
+        precondition(SegmentBuilder.automaticPoints(cluster).count == 3)
+        let flight = [local, point(43_200, longitude: 100), point(100_000, longitude: 0)]
+        precondition(SegmentBuilder.automaticPoints(flight).count == 3)
+        func fix(_ p: LocationPoint<Int>) -> CLLocation {
+            .init(coordinate: p.coordinate, altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: p.timestamp)
+        }
+        let sampling = LocationSampling(mode: .walking)
+        precondition(sampling.assess(fix(remote), after: fix(local), mode: .walking) == nil)
+        precondition(sampling.assess(fix(flight[1]), after: fix(local), mode: .walking) != nil)
+    }
+
     @MainActor
     private static func checkAnchorProjection(context: ModelContext, start: Date) throws {
         let owner = insertRoute(context: context, start: start, samples: [
@@ -947,6 +970,7 @@ struct RouteChecks {
             try await ArchiveBenchmark.run()
             return
         }
+        checkRemoteDetour()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()

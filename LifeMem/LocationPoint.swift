@@ -78,6 +78,19 @@ struct LocationSampling {
     static let accuracyLimit: CLLocationAccuracy = 50
     static let speedLimit: CLLocationSpeed = 200 / 3.6
 
+    // Keep simulator fixtures usable while excluding Xcode-injected fixes on a physical phone.
+    static func acceptsSource(_ fix: CLLocation) -> Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return fix.sourceInformation?.isSimulatedBySoftware != true
+        #endif
+    }
+
+    static func impossibleJump(meters: CLLocationDistance, seconds: TimeInterval) -> Bool {
+        meters > 100_000 && seconds > 0 && meters > 400 * seconds
+    }
+
     let desiredAccuracy: CLLocationAccuracy
     let distanceFilter: CLLocationDistance
     let maximumAccuracy: CLLocationAccuracy
@@ -120,8 +133,10 @@ struct LocationSampling {
         guard let previous else { return .newSegment }
         let seconds = location.timestamp.timeIntervalSince(previous.timestamp)
         guard seconds > 0 else { return nil }
-        if seconds > Self.maximumGap { return .newSegment }
         let meters = location.distance(from: previous)
+        if seconds > Self.maximumGap {
+            return Self.impossibleJump(meters: meters, seconds: seconds) ? nil : .newSegment
+        }
         guard meters / seconds <= maximumTravelSpeed else { return nil }
         if mode == .stationary {
             if previousMode != .stationary { return .newSegment }
