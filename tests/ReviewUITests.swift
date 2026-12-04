@@ -639,6 +639,24 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
     }
 
+    func testConfirmLastPossibleStopFromShortcutKeepsDayOpen() {
+        let app = launch(fixture: "paused-visit")
+        app.tabBars.buttons["回顾"].tap()
+        let shortcut = app.buttons["查看待确认"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 8))
+        shortcut.tap()
+        let confirm = app.buttons["确认到访"]
+        XCTAssertTrue(revealTimelineControl(confirm, in: app))
+        confirm.tap()
+        let confirmedStop = app.buttons.matching(identifier: "timeline-entry").matching(
+            NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "测试花园", "待确认")).firstMatch
+        XCTAssertTrue(revealTimelineControl(confirmedStop, in: app))
+        XCTAssertTrue(app.buttons["open-journal"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(shortcut.exists)
+    }
+
     func testConfirmPossibleStopFromReview() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()
