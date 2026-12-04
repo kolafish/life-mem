@@ -554,7 +554,8 @@ struct RouteChecks {
                                              receivedAt: end, sessionStart: session, in: context)!
         let currentStart = start.addingTimeInterval(39)
         let currentEnd = start.addingTimeInterval(1_100)
-        let old = RouteMemoryKey(owner: visit.id, start: start)
+        var old = RouteMemoryKey(owner: visit.id, start: start)
+        old.anchor = MemoryAnchor(start: start, end: end, kind: .stay, coordinate: StoredCoordinate(site), source: visit.id)
         let current = RouteMemoryKey(owner: visit.id, start: currentStart)
         try old.update(in: box) { memory, _ in memory.text = "原边界" }
         try current.update(in: box) { memory, _ in memory.text = "校正边界" }
@@ -580,6 +581,16 @@ struct RouteChecks {
         let both = RouteReview(archive: [route], visits: [visit, next], calendar: .current)
         let later = both.days.flatMap(\.entries).first { $0.stay != nil && $0.sourceRoutes.contains(next.id) }!
         precondition(later.startedAt < end && later.memoryKeys.contains(trimmedKey))
+
+        let firstEnd = start.addingTimeInterval(700)
+        let early = try RecordedVisit.receive(arrival: start, departure: firstEnd, coordinate: site, accuracy: 5,
+                                             receivedAt: firstEnd, sessionStart: session, in: context)!
+        let second = try RecordedVisit.receive(arrival: start.addingTimeInterval(650), departure: end, coordinate: site, accuracy: 5,
+                                              receivedAt: end, sessionStart: session, in: context)!
+        let merged = RouteReview(archive: [route], visits: [early, second], calendar: .current).days.flatMap(\.entries)
+            .first { $0.stay != nil }!
+        let chosen = DateInterval(start: start.addingTimeInterval(1_050), end: end)
+        precondition(merged.endedAt == currentEnd && merged.matchesWorkoutTarget(merged.workoutTarget!, during: chosen))
     }
 
     @MainActor

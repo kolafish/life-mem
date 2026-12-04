@@ -485,7 +485,15 @@ struct RouteReview {
             guard var key = row.memoryKey, !existingOwners.contains(key.owner), let anchor = windows[key] else { return row }
             var copy = row
             copy.stay?.fullAnchor = anchor
-            let records = (attached[key] ?? []).sorted {
+            var records = attached[key] ?? []
+            if row.stay != nil, !row.previousVisitKeys.isEmpty,
+               retainingArchivedKeys.contains(key.value), !used.contains(key.value) {
+                // A legacy note without an anchor still belongs to this known visit key.
+                var original = key
+                original.anchor = anchor
+                records.append(original)
+            }
+            records.sort {
                 if $0 == key { return $1 != key }
                 if $1 == key { return false }
                 return $0.value < $1.value
@@ -953,9 +961,12 @@ struct RouteReview {
                     let aliases = Set(formerKeys + [current].compactMap { $0 }).filter { $0 != key }.sorted { $0.value < $1.value }
                     let previous = Set(aliases.map { "visit/" + $0.value })
                     let additional = aliases.filter { annotatedKeys.contains($0.value) }
-                    let previousSpan = systemID.flatMap { closedByID[$0] }.flatMap { original -> DateInterval? in
-                        guard original.start < evidence.start || evidence.end < original.end else { return nil }
+                    let previousSpans = evidence.systemIDs.compactMap { closedByID[$0] }.map { original in
                         return DateInterval(start: original.start, end: original.end)
+                    }.sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { spans, span in
+                        if let last = spans.last, span.start <= last.end {
+                            spans[spans.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
+                        } else { spans.append(span) }
                     }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
@@ -968,7 +979,7 @@ struct RouteReview {
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            previousVisitKeys: previous, previousVisitSpans: [previousSpan].compactMap { $0 }, memoryKey: key,
+                            previousVisitKeys: previous, previousVisitSpans: previousSpans, memoryKey: key,
                             sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
                                 var clipped = original
