@@ -60,6 +60,12 @@ struct RoutePlaceSnapshot: Sendable {
         matchingIndex(for: coordinate).flatMap { places[$0].category }
     }
 
+    func isJournalHome(near coordinate: CLLocationCoordinate2D) -> Bool {
+        guard let index = matchingIndex(for: coordinate) else { return false }
+        let place = places[index]
+        return place.category.map { $0 == .home } ?? (place.name == "家")
+    }
+
     func savedPlace(near coordinate: CLLocationCoordinate2D) -> (name: String, center: CLLocationCoordinate2D)? {
         guard let index = matchingIndex(for: coordinate) else { return nil }
         let place = places[index]

@@ -514,7 +514,7 @@ enum ReviewTestFixture {
             try RouteMemoryKey(owner: route.id, start: start).update(in: context.container) { memory, _ in memory.text = "旧版行程留言" }
             return
         }
-        if ["paused-visit", "mapped-visit", "paused-photo", "photo-move-conflict", "intermediate-stop"].contains(scenario) {
+        if ["paused-visit", "mapped-visit", "paused-photo", "photo-move-conflict", "intermediate-stop", "legacy-alias"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -540,6 +540,8 @@ enum ReviewTestFixture {
             route.pointCount = samples.count
             if scenario == "mapped-visit" {
                 try names.save("我的终点", for: .init(latitude: 0, longitude: -0.01))
+            } else if scenario == "legacy-alias" {
+                try names.save("家", for: .init(latitude: 0, longitude: 0.02))
             } else {
                 try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))
             }
