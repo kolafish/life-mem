@@ -118,12 +118,13 @@ struct JournalLayout {
         let placement = JournalMediaPlacement(day: source, picked: picked, calendar: calendar)
         func named(_ coordinate: CLLocationCoordinate2D) -> String? { resolver.label(near: coordinate, names: names) }
 
+        let savedPlaces = names.snapshot
         var awayStops: [StayEvent] = []
         var stops: [String] = []
         var sections = picked.entries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
-            let home = stay.map { $0.visitName == nil && names.category(for: $0.coordinate) == .home } == true
+            let home = stay.map { $0.visitName == nil && savedPlaces.isJournalHome(near: $0.coordinate) } == true
             if let stay, !home {
                 awayStops.append(stay)
                 if stay.isCandidate != true, let name, stops.last != name { stops.append(name) }
