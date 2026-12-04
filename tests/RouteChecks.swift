@@ -1426,6 +1426,12 @@ struct RouteChecks {
         let steppingOut = briefSamples + [nearArrival(630, 0.00032, .walking)]
         let kept = SegmentBuilder.ongoingStays(steppingOut, arrival: arrival, until: nil, site: site, accuracy: 100)
         precondition(kept.count == 1 && kept[0].end == sustained[0].end)
+        let sparseApproach = [nearArrival(0, 0, .walking)] +
+            [180, 210, 340, 370, 500, 530, 660, 690].map { nearArrival($0, 0.00018, .stationary) } +
+            [nearArrival(900, 0, .walking)]
+        let boundedRest = SegmentBuilder.ongoingStays(sparseApproach, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(boundedRest.count == 1 && boundedRest[0].start == sparseApproach[1].timestamp &&
+                     boundedRest[0].end == sparseApproach[8].timestamp)
         let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
                        nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
                        nearArrival(680, 0.0002, .stationary)]

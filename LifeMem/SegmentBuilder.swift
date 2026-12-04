@@ -1008,7 +1008,7 @@ extension SegmentBuilder {
                     end.fix.distance(from: start.fix) <= max(4, 0.5 * (start.accuracy + end.accuracy))
                 let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints || bestRest != nil
                 if atSite {
-                    if accuracy > stayRadius, movingEdges > 0 {
+                    if accuracy > stayRadius, movingEdges > 0 || bestRest != nil {
                         if let quietWindow, quietDuration >= minimumVisitDuration {
                             spans.append((quietWindow.first.id, quietWindow.first.timestamp, quietWindow.last.timestamp, quietWindow.first.coordinate))
                         } else if let bestRest {
