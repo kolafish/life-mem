@@ -7,7 +7,16 @@ enum JournalArchive {
 private struct JournalArchiveKey: EnvironmentKey {
     static let defaultValue = JournalArchive.ready(nil)
 }
+private struct ArchiveFailureKey: EnvironmentKey {
+    static var defaultValue: (() -> Void)? { nil }
+}
+
 extension EnvironmentValues {
+    var retryFailedArchive: (() -> Void)? {
+        get { self[ArchiveFailureKey.self] }
+        set { self[ArchiveFailureKey.self] = newValue }
+    }
+
     var journalArchive: JournalArchive {
         get { self[JournalArchiveKey.self] }
         set { self[JournalArchiveKey.self] = newValue }
@@ -39,6 +48,7 @@ struct JournalPresentation: View {
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @Environment(\.journalArchive) private var archive
+    @Environment(\.retryFailedArchive) private var retryFailedArchive
     @Environment(\.currentRouteReview) private var localReview
 
     private struct Snapshot { let day: RouteReviewDay?; let review: RouteReview? }
@@ -52,7 +62,14 @@ struct JournalPresentation: View {
                     ContentUnavailableView("今天的日记还是空白", systemImage: "book",
                                            description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
                 }
+            } else if let retryFailedArchive {
+                ContentUnavailableView {
+                    Label("暂时无法读取日记", systemImage: "exclamationmark.circle")
+                } actions: { Button("重试", action: retryFailedArchive) }
             } else { ProgressView("正在读取日记") }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if opened != nil, let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
         }
         .onAppear { capture() }
         .onChange(of: ready) { capture() }
@@ -118,8 +135,9 @@ private struct DailyJournal: View {
                 let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []
+                let hasSelectedContent = !picked.entries.isEmpty || picked.gaps.contains(where: \.isSaved)
                 Group {
-                    if picked.entries.isEmpty && independent.isEmpty {
+                    if !hasSelectedContent && independent.isEmpty {
                         ContentUnavailableView {
                             Label("日记里还没有行程", systemImage: "book")
                         } actions: { Button("选择行程") { editing = true } }
@@ -133,11 +151,11 @@ private struct DailyJournal: View {
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
                 .toolbar {
-                    if !day.entries.isEmpty {
+                    if !day.entries.isEmpty || day.gaps.contains(where: \.isSaved) {
                         ToolbarItemGroup(placement: .topBarLeading) {
                             Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
                             Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
-                                .disabled(picked.entries.isEmpty)
+                                .disabled(!hasSelectedContent)
                         }
                     }
                 }
@@ -156,7 +174,6 @@ private struct DailyJournal: View {
             } else { ProgressView() }
         }
         .task(id: file.url) { load() }
-        .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
         .modifier(MemoPlaybackLifecycle(playback: playback))
         .sheet(isPresented: $editing) {
             JournalEditor(day: day, edition: edition ?? JournalEdition(selected: [], usesIndoorLayout: true, includesIntermediateStops: true, coalescesNearbyStays: true), name: name) { value in
@@ -168,6 +185,7 @@ private struct DailyJournal: View {
             }
         }
         .sheet(item: $voiceTarget) { target in PhotoVoiceEditor(photo: target.photo, key: target.key) }
+        .modifier(DayPhotoSource(day: source, library: library, enabled: matchPhotos))
     }
 
 }

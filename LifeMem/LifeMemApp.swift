@@ -187,7 +187,9 @@ private struct RootView: View {
             NavigationStack {
                 RecordView(date: midnight, recorder: recorder, day: currentDay,
                            liveTrack: automatic && previewRevision == archiveRequest && complete?.request != archiveRequest
-                               ? todayReview?.days.first { $0.date == midnight } : nil, loading: todayReview == nil && !routes.isEmpty, stays: currentStays, preparingArchive: preparingArchive)
+                               ? todayReview?.days.first { $0.date == midnight } : nil,
+                           loading: complete == nil && todayReview == nil && !routes.isEmpty,
+                           stays: currentStays, preparingArchive: preparingArchive)
             }
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
@@ -204,6 +206,9 @@ private struct RootView: View {
 
         }
         .environment(\.archiveRequest, archiveRequest)
+        .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? {
+            archiveLoader.submit(archiveRequest, in: modelContext.container)
+        } : nil)
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, currentStays.filter { !$0.isSystemOnly })
@@ -562,12 +567,15 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "auto-history-gap" {
+        if scenario == "auto-history-gap" || scenario == "auto-history-gap-only" {
             let calendar = Calendar.current
-            let day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: .now))!
+            let gapOnly = scenario == "auto-history-gap-only"
+            let today = calendar.startOfDay(for: .now)
+            let day = calendar.date(byAdding: .day, value: gapOnly ? -3 : -1, to: today)!
+            let lastDay = gapOnly ? calendar.date(byAdding: .day, value: -1, to: today)! : day
             var previous: RecordedRoute?
-            for (offset, x) in [(3600, 0.0), (7200, 0.003)] {
-                let date = day.addingTimeInterval(Double(offset))
+            var shards: [RecordedRoute] = []
+            for (date, x) in [(day.addingTimeInterval(3600), 0.0), (lastDay.addingTimeInterval(7200), 0.003)] {
                 let route = RecordedRoute(startedAt: date)
                 route.isAutomatic = true
                 route.isFinished = true
@@ -582,9 +590,18 @@ enum ReviewTestFixture {
                     context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
                     route.pointCount += 1
                 }
+                shards.append(route)
                 previous = route
             }
             try context.save()
+            if gapOnly {
+                let middle = calendar.date(byAdding: .day, value: -2, to: today)!
+                let review = RouteReview(archive: shards, visits: [], calendar: calendar)
+                if let gap = review.days.first(where: { $0.date == middle })?.gaps.first {
+                    try GapAccount(place: "Garden", details: "Walked there and back")
+                        .save(for: gap, replacing: GapAccount(), in: context.container)
+                }
+            }
             return
         }
         if usesStationaryRecording {

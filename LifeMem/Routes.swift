@@ -397,7 +397,7 @@ struct RouteReview {
         let gaps = TimelineGap.byDay(spans: contributions.flatMap(\.spans), stays: stayIntervals,
                                      saved: contributions.flatMap(\.savedGaps), calendar: calendar)
         let coverage = contributions.reduce(into: [Date: [DateInterval]]()) { $0.merge($1.gpsCoverage, uniquingKeysWith: +) }
-        let projected = entriesByDay.keys.sorted(by: >).map { date in
+        let projected = Set(entriesByDay.keys).union(gaps.keys).sorted(by: >).map { date in
             var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
                 guard let from = first.endpoints, let to = next.endpoints else { return nil }
                 return .init(journalKey: first.journalKey, journalLegs: first.journalParts + next.journalParts,
@@ -892,8 +892,11 @@ struct RouteReview {
         }
         let manualDays = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0) })
         let archivedLayout = archiveFallback ?? LegacyJournalTimeline { RouteReview(routes: routes, calendar: calendar).days }
-        let projected = Set(rows.keys).union(gaps.keys).sorted(by: >).map { date in
-            let dayGaps = (gaps[date] ?? []).filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
+        let visibleGaps = gaps.mapValues { day in
+            day.filter { $0.isSaved || ($0.endpointDistance ?? 0) > ArrivalMotion.resumptionRadius }
+        }.filter { !$0.value.isEmpty }
+        let projected = Set(rows.keys).union(visibleGaps.keys).sorted(by: >).map { date in
+            let dayGaps = visibleGaps[date] ?? []
             return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
                                   gaps: (manualDays[date]?.gaps ?? []) + dayGaps,
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
@@ -1930,6 +1933,14 @@ actor AutomaticArchiveReader {
             bounds[key] = result
             return result
         }
+        var resolvedPeriods: ArchivePeriods?
+        func periodsForArchive() throws -> ArchivePeriods {
+            if let resolvedPeriods { return resolvedPeriods }
+            let value = try ArchivePeriods(routes: routes.filter { $0.isAutomatic == true }, visits: visits) { try window($0).end }
+            resolvedPeriods = value
+            return value
+        }
+
         let range: DateInterval?
         switch scope {
         case .all: range = nil
@@ -1946,10 +1957,27 @@ actor AutomaticArchiveReader {
             let upper = range.end.addingTimeInterval(ArrivalMotion.maximumResumption)
             let fixes = try context.fetch(FetchDescriptor<RoutePoint>(predicate: #Predicate { lower <= $0.timestamp && $0.timestamp <= upper }))
             var owners = Set(fixes.compactMap { $0.route?.id })
+            if case .day = scope {
+                let periods = try periodsForArchive()
+                let sessions = Dictionary(grouping: routes.filter { $0.isAutomatic == true }, by: periods.session(for:))
+                let groups = Array(sessions.values) + [routes.filter { $0.isAutomatic != true }]
+                for shards in groups where !shards.contains(where: { owners.contains($0.id) }) {
+                    var before: UUID?, after: UUID?
+                    for shard in shards {
+                        let observed = try window(shard)
+                        if observed.start < range.start { before = shard.id }
+                        if observed.end >= range.end { after = shard.id }
+                        if let before, let after {
+                            owners.formUnion([before, after])
+                            break
+                        }
+                    }
+                }
+            }
             let past = Date.distantPast
+            let future = Date.distantFuture
             let saved = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
-                (lower <= ($0.gapStart ?? past) && ($0.gapStart ?? past) <= upper) ||
-                (lower <= ($0.gapEnd ?? past) && ($0.gapEnd ?? past) <= upper)
+                ($0.gapStart ?? future) <= upper && ($0.gapEnd ?? past) > lower
             }))
             for gap in saved {
                 if let owner = gap.owner?.id { owners.insert(owner) }
@@ -1973,7 +2001,7 @@ actor AutomaticArchiveReader {
             recent = (range, local, result, ids)
             return (result, ids)
         }
-        let periods = try ArchivePeriods(routes: routes.filter { $0.isAutomatic == true }, visits: visits) { try window($0).end }
+        let periods = try periodsForArchive()
         let routeGroups = Dictionary(grouping: routes) { route -> Group in
             route.isAutomatic == true ? .session(periods.session(for: route)) : .manual
         }

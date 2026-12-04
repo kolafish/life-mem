@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 
 enum RouteTimeUse: String, CaseIterable, Identifiable, Sendable {
-    case home, work, moving, leisure, exercise, other, untracked
+    case home, work, moving, leisure, exercise, other, observed, untracked
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum RouteTimeUse: String, CaseIterable, Identifiable, Sendable {
         case .leisure: "餐饮休闲"
         case .exercise: "运动"
         case .other: "其他停留"
+        case .observed: "已观测 · 活动未分类"
         case .untracked: "未记录"
         }
     }
@@ -258,6 +259,7 @@ struct RouteAnalytics: Sendable {
                 onStay(stay, observed.duration)
             }
         }
+        observations += observedIntervals(summary, during: elapsed).map { Observation(use: .observed, interval: $0) }
         return observedTime(observations)
     }
 
