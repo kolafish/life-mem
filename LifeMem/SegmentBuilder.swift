@@ -868,6 +868,31 @@ extension SegmentBuilder {
         cleanRuns(raw.sorted { $0.timestamp < $1.timestamp }, automatic: true).first ?? []
     }
 
+    /// An arrival without a departure only supports a provisional stay where later fixes agree.
+    static func ongoingStay<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?,
+                                site: CLLocationCoordinate2D, accuracy: Double) -> DateInterval? {
+        guard (0...stayRadius).contains(accuracy) else { return nil }
+        let center = site.location
+        var first: Date?
+        var last: Date?
+        for point in points where point.timestamp >= arrival {
+            if let next, point.timestamp >= next { break }
+            if first == nil && point.timestamp.timeIntervalSince(arrival) > 300 { break }
+            let near = point.fix.distance(from: center) <= stayRadius + point.accuracy
+            if !near || point.mode == .automotive || point.mode == .cycling {
+                if let first, let last, last.timeIntervalSince(first) >= minimumVisitDuration { break }
+                first = nil
+                last = nil
+                continue
+            }
+            if let last, point.timestamp.timeIntervalSince(last) > 12 * 3600 { break }
+            if first == nil { first = point.timestamp }
+            last = point.timestamp
+        }
+        guard let first, let last, last.timeIntervalSince(first) >= minimumVisitDuration else { return nil }
+        return DateInterval(start: first, end: last)
+    }
+
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {

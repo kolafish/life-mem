@@ -636,6 +636,7 @@ struct RouteReview {
             if let knownSession { return knownSession }
             return visitSources[evidence.id].map { periods!.session(for: $0) } ?? .distantPast
         }
+        let rawBySession = Dictionary(grouping: systemVisits) { knownSession ?? periods!.session(for: $0) }
         let evidenceByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
         var allVisits = manual.places.flatMap(\.visits)
@@ -649,7 +650,18 @@ struct RouteReview {
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
             let shardIDs = Set(shards.map(\.id))
-            let sessionVisits = visitsBySession[sessionID] ?? []
+            var sessionVisits = visitsBySession[sessionID] ?? []
+            let arrivals = (rawBySession[sessionID] ?? []).filter { $0.arrivalDate != nil }
+                .sorted { $0.arrivalDate! < $1.arrivalDate! }
+            for (index, visit) in arrivals.enumerated() where visit.departureDate == nil {
+                let next = arrivals.dropFirst(index + 1).first?.arrivalDate
+                let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                if let interval = SegmentBuilder.ongoingStay(ordered, arrival: visit.arrivalDate!,
+                                                             until: next, site: site, accuracy: visit.horizontalAccuracy) {
+                    sessionVisits.append(.init(id: visit.persistentModelID, start: interval.start, end: interval.end,
+                                               coordinate: site, accuracy: visit.horizontalAccuracy))
+                }
+            }
             // Older layouts could infer a stay in a GPS outage. Its saved semantic anchor
             // is still owned by the original shard even when the new interval contains no fix.
             var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]

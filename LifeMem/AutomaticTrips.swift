@@ -166,7 +166,11 @@ final class AutomaticTrips {
     private func supportsDeparture(_ fix: CLLocation, since pause: Date) -> Bool {
         if let motionActivity, motionActivity.since > pause,
            (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(motionActivity.since)),
-           [.walking, .cycling, .automotive].contains(motionActivity.mode) { return true }
+           [.walking, .cycling, .automotive].contains(motionActivity.mode) {
+            guard let restingFix else { return true }
+            return fix.distance(from: restingFix) > max(LocationSampling(mode: .walking).distanceFilter,
+                                                        restingFix.horizontalAccuracy + fix.horizontalAccuracy)
+        }
         guard let departureProbe else { return false }
         func moved(from origin: CLLocation) -> Bool {
             let uncertainty = fix.horizontalAccuracy + origin.horizontalAccuracy

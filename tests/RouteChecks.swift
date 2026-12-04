@@ -947,6 +947,17 @@ struct RouteChecks {
             try await ArchiveBenchmark.run()
             return
         }
+        let arrival = Date(timeIntervalSinceReferenceDate: 1000)
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        func nearArrival(_ seconds: Int, _ longitude: Double, _ mode: TravelMode) -> LocationPoint<Int> {
+            .init(id: seconds, timestamp: arrival.addingTimeInterval(Double(seconds)), coordinate: .init(latitude: 0, longitude: longitude),
+                  accuracy: 5, mode: mode, startsNewSegment: false, startsRecordingRun: false)
+        }
+        let approach = [nearArrival(0, 0.0015, .automotive), nearArrival(30, 0, .stationary),
+                        nearArrival(600, 0.0001, .walking), nearArrival(660, 0.002, .walking), nearArrival(900, 0, .walking)]
+        let dwell = SegmentBuilder.ongoingStay(approach, arrival: arrival, until: nil, site: site, accuracy: 10)
+        precondition(dwell?.start == approach[1].timestamp && dwell?.end == approach[2].timestamp)
+        precondition(SegmentBuilder.ongoingStay(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10) == nil)
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()
