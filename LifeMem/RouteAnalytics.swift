@@ -200,7 +200,7 @@ struct RouteAnalytics: Sendable {
             guard let interval = calendar.dateInterval(of: .day, for: day.date) else { continue }
             let seconds = coverage(day, during: interval, category: category) { _, _ in }
             home += seconds[.home, default: 0]
-            tracked += seconds.filter { $0.key != .observed }.values.reduce(0, +)
+            tracked += seconds.values.reduce(0, +)
         }
         return tracked > 0 ? home / tracked : nil
     }

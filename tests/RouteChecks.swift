@@ -990,20 +990,6 @@ struct RouteChecks {
         let after = try await reader.load(.init(calendar: calendar, routes: remaining), visits: [], scope: .all, in: store)
         precondition(after.days.count == 1 && after.days[0].date == calendar.startOfDay(for: start))
 
-        let farDate = calendar.date(byAdding: .day, value: 7, to: start)!
-        let far = insertRoute(context: writer, start: farDate,
-                              samples: [(0, 0.03, .walking, true), (60, 0.031, .walking, false)])
-        far.isAutomatic = true
-        far.automaticSessionStart = first.automaticSessionStart
-        try writer.save()
-        let middle = calendar.date(byAdding: .day, value: 3, to: start)!
-        let gapRevision = RouteReviewRevision(calendar: calendar, routes: try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>()))
-        let gapOnly = try await AutomaticArchiveReader().load(gapRevision, visits: [], scope: .day(middle), in: store)
-        let middleDay = gapOnly.days.first { $0.date == calendar.startOfDay(for: middle) }
-        precondition(middleDay?.entries.isEmpty == true && middleDay?.gaps.count == 1)
-        writer.delete(far)
-        try writer.save()
-
         func systemVisit(at date: Date) throws -> RecordedVisit {
             let end = date.addingTimeInterval(900)
             return try RecordedVisit.receive(arrival: date, departure: end, coordinate: .init(latitude: 0, longitude: 0.1),
@@ -1109,6 +1095,48 @@ struct RouteChecks {
         let removed = try await reader.load(latest, visits: [.init(yesterday)], scope: .all, in: store)
         precondition(!removed.days.contains(where: { $0.date == calendar.startOfDay(for: start.addingTimeInterval(3 * 86400)) }))
 
+    }
+
+    @MainActor
+    private static func checkArchiveGapDays(at start: Date) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let context = store.mainContext
+        let calendar = Calendar.current
+        let farDate = calendar.date(byAdding: .day, value: 7, to: start)!
+        let middle = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 3, to: start)!)
+        let first = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
+        let far = insertRoute(context: context, start: farDate, samples: [(0, 0.03, .walking, true), (60, 0.031, .walking, false)])
+        try context.save()
+        let manual = RouteReview(archive: [first, far], visits: [], calendar: calendar)
+        let manualMiddle = manual.days.first { $0.date == middle }
+        precondition(manualMiddle?.entries.isEmpty == true && manualMiddle?.gaps.count == 1)
+
+        first.isAutomatic = true
+        first.automaticSessionStart = first.startedAt
+        far.isAutomatic = true
+        try context.save()
+        func load(_ scope: AutomaticArchiveReader.Scope) async throws -> RouteReview {
+            let routes = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
+            return try await AutomaticArchiveReader().load(.init(calendar: calendar, routes: routes), visits: [], scope: scope, in: store)
+        }
+        let gapOnly = try await load(.day(middle)).days.first { $0.date == middle }
+        precondition(gapOnly?.entries.isEmpty == true && gapOnly?.gaps.count == 1)
+
+        let local = middle.addingTimeInterval(3600)
+        let nearby = insertRoute(context: context, start: local, samples: [(0, 0.08, .walking, true), (60, 0.081, .walking, false)])
+        try context.save()
+        let cold = try await load(.day(middle)).days.first { $0.date == middle }
+        let all = try await load(.all).days.first { $0.date == middle }
+        precondition(cold?.entries.isEmpty == false && cold?.gaps.map(\.key) == all?.gaps.map(\.key))
+        precondition(cold?.gaps.first?.key == gapOnly?.gaps.first?.key)
+
+        context.delete(nearby)
+        for point in far.points { point.longitude -= 0.0293 }
+        try context.save()
+        let noGap = RouteReview(archive: [first, far], visits: [], calendar: calendar)
+        precondition(!noGap.days.contains { $0.date == middle })
     }
 
     @MainActor
@@ -1227,6 +1255,7 @@ struct RouteChecks {
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
         try await checkArchiveReader(at: start)
+        try await checkArchiveGapDays(at: start)
         try checkAnchorProjection(context: context, start: start)
         let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
         precondition(routes.count == 1)

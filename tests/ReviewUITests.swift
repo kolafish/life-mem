@@ -942,6 +942,14 @@ final class ReviewUITests: XCTestCase {
         let firstTrip = app.staticTexts.matching(identifier: "journal-entry-title").firstMatch
         XCTAssertTrue(firstTrip.exists)
         XCTAssertLessThan(firstTrip.frame.maxY, gapNote.frame.minY)
+        app.buttons["编辑日记"].tap()
+        let clear = app.buttons["清空选择"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        let hint = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "轨迹空档中的手动补记")).firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["取消"].tap()
         app.buttons["完成"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         expandGap(in: app)
@@ -952,6 +960,23 @@ final class ReviewUITests: XCTestCase {
         app.buttons["移除补记"].tap()
         app.buttons["确认移除"].tap()
         XCTAssertTrue(app.buttons.matching(identifier: "timeline-gap").firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testGapOnlyDayCanShareJournal() {
+        let app = launch(fixture: "auto-history-gap-only")
+        app.tabBars.buttons["回顾"].tap()
+        let gapDate = Calendar.current.date(byAdding: .day, value: -2, to: .now)!
+            .formatted(.dateTime.year().month().day())
+        let journal = app.buttons.matching(identifier: "open-journal")
+            .matching(NSPredicate(format: "value == %@", gapDate)).firstMatch
+        scrollTo(journal, in: app)
+        XCTAssertTrue(journal.isHittable, app.debugDescription)
+        journal.tap()
+        XCTAssertTrue(app.staticTexts["Garden · Walked there and back"].waitForExistence(timeout: 8))
+        let share = app.buttons["分享日记"]
+        XCTAssertTrue(share.isEnabled)
+        share.tap()
+        XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 15))
     }
 
     func testDailyMapAndTimelineSelection() {

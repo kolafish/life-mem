@@ -17,7 +17,6 @@ struct JournalEditor: View {
     let name: (RouteReviewEntry) -> String
     let save: (JournalEdition) throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dayMemories) private var memories
     @State private var draft: JournalEdition
     @State private var failed = false
 
@@ -56,7 +55,7 @@ struct JournalEditor: View {
                     }))
                 } footer: {
                     Text(draft.selected == nil ? "今天新增的行程也会进入日记。" : "只收录勾选的行程，以及其中的照片和留言。")
-                    if draft.selected != nil, currentDay.gaps.contains(where: { !GapAccount(memories.notes[$0.key.value]).isEmpty }) {
+                    if draft.selected != nil, currentDay.gaps.contains(where: \.isSaved) {
                         Text("轨迹空档中的手动补记随全天行程收录。")
                     }
                 }

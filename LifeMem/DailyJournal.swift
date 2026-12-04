@@ -135,8 +135,9 @@ private struct DailyJournal: View {
                 let workouts = DayWorkoutPlacements(date: day.date, entries: source.entries, health: health, calendar: calendar,
                                                     todayStays: todayStays) { resolver.label(near: $0, names: names) }
                 let independent = edition.selected == nil ? workouts.standalone : []
+                let hasSelectedContent = !picked.entries.isEmpty || picked.gaps.contains(where: \.isSaved)
                 Group {
-                    if picked.entries.isEmpty && independent.isEmpty {
+                    if !hasSelectedContent && independent.isEmpty {
                         ContentUnavailableView {
                             Label("日记里还没有行程", systemImage: "book")
                         } actions: { Button("选择行程") { editing = true } }
@@ -150,11 +151,11 @@ private struct DailyJournal: View {
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
                 .toolbar {
-                    if !day.entries.isEmpty {
+                    if !day.entries.isEmpty || day.gaps.contains(where: \.isSaved) {
                         ToolbarItemGroup(placement: .topBarLeading) {
                             Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
                             Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
-                                .disabled(picked.entries.isEmpty)
+                                .disabled(!hasSelectedContent)
                         }
                     }
                 }
