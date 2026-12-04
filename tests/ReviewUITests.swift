@@ -966,9 +966,11 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "auto-history-gap-only")
         app.tabBars.buttons["回顾"].tap()
         let gapDate = Calendar.current.date(byAdding: .day, value: -2, to: .now)!
-            .formatted(.dateTime.year().month().day())
+        let dateLabels = [Locale.current, Locale(identifier: "zh_CN")].map {
+            gapDate.formatted(.dateTime.year().month().day().locale($0))
+        }
         let journal = app.buttons.matching(identifier: "open-journal")
-            .matching(NSPredicate(format: "value == %@", gapDate)).firstMatch
+            .matching(NSPredicate(format: "value IN %@", dateLabels)).firstMatch
         scrollTo(journal, in: app)
         XCTAssertTrue(journal.isHittable, app.debugDescription)
         journal.tap()
