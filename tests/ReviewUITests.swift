@@ -969,8 +969,8 @@ final class ReviewUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", ", 0 米")).firstMatch
         scrollTo(gapDay, in: app)
         XCTAssertTrue(gapDay.isHittable, app.debugDescription)
-        gapDay.press(forDuration: 1)
-        let journal = app.buttons["打开日记"]
+        gapDay.tap()
+        let journal = app.buttons["open-journal"].firstMatch
         XCTAssertTrue(journal.waitForExistence(timeout: 5))
         journal.tap()
         XCTAssertTrue(app.staticTexts["Garden · Walked there and back"].waitForExistence(timeout: 8))
