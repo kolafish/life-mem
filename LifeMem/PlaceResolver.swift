@@ -27,16 +27,18 @@ struct MapPlaceSuggestion: Codable {
         let choices: [String]
 
         init(label: String?, choices: [String]) {
-            self.label = label
-            self.choices = choices
+            self.label = label.map(MapPlaceSuggestion.withoutNavigationNote)
+            var seen: Set<String> = []
+            self.choices = choices.map(MapPlaceSuggestion.withoutNavigationNote).filter { seen.insert($0).inserted }
         }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            choices = try values.decode([String].self, forKey: .choices)
+            let choices = try values.decode([String].self, forKey: .choices)
             // Older caches omitted the label when only nearby choices were saved.
-            label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
+            let label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
                 : choices.first.map(MapPlaceSuggestion.nearbyLabel)
+            self.init(label: label, choices: choices)
         }
 
         func encode(to encoder: Encoder) throws {
@@ -83,12 +85,7 @@ struct MapPlaceSuggestion: Codable {
             if let city, city.hasSuffix("市"), name.hasPrefix(city + " ") {
                 name = String(name.dropFirst(city.count)).trimmingCharacters(in: .whitespaces)
             }
-            if let marker = name.lastIndex(where: { $0 == "（" || $0 == "(" }),
-               let last = name.last, last == "）" || last == ")",
-               name[marker...].contains("入口") || name[marker...].contains("步行") {
-                return usableName(String(name[..<marker])) ?? name
-            }
-            return name
+            return withoutNavigationNote(name, formattedAddress: true)
         }
         let district = localName(address.district)
         let street = [localName(address.street), localName(address.formattedStreet, formatted: true)]
@@ -132,6 +129,23 @@ struct MapPlaceSuggestion: Codable {
     private static func usableName(_ name: String?) -> String? {
         guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return name
+    }
+
+    private static func withoutNavigationNote(_ name: String) -> String {
+        withoutNavigationNote(name, formattedAddress: false)
+    }
+
+    private static func withoutNavigationNote(_ name: String, formattedAddress: Bool) -> String {
+        let suffix = name.hasSuffix("附近") ? "附近" : ""
+        let body = name.dropLast(suffix.count)
+        guard let close = body.last, close == "）" || close == ")",
+              let marker = body.lastIndex(of: close == "）" ? "（" : "("),
+              let subject = usableName(String(body[..<marker])) else { return name }
+        let note = body[body.index(after: marker)..<body.index(before: body.endIndex)]
+        let relative = ["旁", "对面", "附近", "隔壁"].contains { note.hasSuffix($0) }
+        let directions = formattedAddress && (note.contains("入口") || note.contains("步行"))
+        guard relative || directions else { return name }
+        return suffix.isEmpty ? subject : nearbyLabel(subject)
     }
 
     var candidates: [String] {
@@ -476,7 +490,15 @@ final class PlaceResolver {
                               suggestion: merged, lookupVersion: lookupVersion,
                               rankingVersion: partial ? nil : Self.rankingVersion,
                               partial: partial ? true : nil)
-        entries.removeAll { sameCoordinate($0) && (!partial || $0.partial == true) }
+        let refreshedChoices = Set(merged.candidates)
+        let center = refreshed.location
+        entries.removeAll { entry in
+            if sameCoordinate(entry) { return !partial || entry.partial == true }
+            guard !partial, entry.partial == true || entry.rankingVersion != Self.rankingVersion || entry.lookupVersion != lookupVersion,
+                  entry.location.distance(from: center) <= 8,
+                  Self.lookupVersion(for: entry.location.coordinate, projection: projection) == lookupVersion else { return false }
+            return entry.suggestion.displayName == merged.displayName && Set(entry.suggestion.candidates).isSubset(of: refreshedChoices)
+        }
         entries.append(refreshed)
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

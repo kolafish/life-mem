@@ -2171,6 +2171,10 @@ struct RouteChecks {
         let bounds = RouteMapBounds(acrossDateLine)!
         precondition(abs(bounds.region.span.longitudeDelta - 0.3) < 1e-6)
         let rect = bounds.snapshotRect(size: .init(width: 420, height: 190), padding: 1.25)
+        for size in [CGSize.zero, CGSize(width: 420, height: 0), CGSize(width: -1, height: 200), CGSize(width: CGFloat.infinity, height: 100)] {
+            let fallback = bounds.snapshotRect(size: size, padding: 1.25)
+            precondition(fallback.width.isFinite && fallback.height.isFinite && fallback.width > 0 && fallback.width == fallback.height)
+        }
         for point in acrossDateLine {
             let p = bounds.point(for: point)
             precondition((rect.minX...rect.maxX).contains(p.x) && (rect.minY...rect.maxY).contains(p.y))
@@ -3288,6 +3292,26 @@ struct RouteChecks {
         let cancelledResult = await cancelled.value
         precondition(cancelledResult == nil && clearing.cached(near: uncached) == nil)
         precondition(furtherRequests == 0, "Revoked demand must not start a fallback network request.")
+
+        let drifted = directory.appending(path: "drifted-suggestions.json")
+        let legacy = """
+        [
+          {"latitude":0,"longitude":0.00003,"rankingVersion":2,"suggestion":{"pointOfInterestNames":["合成图书馆"]}},
+          {"latitude":0,"longitude":-0.00003,"rankingVersion":2,"suggestion":{"pointOfInterestNames":["邻近场馆"]}}
+        ]
+        """
+        try Data(legacy.utf8).write(to: drifted)
+        let refresh = PlaceResolver(file: drifted, defaults: defaults, minimumInterval: .zero) { _, _ in
+            .init(MapPlaceSuggestion(pointOfInterestNames: ["合成图书馆"], streetOrArea: nil, district: nil, city: nil))
+        }
+        await refresh.resolveAutomatically(near: place, names: RoutePlaceNames(file: directory.appending(path: "drifted-aliases.json")))
+        let written = try JSONSerialization.jsonObject(with: Data(contentsOf: drifted)) as! [[String: Any]]
+        precondition(written.count == 2 && written.contains { ($0["longitude"] as? Double) == -0.00003 })
+
+        let directions = MapPlaceSuggestion.ranked(points: [], address: .init(formattedStreet: "合成支路 (商场旁)", detailed: "合成支路（商场对面）"))
+        precondition(directions.displayName == "合成支路附近" && directions.candidates.contains("合成支路"))
+        let branch = MapPlaceSuggestion.ranked(points: [.init(name: "合成图书馆（北区）", distance: 10, isLandmark: true)], address: .init())
+        precondition(branch.candidates.contains("合成图书馆（北区）"))
     }
 
     @MainActor

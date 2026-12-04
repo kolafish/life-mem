@@ -172,8 +172,10 @@ struct RouteMapBounds {
         let top = MKMapPoint(.init(latitude: center.latitude + span.latitudeDelta / 2, longitude: 0)).y
         let bottom = MKMapPoint(.init(latitude: center.latitude - span.latitudeDelta / 2, longitude: 0)).y
         let minimum = 300 * MKMapPointsPerMeterAtLatitude(center.latitude)
-        let height = max(bottom - top, width * size.height / size.width, minimum) * padding
-        let fittedWidth = height * size.width / size.height
+        let hasSize = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0
+        let aspect = hasSize ? size.width / size.height : 1
+        let height = max(bottom - top, width / aspect, minimum) * padding
+        let fittedWidth = height * aspect
         let midX = MKMapPoint(center).x
         return .init(x: midX - fittedWidth / 2, y: (top + bottom - height) / 2, width: fittedWidth, height: height)
     }
