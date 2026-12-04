@@ -4,6 +4,7 @@ import CoreLocation
 
 struct RecordView: View {
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.retryFailedArchive) private var retryFailedArchive
     let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
@@ -123,6 +124,9 @@ struct RecordView: View {
                 .frame(maxWidth: .infinity)
                 .background(RouteStyle.page)
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
         }
         .modifier(DayPhotoPicker())
         .modifier(EntryNotePresentation())

@@ -13,7 +13,11 @@ struct TimelineGapRow: View {
         let account = GapAccount(memories.notes[gap.key.value])
         let window = calendar.dateInterval(of: .day, for: date)
         let duration = window.flatMap { gap.interval.intersection(with: $0) }?.duration ?? gap.interval.duration
-        let continuation = window.map { gap.interval.start < $0.start ? "此前延续 · 当天 " : (gap.interval.end > $0.end ? "延续到次日 · 当天 " : "") } ?? ""
+        let continuation = window.map { day in
+            if gap.interval.start < day.start, gap.interval.end > day.end { return "跨日延续 · 当天 " }
+            if gap.interval.start < day.start { return "此前延续 · 当天 " }
+            return gap.interval.end > day.end ? "延续到次日 · 当天 " : ""
+        } ?? ""
         VStack(alignment: .leading, spacing: 4) {
             Button { expanded.toggle() } label: {
                 HStack {

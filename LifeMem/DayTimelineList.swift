@@ -49,7 +49,8 @@ struct DayTimelineList<EntryRow: View>: View {
                 case let .entry(entry):
                     entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? [])
                 case let .stay(stay, entries):
-                    if !entries.isEmpty {
+                    let visible = entries.filter { hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
+                    if !visible.isEmpty {
                         let expanded = expandedStays.contains(stay.id)
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
@@ -70,7 +71,7 @@ struct DayTimelineList<EntryRow: View>: View {
                         .accessibilityValue(expanded ? "已展开" : "已收起")
                         .accessibilityIdentifier("today-place-stay")
                         if expanded {
-                            ForEach(entries) { entry in entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []) }
+                            ForEach(visible) { entry in entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []) }
                                 .padding(.leading, 16)
                         }
                     } else if stay.isSystemOnly {
