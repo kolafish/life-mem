@@ -72,6 +72,30 @@ struct RouteReviewEntry: Identifiable, Sendable {
         return coordinate.map { $0.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius } ?? true
     }
 
+    struct PhotoMatchingRevision: Equatable {
+        let key: RouteMemoryKey?
+        let start: Date
+        let end: Date
+        let segments: Int
+        let observations: [DateInterval]
+        let confirmedDestination: StoredCoordinate?
+        let isStay: Bool
+        let startPosition: StoredCoordinate?
+        let endPosition: StoredCoordinate?
+
+        init(_ entry: RouteReviewEntry) {
+            key = entry.memoryKey
+            start = entry.startedAt
+            end = entry.endedAt
+            segments = entry.segments.count
+            observations = entry.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+            confirmedDestination = entry.stay.flatMap { $0.isCandidate == true ? nil : StoredCoordinate($0.coordinate) }
+            isStay = entry.stay != nil
+            startPosition = entry.observedPhotoBoundary(atStart: true).map(StoredCoordinate.init)
+            endPosition = entry.observedPhotoBoundary(atStart: false).map(StoredCoordinate.init)
+        }
+    }
+
     func observedPhotoBoundary(atStart: Bool) -> CLLocationCoordinate2D? {
         if let stay {
             guard stay.isCandidate != true else { return nil }

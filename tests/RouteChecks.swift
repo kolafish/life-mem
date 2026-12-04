@@ -1258,6 +1258,7 @@ struct RouteChecks {
         precondition(resolve(3720, 3990, motion: .atPlace, choices: beforeConfirmation) == nil)
         try VisitCorrection.apply(candidate, name: "测试场馆", in: store.mainContext)
         let confirmed = joinedEntries()
+        precondition(beforeConfirmation.map(RouteReviewEntry.PhotoMatchingRevision.init) != confirmed.map(RouteReviewEntry.PhotoMatchingRevision.init))
         let indoor = resolve(3720, 3990, motion: .atPlace, choices: confirmed)
         precondition(indoor?.entry.stay?.visitID == candidate.visitID && indoor?.observed.map(\.duration) == [270])
         precondition(resolve(600, 1200, motion: .atPlace, choices: confirmed) == nil)
@@ -1532,6 +1533,18 @@ struct RouteChecks {
         precondition(onlyVenue.memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
         var uncertain = venue
         uncertain.stay?.isCandidate = true
+        // An inferred stop can be confirmed without gaining any observed edge.
+        var inferred = uncertain
+        inferred.observedVisits = []
+        inferred.observedPauseSpans = []
+        inferred.stay?.isInferred = true
+        var accepted = inferred
+        accepted.stay?.isCandidate = false
+        let pendingRevision = RouteReviewEntry.PhotoMatchingRevision(inferred)
+        let acceptedRevision = RouteReviewEntry.PhotoMatchingRevision(accepted)
+        precondition(pendingRevision.startPosition == nil && acceptedRevision.startPosition == nil)
+        precondition(pendingRevision.endPosition == nil && acceptedRevision.endPosition == nil)
+        precondition(pendingRevision != acceptedRevision)
         let otherVenue = twoStops.entries.first { $0.stay != nil && $0.memoryKey != owner }!
         for rows in [[arriving, uncertain], [arriving, venue, otherVenue]] {
             precondition(RouteReviewDay(date: venueDay.date, entries: rows).memoryKey(forPhotoAt: justBefore, coordinate: near) == nil)
