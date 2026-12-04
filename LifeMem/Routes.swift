@@ -670,21 +670,26 @@ struct RouteReview {
             let shardIDs = Set(shards.map(\.id))
             var sessionVisits = visitsBySession[sessionID] ?? []
             let rawVisits = rawBySession[sessionID] ?? []
-            var unsupportedGaps: [DateInterval] = []
-            func keepGap(from start: Date, between before: LocationPoint<PersistentIdentifier>, and after: LocationPoint<PersistentIdentifier>,
+            let outages = zip(ordered, ordered.dropFirst()).filter {
+                $1.timestamp.timeIntervalSince($0.timestamp) > SegmentBuilder.maximumOpenObservationGap
+            }
+            var unsupportedGaps: Set<DateInterval> = []
+            func keepGap(between before: LocationPoint<PersistentIdentifier>, and after: LocationPoint<PersistentIdentifier>,
                          near center: CLLocation, accuracy: Double) {
                 let radius = max(ArrivalMotion.resumptionRadius, accuracy)
-                let duration = after.timestamp.timeIntervalSince(start)
-                guard duration > SegmentBuilder.maximumOpenObservationGap, duration <= ArrivalMotion.maximumResumption,
-                      before.fix.distance(from: center) <= radius + before.accuracy,
+                guard before.fix.distance(from: center) <= radius + before.accuracy,
                       after.fix.distance(from: center) <= radius + after.accuracy else { return }
-                unsupportedGaps.append(DateInterval(start: start, end: after.timestamp))
+                unsupportedGaps.insert(DateInterval(start: before.timestamp, end: after.timestamp))
             }
             for visit in sessionVisits {
-                guard let resume = ordered.firstIndex(where: { $0.timestamp > visit.end }), resume > 0,
-                      ordered[resume - 1].timestamp >= visit.start else { continue }
-                keepGap(from: visit.end, between: ordered[resume - 1], and: ordered[resume],
-                        near: visit.coordinate.location, accuracy: visit.accuracy)
+                // An actual system visit covers its interval. The surrounding parts of
+                // a nearby GPS outage remain missing even with a final fix after departure.
+                let lower = visit.start.addingTimeInterval(-LocationSampling.maximumGap)
+                let upper = visit.end.addingTimeInterval(LocationSampling.maximumGap)
+                let center = visit.coordinate.location
+                for (before, after) in outages where before.timestamp <= upper && lower <= after.timestamp {
+                    keepGap(between: before, and: after, near: center, accuracy: visit.accuracy)
+                }
             }
             let arrivals = rawVisits.filter { $0.arrivalDate != nil }
                 .sorted { $0.arrivalDate! < $1.arrivalDate! }
@@ -711,14 +716,15 @@ struct RouteReview {
                     return end
                 }.min()
                 let cutoff = [next, departure].compactMap { $0 }.min()
+                let evidenceCutoff = cutoff == next ? cutoff : cutoff?.addingTimeInterval(LocationSampling.maximumGap)
                 let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
-                                                                                      until: cutoff, includesEnd: true, site: site,
+                                                                                      until: evidenceCutoff, includesEnd: true, site: site,
                                                                                       accuracy: visit.horizontalAccuracy)
                 let latestObservation = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
-                let maximumEnd = min(cutoff ?? .distantFuture, latestObservation)
-                let aroundArrival = ordered.drop(while: { $0.timestamp < visit.arrivalDate! })
-                for (before, after) in zip(aroundArrival, aroundArrival.dropFirst()) where before.timestamp <= maximumEnd {
-                    keepGap(from: before.timestamp, between: before, and: after, near: site.location, accuracy: visit.horizontalAccuracy)
+                let maximumEnd = min(evidenceCutoff ?? .distantFuture, latestObservation)
+                let center = site.location
+                for (before, after) in outages where visit.arrivalDate! <= before.timestamp && before.timestamp <= maximumEnd {
+                    keepGap(between: before, and: after, near: center, accuracy: visit.horizontalAccuracy)
                 }
                 for (index, interval) in windows.enumerated() {
                     let id = index == 0 ? visit.persistentModelID : interval.id
@@ -833,7 +839,7 @@ struct RouteReview {
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
-                                                   unsupportedVisitGaps: unsupportedGaps,
+                                                   unsupportedVisitGaps: Array(unsupportedGaps),
                                                    savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
