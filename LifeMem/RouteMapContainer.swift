@@ -194,7 +194,7 @@ struct RouteMapContainer: View {
         }
         else if stay.isCandidate == true { detail = "可能停留" }
         else if stay.duration == 0 && stay.endedAt > stay.startedAt { detail = "缺少连续定位" }
-        else if stay.duration < 60 && stay.endedAt.timeIntervalSince(stay.startedAt) >= 60 {
+        else if stay.explicitlyConfirmedTime != true && stay.duration < 60 && stay.endedAt.timeIntervalSince(stay.startedAt) >= 60 {
             detail = "已观测 " + routeDuration(stay.duration)
         } else { detail = routeDuration(stay.duration) }
         return Group {

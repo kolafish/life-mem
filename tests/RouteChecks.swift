@@ -735,10 +735,52 @@ struct RouteChecks {
         precondition(withLastFix.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_050)
         precondition(withLastFix.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [660])
         let reportedDuringGap = try system(1_800, 2_400, 0)
-        let splitGap = archive([endsDuringGap], [reportedDuringGap]).days
-        precondition(splitGap.flatMap(\.gaps).map { $0.interval.duration } == [1_260, 5_340])
-        let reported = splitGap.flatMap(\.entries).compactMap(\.stay).filter { $0.isCandidate != true }
-        precondition(reported.map(\.duration) == [600])
+        for accuracy in [10.0, 130] {
+            reportedDuringGap.horizontalAccuracy = accuracy
+            let splitGap = archive([endsDuringGap], [reportedDuringGap]).days
+            precondition(splitGap.flatMap(\.gaps).map { $0.interval.duration } == [1_260, 5_340])
+            let reported = splitGap.flatMap(\.entries).compactMap(\.stay).filter { $0.isCandidate != true }
+            precondition(reported.map(\.duration) == [600])
+        }
+
+        let unobserved = route(0, [(0, 0, .stationary, true), (7_200, 0, .stationary, false)])
+        unobserved.automaticSessionStart = start
+        let acknowledged = try system(2_400, 3_600, 0)
+        try context.save()
+        let confirmedTime = RouteMemoryKey(owner: acknowledged.id, start: start)
+        try confirmedTime.update(in: container) { memory, _ in
+            memory.anchor = .init(start: start, end: start.addingTimeInterval(7_200), kind: .stay, coordinate: StoredCoordinate(near))
+            memory.stayDecision = "confirmedTime"
+            memory.text = "用户确认的停留留言"
+        }
+        let savedSystemTime = archive([unobserved], [acknowledged]).days.flatMap(\.entries).first { $0.stay?.duration == 7_200 }
+        precondition(savedSystemTime?.stay?.explicitlyConfirmedTime == true && savedSystemTime?.memoryKeys.contains(confirmedTime) == true)
+        precondition(savedSystemTime?.stay?.sensorCoverage.reduce(0) { $0 + $1.duration } == 1_200)
+
+        let secondSession = start.addingTimeInterval(9_000)
+        let openRoute = route(9_000, [(0, 0, .stationary, true), (7_200, 0, .stationary, false)])
+        openRoute.automaticSessionStart = secondSession
+        let openOnly = try RecordedVisit.receive(arrival: secondSession, departure: .distantFuture, coordinate: near, accuracy: 10,
+                                                 receivedAt: secondSession, sessionStart: secondSession, in: context)!
+        try context.save()
+        let openKey = RouteMemoryKey(owner: openOnly.id, start: secondSession)
+        try openKey.update(in: container) { memory, _ in
+            memory.anchor = .init(start: secondSession, end: secondSession.addingTimeInterval(7_200), kind: .stay, coordinate: StoredCoordinate(near))
+            memory.stayDecision = "confirmedTime"
+            memory.text = "开放到访的旧留言"
+        }
+        let savedOpenTime = archive([openRoute], [openOnly]).days.flatMap(\.entries).first { $0.stay?.duration == 7_200 }
+        precondition(savedOpenTime?.stay?.explicitlyConfirmedTime == true && savedOpenTime?.memoryKeys.contains(openKey) == true)
+
+        let onsite: [Sample] = (0...22).map { (Double($0 * 30), 0, .stationary, $0 == 0) }
+        let outAndBack: [Sample] = (1...40).map { step in
+            (Double(660 + step * 30), Double(min(step, 40 - step)) * 0.0004, .walking, false)
+        }
+        let revisited = route(0, onsite + outAndBack + [(5_460, 0, .walking, false), (5_490, 0.001, .walking, false)])
+        revisited.automaticSessionStart = start
+        try context.save()
+        let returned = archive([revisited], [confirmedEnd]).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(returned.contains { $0.isCandidate == true && $0.startedAt == start.addingTimeInterval(1_860) && $0.duration == 3_600 })
 
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
