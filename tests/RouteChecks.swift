@@ -533,6 +533,41 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkConfirmedLowAccuracyRest(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let route = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (30, 0.00018, .walking, false)])
+        route.isAutomatic = true
+        route.automaticSessionStart = start
+        func append(_ seconds: Int, longitude: Double, mode: TravelMode) {
+            let fix = location(longitude: longitude, at: start.addingTimeInterval(Double(seconds)), accuracy: 5)
+            context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: false, route: route))
+            route.pointCount += 1
+        }
+        for seconds in [60, 120, 300, 360, 540, 600] { append(seconds, longitude: 0.00018, mode: .stationary) }
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
+                                                coordinate: .init(latitude: 0, longitude: 0), accuracy: 100,
+                                                receivedAt: start, sessionStart: start, in: context)!
+        func stops() -> [StayEvent] {
+            RouteReview(archive: [route], visits: [arrival], calendar: .current).days.flatMap(\.entries).compactMap(\.stay)
+        }
+        let first = stops()[0]
+        precondition(first.startedAt == start.addingTimeInterval(60) && first.endedAt == start.addingTimeInterval(600))
+        try VisitCorrection.save(first, name: "已经确认的合成地点", in: box)
+        append(630, longitude: 0.00032, mode: .walking)
+        for seconds in [660, 720, 840, 900, 1_080, 1_140, 1_230, 1_290] {
+            append(seconds, longitude: 0.00032, mode: .stationary)
+        }
+        try context.save()
+        let updated = stops()
+        precondition(updated.count == 2)
+        precondition(updated[0].startedAt == first.startedAt && updated[0].endedAt == first.endedAt &&
+                     updated[0].isCandidate == false && updated[0].visitName == "已经确认的合成地点")
+        precondition(updated[1].isCandidate == true && updated[1].startedAt == start.addingTimeInterval(660))
+    }
+
+    @MainActor
     private static func checkRevisedArrivalDeparture(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = box.mainContext
@@ -1568,6 +1603,7 @@ struct RouteChecks {
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
         try checkCandidateArrivalGroups(at: start)
+        try checkConfirmedLowAccuracyRest(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)

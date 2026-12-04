@@ -987,14 +987,13 @@ extension SegmentBuilder {
         var restEnd: LocationPoint<ID>?
         var restObserved: TimeInterval = 0
         var restFixes = 0
-        var bestRest: (first: LocationPoint<ID>, last: LocationPoint<ID>, observed: TimeInterval)?
+        var supportedRest: [(first: LocationPoint<ID>, last: LocationPoint<ID>)] = []
         var movingEdges = 0
         var best: LocationPoint<ID>?
         func finishRest() {
             if let restStart, let restEnd, restFixes >= 3, restObserved >= 120,
-               restEnd.timestamp.timeIntervalSince(restStart.timestamp) >= minimumVisitDuration,
-               restObserved > (bestRest?.observed ?? 0) {
-                bestRest = (restStart, restEnd, restObserved)
+               restEnd.timestamp.timeIntervalSince(restStart.timestamp) >= minimumVisitDuration {
+                supportedRest.append((restStart, restEnd))
             }
             restStart = nil
             restEnd = nil
@@ -1006,13 +1005,13 @@ extension SegmentBuilder {
             if let start = first, let end = last, end.timestamp.timeIntervalSince(start.timestamp) >= minimumVisitDuration {
                 let matchingEndpoints = stationaryFixes > 0 && movingEdges == 0 &&
                     end.fix.distance(from: start.fix) <= max(4, 0.5 * (start.accuracy + end.accuracy))
-                let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints || bestRest != nil
+                let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints || !supportedRest.isEmpty
                 if atSite {
-                    if accuracy > stayRadius, movingEdges > 0 || bestRest != nil {
-                        if let quietWindow, quietDuration >= minimumVisitDuration {
+                    if accuracy > stayRadius, movingEdges > 0 || !supportedRest.isEmpty {
+                        if !supportedRest.isEmpty {
+                            spans += supportedRest.map { ($0.first.id, $0.first.timestamp, $0.last.timestamp, $0.first.coordinate) }
+                        } else if let quietWindow, quietDuration >= minimumVisitDuration {
                             spans.append((quietWindow.first.id, quietWindow.first.timestamp, quietWindow.last.timestamp, quietWindow.first.coordinate))
-                        } else if let bestRest {
-                            spans.append((bestRest.first.id, bestRest.first.timestamp, bestRest.last.timestamp, bestRest.first.coordinate))
                         }
                     } else {
                         let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
@@ -1028,7 +1027,7 @@ extension SegmentBuilder {
             quietDuration = 0
             quietStart = nil
             quietWindow = nil
-            bestRest = nil
+            supportedRest.removeAll(keepingCapacity: true)
             movingEdges = 0
         }
         for point in points where point.timestamp >= arrival {
