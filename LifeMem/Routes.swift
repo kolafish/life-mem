@@ -651,13 +651,21 @@ struct RouteReview {
             }
             let shardIDs = Set(shards.map(\.id))
             var sessionVisits = visitsBySession[sessionID] ?? []
-            let arrivals = (rawBySession[sessionID] ?? []).filter { $0.arrivalDate != nil }
+            let rawVisits = rawBySession[sessionID] ?? []
+            let arrivals = rawVisits.filter { $0.arrivalDate != nil }
                 .sorted { $0.arrivalDate! < $1.arrivalDate! }
             for (index, visit) in arrivals.enumerated() where visit.departureDate == nil {
                 let next = arrivals.dropFirst(index + 1).first?.arrivalDate
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                let departure = rawVisits.compactMap { event -> Date? in
+                    guard event.arrivalDate == nil, let end = event.departureDate, end > visit.arrivalDate!,
+                          (0...SegmentBuilder.stayRadius).contains(event.horizontalAccuracy) else { return nil }
+                    let distance = CLLocation(latitude: event.latitude, longitude: event.longitude).distance(from: site.location)
+                    return distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) ? end : nil
+                }.min()
+                let cutoff = [next, departure].compactMap { $0 }.min()
                 if let interval = SegmentBuilder.ongoingStay(ordered, arrival: visit.arrivalDate!,
-                                                             until: next, site: site, accuracy: visit.horizontalAccuracy) {
+                                                             until: cutoff, site: site, accuracy: visit.horizontalAccuracy) {
                     sessionVisits.append(.init(id: visit.persistentModelID, start: interval.start, end: interval.end,
                                                coordinate: site, accuracy: visit.horizontalAccuracy))
                 }

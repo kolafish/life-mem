@@ -876,6 +876,7 @@ extension SegmentBuilder {
         var first: Date?
         var last: Date?
         for point in points where point.timestamp >= arrival {
+            if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
             if let next, point.timestamp >= next { break }
             if first == nil && point.timestamp.timeIntervalSince(arrival) > 300 { break }
             let near = point.fix.distance(from: center) <= stayRadius + point.accuracy
@@ -942,7 +943,8 @@ extension SegmentBuilder {
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
         let gps = candidates
-        let systems = visits.map { visit in
+        let systems = visits.compactMap { visit -> StayEvidence<ID>? in
+            if visit.inferred && gps.contains(where: { !$0.inferred && $0.start < visit.end && visit.start < $0.end }) { return nil }
             var system = visit
             system.systemIDs.insert(visit.id)
             let matches = gps.filter { stop in

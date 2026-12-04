@@ -155,7 +155,13 @@ final class AutomaticTrips {
         }
         let current = shard(at: time)
         storeDeparture(on: current)
-        append(location, mode: sampleMode, to: current, step: step, resumedAfterRest: resumed)
+        let atRest = waitingSince != nil && restingFix.map {
+            location.distance(from: $0) <= max(LocationSampling(mode: .walking).distanceFilter,
+                                               $0.horizontalAccuracy + location.horizontalAccuracy)
+        } == true
+        // Keep the motion classification and raw fix for a subsequent real departure.
+        // An edge that fits within the resting accuracy envelope has no measured displacement.
+        append(location, mode: sampleMode, to: current, step: atRest ? .newSegment : step, resumedAfterRest: resumed)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil

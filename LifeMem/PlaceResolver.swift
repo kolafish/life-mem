@@ -13,8 +13,11 @@ struct MapPlaceSuggestion: Codable {
 
     struct Address {
         var street: String?
+        var formattedStreet: String?
         var district: String?
         var city: String?
+        var cityContext: String?
+        var shortCityContext: String?
         var detailed: String?
     }
 
@@ -50,9 +53,25 @@ struct MapPlaceSuggestion: Codable {
         } else {
             trustedPoint = nil
         }
-        let street = usableName(address.street) ?? usableName(address.district)
-        let fallback = usableName(address.detailed) ?? ordered.first?.name ?? usableName(address.city)
+        let city = usableName(address.city)
+        func localName(_ raw: String?, formatted: Bool = false) -> String? {
+            guard var name = usableName(raw), name != city, name != usableName(address.cityContext),
+                  name != usableName(address.shortCityContext) else { return nil }
+            guard formatted else { return name }
+            if let city, city.hasSuffix("市"), name.hasPrefix(city + " ") {
+                name = String(name.dropFirst(city.count)).trimmingCharacters(in: .whitespaces)
+            }
+            if let marker = name.lastIndex(where: { $0 == "（" || $0 == "(" }),
+               let last = name.last, last == "）" || last == ")",
+               name[marker...].contains("入口") || name[marker...].contains("步行") {
+                return usableName(String(name[..<marker])) ?? name
+            }
+            return name
+        }
+        let street = localName(address.street) ?? localName(address.formattedStreet, formatted: true) ?? localName(address.district)
+        let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
         let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
+            ?? city.map { "\($0)（城市范围）" }
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
@@ -62,7 +81,7 @@ struct MapPlaceSuggestion: Codable {
     }
 
     private static func nearbyLabel(_ name: String) -> String {
-        name.hasSuffix("附近") ? name : "\(name)附近"
+        name.hasSuffix("附近") || name.hasSuffix("院内") || name.hasSuffix("园内") ? name : "\(name)附近"
     }
 
     private static func usableName(_ name: String?) -> String? {
@@ -94,7 +113,7 @@ final class PlaceResolver {
     private static let prefetchPreference = "prefetchPlaceNames"
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
-    private static let mainlandLookupVersion = 1
+    private static let mainlandLookupVersion = 2
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -472,8 +491,12 @@ final class PlaceResolver {
             guard let request = MKReverseGeocodingRequest(location: location),
                   let item = try await request.mapItems.first else { return nil }
             return .init(
-                street: item.address?.shortAddress,
+                street: item.placemark.thoroughfare,
+                formattedStreet: item.address?.shortAddress,
+                district: item.placemark.subLocality,
                 city: item.addressRepresentations?.cityName,
+                cityContext: item.addressRepresentations?.cityWithContext,
+                shortCityContext: item.addressRepresentations?.cityWithContext(.short),
                 detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
             )
         } else {
@@ -482,6 +505,7 @@ final class PlaceResolver {
                 street: place.thoroughfare,
                 district: place.subLocality,
                 city: place.locality,
+                cityContext: [place.locality, place.administrativeArea].compactMap { $0 }.joined(separator: ", "),
                 detailed: [place.postalAddress?.street, place.name].compactMap { $0 }.first { !$0.isEmpty }
             )
         }
