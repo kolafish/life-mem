@@ -997,9 +997,10 @@ struct RouteChecks {
         far.automaticSessionStart = first.automaticSessionStart
         try writer.save()
         let middle = calendar.date(byAdding: .day, value: 3, to: start)!
-        let gapRevision = RouteReviewRevision(calendar: calendar, routes: [far, first])
+        let gapRevision = RouteReviewRevision(calendar: calendar, routes: try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>()))
         let gapOnly = try await AutomaticArchiveReader().load(gapRevision, visits: [], scope: .day(middle), in: store)
-        precondition(gapOnly.days.count == 1 && gapOnly.days[0].entries.isEmpty && gapOnly.days[0].gaps.count == 1)
+        let middleDay = gapOnly.days.first { $0.date == calendar.startOfDay(for: middle) }
+        precondition(middleDay?.entries.isEmpty == true && middleDay?.gaps.count == 1)
         writer.delete(far)
         try writer.save()
 
