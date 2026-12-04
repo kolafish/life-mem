@@ -129,15 +129,18 @@ struct FootprintSnapshot: View {
         options.pointOfInterestFilter = .excludingAll
         options.traitCollection = UITraitCollection(userInterfaceStyle: key.dark ? .dark : .light)
         let snapshotter = MKMapSnapshotter(options: options)
-        let snapshot: MKMapSnapshotter.Snapshot? = basemap ? await withTaskCancellationHandler {
+        let renderedMap: MKMapSnapshotter.Snapshot? = basemap ? await withTaskCancellationHandler {
             try? await snapshotter.start()
         } onCancel: { Task { @MainActor in snapshotter.cancel() } } : nil
         guard !Task.isCancelled else { return nil }
+        let canvas = CGRect(origin: .zero, size: size)
+        let snapshot = renderedMap.flatMap { map in
+            (paths.flatMap(\.1) + stops).allSatisfy { canvas.contains(map.point(for: $0)) } ? map : nil
+        }
         // Offline maps still show the route on a neutral background.
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         let bitmap = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
-            let canvas = CGRect(origin: .zero, size: size)
             if let snapshot { snapshot.image.draw(in: canvas) }
             else {
                 (key.dark ? UIColor.darkGray : UIColor.systemGray6).setFill()
@@ -172,7 +175,7 @@ struct FootprintSnapshot: View {
                 context.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
             }
         }
-        return (bitmap, snapshot != nil)
+        return (bitmap, renderedMap != nil)
     }
 }
 

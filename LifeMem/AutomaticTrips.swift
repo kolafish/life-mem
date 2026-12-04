@@ -20,6 +20,8 @@ final class AutomaticTrips {
     private var departureProbe: CLLocation?
     private var restingFix: CLLocation?
     private var lastFix: CLLocation?
+    private var lastTrustedFix: CLLocation?
+    private var relocation = RelocationCheck()
     private var lastMode = TravelMode.unknown
     private var latestUpdate: Date?
     private var speed = SpeedModeEstimate()
@@ -59,6 +61,7 @@ final class AutomaticTrips {
         }
         route = expiredPause == nil ? saved : nil
         let last = saved.points.max { $0.timestamp < $1.timestamp }
+        lastTrustedFix = last?.locationPoint.fix
         waitingSince = saved.pendingDepartureSince ?? saved.automaticPauseAt
         latestUpdate = max(waitingSince ?? .distantPast, last?.timestamp ?? .distantPast)
         func fix(at date: Date?) throws -> CLLocation? {
@@ -107,6 +110,17 @@ final class AutomaticTrips {
     func receive(_ location: CLLocation?, stationary: Bool, receivedAt: Date) throws {
         let time = location?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
+        if let location, !LocationSampling.acceptsSource(location) { return }
+        if let location, CLLocationCoordinate2DIsValid(location.coordinate),
+           (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy) {
+            let repeatsStationaryFix = stationary && location.timestamp == lastTrustedFix?.timestamp
+            guard let relocated = repeatsStationaryFix ? false : relocation.resumes(at: location, after: lastTrustedFix) else { return }
+            if relocated {
+                lastFix = nil
+                mode = .unknown
+                speed = SpeedModeEstimate()
+            }
+        }
         if stationary {
             let alreadyPaused = route?.isFinished != false
             if var route, !route.isFinished {
@@ -221,6 +235,8 @@ final class AutomaticTrips {
         restingFix = nil
         departureProbe = nil
         lastFix = nil
+        lastTrustedFix = nil
+        relocation = RelocationCheck()
         latestUpdate = nil
         speed = SpeedModeEstimate()
         mode = .unknown
@@ -250,6 +266,7 @@ final class AutomaticTrips {
         route.pointCount += 1
         route.distanceMeters += step.distance
         lastFix = fix
+        lastTrustedFix = fix
         lastMode = mode
     }
 

@@ -196,6 +196,32 @@ struct SpeedModeEstimate {
     }
 }
 
+struct RelocationCheck {
+    private var pending: CLLocation?
+
+    /// True begins a fresh run at a second corroborating fix; nil rejects an isolated jump.
+    mutating func resumes(at fix: CLLocation, after previous: CLLocation?) -> Bool? {
+        guard let previous else { pending = nil; return false }
+        let elapsed = fix.timestamp.timeIntervalSince(previous.timestamp)
+        guard elapsed > 0 else { return nil }
+        let limit = elapsed > LocationSampling.maximumGap
+            ? LocationSampling.discontinuousSpeedLimit : LocationSampling.speedLimit
+        if fix.distance(from: previous) / elapsed <= limit {
+            pending = nil
+            return false
+        }
+        guard let probe = pending else { pending = fix; return nil }
+        let interval = fix.timestamp.timeIntervalSince(probe.timestamp)
+        guard (1...LocationSampling.maximumGap).contains(interval),
+              fix.distance(from: probe) / interval <= LocationSampling.speedLimit else {
+            pending = fix
+            return nil
+        }
+        pending = nil
+        return true
+    }
+}
+
 enum RouteStep {
     case newSegment
     case continuation(distance: CLLocationDistance)

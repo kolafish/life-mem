@@ -587,6 +587,23 @@ struct RouteChecks {
         func archive(_ routes: [RecordedRoute], _ visits: [RecordedVisit] = []) -> RouteReview {
             RouteReview(archive: routes, visits: visits, calendar: .current)
         }
+        let outliers = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false),
+            (180, 45, .walking, true), (210, 45.001, .walking, false),
+            (500, 0.002, .walking, true), (530, 0.003, .walking, false)])
+        for point in outliers.points { point.startsRecordingRun = point.startsNewSegment }
+        try context.save()
+        let oldKey = RouteMemoryKey(owner: outliers.id, start: start.addingTimeInterval(180))
+        try oldKey.update(in: container) { memory, context in
+            memory.text = "旧路径留言"
+            _ = try memory.attachment(for: "旧路径照片", in: context)
+        }
+        let retained = archive([outliers]).days.flatMap(\.entries)
+        let memoryOnly = retained.first { $0.memoryKeys.contains(oldKey) }
+        precondition(memoryOnly?.kind == .fragment && memoryOnly?.moves.isEmpty == true)
+        precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
+        precondition(outliers.points.count == 6)
+
         let stationaryFixes = route(0, [0, 60, 120, 180, 240].map { (Double($0), 0, .stationary, $0 == 0) })
         try context.save()
         for automatic in [true, false] {
@@ -1200,6 +1217,19 @@ struct RouteChecks {
         }
         precondition(SegmentBuilder.automaticPoints(samples).map(\.id) == [0, 2, 3])
         precondition(SegmentBuilder.build(samples).flatMap { $0 }.flatMap(\.points).map(\.id) == [0, 2, 3])
+        let local = location(longitude: 0.0001, at: start.addingTimeInterval(150))
+        let initial = location(longitude: 45, at: start.addingTimeInterval(90))
+        let subsequent = location(longitude: 0.0003, at: start.addingTimeInterval(180))
+        var trust = RelocationCheck()
+        precondition(trust.resumes(at: impossibleResume, after: first) == nil)
+        precondition(trust.resumes(at: local, after: first) == false)
+        precondition(trust.resumes(at: local, after: initial) == nil)
+        precondition(trust.resumes(at: subsequent, after: initial) == true)
+        let unstableOrigin = [initial, local, subsequent].enumerated().map { index, fix in
+            LocationPoint(id: index, timestamp: fix.timestamp, coordinate: fix.coordinate,
+                          accuracy: fix.horizontalAccuracy, mode: .walking, startsNewSegment: index == 0, startsRecordingRun: index == 0)
+        }
+        precondition(SegmentBuilder.automaticPoints(unstableOrigin).map(\.id) == [1, 2])
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)

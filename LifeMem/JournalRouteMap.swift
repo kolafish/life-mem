@@ -29,8 +29,12 @@ struct JournalRouteMap {
         options.scale = 3
         options.pointOfInterestFilter = .excludingAll
         options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
-        let snapshot = await JournalMapSnapshot(options: options).load()
+        let renderedMap = await JournalMapSnapshot(options: options).load()
         try Task.checkCancellation()
+        let canvas = CGRect(origin: .zero, size: size)
+        let snapshot = renderedMap.flatMap { map in
+            (paths.flatMap { $0 } + stops).allSatisfy { canvas.contains(map.point(for: $0)) } ? map : nil
+        }
         func pixel(_ point: CLLocationCoordinate2D) -> CGPoint {
             if let snapshot { return snapshot.point(for: point) }
             let p = bounds.point(for: point)

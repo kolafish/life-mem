@@ -114,7 +114,9 @@ struct RouteReviewEntry: Identifiable, Sendable {
             }
             return stay.coverage.contains { $0.contains(time) } ? stay.coordinate : nil
         }
-        return atStart ? segments.first?.firstCoordinate : segments.last?.lastCoordinate
+        let segment = atStart ? segments.first : segments.last
+        guard let segment, !segment.coordinates.isEmpty else { return nil }
+        return atStart ? segment.firstCoordinate : segment.lastCoordinate
     }
 
     var timeline: [TimelineSegment] {

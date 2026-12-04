@@ -979,11 +979,16 @@ struct RouteReview {
         let usesStopgapRules = layout == nil
         var refined = Set<PersistentIdentifier>()
         var coalescedStays = false
-        var runs = SegmentBuilder.build(points.map(\.locationPoint), automatic: route.isAutomatic == true,
+        let observations = points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+        let outliers = route.isAutomatic == true ? [] : SegmentBuilder.impossibleRoundTripPoints(observations)
+        var runs = SegmentBuilder.build(observations, automatic: route.isAutomatic == true,
                                         namedVisitStarts: Set(edits.keys), savedPauseStarts: usesIntermediateStops ? savedPauseStarts : [], savedIntermediateStarts: savedIntermediate,
                                         preserveIntermediateLegs: usesIntermediateStops,
                                         usesStopgapRules: usesStopgapRules, legacyJournal: legacyJournal,
-                                        observeRun: { contribution.spans += TimelineGap.Span.continuous($0[...], route: route.id) },
+                                        observeRun: {
+                                            let visible = $0.filter { !outliers.contains($0.id) }
+                                            contribution.spans += TimelineGap.Span.continuous(visible[...], route: route.id)
+                                        },
                                         didCoalesceStays: { coalescedStays = true },
                                         refinedObservation: { refined.insert($0) },
                                         keepLegacyEntry: { contribution.retainedKeys[.original, default: []].insert(memoryKey(for: $0, refined: false).value) }) { slice, refined in
@@ -1076,6 +1081,17 @@ struct RouteReview {
                 let journalKey = RouteMemoryKey(owner: route.id, start: first.timestamp, refined: refined.contains(first.id))
                 let previousTrip = previousTrips[first.id]
                 let key = previousTrip == journalKey ? RouteMemoryKey(owner: route.id, approachStartingAt: first.timestamp) : journalKey
+                if slice.points.allSatisfy({ outliers.contains($0.id) }) {
+                    if annotations.keys.contains(key.value) {
+                        let fragment = SegmentBuilder.memoryOnly(slice.points)
+                        for (day, pieces) in SegmentBuilder.project([fragment], by: calendar) {
+                            contribution.entriesByDay[day, default: []].append(.init(
+                                journalKey: journalKey.value, memoryKey: key, kind: .fragment,
+                                followsGap: true, segments: pieces, endpoints: nil, stay: nil))
+                        }
+                    }
+                    continue
+                }
                 let firstDay = calendar.startOfDay(for: first.timestamp)
                 let last = slice.points[slice.points.endIndex - 1]
                 let lastDay = calendar.startOfDay(for: last.timestamp)
