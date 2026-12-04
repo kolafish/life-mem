@@ -51,7 +51,7 @@ struct RouteMapContainer: View {
                 if showsUserLocation { UserAnnotation() }
                 ForEach(stops) { group in
                     let name = group.stays.first?.visitName ?? placeResolver.label(near: group.coordinate, names: placeNames)
-                    let focused = selected == nil || group.stays.contains { $0.id == selected?.id }
+                    let focused = selected == nil || group.stays.contains { $0.id == selected?.stay?.id }
                     Annotation(name ?? "停留", coordinate: RouteMapProjection.standard.coordinate(for: group.coordinate)) {
                         stayMarker(group, name: name)
                             .opacity(openMap == nil && !focused ? 0.7 : 1)
@@ -183,13 +183,13 @@ struct RouteMapContainer: View {
 
     private func stayMarker(_ group: StayMarkers, name: String?) -> some View {
         let category = group.stays.first?.visitName == nil ? placeNames.category(for: group.coordinate) : nil
-        let isSelected = group.stays.contains { $0.id == selected?.id }
+        let isSelected = group.stays.contains { $0.id == selected?.stay?.id }
         let detail = group.stays[0].isCandidate == true ? "可能停留" :
             (group.stays.count == 1 ? routeDuration(group.stays[0].duration) : "\(group.stays.count) 次停留")
         return Group {
             if group.stays.count == 1 || openMap != nil {
                 Button {
-                    if group.stays.count == 1 { selectEntry(group.id) }
+                    if group.stays.count == 1 { selectEntry(.visit(group.id)) }
                     else if let id = selected?.id, isSelected { selectEntry(id) }
                     else { openMap?(group.coordinate) }
                 } label: {
@@ -199,7 +199,7 @@ struct RouteMapContainer: View {
             } else {
                 Menu {
                     ForEach(group.stays) { stay in
-                        Button(clockRange(stay.startedAt, stay.endedAt)) { selectEntry(stay.id) }
+                        Button(clockRange(stay.startedAt, stay.endedAt)) { selectEntry(.visit(stay.id)) }
                     }
                 } label: {
                     markerLabel(detail, category: category, selected: isSelected)

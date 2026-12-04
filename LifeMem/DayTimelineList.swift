@@ -16,11 +16,15 @@ struct DayTimelineList<EntryRow: View>: View {
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
 
+    private func hasContent(_ entry: RouteReviewEntry) -> Bool {
+        entry.kind != .fragment || !entry.memoryKeys.isEmpty || !entry.moves.isEmpty
+    }
+
     @ViewBuilder
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(gaps) { gap in TimelineGapRow(gap: gap, date: date) }
-            entryContent(entry)
+            if hasContent(entry) { entryContent(entry) }
             ForEach(placements?.attached[entry.id] ?? []) { item in
                 WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
             }
@@ -34,8 +38,11 @@ struct DayTimelineList<EntryRow: View>: View {
         let buckets = showsGaps ? day?.gapRows ?? [:] : [:]
         let entries = day?.entries ?? []
         let gaps = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.id, buckets[$0.offset] ?? []) })
-        let rows = timeline(placements)
-        if !rows.isEmpty {
+        let rows = timeline(placements).filter { row in
+            guard case let .entry(entry) = row else { return true }
+            return hasContent(entry) || !(gaps[entry.id] ?? []).isEmpty || !(placements?.attached[entry.id] ?? []).isEmpty
+        }
+        if !rows.isEmpty || !(buckets[entries.count] ?? []).isEmpty {
             ForEach(rows) { row in
                 switch row {
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)

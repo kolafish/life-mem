@@ -65,10 +65,13 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
             let left = max(a.timestamp, start), right = min(b.timestamp, end)
             guard left < right else { continue }
             let duration = b.timestamp.timeIntervalSince(a.timestamp)
+            let source = DateInterval(start: a.interpolatedBetween?.start ?? a.timestamp, end: b.interpolatedBetween?.end ?? b.timestamp)
             guard let first = coordinate(at: left), let last = coordinate(at: right) else { continue }
-            if kept.isEmpty { kept.append(.init(timestamp: left, coordinate: first, distanceFromPrevious: 0)) }
+            if kept.isEmpty { kept.append(.init(timestamp: left, coordinate: first, distanceFromPrevious: 0,
+                                                  interpolatedBetween: left == a.timestamp ? a.interpolatedBetween : source)) }
             let share = right.timeIntervalSince(left) / duration
-            kept.append(.init(timestamp: right, coordinate: last, distanceFromPrevious: b.distanceFromPrevious * share))
+            kept.append(.init(timestamp: right, coordinate: last, distanceFromPrevious: b.distanceFromPrevious * share,
+                              interpolatedBetween: right == b.timestamp ? b.interpolatedBetween : source))
         }
         guard !kept.isEmpty else { return nil }
         return projected(kept)
@@ -508,19 +511,46 @@ enum SegmentBuilder {
     ) -> [ActivitySegment<ID>] {
         var segments: [ActivitySegment<ID>] = []
         var previousPoint = leadingStayPoint
+        var inferredCyclingStart: Date?
         var previousMode: TravelMode?
-        for point in sortedPoints {
+        for index in 0..<(sortedPoints.count + (trailingStayPoint == nil ? 0 : 1)) {
+            let point: LocationPoint<ID>
+            let recordedMode: TravelMode
+            let isArrival = index == sortedPoints.count
+            if isArrival {
+                guard let arrival = trailingStayPoint, let previousPoint, let previousMode, previousMode != .stationary,
+                      arrival.continuesObservation(after: previousPoint), measuredDistance(from: previousPoint, to: arrival) > 0 else { break }
+                point = arrival
+                recordedMode = previousPoint.mode
+            } else {
+                point = sortedPoints[index]
+                recordedMode = point.mode
+            }
             let seconds = previousPoint.map { point.timestamp.timeIntervalSince($0.timestamp) }
             if let seconds, !seconds.isFinite || seconds <= 0 { continue }
             let distance = previousPoint.map { measuredDistance(from: $0, to: point) } ?? 0
             let observationGap = seconds.map { $0 > LocationSampling.maximumGap } ?? false
             let startsDrawingSegment = observationGap || point.startsRecordingRun == true || point.excludesPreviousDistance ||
-                (point.startsNewSegment && (leadingStayPoint == nil || !segments.isEmpty))
+                (!isArrival && point.startsNewSegment && (leadingStayPoint == nil || !segments.isEmpty))
             let mode: TravelMode
-            if inferModes, point.mode == .unknown, distance > 0, let seconds, !startsDrawingSegment {
-                mode = TravelMode.estimated(metersPerSecond: distance / seconds)
+            if inferModes, recordedMode == .unknown, distance > 0, let seconds, !startsDrawingSegment {
+                let estimated = TravelMode.estimated(metersPerSecond: distance / seconds)
+                if estimated == .cycling, let previousPoint {
+                    if seconds <= SpeedModeEstimate.maximumObservationInterval {
+                        let start = inferredCyclingStart ?? previousPoint.timestamp
+                        inferredCyclingStart = start
+                        mode = point.timestamp.timeIntervalSince(start) >= SpeedModeEstimate.minimumCyclingDuration ? .cycling : .unknown
+                    } else {
+                        inferredCyclingStart = nil
+                        mode = .unknown
+                    }
+                } else {
+                    inferredCyclingStart = nil
+                    mode = estimated
+                }
             } else {
-                mode = point.mode
+                inferredCyclingStart = nil
+                mode = recordedMode
             }
             let bridgesPrevious = !startsDrawingSegment && mode != .stationary && previousMode != .stationary &&
                 (!segments.isEmpty || distance > 0)
@@ -548,18 +578,6 @@ enum SegmentBuilder {
             }
             previousPoint = point
             previousMode = mode
-        }
-        if let trailingStayPoint, let previousPoint, let last = segments.indices.last, segments[last].mode != .stationary {
-            let seconds = trailingStayPoint.timestamp.timeIntervalSince(previousPoint.timestamp)
-            let distance = measuredDistance(from: previousPoint, to: trailingStayPoint)
-            if seconds > 0, seconds <= LocationSampling.maximumGap, trailingStayPoint.startsRecordingRun != true, distance > 0 {
-                if inferModes, segments[last].mode == .unknown {
-                    segments[last].mode = TravelMode.estimated(metersPerSecond: distance / seconds)
-                }
-                segments[last].samples.append(TrackSample(timestamp: trailingStayPoint.timestamp,
-                                                          coordinate: trailingStayPoint.coordinate, distanceFromPrevious: distance))
-                segments[last].distanceMeters += distance
-            }
         }
         return segments
     }
@@ -608,7 +626,7 @@ enum SegmentBuilder {
         let latitude = from.coordinate.latitude + (to.coordinate.latitude - from.coordinate.latitude) * share
         return TrackSample(timestamp: midnight, coordinate: .init(latitude: latitude, longitude: longitude),
                            distanceFromPrevious: to.distanceFromPrevious * share,
-                           interpolatedBetween: DateInterval(start: from.timestamp, end: to.timestamp))
+                           interpolatedBetween: DateInterval(start: from.interpolatedBetween?.start ?? from.timestamp, end: to.interpolatedBetween?.end ?? to.timestamp))
     }
 
     private static func measuredDistance<ID: Hashable>(from first: LocationPoint<ID>, to second: LocationPoint<ID>) -> CLLocationDistance {
@@ -905,7 +923,7 @@ extension SegmentBuilder {
 
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
-                            savedOverlap: (ID, DateInterval) -> TimeInterval,
+                            savedOverlap: (ID, DateInterval) -> TimeInterval = { _, _ in 0 },
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
         var candidates: [StayEvidence<ID>] = []
@@ -953,7 +971,8 @@ extension SegmentBuilder {
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
         let gps = candidates
-        let systems = visits.filter { !$0.inferred }.map { visit in
+        let systems = visits.compactMap { visit -> StayEvidence<ID>? in
+            guard !visit.inferred else { return nil }
             var system = visit
             system.systemIDs.insert(visit.id)
             let matches = gps.filter { stop in
@@ -967,6 +986,26 @@ extension SegmentBuilder {
                 }
                 guard let first = observed.first, let last = observed.last else { return false }
                 return last.timestamp.timeIntervalSince(first.timestamp) >= min(60, overlap / 2)
+            }
+            if matches.isEmpty, visit.end.timeIntervalSince(visit.start) < minimumVisitDuration,
+               !keepsShortStay(system),
+               let before = points.last(where: { $0.timestamp < visit.start }),
+               let after = points.first(where: { $0.timestamp > visit.end }),
+               visit.start.timeIntervalSince(before.timestamp) <= LocationSampling.maximumGap,
+               after.timestamp.timeIntervalSince(visit.end) <= LocationSampling.maximumGap,
+               before.mode == after.mode, [.automotive, .walking].contains(before.mode),
+               before.mode != .stationary {
+                let inside = points.filter { visit.start <= $0.timestamp && $0.timestamp <= visit.end }
+                let edges = zip(inside, inside.dropFirst())
+                let moving = edges.filter { a, b in
+                    a.mode == before.mode && b.mode == before.mode &&
+                        measuredDistance(from: a, to: b) > a.accuracy + b.accuracy
+                }
+                if moving.count >= 2, let first = inside.first, let last = inside.last,
+                   first.continuesObservation(after: before),
+                   !after.excludesPreviousDistance, after.continuesObservation(after: last),
+                   edges.allSatisfy({ $1.continuesObservation(after: $0) }),
+                   !inside.contains(where: { $0.mode == .stationary || $0.excludesPreviousDistance }) { return nil }
             }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
                matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {
@@ -1107,8 +1146,7 @@ extension SegmentBuilder {
                       measuredDistance(from: points[first - 1], to: points[first]) > 0 {
                 // Both measured endpoints belong to stops. Their connecting edge is also a trip.
                 let a = points[first - 1], b = points[first]
-                let speed = a.fix.distance(from: b.fix) / b.timestamp.timeIntervalSince(a.timestamp)
-                let mode = b.mode == .stationary ? TravelMode.estimated(metersPerSecond: speed) : b.mode
+                let mode = b.mode == .stationary ? TravelMode.unknown : b.mode
                 let left = LocationPoint(id: a.id, timestamp: a.timestamp, coordinate: a.coordinate, accuracy: a.accuracy,
                                          mode: mode, startsNewSegment: true, startsRecordingRun: a.startsRecordingRun)
                 let right = LocationPoint(id: b.id, timestamp: b.timestamp, coordinate: b.coordinate, accuracy: b.accuracy,

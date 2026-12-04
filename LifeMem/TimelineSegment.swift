@@ -29,7 +29,15 @@ struct RouteReviewEntry: Identifiable, Sendable {
         }
     }
 
-    var id: PersistentIdentifier { stay?.id ?? segments[0].id }
+    enum ID: Hashable, Sendable {
+        case visit(PersistentIdentifier)
+        case movement(journey: String, segment: PersistentIdentifier)
+    }
+
+    var id: ID {
+        if let stay { return .visit(stay.id) }
+        return .movement(journey: journalKey, segment: segments[0].id)
+    }
     var startedAt: Date { stay?.startedAt ?? segments[0].movementStartedAt }
     var endedAt: Date { stay?.endedAt ?? segments[segments.count - 1].endedAt }
 
