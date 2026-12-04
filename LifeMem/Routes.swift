@@ -1913,7 +1913,8 @@ actor AutomaticArchiveReader {
             if case .day = scope {
                 let periods = try periodsForArchive()
                 let sessions = Dictionary(grouping: routes.filter { $0.isAutomatic == true }, by: periods.session(for:))
-                for shards in sessions.values where !shards.contains(where: { owners.contains($0.id) }) {
+                let groups = Array(sessions.values) + [routes.filter { $0.isAutomatic != true }]
+                for shards in groups where !shards.contains(where: { owners.contains($0.id) }) {
                     var before: UUID?, after: UUID?
                     for shard in shards {
                         let observed = try window(shard)

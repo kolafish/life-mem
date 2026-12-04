@@ -1109,18 +1109,20 @@ struct RouteChecks {
         let first = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (60, 0.001, .walking, false)])
         let far = insertRoute(context: context, start: farDate, samples: [(0, 0.03, .walking, true), (60, 0.031, .walking, false)])
         try context.save()
+        func load(_ scope: AutomaticArchiveReader.Scope) async throws -> RouteReview {
+            let routes = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
+            return try await AutomaticArchiveReader().load(.init(calendar: calendar, routes: routes), visits: [], scope: scope, in: store)
+        }
         let manual = RouteReview(archive: [first, far], visits: [], calendar: calendar)
         let manualMiddle = manual.days.first { $0.date == middle }
         precondition(manualMiddle?.entries.isEmpty == true && manualMiddle?.gaps.count == 1)
+        let coldManual = try await load(.day(middle)).days.first { $0.date == middle }
+        precondition(coldManual?.gaps.map(\.key) == manualMiddle?.gaps.map(\.key))
 
         first.isAutomatic = true
         first.automaticSessionStart = first.startedAt
         far.isAutomatic = true
         try context.save()
-        func load(_ scope: AutomaticArchiveReader.Scope) async throws -> RouteReview {
-            let routes = try ModelContext(store).fetch(FetchDescriptor<RecordedRoute>())
-            return try await AutomaticArchiveReader().load(.init(calendar: calendar, routes: routes), visits: [], scope: scope, in: store)
-        }
         let gapOnly = try await load(.day(middle)).days.first { $0.date == middle }
         precondition(gapOnly?.entries.isEmpty == true && gapOnly?.gaps.count == 1)
 
