@@ -607,6 +607,144 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkConflictingSystemVisit(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let session = start.addingTimeInterval(-60)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.0002, .walking, false), (60, 0.0004, .walking, false)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let reported = start
+        let end = start.addingTimeInterval(1_200)
+        let remote = CLLocationCoordinate2D(latitude: 0, longitude: 0.135)
+        let system = try RecordedVisit.receive(arrival: reported, departure: end, coordinate: remote, accuracy: 5,
+                                              receivedAt: end, sessionStart: session, in: context)!
+        let trips = AutomaticTrips(context: context)
+        trips.sessionStart = session
+        try trips.restore(now: end)
+        precondition(trips.contradictsVisit(arrival: reported, departure: end, coordinate: remote, accuracy: 5))
+        precondition(!trips.contradictsVisit(arrival: end, departure: .distantFuture, coordinate: remote, accuracy: 5))
+        let reviewed = RouteReview(archive: [route], visits: [system], calendar: .current)
+        precondition(reviewed.days.flatMap(\.stays).isEmpty && reviewed.places.isEmpty)
+        let systemOnly = RouteReview(archive: [], visits: [system], calendar: .current)
+        precondition(systemOnly.days.flatMap(\.stays).count == 1)
+        let storedCount = try context.fetchCount(FetchDescriptor<RecordedVisit>())
+        precondition(storedCount == 1)
+
+        let localEnd = start.addingTimeInterval(1_800)
+        let local = try RecordedVisit.receive(arrival: start.addingTimeInterval(600), departure: localEnd,
+                                             coordinate: .init(latitude: 0, longitude: 0), accuracy: 5,
+                                             receivedAt: localEnd, sessionStart: session, in: context)!
+        let earlier = RouteReview(archive: [], visits: [system, local], calendar: .current).days.flatMap(\.entries)
+            .first { $0.sourceRoutes.contains(local.id) && $0.stay != nil }!
+        precondition(earlier.startedAt == end)
+        let oldKey = earlier.memoryKey!
+        try oldKey.update(in: box) { memory, _ in memory.text = "裁切前的相邻停留留言" }
+        let chosen = DateInterval(start: end.addingTimeInterval(5), duration: 100)
+        guard case let .entry(target, interval) = earlier.workoutLink(during: chosen) else { preconditionFailure() }
+        let newer = RouteReview(archive: [route], visits: [system, local], calendar: .current).days.flatMap(\.entries)
+            .first { $0.sourceRoutes.contains(local.id) && $0.stay != nil }!
+        precondition(newer.startedAt == start.addingTimeInterval(600) && newer.memoryKeys.contains(oldKey))
+        precondition(newer.matchesWorkoutTarget(target, during: interval))
+
+        let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
+        let overnight = AutomaticTrips(context: context)
+        overnight.sessionStart = midnight.addingTimeInterval(-100)
+        for seconds in [-50.0, -20.0, 15.0] {
+            let time = midnight.addingTimeInterval(seconds)
+            let fix = location(longitude: seconds * 0.000005, at: time)
+            try overnight.receive(fix, stationary: false, receivedAt: time)
+        }
+        precondition(overnight.route?.startedAt == midnight.addingTimeInterval(15))
+        precondition(overnight.contradictsVisit(arrival: midnight.addingTimeInterval(-20), departure: .distantFuture,
+                                               coordinate: remote, accuracy: 5))
+
+        let driftStart = start.addingTimeInterval(-150)
+        let drift = insertRoute(context: context, start: driftStart, samples: [
+            (0, 0, .walking, true), (40, 0, .walking, false), (150, 1, .walking, true),
+            (180, 1.0001, .walking, false), (260, 0, .walking, true), (300, 0, .walking, false)
+        ])
+        drift.isAutomatic = true
+        drift.automaticSessionStart = driftStart
+        try context.save()
+        let live = AutomaticTrips(context: context)
+        live.sessionStart = driftStart
+        precondition(!live.contradictsVisit(arrival: start, departure: .distantFuture,
+                                          coordinate: .init(latitude: 0, longitude: 0), accuracy: 5))
+    }
+
+    @MainActor
+    private static func checkLiveStationaryConflict(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        var trips = AutomaticTrips(context: box.mainContext)
+        trips.sessionStart = start
+        func send(_ seconds: Double, _ meters: Double, accuracy: Double = 5, stationary: Bool = false) throws {
+            let time = start.addingTimeInterval(seconds)
+            let fix = location(longitude: meters / 111_320, at: time, accuracy: accuracy)
+            try trips.receive(fix, stationary: stationary, receivedAt: time)
+        }
+        trips.receiveMotion(.walking, since: start)
+        try send(0, 0)
+        try send(30, 20)
+        try send(30, 35_000, stationary: true)
+        precondition(trips.showsMovement && trips.route?.pointCount == 2)
+        try send(60, 20)
+        precondition(trips.route?.pointCount == 3)
+        trips = AutomaticTrips(context: ModelContext(box))
+        trips.sessionStart = start
+        try trips.restore(now: start.addingTimeInterval(65))
+        trips.receiveMotion(.walking, since: start)
+        try send(70, 35_000, stationary: true)
+        precondition(trips.showsMovement && trips.route?.pointCount == 3)
+        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(80))
+        precondition(trips.route?.isFinished == true)
+
+        trips.forget()
+        trips.sessionStart = start
+        try send(60, 10, accuracy: 45)
+        try send(90, 10, accuracy: 45, stationary: true)
+        trips.receiveMotion(.stationary, since: start.addingTimeInterval(100))
+        try send(120, 0)
+        precondition(!trips.showsMovement)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(130))
+        try send(230, 24)
+        precondition(trips.showsMovement)
+
+        trips.forget()
+        trips.sessionStart = start
+        try trips.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(500))
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(520))
+        let late = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0,
+                              horizontalAccuracy: 5, verticalAccuracy: 5, course: -1, courseAccuracy: -1,
+                              speed: 0.8, speedAccuracy: 10, timestamp: start.addingTimeInterval(1_120))
+        try trips.receive(late, stationary: false, receivedAt: late.timestamp)
+        precondition(!trips.showsMovement && trips.route?.pointCount == 1)
+        try send(1_150, 40)
+        precondition(trips.showsMovement)
+
+        let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
+        let recording = midnight.addingTimeInterval(-70)
+        trips.forget()
+        trips.sessionStart = recording
+        trips.receiveMotion(.walking, since: recording)
+        for (seconds, meters) in [(-45.0, 0.0), (-15.0, 20.0), (15.0, 20.0)] {
+            let time = midnight.addingTimeInterval(seconds)
+            try trips.receive(location(longitude: meters / 111_320, at: time), stationary: false, receivedAt: time)
+        }
+        precondition(trips.route?.pointCount == 1)
+        trips = AutomaticTrips(context: ModelContext(box))
+        trips.sessionStart = recording
+        try trips.restore(now: midnight.addingTimeInterval(20))
+        trips.receiveMotion(.walking, since: recording)
+        let conflict = midnight.addingTimeInterval(25)
+        try trips.receive(location(longitude: 35_000 / 111_320, at: conflict), stationary: true, receivedAt: conflict)
+        precondition(trips.showsMovement && trips.route?.pointCount == 1)
+    }
+
+    @MainActor
     private static func checkCorrectedStayLinks(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                      configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -1604,12 +1742,29 @@ struct RouteChecks {
         precondition(arrived?.start == delayed[1].timestamp && arrived?.end == delayed[4].timestamp)
         let early = SegmentBuilder.StayEvidence(id: 1, start: arrival, end: arrival.addingTimeInterval(1_200),
                                                  coordinate: site, inferred: false)
-        let clipped = SegmentBuilder.reconciledVisit(early, points: [
+        let crossing = [
             nearArrival(5, -0.002, .automotive), nearArrival(18, -0.00135, .automotive),
             nearArrival(39, -0.0003, .automotive), nearArrival(90, -0.0002, .stationary),
             nearArrival(1100, 0.00021, .stationary), nearArrival(1120, 0.00115, .automotive),
-            nearArrival(1140, 0.002, .automotive)])
+            nearArrival(1140, 0.002, .automotive)]
+        let clipped = SegmentBuilder.reconciledVisit(early, points: crossing)
         precondition(clipped.start == arrival.addingTimeInterval(39) && clipped.end == arrival.addingTimeInterval(1_100))
+        let returned = SegmentBuilder.reconciledVisit(early, points: crossing + [nearArrival(1_230, 0.00021, .walking)])
+        precondition(returned.end == early.end)
+        let loop: [(Int, Double)] = [(1_100, 0), (1_120, 90), (1_140, 160), (1_160, 240), (1_230, 0)]
+        let outbound = loop.map { nearArrival($0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(early, points: outbound).end == early.end)
+        let inbound = loop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(early, points: inbound).start == early.start)
+        let passing = Array(outbound.dropLast()) + [nearArrival(1_230, 100 / 111_320, .walking)]
+        precondition(SegmentBuilder.reconciledVisit(early, points: passing).end == arrival.addingTimeInterval(1_100))
+        var broad = early
+        broad.accuracy = 125
+        let broadLoop: [(Int, Double)] = [(1_100, 0), (1_120, 70), (1_140, 140), (1_160, 170), (1_230, 0)]
+        let broadOutbound = broadLoop.map { nearArrival($0.0, $0.1 / 111_320, .walking) }
+        let broadInbound = broadLoop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(broad, points: broadOutbound).end == broad.end)
+        precondition(SegmentBuilder.reconciledVisit(broad, points: broadInbound).start == broad.start)
         precondition(PlaceCategory.suggestion(for: "家") == .home)
         precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
@@ -1789,6 +1944,8 @@ struct RouteChecks {
         try checkCandidateArrivalGroups(at: start)
         try checkConfirmedLowAccuracyRest(at: start, continuous: false)
         try checkConfirmedLowAccuracyRest(at: start, continuous: true)
+        try checkConflictingSystemVisit(at: start)
+        try checkLiveStationaryConflict(at: start)
         try checkCorrectedStayLinks(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)

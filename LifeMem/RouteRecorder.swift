@@ -329,6 +329,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
         guard automaticEnabled, manager.authorizationStatus == .authorizedAlways, let since = visits.since else { return }
+        guard !automaticTrips.contradictsVisit(arrival: visit.arrivalDate, departure: visit.departureDate,
+                                              coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy) else { return }
         do {
             let saved = try RecordedVisit.receive(arrival: visit.arrivalDate, departure: visit.departureDate,
                                                   coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy,

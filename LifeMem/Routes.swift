@@ -678,8 +678,15 @@ struct RouteReview {
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
             let shardIDs = Set(shards.map(\.id))
-            var sessionVisits = visitsBySession[sessionID] ?? []
-            let rawVisits = rawBySession[sessionID] ?? []
+            let rawVisits = (rawBySession[sessionID] ?? []).filter { visit in
+                if editedVisits.contains(visit.persistentModelID) { return true }
+                let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                return ![visit.arrivalDate, visit.departureDate].compactMap { $0 }.contains {
+                    SegmentBuilder.contradictsVisit(at: $0, site: site, accuracy: visit.horizontalAccuracy, points: ordered)
+                }
+            }
+            let acceptedVisits = Set(rawVisits.map(\.persistentModelID))
+            var sessionVisits = (visitsBySession[sessionID] ?? []).filter { acceptedVisits.contains($0.id) }
             let outages = zip(ordered, ordered.dropFirst()).filter {
                 $1.timestamp.timeIntervalSince($0.timestamp) > SegmentBuilder.maximumOpenObservationGap
             }
@@ -913,7 +920,8 @@ struct RouteReview {
                     $0.id != visit.id && $0.start < original.start && original.start < $0.end && $0.end < original.end &&
                         $0.coordinate.location.distance(from: original.coordinate.location) > SegmentBuilder.stayRadius
                 }
-                guard revisedStarts.contains(visit.id) || preceding.contains(where: { revisedEnds.contains($0.id) }) else { return nil }
+                let precedingBoundaryChanged = preceding.contains { revisedEnds.contains($0.id) || !acceptedVisits.contains($0.id) }
+                guard revisedStarts.contains(visit.id) || precedingBoundaryChanged else { return nil }
                 return (visit.id, Set(preceding.map(\.end) + [original.start]))
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
