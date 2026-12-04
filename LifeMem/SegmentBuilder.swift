@@ -982,7 +982,7 @@ extension SegmentBuilder {
         var stationaryFixes = 0
         var quietDuration: TimeInterval = 0
         var quietStart: LocationPoint<ID>?
-        var quietWindow: (first: LocationPoint<ID>, last: LocationPoint<ID>)?
+        var quietEnd: LocationPoint<ID>?
         var restStart: LocationPoint<ID>?
         var restEnd: LocationPoint<ID>?
         var restObserved: TimeInterval = 0
@@ -990,6 +990,14 @@ extension SegmentBuilder {
         var supportedRest: [(first: LocationPoint<ID>, last: LocationPoint<ID>)] = []
         var movingEdges = 0
         var best: LocationPoint<ID>?
+        func finishQuiet() {
+            if accuracy > stayRadius, let quietStart, let quietEnd,
+               quietEnd.timestamp.timeIntervalSince(quietStart.timestamp) >= minimumVisitDuration {
+                supportedRest.append((quietStart, quietEnd))
+            }
+            quietStart = nil
+            quietEnd = nil
+        }
         func finishRest() {
             if let restStart, let restEnd, restFixes >= 3, restObserved >= 120,
                restEnd.timestamp.timeIntervalSince(restStart.timestamp) >= minimumVisitDuration {
@@ -1001,6 +1009,7 @@ extension SegmentBuilder {
             restFixes = 0
         }
         func finish() {
+            finishQuiet()
             finishRest()
             if let start = first, let end = last, end.timestamp.timeIntervalSince(start.timestamp) >= minimumVisitDuration {
                 let matchingEndpoints = stationaryFixes > 0 && movingEdges == 0 &&
@@ -1008,11 +1017,13 @@ extension SegmentBuilder {
                 let atSite = accuracy <= stayRadius ? stationaryEvidence : quietDuration >= 60 || matchingEndpoints || !supportedRest.isEmpty
                 if atSite {
                     if accuracy > stayRadius, movingEdges > 0 || !supportedRest.isEmpty {
-                        if !supportedRest.isEmpty {
-                            spans += supportedRest.map { ($0.first.id, $0.first.timestamp, $0.last.timestamp, $0.first.coordinate) }
-                        } else if let quietWindow, quietDuration >= minimumVisitDuration {
-                            spans.append((quietWindow.first.id, quietWindow.first.timestamp, quietWindow.last.timestamp, quietWindow.first.coordinate))
+                        let ordered = supportedRest.sorted { $0.first.timestamp < $1.first.timestamp }
+                        let windows = ordered.reduce(into: [(first: LocationPoint<ID>, last: LocationPoint<ID>)]()) { windows, next in
+                            if let prior = windows.last, next.first.timestamp <= prior.last.timestamp {
+                                if next.last.timestamp > prior.last.timestamp { windows[windows.count - 1].last = next.last }
+                            } else { windows.append(next) }
                         }
+                        spans += windows.map { ($0.first.id, $0.first.timestamp, $0.last.timestamp, $0.first.coordinate) }
                     } else {
                         let coordinate = accuracy > stayRadius ? best?.coordinate ?? start.coordinate : site
                         spans.append((start.id, start.timestamp, end.timestamp, coordinate))
@@ -1025,8 +1036,6 @@ extension SegmentBuilder {
             stationaryEvidence = false
             stationaryFixes = 0
             quietDuration = 0
-            quietStart = nil
-            quietWindow = nil
             supportedRest.removeAll(keepingCapacity: true)
             movingEdges = 0
         }
@@ -1072,16 +1081,15 @@ extension SegmentBuilder {
                 let reference = quietStart ?? last
                 if point.fix.distance(from: reference.fix) <= max(4, point.accuracy + reference.accuracy) {
                     quietStart = reference
-                    let duration = point.timestamp.timeIntervalSince(reference.timestamp)
-                    if duration > quietDuration {
-                        quietDuration = duration
-                        quietWindow = (reference, point)
-                    }
+                    quietEnd = point
+                    quietDuration = max(quietDuration, point.timestamp.timeIntervalSince(reference.timestamp))
                 } else {
                     movingEdges += 1
+                    finishQuiet()
                     quietStart = point
                 }
             } else {
+                finishQuiet()
                 quietStart = point
             }
             last = point

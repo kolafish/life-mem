@@ -533,7 +533,7 @@ struct RouteChecks {
     }
 
     @MainActor
-    private static func checkConfirmedLowAccuracyRest(at start: Date) throws {
+    private static func checkConfirmedLowAccuracyRest(at start: Date, continuous: Bool) throws {
         let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                      configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = box.mainContext
@@ -545,7 +545,11 @@ struct RouteChecks {
             context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: false, route: route))
             route.pointCount += 1
         }
-        for seconds in [60, 120, 300, 360, 540, 600] { append(seconds, longitude: 0.00018, mode: .stationary) }
+        if continuous {
+            for seconds in stride(from: 60, through: 600, by: 30) { append(seconds, longitude: 0.00018, mode: .walking) }
+        } else {
+            for seconds in [60, 120, 300, 360, 540, 600] { append(seconds, longitude: 0.00018, mode: .stationary) }
+        }
         let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
                                                 coordinate: .init(latitude: 0, longitude: 0), accuracy: 100,
                                                 receivedAt: start, sessionStart: start, in: context)!
@@ -553,10 +557,10 @@ struct RouteChecks {
             RouteReview(archive: [route], visits: [arrival], calendar: .current).days.flatMap(\.entries).compactMap(\.stay)
         }
         let first = stops()[0]
-        precondition(first.startedAt == start.addingTimeInterval(60) && first.endedAt == start.addingTimeInterval(600))
+        precondition(first.startedAt == start.addingTimeInterval(continuous ? 30 : 60) && first.endedAt == start.addingTimeInterval(600))
         try VisitCorrection.save(first, name: "已经确认的合成地点", in: box)
         append(630, longitude: 0.00032, mode: .walking)
-        for seconds in [660, 720, 840, 900, 1_080, 1_140, 1_230, 1_290] {
+        for seconds in [660, 720, 870, 930, 1_030, 1_090, 1_230, 1_290] {
             append(seconds, longitude: 0.00032, mode: .stationary)
         }
         try context.save()
@@ -565,6 +569,8 @@ struct RouteChecks {
         precondition(updated[0].startedAt == first.startedAt && updated[0].endedAt == first.endedAt &&
                      updated[0].isCandidate == false && updated[0].visitName == "已经确认的合成地点")
         precondition(updated[1].isCandidate == true && updated[1].startedAt == start.addingTimeInterval(660))
+        try VisitCorrection.save(updated[1], name: "接续确认的合成地点", in: box)
+        precondition(stops().map(\.visitName) == ["已经确认的合成地点", "接续确认的合成地点"])
     }
 
     @MainActor
@@ -1603,7 +1609,8 @@ struct RouteChecks {
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
         try checkCandidateArrivalGroups(at: start)
-        try checkConfirmedLowAccuracyRest(at: start)
+        try checkConfirmedLowAccuracyRest(at: start, continuous: false)
+        try checkConfirmedLowAccuracyRest(at: start, continuous: true)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
