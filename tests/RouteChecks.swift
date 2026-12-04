@@ -3304,12 +3304,23 @@ struct RouteChecks {
         let refresh = PlaceResolver(file: drifted, defaults: defaults, minimumInterval: .zero) { _, _ in
             .init(MapPlaceSuggestion(pointOfInterestNames: ["合成图书馆"], streetOrArea: nil, district: nil, city: nil))
         }
+        let edge = CLLocationCoordinate2D(latitude: 0, longitude: 0.00024)
+        precondition(refresh.cached(near: edge)?.displayName == "合成图书馆附近")
         await refresh.resolveAutomatically(near: place, names: RoutePlaceNames(file: directory.appending(path: "drifted-aliases.json")))
         let written = try JSONSerialization.jsonObject(with: Data(contentsOf: drifted)) as! [[String: Any]]
         precondition(written.count == 2 && written.contains { ($0["longitude"] as? Double) == -0.00003 })
+        let offline = PlaceResolver(file: drifted, defaults: defaults) { _, _ in .init(nil) }
+        precondition(offline.cached(near: edge)?.displayName == "合成图书馆附近")
 
         let directions = MapPlaceSuggestion.ranked(points: [], address: .init(formattedStreet: "合成支路 (商场旁)", detailed: "合成支路（商场对面）"))
         precondition(directions.displayName == "合成支路附近" && directions.candidates.contains("合成支路"))
+        let detailed = MapPlaceSuggestion.ranked(points: [], address: .init(detailed: "合成路（从东入口步行50米）"))
+        precondition(detailed.displayName == "合成路附近" && detailed.candidates == ["合成路附近", "合成路"])
+        let oldSuggestion = try JSONDecoder().decode(MapPlaceSuggestion.self,
+            from: Data(#"{"pointOfInterestNames":[],"streetOrArea":"合成路（商场旁）"}"#.utf8))
+        precondition(oldSuggestion.displayName == "合成路附近" && oldSuggestion.candidates == ["合成路附近"])
+        let nested = MapPlaceSuggestion.ranked(points: [.init(name: "合成书店（商场（北区）旁）", distance: 10, isLandmark: true)], address: .init())
+        precondition(nested.displayName == "合成书店附近" && nested.candidates.contains("合成书店"))
         let branch = MapPlaceSuggestion.ranked(points: [.init(name: "合成图书馆（北区）", distance: 10, isLandmark: true)], address: .init())
         precondition(branch.candidates.contains("合成图书馆（北区）"))
     }
