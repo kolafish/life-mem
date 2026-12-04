@@ -1227,12 +1227,15 @@ struct RouteReview {
     private static func archivedGeometryMemory(_ points: ArraySlice<LocationPoint<PersistentIdentifier>>, key: RouteMemoryKey,
                                                sources: Set<UUID>, calendar: Calendar) -> [Date: RouteReviewEntry] {
         let fragment = SegmentBuilder.memoryOnly(points)
-        return SegmentBuilder.project([fragment], by: calendar).mapValues { pieces in
-            let source = MemoryAnchor(start: pieces[0].movementStartedAt, end: pieces[pieces.count - 1].endedAt,
+        let dates = SegmentBuilder.project([fragment], by: calendar)
+        return Dictionary(uniqueKeysWithValues: dates.map { day, pieces in
+            let bounds = calendar.dateInterval(of: .day, for: day)!
+            let source = MemoryAnchor(start: max(bounds.start, fragment.movementStartedAt), end: min(bounds.end, fragment.endedAt),
                                       kind: .stay, coordinate: StoredCoordinate(fragment.startCoordinate), source: key.owner)
-            return .init(journalKey: key.value, memoryKey: key, sourceRoutes: sources, sourceAnchors: [source],
-                         kind: .fragment, followsGap: true, segments: pieces, endpoints: nil, stay: nil)
-        }
+            let row = RouteReviewEntry(journalKey: key.value, memoryKey: key, sourceRoutes: sources, sourceAnchors: [source],
+                                       kind: .fragment, followsGap: true, segments: pieces, endpoints: nil, stay: nil)
+            return (day, row)
+        })
     }
 
     private static func journey(

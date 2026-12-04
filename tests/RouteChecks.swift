@@ -631,11 +631,11 @@ struct RouteChecks {
         let archiveMidnight = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start)!)
         let overnightStart = archiveMidnight.addingTimeInterval(-450)
         let before = automaticRecording(in: context, session: overnightStart, offset: 0, samples: [
-            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .stationary, true), (420, 45, .stationary, false)])
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .stationary, true), (210, 45, .stationary, false)])
         let after = automaticRecording(in: context, session: overnightStart, offset: 450, samples: [
-            (0, 45, .stationary, false), (330, 45, .stationary, false), (550, 0.002, .walking, true), (580, 0.003, .walking, false)])
+            (300, 45, .stationary, false), (330, 45, .stationary, false), (550, 0.002, .walking, true), (580, 0.003, .walking, false)])
         try context.save()
-        let overnightKey = RouteMemoryKey(owner: before.id, start: overnightStart.addingTimeInterval(180))
+        let overnightKey = RouteMemoryKey(owner: before.id, start: overnightStart.addingTimeInterval(210))
         try overnightKey.update(in: container) { memory, context in
             memory.text = "跨午夜留言"
             let photo = try memory.attachment(for: "次日合成照片", in: context)
@@ -644,12 +644,15 @@ struct RouteChecks {
         }
         let overnight = archive([before, after])
         for day in overnight.days {
-            let interval = MemoryAnchor(start: max(day.date, overnightStart.addingTimeInterval(180)),
-                                        end: min(calendar.dateInterval(of: .day, for: day.date)!.end, overnightStart.addingTimeInterval(780)),
+            let interval = MemoryAnchor(start: max(day.date, overnightStart.addingTimeInterval(210)),
+                                        end: min(calendar.dateInterval(of: .day, for: day.date)!.end, overnightStart.addingTimeInterval(750)),
                                         kind: .stay, coordinate: StoredCoordinate(.init(latitude: 0, longitude: 45)), source: before.id)
             let edition = JournalEdition(selected: [overnightKey.value], selectedIntervals: [interval])
-            let kept = edition.project(day).entries
+            let picked = edition.project(day)
+            let kept = picked.entries
             precondition(kept.count == 1 && kept[0].isLocationlessMemory && kept[0].memoryKeys.contains(overnightKey))
+            let placement = JournalMediaPlacement(day: edition.source(for: day), picked: picked, calendar: calendar)
+            precondition(placement.includes(kept[0].memoryKeys[0], entry: kept[0], taken: archiveMidnight.addingTimeInterval(120)))
         }
         precondition(overnight.days(forShard: after).first?.entries.contains { $0.memoryKeys.contains(overnightKey) } == true)
 

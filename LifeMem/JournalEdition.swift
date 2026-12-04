@@ -94,6 +94,9 @@ struct JournalEdition: Codable, Equatable {
 
     func includes(_ entry: RouteReviewEntry) -> Bool {
         if let selectedIntervals {
+            if entry.isLocationlessMemory, selected?.contains(entry.journalKey) == true {
+                return selectedIntervals.contains(where: entry.matchesJournalAnchor)
+            }
             let current = entry.semanticAnchor
             return selectedIntervals.contains { interval in
                 interval.start <= current.start && current.end <= interval.end && entry.matchesJournalAnchor(interval)
@@ -300,6 +303,7 @@ struct JournalMediaPlacement {
         func shows(_ row: RouteReviewEntry) -> Bool {
             picked.contains(row.journalKey) && parts.contains { $0.journalKey == row.journalKey }
         }
+        if entry.isLocationlessMemory, group.contains(where: { $0.isLocationlessMemory && shows($0) }) { return true }
         // A pre-split note and untimed media may describe the entire former trip.
         // For a partial journal, only share them when the original span is covered.
         if !includesWholeDay, let anchor = key.anchor {
