@@ -149,8 +149,14 @@ actor JournalCards {
     }
 
     func gapNote(_ note: JournalLayout.GapNote) throws {
-        try write("手动补记 · " + note.time, font: .systemFont(ofSize: 12), color: JournalPalette.accent)
-        try write(note.words, font: .systemFont(ofSize: 15))
+        let title = "手动补记 · " + note.time
+        let heading = UIFont.systemFont(ofSize: 12)
+        let body = UIFont.systemFont(ofSize: 15)
+        sectionTitle = nil
+        try ensure(heading.lineHeight + body.lineHeight + 2 * (Self.paragraphGap + Self.textAllowance))
+        try write(title, font: heading, color: JournalPalette.accent)
+        sectionTitle = title
+        try write(note.words, font: body)
     }
 
     func entry(_ section: JournalSection) throws {
