@@ -50,9 +50,16 @@ struct MapPlaceSuggestion: Codable {
         } else {
             trustedPoint = nil
         }
-        let street = usableName(address.street) ?? usableName(address.district)
-        let fallback = usableName(address.detailed) ?? ordered.first?.name ?? usableName(address.city)
+        let city = usableName(address.city)
+        func localName(_ raw: String?) -> String? {
+            guard let name = usableName(raw), name != city else { return nil }
+            guard let city, name.hasPrefix(city), city.hasSuffix("市") else { return name }
+            return usableName(String(name.dropFirst(city.count)))
+        }
+        let street = localName(address.street) ?? localName(address.district)
+        let fallback = ordered.first?.name ?? localName(address.detailed)
         let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
+            ?? city.map { "\($0)（城市范围）" }
         let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
@@ -62,7 +69,9 @@ struct MapPlaceSuggestion: Codable {
     }
 
     private static func nearbyLabel(_ name: String) -> String {
-        name.hasSuffix("附近") ? name : "\(name)附近"
+        let trimmed = name.components(separatedBy: CharacterSet(charactersIn: "（(")).first ?? name
+        let short = usableName(trimmed) ?? name
+        return short.hasSuffix("附近") || short.hasSuffix("院内") || short.hasSuffix("园内") ? short : "\(short)附近"
     }
 
     private static func usableName(_ name: String?) -> String? {
@@ -94,7 +103,7 @@ final class PlaceResolver {
     private static let prefetchPreference = "prefetchPlaceNames"
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
-    private static let mainlandLookupVersion = 1
+    private static let mainlandLookupVersion = 2
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -472,7 +481,8 @@ final class PlaceResolver {
             guard let request = MKReverseGeocodingRequest(location: location),
                   let item = try await request.mapItems.first else { return nil }
             return .init(
-                street: item.address?.shortAddress,
+                street: item.placemark.thoroughfare ?? item.address?.shortAddress,
+                district: item.placemark.subLocality,
                 city: item.addressRepresentations?.cityName,
                 detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
             )

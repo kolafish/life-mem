@@ -2522,6 +2522,12 @@ struct RouteChecks {
         let outside = Point(name: "范围外的公园", distance: 205, isLandmark: true)
         let address = MapPlaceSuggestion.Address(street: "合成路", district: "测试街区", city: "测试城市", detailed: "合成路 18 号")
 
+        let cityOnly = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市", city: "示例市", detailed: "示例市"))
+        precondition(cityOnly.displayName == "示例市（城市范围）")
+        let cityDistrict = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市", district: "合成新区", city: "示例市"))
+        precondition(cityDistrict.displayName == "合成新区附近")
+        let courtyard = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市 合成路院内（入口说明）", city: "示例市"))
+        precondition(courtyard.displayName == "合成路院内")
         let clear = MapPlaceSuggestion.ranked(points: [fartherStore, cafe, mall], address: address)
         precondition(clear.displayName == "合成咖啡店附近")
         precondition(clear.candidates.contains("合成路 18 号") && clear.candidates.contains("城市购物中心附近"))
