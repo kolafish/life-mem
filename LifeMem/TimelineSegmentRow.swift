@@ -51,7 +51,9 @@ struct TimelineSegmentRow: View {
                         }
                         HStack {
                             if let stay = entry.stay {
-                                Text(routeDuration(stay.duration))
+                                if stay.duration == 0, stay.endedAt > stay.startedAt {
+                                    Text(stay.continuesFromPreviousDay(day.date) ? "从昨天延续，今天缺少连续定位" : "此时段缺少连续定位")
+                                } else { Text(routeDuration(stay.duration)) }
                                 if stay.isCandidate == true {
                                     Text("待确认").font(.caption.weight(.medium)).foregroundStyle(RouteStyle.stay)
                                 }

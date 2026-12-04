@@ -178,11 +178,14 @@ struct AnalyticsView: View {
     }
 
     private func coverageMetric(_ data: RouteAnalytics) -> some View {
-        let share = RouteAnalytics.coverageLabel(tracked: data.trackedDuration, elapsed: data.elapsedDuration)
+        let share = RouteAnalytics.coverageLabel(tracked: data.sensorDuration, elapsed: data.elapsedDuration)
         return VStack(alignment: .leading, spacing: 4) {
             LabeledContent("记录覆盖率", value: share)
-            Text("已记录 " + routeDuration(data.trackedDuration) + " / " + routeDuration(data.elapsedDuration))
+            Text("定位或系统已观测 " + routeDuration(data.sensorDuration) + " / " + routeDuration(data.elapsedDuration))
                 .font(.caption).foregroundStyle(.secondary)
+            if data.confirmedAdditionalDuration > 0 {
+                Text("手动确认补足 " + routeDuration(data.confirmedAdditionalDuration)).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .monospacedDigit()
         .accessibilityElement(children: .combine)
@@ -193,7 +196,7 @@ struct AnalyticsView: View {
     private func advancedAnalysis(_ report: RouteAnalysisReport) -> some View {
         let comparable = report.behavior?.patterns.filter { $0.shorterDepartureWindow != nil } ?? []
         let routine = report.behavior?.routine ?? []
-        let hasCoverage = report.analytics.trackedDuration > 0 && report.analytics.elapsedDuration > 0
+        let hasCoverage = (report.analytics.sensorDuration > 0 || report.analytics.trackedDuration > 0) && report.analytics.elapsedDuration > 0
         if hasCoverage || !comparable.isEmpty || !routine.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Button {
