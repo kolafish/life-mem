@@ -639,6 +639,35 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
     }
 
+    func testChangingSuggestedCategoryPreservesSavedAlias() {
+        let app = launch(fixture: "legacy-alias")
+        app.tabBars.buttons["回顾"].tap()
+        let places = app.buttons["地点"]
+        XCTAssertTrue(places.waitForExistence(timeout: 8))
+        places.tap()
+        let home = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "家")).firstMatch
+        scrollTo(home, in: app)
+        home.tap()
+        let name = app.textFields["地点名称"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(name.value as? String, "家")
+        let category = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "分类")).firstMatch
+        XCTAssertTrue(category.label.contains("家") || (category.value as? String)?.contains("家") == true, app.debugDescription)
+        app.buttons["取消"].tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        home.tap()
+        category.tap()
+        let other = app.buttons["其他"]
+        scrollTo(other, in: app)
+        other.tap()
+        if !name.exists { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "家")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.navigationBars["地点"].waitForExistence(timeout: 5))
+        XCTAssertFalse(home.exists)
+    }
+
     func testConfirmLastPossibleStopFromShortcutKeepsDayOpen() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()
