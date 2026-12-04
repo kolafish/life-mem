@@ -2744,6 +2744,17 @@ struct RouteChecks {
         precondition(afterRemoval.name(for: nearby) == nil)
         precondition(afterRemoval.name(for: end) == "市图书馆")
 
+        let journalNames = RoutePlaceNames(file: directory.appending(path: "journal-place-names.json"))
+        try journalNames.save("家", for: start)
+        try journalNames.save("家", for: end)
+        precondition(journalNames.snapshot.isJournalHome(near: nearby) && journalNames.snapshot.isJournalHome(near: end))
+        try journalNames.save("家", category: .home, for: start)
+        precondition(journalNames.snapshot.isJournalHome(near: nearby) && journalNames.snapshot.isJournalHome(near: end))
+        try journalNames.save("家", category: .work, for: end)
+        precondition(!journalNames.snapshot.isJournalHome(near: end))
+        try journalNames.save("住处", category: .home, for: start)
+        precondition(journalNames.snapshot.isJournalHome(near: nearby))
+
         let invalidFile = directory.appending(path: "invalid-place-names.json")
         let invalid = Data("incomplete".utf8)
         try invalid.write(to: invalidFile)
