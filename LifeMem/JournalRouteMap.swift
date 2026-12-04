@@ -21,25 +21,8 @@ struct JournalRouteMap {
         let project = RouteMapProjection.standard.coordinate(for:)
         let paths = route.paths.map { path in path.points.map { project($0.coordinate) } }
         let stops = route.places.map { project($0.coordinate.coordinate) }
-        guard let origin = paths.first?.first ?? stops.first else { return nil }
-        let anchor = MKMapPoint(origin)
-        let world = MKMapRect.world.width
-        func mapPoint(_ coordinate: CLLocationCoordinate2D) -> MKMapPoint {
-            let point = MKMapPoint(coordinate)
-            let turns = ((anchor.x - point.x) / world).rounded()
-            return MKMapPoint(x: point.x + turns * world, y: point.y)
-        }
-        var bounds = MKMapRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
-        func include(_ coordinate: CLLocationCoordinate2D) {
-            let p = mapPoint(coordinate)
-            bounds = bounds.union(MKMapRect(x: p.x, y: p.y, width: 1, height: 1))
-        }
-        for path in paths { for point in path { include(point) } }
-        for stop in stops { include(stop) }
-        let minimum = 300 * MKMapPointsPerMeterAtLatitude(origin.latitude)
-        let height = max(bounds.height, bounds.width * size.height / size.width, minimum) * 1.30
-        let width = height * size.width / size.height
-        let rect = MKMapRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        guard let bounds = RouteMapBounds(paths.flatMap { $0 } + stops) else { return nil }
+        let rect = bounds.snapshotRect(size: size, padding: 1.30)
         let options = MKMapSnapshotter.Options()
         options.mapRect = rect
         options.size = size
@@ -50,7 +33,7 @@ struct JournalRouteMap {
         try Task.checkCancellation()
         func pixel(_ point: CLLocationCoordinate2D) -> CGPoint {
             if let snapshot { return snapshot.point(for: point) }
-            let p = mapPoint(point)
+            let p = bounds.point(for: point)
             return CGPoint(x: (p.x - rect.minX) / rect.width * size.width, y: (p.y - rect.minY) / rect.height * size.height)
         }
         let pins = route.markers(at: stops.map(pixel))

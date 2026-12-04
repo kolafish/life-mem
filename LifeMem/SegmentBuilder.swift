@@ -655,12 +655,13 @@ enum SegmentBuilder {
             previousObserved = point
             guard CLLocationCoordinate2DIsValid(point.coordinate),
                   (0...LocationSampling.accuracyLimit).contains(point.accuracy) else { continue }
-            if let previous = run.last {
+            if let previous = run.last ?? runs.last?.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)
                 guard seconds > 0 else { continue }
-                if seconds <= LocationSampling.maximumGap,
-                   point.coordinate.location.distance(from: previous.coordinate.location) / seconds > LocationSampling.speedLimit {
-                    continue
+                let maximumSpeed = seconds > LocationSampling.maximumGap
+                    ? LocationSampling.discontinuousSpeedLimit : LocationSampling.speedLimit
+                if !run.isEmpty || seconds > LocationSampling.maximumGap {
+                    guard point.fix.distance(from: previous.fix) / seconds <= maximumSpeed else { continue }
                 }
             }
             run.append(point)

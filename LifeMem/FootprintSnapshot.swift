@@ -119,18 +119,9 @@ struct FootprintSnapshot: View {
         let project = RouteMapProjection.standard.coordinate(for:)
         let paths = drawing.paths.map { ($0.mode, $0.points.map { project($0.coordinate) }) }
         let stops = drawing.stops.map { project($0.coordinate) }
-        let coordinates = paths.flatMap(\.1) + stops
-        guard let first = coordinates.first else { return nil }
+        guard let bounds = RouteMapBounds(paths.flatMap(\.1) + stops) else { return nil }
         let size = CGSize(width: wide ? 420 : 104, height: wide ? 190 : 100)
-        let anchor = MKMapPoint(first)
-        var rect = MKMapRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
-        for point in coordinates.dropFirst().map(MKMapPoint.init) {
-            rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
-        }
-        let minimum = 300 * MKMapPointsPerMeterAtLatitude(first.latitude)
-        let height = max(rect.height, rect.width * size.height / size.width, minimum) * 1.25
-        let width = height * size.width / size.height
-        rect = .init(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+        let rect = bounds.snapshotRect(size: size, padding: 1.25)
         let options = MKMapSnapshotter.Options()
         options.mapRect = rect
         options.size = size
@@ -146,15 +137,15 @@ struct FootprintSnapshot: View {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         let bitmap = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
-            let bounds = CGRect(origin: .zero, size: size)
-            if let snapshot { snapshot.image.draw(in: bounds) }
+            let canvas = CGRect(origin: .zero, size: size)
+            if let snapshot { snapshot.image.draw(in: canvas) }
             else {
                 (key.dark ? UIColor.darkGray : UIColor.systemGray6).setFill()
-                renderer.fill(bounds)
+                renderer.fill(canvas)
             }
             func pixel(_ coordinate: CLLocationCoordinate2D) -> CGPoint {
                 if let snapshot { return snapshot.point(for: coordinate) }
-                let p = MKMapPoint(coordinate)
+                let p = bounds.point(for: coordinate)
                 return CGPoint(x: (p.x - rect.minX) / rect.width * size.width,
                                y: (p.y - rect.minY) / rect.height * size.height)
             }

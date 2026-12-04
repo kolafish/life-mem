@@ -1189,6 +1189,17 @@ struct RouteChecks {
         precondition(driving.assess(afterGap, after: first, mode: .automotive)?.startsNewSegment == true)
         precondition(driving.assess(afterGap, after: nil, mode: .automotive)?.distance == 0)
         precondition(driving.assess(location(longitude: 0, at: start, accuracy: 51), after: nil, mode: .automotive) == nil)
+        let impossibleResume = location(longitude: 45, at: start.addingTimeInterval(120))
+        let laterTravel = location(longitude: 45, at: start.addingTimeInterval(18_000))
+        precondition(driving.assess(impossibleResume, after: first, mode: .automotive) == nil)
+        precondition(driving.assess(laterTravel, after: first, mode: .automotive)?.startsNewSegment == true)
+        let samples = [first, impossibleResume, afterGap, laterTravel].enumerated().map { index, fix in
+            LocationPoint(id: index, timestamp: fix.timestamp.addingTimeInterval(index == 2 ? 1 : 0),
+                          coordinate: fix.coordinate, accuracy: fix.horizontalAccuracy,
+                          mode: .automotive, startsNewSegment: true, startsRecordingRun: true)
+        }
+        precondition(SegmentBuilder.automaticPoints(samples).map(\.id) == [0, 2, 3])
+        precondition(SegmentBuilder.build(samples).flatMap { $0 }.flatMap(\.points).map(\.id) == [0, 2, 3])
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)
@@ -1854,6 +1865,16 @@ struct RouteChecks {
         let invalid = projection.coordinate(for: .init(latitude: .nan, longitude: 116.3))
         precondition(invalid.latitude.isNaN && invalid.longitude == 116.3)
 
+        let acrossDateLine = [179.9, -179.8, 179.95].map { CLLocationCoordinate2D(latitude: 0, longitude: $0) }
+        let bounds = RouteMapBounds(acrossDateLine)!
+        precondition(abs(bounds.region.span.longitudeDelta - 0.3) < 1e-6)
+        let rect = bounds.snapshotRect(size: .init(width: 420, height: 190), padding: 1.25)
+        for point in acrossDateLine {
+            let p = bounds.point(for: point)
+            precondition((rect.minX...rect.maxX).contains(p.x) && (rect.minY...rect.maxY).contains(p.y))
+        }
+        let broad = RouteMapBounds([-50.0, 120, -120].map { .init(latitude: 0, longitude: $0) })!
+        precondition(broad.region.span.longitudeDelta == 190)
         let missingCoverage = RouteMapProjection(coverageURL: nil)
         let unchanged = missingCoverage.coordinate(for: haikou)
         precondition(unchanged.latitude == haikou.latitude && unchanged.longitude == haikou.longitude)
