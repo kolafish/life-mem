@@ -503,6 +503,77 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkCandidateArrivalGroups(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let session = start.addingTimeInterval(-60)
+        let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .stationary, true), (600, 0, .stationary, true),
+            (2_400, 0, .stationary, true), (3_000, 0, .stationary, true),
+            (4_800, 0, .stationary, true), (5_400, 0, .stationary, true)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = session
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                               receivedAt: start, sessionStart: session, in: context)!
+        let day = RouteReview(archive: [route], visits: [arrival], calendar: .current).days[0]
+        let parts = day.entries.filter { $0.stay?.isCandidate == true }
+        precondition(parts.count == 3 && day.candidateEntries.count == 1)
+        precondition(day.timelineGroups.first?.map(\.id) == parts.map(\.id))
+        precondition(day.gpsCoverage.isEmpty && day.gaps.contains { $0.interval.duration == 1_800 })
+
+        // A second arrival keeps its own candidate even at the same coordinate.
+        let returned = start.addingTimeInterval(4_800)
+        let next = try RecordedVisit.receive(arrival: returned, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                            receivedAt: returned, sessionStart: session, in: context)!
+        let revisited = RouteReview(archive: [route], visits: [arrival, next], calendar: .current).days[0]
+        precondition(revisited.candidateEntries.count == 2)
+    }
+
+    @MainActor
+    private static func checkConfirmedLowAccuracyRest(at start: Date, continuous: Bool) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let route = insertRoute(context: context, start: start, samples: [(0, 0, .walking, true), (30, 0.00018, .walking, false)])
+        route.isAutomatic = true
+        route.automaticSessionStart = start
+        func append(_ seconds: Int, longitude: Double, mode: TravelMode) {
+            let fix = location(longitude: longitude, at: start.addingTimeInterval(Double(seconds)), accuracy: 5)
+            context.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: false, route: route))
+            route.pointCount += 1
+        }
+        if continuous {
+            for seconds in stride(from: 60, through: 600, by: 30) { append(seconds, longitude: 0.00018, mode: .walking) }
+        } else {
+            for seconds in [60, 120, 300, 360, 540, 600] { append(seconds, longitude: 0.00018, mode: .stationary) }
+        }
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
+                                                coordinate: .init(latitude: 0, longitude: 0), accuracy: 100,
+                                                receivedAt: start, sessionStart: start, in: context)!
+        func stops() -> [StayEvent] {
+            RouteReview(archive: [route], visits: [arrival], calendar: .current).days.flatMap(\.entries).compactMap(\.stay)
+        }
+        let first = stops()[0]
+        precondition(first.startedAt == start.addingTimeInterval(continuous ? 30 : 60) && first.endedAt == start.addingTimeInterval(600))
+        try VisitCorrection.save(first, name: "已经确认的合成地点", in: box)
+        append(630, longitude: 0.00032, mode: .walking)
+        for seconds in [660, 720, 870, 930, 1_030, 1_090, 1_230, 1_290] {
+            append(seconds, longitude: 0.00032, mode: .stationary)
+        }
+        try context.save()
+        let updated = stops()
+        precondition(updated.count == 2)
+        precondition(updated[0].startedAt == first.startedAt && updated[0].endedAt == first.endedAt &&
+                     updated[0].isCandidate == false && updated[0].visitName == "已经确认的合成地点")
+        precondition(updated[1].isCandidate == true && updated[1].startedAt == start.addingTimeInterval(660))
+        try VisitCorrection.save(updated[1], name: "接续确认的合成地点", in: box)
+        precondition(stops().map(\.visitName) == ["已经确认的合成地点", "接续确认的合成地点"])
+    }
+
+    @MainActor
     private static func checkRevisedArrivalDeparture(at start: Date) throws {
         let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = box.mainContext
@@ -1505,6 +1576,25 @@ struct RouteChecks {
         precondition(bounded.count == 2)
         precondition(bounded[0].start == unsupported[0].timestamp && bounded[0].end == unsupported[1].timestamp)
         precondition(bounded[1].start == unsupported[2].timestamp && bounded[1].end == unsupported[3].timestamp)
+        let shifted = [nearArrival(0, 0, .stationary), nearArrival(540, 0, .stationary),
+                       nearArrival(2_100, 0.00072, .stationary), nearArrival(2_640, 0.00072, .stationary)]
+        precondition(SegmentBuilder.ongoingStays(shifted, arrival: arrival, until: nil, site: site, accuracy: 130).count == 2)
+        let rested = [nearArrival(0, 0, .walking), nearArrival(30, 0.00018, .walking)] +
+            [60, 120, 300, 360, 540, 600].map { nearArrival($0, 0.00018, .stationary) }
+        let quiet = SegmentBuilder.ongoingStays(rested, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(quiet.count == 1 && quiet[0].start == rested[2].timestamp && quiet[0].end == rested[7].timestamp)
+        let briefSamples = Array(rested.prefix(2)) + [60, 90, 210, 240, 360, 390, 570, 600].map { nearArrival($0, 0.00018, .stationary) }
+        let sustained = SegmentBuilder.ongoingStays(briefSamples, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(sustained.count == 1 && sustained[0].start == briefSamples[2].timestamp && sustained[0].end == briefSamples[9].timestamp)
+        let steppingOut = briefSamples + [nearArrival(630, 0.00032, .walking)]
+        let kept = SegmentBuilder.ongoingStays(steppingOut, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(kept.count == 1 && kept[0].end == sustained[0].end)
+        let sparseApproach = [nearArrival(0, 0, .walking)] +
+            [180, 210, 340, 370, 500, 530, 660, 690].map { nearArrival($0, 0.00018, .stationary) } +
+            [nearArrival(900, 0, .walking)]
+        let boundedRest = SegmentBuilder.ongoingStays(sparseApproach, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(boundedRest.count == 1 && boundedRest[0].start == sparseApproach[1].timestamp &&
+                     boundedRest[0].end == sparseApproach[8].timestamp)
         let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
                        nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
                        nearArrival(680, 0.0002, .stationary)]
@@ -1655,6 +1745,9 @@ struct RouteChecks {
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
         try checkOpenVisitOwnership(at: start)
+        try checkCandidateArrivalGroups(at: start)
+        try checkConfirmedLowAccuracyRest(at: start, continuous: false)
+        try checkConfirmedLowAccuracyRest(at: start, continuous: true)
         try checkConflictingSystemVisit(at: start)
         try checkLiveStationaryConflict(at: start)
         try checkRestDriftEdges(at: start)

@@ -102,7 +102,8 @@ struct RecordView: View {
                                             .font(.subheadline.weight(.medium)).monospacedDigit()
                                             .accessibilityIdentifier("today-metrics")
                                     }
-                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays, workoutStays: stays.filter { !$0.isSystemOnly }, loading: loading) { entry in
+                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays,
+                                                    workoutStays: stays.filter { !$0.isSystemOnly }, loading: loading, focusedEntry: selection) { entry in
                                         TimelineSegmentRow(day: visibleDay, entry: entry, selected: selection == entry.id,
                                                            photosReady: !preparingArchive, rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {
                                             focus(entry.id)
