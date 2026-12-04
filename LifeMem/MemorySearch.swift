@@ -159,7 +159,9 @@ enum MemorySearch {
         }
         return results.sorted {
             if $0.day.date != $1.day.date { return $0.day.date > $1.day.date }
-            if $0.start != $1.start { return $0.start < $1.start }
+            if $0.start != $1.start {
+                return term.isEmpty && filter == .all ? $0.start > $1.start : $0.start < $1.start
+            }
             return ($0.entry?.journalKey ?? "", $0.storageKey) < ($1.entry?.journalKey ?? "", $1.storageKey)
         }
     }

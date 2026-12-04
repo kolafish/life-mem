@@ -178,7 +178,7 @@ struct TimelineGap: Identifiable, Sendable {
             let startDay = calendar.startOfDay(for: gap.interval.start)
             let endDay = calendar.startOfDay(for: gap.interval.end)
             days[startDay, default: []].append(gap)
-            if startDay != endDay { days[endDay, default: []].append(gap) }
+            if startDay != endDay && gap.interval.end > endDay { days[endDay, default: []].append(gap) }
         }
         return days
     }
@@ -487,6 +487,14 @@ struct RouteReviewDay: Identifiable {
     }
 
     var timeline: [TimelineSegment] { entries.flatMap(\.timeline) }
+    var candidateEntries: [RouteReviewEntry] { entries.filter { $0.stay?.isCandidate == true } }
+
+    var stopCountLabel: String {
+        let pending = candidateEntries.count
+        if pending == 0 { return "\(stays.count) 处停留" }
+        return stays.isEmpty ? "\(pending) 段待确认" : "\(stays.count) 处已确认 · \(pending) 段待确认"
+    }
+
     var stays: [StayEvent] { entries.compactMap(\.stay).filter { $0.isCandidate != true } }
     var moves: [MoveEvent] { entries.flatMap(\.moves) }
     var movingDistanceMeters: CLLocationDistance { moves.reduce(0) { $0 + $1.distanceMeters } }
