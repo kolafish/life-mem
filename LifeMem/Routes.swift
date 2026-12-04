@@ -650,7 +650,20 @@ struct RouteReview {
         var gaps: [Date: [TimelineGap]] = [:]
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
-            let ordered = SegmentBuilder.automaticPoints(shards.flatMap { inputs[$0.id]!.points })
+            let raw = shards.flatMap { inputs[$0.id]!.points }.sorted { $0.timestamp < $1.timestamp }
+            let outliers = SegmentBuilder.impossibleRoundTripPoints(raw)
+            let ordered = SegmentBuilder.automaticPoints(raw.filter { !outliers.contains($0.id) })
+            for (index, point) in raw.enumerated() where outliers.contains(point.id) {
+                guard let owner = owners[point.id] else { continue }
+                let key = RouteMemoryKey(owner: owner, start: point.timestamp)
+                guard annotatedKeys.contains(key.value) else { continue }
+                let run = raw[index...].prefix { outliers.contains($0.id) && owners[$0.id] == owner }
+                let fragment = SegmentBuilder.memoryOnly(run)
+                for (day, pieces) in SegmentBuilder.project([fragment], by: calendar) {
+                    rows[day, default: []].append(.init(journalKey: key.value, memoryKey: key, sourceRoutes: [owner],
+                                                     kind: .fragment, followsGap: true, segments: pieces, endpoints: nil, stay: nil))
+                }
+            }
             let events = ordered.compactMap { point in
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }

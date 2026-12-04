@@ -349,7 +349,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         let latestAllowed = Date().addingTimeInterval(5)
         for location in locations where location.timestamp >= recordingStartedAt && location.timestamp <= latestAllowed {
             guard LocationSampling.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
-                  (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy) else { continue }
+                  (0...LocationSampling(mode: sensorMode == .unknown ? mode : sensorMode).maximumAccuracy).contains(location.horizontalAccuracy) else { continue }
             guard let relocated = relocation.resumes(at: location, after: lastTrustedFix) else { continue }
             if relocated {
                 lastPoint = nil
@@ -366,6 +366,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 startsRecordingRun: lastPoint == nil,
                 route: route
             )
+            if relocated { point.excludesPreviousDistance = true }
             context.insert(point)
             route.pointCount += 1
             route.distanceMeters += step.distance

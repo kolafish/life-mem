@@ -107,18 +107,25 @@ final class AutomaticTrips {
             time >= (latestUpdate ?? .distantPast)
     }
 
-    func receive(_ location: CLLocation?, stationary: Bool, receivedAt: Date) throws {
-        let time = location?.timestamp ?? receivedAt
+    func receive(_ incoming: CLLocation?, stationary: Bool, receivedAt: Date) throws {
+        let time = incoming?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
-        if let location, !LocationSampling.acceptsSource(location) { return }
-        if let location, CLLocationCoordinate2DIsValid(location.coordinate),
-           (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy) {
-            let repeatsStationaryFix = stationary && location.timestamp == lastTrustedFix?.timestamp
-            guard let relocated = repeatsStationaryFix ? false : relocation.resumes(at: location, after: lastTrustedFix) else { return }
-            if relocated {
-                lastFix = nil
-                mode = .unknown
-                speed = SpeedModeEstimate()
+        if let incoming, !LocationSampling.acceptsSource(incoming) { return }
+        let reportedMode = motionActivity.flatMap { $0.since <= time ? $0.mode : nil }
+        let accuracy = LocationSampling(mode: stationary ? .stationary : reportedMode ?? mode).maximumAccuracy
+        var location: CLLocation?
+        var trustChanged = false
+        if let incoming, CLLocationCoordinate2DIsValid(incoming.coordinate),
+           (0...accuracy).contains(incoming.horizontalAccuracy) {
+            let repeatsStationaryFix = stationary && incoming.timestamp == lastTrustedFix?.timestamp
+            if let relocated = repeatsStationaryFix ? false : relocation.resumes(at: incoming, after: lastTrustedFix) {
+                location = incoming
+                trustChanged = relocated
+                if relocated {
+                    lastFix = nil
+                    mode = .unknown
+                    speed = SpeedModeEstimate()
+                }
             }
         }
         if stationary {
@@ -126,7 +133,7 @@ final class AutomaticTrips {
             if var route, !route.isFinished {
                 if let location, let step = LocationSampling(mode: .stationary).assess(location, after: lastFix, mode: .stationary, previousMode: lastMode) {
                     route = shard(at: time)
-                    append(location, mode: .stationary, to: route, step: step)
+                    append(location, mode: .stationary, to: route, step: step, excludesPreviousDistance: trustChanged)
                 }
                 route.automaticPauseAt = time
                 route.endedAtRest = lastFix.map { (0...LocationSampling.maximumGap).contains(time.timeIntervalSince($0.timestamp)) } == true
@@ -140,6 +147,7 @@ final class AutomaticTrips {
                 try save()
             }
             lastFix = nil
+            relocation = RelocationCheck()
             speed = SpeedModeEstimate()
             mode = .unknown
             latestUpdate = time
@@ -176,7 +184,7 @@ final class AutomaticTrips {
         // Keep the motion classification and raw fix for a subsequent real departure.
         // An edge that fits within the resting accuracy envelope has no measured displacement.
         append(location, mode: sampleMode, to: current, step: atRest ? .newSegment : step, resumedAfterRest: resumed,
-               excludesPreviousDistance: atRest)
+               excludesPreviousDistance: atRest || trustChanged)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil

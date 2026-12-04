@@ -31,7 +31,7 @@ struct JournalRouteMap {
         options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
         let renderedMap = await JournalMapSnapshot(options: options).load()
         try Task.checkCancellation()
-        let canvas = CGRect(origin: .zero, size: size)
+        let canvas = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
         let snapshot = renderedMap.flatMap { map in
             (paths.flatMap { $0 } + stops).allSatisfy { canvas.contains(map.point(for: $0)) } ? map : nil
         }

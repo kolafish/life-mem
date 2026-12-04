@@ -604,6 +604,34 @@ struct RouteChecks {
         precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
         precondition(outliers.points.count == 6)
 
+        let early = automaticRecording(in: context, session: start, offset: 0, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .walking, true)])
+        let laterShard = automaticRecording(in: context, session: start, offset: 210, samples: [
+            (0, 45.001, .walking, false), (290, 0.002, .walking, true), (320, 0.003, .walking, false)])
+        try context.save()
+        let autoKey = RouteMemoryKey(owner: early.id, start: start.addingTimeInterval(180))
+        try autoKey.update(in: container) { memory, _ in memory.text = "合成自动记录留言" }
+        let autoRows = archive([early, laterShard]).days.flatMap(\.entries)
+        precondition(autoRows.contains { $0.kind == .fragment && $0.memoryKeys.contains(autoKey) })
+        precondition(autoRows.flatMap(\.segments).flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 0.01 })
+
+        let trips = AutomaticTrips(context: context)
+        let session = start.addingTimeInterval(8_000)
+        trips.sessionStart = session
+        trips.receiveMotion(.walking, since: session)
+        func send(_ seconds: TimeInterval, longitude: Double, accuracy: Double = 5, stationary: Bool = false) throws {
+            let time = session.addingTimeInterval(seconds)
+            let fix = location(longitude: longitude, at: time, accuracy: accuracy)
+            try trips.receive(fix, stationary: stationary, receivedAt: time)
+        }
+        try send(0, longitude: 0)
+        try send(110, longitude: 45, accuracy: 49)
+        try send(140, longitude: 45)
+        precondition(trips.route?.pointCount == 1)
+        try send(200, longitude: 0.001)
+        try send(230, longitude: 45, stationary: true)
+        precondition(trips.route?.isFinished == true && trips.route?.pointCount == 2)
+
         let stationaryFixes = route(0, [0, 60, 120, 180, 240].map { (Double($0), 0, .stationary, $0 == 0) })
         try context.save()
         for automatic in [true, false] {
@@ -1230,6 +1258,12 @@ struct RouteChecks {
                           accuracy: fix.horizontalAccuracy, mode: .walking, startsNewSegment: index == 0, startsRecordingRun: index == 0)
         }
         precondition(SegmentBuilder.automaticPoints(unstableOrigin).map(\.id) == [1, 2])
+        var verifiedRestart = unstableOrigin[0...1].map { point in
+            LocationPoint(id: point.id, timestamp: point.timestamp, coordinate: point.coordinate, accuracy: point.accuracy,
+                          mode: point.mode, startsNewSegment: true, startsRecordingRun: true)
+        }
+        verifiedRestart[1].excludesPreviousDistance = true
+        precondition(SegmentBuilder.automaticPoints(verifiedRestart).map(\.id) == [1])
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)

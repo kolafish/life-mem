@@ -428,7 +428,7 @@ struct JournalRoute {
             }
             if entry.kind == .fragment && entry.moves.isEmpty {
                 for segment in entry.segments {
-                    let point = segment.firstCoordinate
+                    guard let point = segment.coordinates.first else { continue }
                     pin(point, named(point), fallback: "记录点", kind: .observation, section: entry.journalKey)
                 }
                 continue

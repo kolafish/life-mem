@@ -135,7 +135,7 @@ struct FootprintSnapshot: View {
         guard !Task.isCancelled else { return nil }
         let canvas = CGRect(origin: .zero, size: size)
         let snapshot = renderedMap.flatMap { map in
-            (paths.flatMap(\.1) + stops).allSatisfy { canvas.contains(map.point(for: $0)) } ? map : nil
+            (paths.flatMap(\.1) + stops).allSatisfy { canvas.insetBy(dx: 4, dy: 4).contains(map.point(for: $0)) } ? map : nil
         }
         // Offline maps still show the route on a neutral background.
         let format = UIGraphicsImageRendererFormat()

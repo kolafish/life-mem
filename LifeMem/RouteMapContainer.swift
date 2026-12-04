@@ -68,8 +68,8 @@ struct RouteMapContainer: View {
                                     lineWidth: focused ? 4 : 3, lineCap: .round, lineJoin: .round,
                                     dash: segment.mode == .walking ? [5, 6] : []
                                 ))
-                        } else if segment.mode != .stationary || entry.kind == .fragment {
-                            Annotation("定位点", coordinate: RouteMapProjection.standard.coordinate(for: segment.startCoordinate)) {
+                        } else if let point = coordinates.first, segment.mode != .stationary || entry.kind == .fragment {
+                            Annotation("定位点", coordinate: RouteMapProjection.standard.coordinate(for: point)) {
                                 Circle().fill(segment.mode.mapColor).frame(width: 8, height: 8)
                             }
                             .annotationTitles(.hidden)

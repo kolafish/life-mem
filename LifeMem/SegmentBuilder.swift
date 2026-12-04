@@ -709,7 +709,8 @@ enum SegmentBuilder {
                             (0...LocationSampling.accuracyLimit).contains(candidate.accuracy) &&
                             candidate.fix.distance(from: point.fix) / candidate.timestamp.timeIntervalSince(point.timestamp) <= LocationSampling.speedLimit
                     } == true
-                    guard corroborated else { continue }
+                    let savedRestart = point.startsRecordingRun == true && point.excludesPreviousDistance
+                    guard corroborated || savedRestart else { continue }
                     if run.count == 1, runs.isEmpty { run.removeAll() }
                     if !automatic, !run.isEmpty {
                         runs.append(run)
