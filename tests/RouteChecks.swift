@@ -3879,6 +3879,19 @@ struct RouteChecks {
         func t(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
         let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = container.mainContext
+        let midnightRecorder = AutomaticTrips(context: ctx)
+        midnightRecorder.sessionStart = day.addingTimeInterval(-120)
+        for offset in [-90, -30, 30, 90] {
+            let instant = day.addingTimeInterval(Double(offset))
+            try midnightRecorder.receive(location(longitude: 0, at: instant), stationary: false, receivedAt: instant)
+        }
+        let midnightShards = try ctx.fetch(FetchDescriptor<RecordedRoute>())
+        precondition(midnightShards.count == 2)
+        let recorderDays = RouteReview(archive: midnightShards, visits: [], calendar: cal).days
+        precondition(recorderDays.count == 2 && recorderDays.allSatisfy { day in
+            let window = cal.dateInterval(of: .day, for: day.date)!
+            return RouteAnalytics.observedIntervals(DailySummary(day: day), during: window).reduce(0) { $0 + $1.duration } == 90
+        })
         for automatic in [false, true] {
             let midnightRoute = RecordedRoute(startedAt: day.addingTimeInterval(-90))
             ctx.insert(midnightRoute)

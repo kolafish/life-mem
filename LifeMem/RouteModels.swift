@@ -85,9 +85,14 @@ final class RecordedRoute {
             guard key.value == memory.key else { return nil }
             return TimelineGap(key: key, interval: DateInterval(start: start, end: end), endpointDistance: memory.gapDistance, isSaved: true)
         }
+        let confirmedPauses = Set(points.filter { $0.pauseVisitDecision == "confirmed" }.map(\.timestamp))
         let decisions = records.compactMap { record -> StayDecision? in
             guard let anchor = record.anchor, let value = record.stayDecision else { return nil }
-            return StayDecision(anchor: anchor, value: value, name: record.customName, previous: record.previous?.id)
+            let confirmedArrival = arrivalDecision == "confirmed" && record.previous != nil &&
+                record.previous?.id == previousAutomaticRouteID
+            let confirmedTime = value == "confirmed" && (confirmedArrival || confirmedPauses.contains(anchor.start))
+            return StayDecision(anchor: anchor, value: confirmedTime ? "confirmedTime" : value,
+                                name: record.customName, previous: record.previous?.id)
         }
         return (Set(records.filter(\.isAnnotated).map(\.key)), gaps, records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" }.compactMap(\.anchoredKey), decisions)
     }

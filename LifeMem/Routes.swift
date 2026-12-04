@@ -829,7 +829,10 @@ struct RouteReview {
                     }
                 }
             }
-            coverage.merge(TimelineGap.Span.coverageByDay(spans, calendar: calendar), uniquingKeysWith: +)
+            if let first = shards.first {
+                let sessionSpans = TimelineGap.Span.continuous(ordered[...], route: first.id)
+                coverage.merge(TimelineGap.Span.coverageByDay(sessionSpans, calendar: calendar), uniquingKeysWith: +)
+            }
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
             gaps.merge(sessionGaps, uniquingKeysWith: +)
