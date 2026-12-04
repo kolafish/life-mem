@@ -702,15 +702,15 @@ enum SegmentBuilder {
                     detached.fix.distance(from: $0.fix) <= stayRadius + detached.accuracy + $0.accuracy
                 }
                 let resumesAtOrigin = restoring.fix.distance(from: origin.fix) <= stayRadius + origin.accuracy + restoring.accuracy
-                // A sparse return ends this search even when the detached run was real.
-                // Only discard an ambiguous island if it carries no measured travel.
+                // Only skip over observations we've excluded. A retained run may
+                // itself contain another jump that needs to be examined.
                 if impossibleReturn || (stayedDetached && (supportedOrigin || resumesAtOrigin || returned == start + 1)) {
                     excluded.formUnion(fixes[start..<returned].map(\.id))
+                    originIndex = returned
+                    continue
                 }
-                originIndex = returned
-            } else {
-                originIndex = start
             }
+            originIndex = start
         }
         return excluded
     }

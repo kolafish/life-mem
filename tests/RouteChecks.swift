@@ -640,6 +640,18 @@ struct RouteChecks {
         precondition(isolatedRows.count == 1 && isolatedRows[0].memoryKeys.contains(isolatedKey))
         precondition((105...118).contains(isolatedRows[0].moves.reduce(0) { $0 + $1.distanceMeters }))
 
+        let nestedManual = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (40, 0.101, .walking, false),
+            (45, 45, .walking, false), (55, 45.001, .walking, false), (65, 0.1011, .walking, false),
+            (75, 0.1012, .walking, false), (200, 0.002, .walking, false), (230, 0.003, .walking, false)
+        ])
+        try context.save()
+        let numbered = nestedManual.points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp }
+        precondition(SegmentBuilder.geometryOutliers(numbered) == [numbered[3].id, numbered[4].id])
+        let mapped = archive([nestedManual]).days.flatMap(\.entries).flatMap(\.segments)
+        precondition(mapped.flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 1 })
+        precondition(!mapped.contains { $0.distanceMeters > 0 && $0.firstCoordinate.longitude > 1 })
+
         for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
             let restarted = insertRoute(context: context, start: start, samples: [
                 (0, wrongLongitude, .walking, true), (seconds, 0.002, .walking, true)])
