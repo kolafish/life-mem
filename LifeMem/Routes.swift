@@ -678,8 +678,7 @@ struct RouteReview {
             let spanEnds = Dictionary(uniqueKeysWithValues: sessionSpans.map { ($0.first.id, $0.last.timestamp) })
             var unsupportedGaps: Set<DateInterval> = []
             func keepGap(between before: LocationPoint<PersistentIdentifier>, and after: LocationPoint<PersistentIdentifier>,
-                         near center: CLLocation, accuracy: Double) {
-                let radius = max(ArrivalMotion.resumptionRadius, accuracy)
+                         near center: CLLocation, radius: CLLocationDistance) {
                 guard before.fix.distance(from: center) <= radius + before.accuracy,
                       after.fix.distance(from: center) <= radius + after.accuracy else { return }
                 unsupportedGaps.insert(DateInterval(start: before.timestamp, end: after.timestamp))
@@ -690,11 +689,12 @@ struct RouteReview {
                 let lower = visit.start.addingTimeInterval(-LocationSampling.maximumGap)
                 let upper = visit.end.addingTimeInterval(LocationSampling.maximumGap)
                 let center = visit.coordinate.location
+                let radius = visit.accuracy <= SegmentBuilder.stayRadius ? ArrivalMotion.resumptionRadius : SegmentBuilder.stayRadius
                 for (before, after) in outages {
                     let observedFrom = spanStarts[before.id] ?? before.timestamp
                     let observedUntil = spanEnds[after.id] ?? after.timestamp
                     if observedFrom <= upper && lower <= observedUntil {
-                        keepGap(between: before, and: after, near: center, accuracy: visit.accuracy)
+                        keepGap(between: before, and: after, near: center, radius: radius)
                     }
                 }
             }
@@ -730,8 +730,9 @@ struct RouteReview {
                 let latestObservation = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
                 let maximumEnd = min(evidenceCutoff ?? .distantFuture, latestObservation)
                 let center = site.location
+                let radius = max(ArrivalMotion.resumptionRadius, visit.horizontalAccuracy)
                 for (before, after) in outages where visit.arrivalDate! <= before.timestamp && (spanStarts[before.id] ?? before.timestamp) <= maximumEnd {
-                    keepGap(between: before, and: after, near: center, accuracy: visit.horizontalAccuracy)
+                    keepGap(between: before, and: after, near: center, radius: radius)
                 }
                 for (index, interval) in windows.enumerated() {
                     let id = index == 0 ? visit.persistentModelID : interval.id
