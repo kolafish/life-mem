@@ -87,10 +87,6 @@ struct LocationSampling {
         #endif
     }
 
-    static func impossibleJump(meters: CLLocationDistance, seconds: TimeInterval) -> Bool {
-        meters > 100_000 && seconds > 0 && meters > 400 * seconds
-    }
-
     let desiredAccuracy: CLLocationAccuracy
     let distanceFilter: CLLocationDistance
     let maximumAccuracy: CLLocationAccuracy
@@ -133,10 +129,8 @@ struct LocationSampling {
         guard let previous else { return .newSegment }
         let seconds = location.timestamp.timeIntervalSince(previous.timestamp)
         guard seconds > 0 else { return nil }
+        if seconds > Self.maximumGap { return .newSegment }
         let meters = location.distance(from: previous)
-        if seconds > Self.maximumGap {
-            return Self.impossibleJump(meters: meters, seconds: seconds) ? nil : .newSegment
-        }
         guard meters / seconds <= maximumTravelSpeed else { return nil }
         if mode == .stationary {
             if previousMode != .stationary { return .newSegment }

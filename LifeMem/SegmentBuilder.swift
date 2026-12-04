@@ -609,34 +609,11 @@ enum SegmentBuilder {
         return meters >= noise ? meters : 0
     }
 
-    // Require both impossible edges and a plausible return before hiding an old excursion.
-    // A genuine one-way relocation after an outage must survive archive reconstruction.
-    private static func excludingDetours<ID>(_ points: [LocationPoint<ID>]) -> [LocationPoint<ID>] {
-        var result: [LocationPoint<ID>] = []
-        var departure: Int?
-        for point in points {
-            if let previous = result.last,
-               LocationSampling.impossibleJump(meters: previous.coordinate.location.distance(from: point.coordinate.location),
-                                               seconds: point.timestamp.timeIntervalSince(previous.timestamp)) {
-                if let start = departure,
-                   point.timestamp.timeIntervalSince(result[start].timestamp) <= 3600,
-                   point.coordinate.location.distance(from: result[start].coordinate.location) <= 10_000 {
-                    result.removeSubrange((start + 1)..<result.endIndex)
-                    departure = nil
-                } else {
-                    departure = result.count - 1
-                }
-            }
-            result.append(point)
-        }
-        return result
-    }
-
     private static func cleanRuns<ID: Hashable>(_ points: [LocationPoint<ID>], automatic: Bool) -> [[LocationPoint<ID>]] {
         var runs: [[LocationPoint<ID>]] = []
         var run: [LocationPoint<ID>] = []
         var previousObserved: LocationPoint<ID>?
-        for point in excludingDetours(points.filter { CLLocationCoordinate2DIsValid($0.coordinate) && (0...LocationSampling.accuracyLimit).contains($0.accuracy) }) {
+        for point in points {
             if let previousObserved {
                 let changesStationary = (point.mode == .stationary) != (previousObserved.mode == .stationary)
                 // Early versions also used the drawing flag for changes to and from stationary.
@@ -649,6 +626,8 @@ enum SegmentBuilder {
                 }
             }
             previousObserved = point
+            guard CLLocationCoordinate2DIsValid(point.coordinate),
+                  (0...LocationSampling.accuracyLimit).contains(point.accuracy) else { continue }
             if let previous = run.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)
                 guard seconds > 0 else { continue }
