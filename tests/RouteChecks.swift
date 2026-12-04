@@ -1616,6 +1616,8 @@ struct RouteChecks {
         precondition(SegmentBuilder.reconciledVisit(early, points: outbound).end == early.end)
         let inbound = loop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
         precondition(SegmentBuilder.reconciledVisit(early, points: inbound).start == early.start)
+        let passing = Array(outbound.dropLast()) + [nearArrival(1_230, 100 / 111_320, .walking)]
+        precondition(SegmentBuilder.reconciledVisit(early, points: passing).end == arrival.addingTimeInterval(1_100))
         var broad = early
         broad.accuracy = 125
         let broadLoop: [(Int, Double)] = [(1_100, 0), (1_120, 70), (1_140, 140), (1_160, 170), (1_230, 0)]

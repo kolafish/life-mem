@@ -1145,13 +1145,15 @@ extension SegmentBuilder {
                     if offset > 0, distance > nearRadius + point.accuracy,
                        distance - originDistance > max(24, near.accuracy + point.accuracy) {
                         let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
-                        func awayFromObservedSite(_ sample: LocationPoint<ID>) -> Bool {
-                            sample.fix.distance(from: center) > nearRadius + sample.accuracy
-                        }
                         let tail = outward.dropFirst(index + offset + 1)
                         let afterCrossing = zip(tail, tail.dropFirst()).prefix { continuous($0, $1) }.map(\.1)
-                        let afterLeaving = awayFromObservedSite(point) ? afterCrossing[...] : afterCrossing.drop(while: { !awayFromObservedSite($0) })
-                        let returned = afterLeaving.contains { !awayFromObservedSite($0) }
+                        let returned = afterCrossing.contains { sample in
+                            // The crossing has already established that the route left the site.
+                            // Check for a return to the site itself without counting its outer edge.
+                            let inner = stayRadius + max(visit.accuracy, sample.accuracy)
+                            let radius = min(inner, nearRadius + sample.accuracy)
+                            return sample.fix.distance(from: center) <= radius
+                        }
                         if !returned { crossings.append((near.timestamp, close)) }
                         break
                     }
