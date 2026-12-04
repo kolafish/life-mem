@@ -149,7 +149,7 @@ struct JournalEdition: Codable, Equatable {
             let starts = Set(keyedRows.map(\.startedAt) + (savedStart(key).map { [max(day.date, $0)] } ?? []))
             let possible = missing.filter { interval in
                 (starts.contains(interval.start) || keys.count == 1 && missing.count == 1) &&
-                    related.contains { $0.semanticAnchor.kind == interval.kind }
+                    related.contains { $0.semanticAnchor.kind == interval.kind || $0.sourceAnchors.contains { $0.kind == interval.kind } }
             }
             let sameOrigin = possible.filter { option in
                 guard let origin = option.coordinate else { return false }
@@ -179,7 +179,7 @@ struct JournalEdition: Codable, Equatable {
             if let selectedIntervals {
                 let parts = day.entries.flatMap(\.journalParts)
                 if selectedIntervals.contains(where: { anchor in
-                    !parts.contains { $0.semanticAnchor == anchor }
+                    !parts.contains { $0.semanticAnchor == anchor || ($0.isLocationlessMemory && $0.matchesJournalAnchor(anchor)) }
                 }) {
                     let former = archive.day(day.date)
                     if selected.isSubset(of: former.journalKeys),
@@ -233,6 +233,7 @@ extension RouteReviewDay {
     /// Keep the unselected portions in the source so they continue to bound shared notes and photos.
     fileprivate func splittingEntries(at intervals: Set<MemoryAnchor>) -> Self {
         func split(_ row: RouteReviewEntry) -> [RouteReviewEntry] {
+            if row.isLocationlessMemory { return [row] }
             let selections = intervals.filter(row.matchesJournalAnchor)
             let cuts = Set(selections.flatMap { [$0.start, $0.end] }.filter { row.startedAt < $0 && $0 < row.endedAt })
             let instants = Set(selections.filter { $0.start == $0.end && row.startedAt < row.endedAt }.map(\.start))

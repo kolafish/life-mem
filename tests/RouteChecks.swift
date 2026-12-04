@@ -604,6 +604,18 @@ struct RouteChecks {
         precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
         precondition(outliers.points.count == 6)
 
+        let restarted = insertRoute(context: context, start: start, samples: [
+            (0, 45, .walking, true), (60, 0.002, .walking, true)])
+        let trusted = restarted.points.max { $0.timestamp < $1.timestamp }!
+        trusted.startsRecordingRun = true
+        trusted.excludesPreviousDistance = true
+        try context.save()
+        let oldOrigin = RouteMemoryKey(owner: restarted.id, start: start)
+        try oldOrigin.update(in: container) { memory, _ in memory.text = "起点留言" }
+        let recovered = archive([restarted]).days.flatMap(\.entries)
+        precondition(recovered.flatMap(\.segments).flatMap(\.coordinates).map(\.longitude) == [0.002])
+        precondition(recovered.contains { $0.isLocationlessMemory && $0.memoryKeys.contains(oldOrigin) })
+
         let early = automaticRecording(in: context, session: start, offset: 0, samples: [
             (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .walking, true)])
         let laterShard = automaticRecording(in: context, session: start, offset: 210, samples: [
@@ -614,6 +626,32 @@ struct RouteChecks {
         let autoRows = archive([early, laterShard]).days.flatMap(\.entries)
         precondition(autoRows.contains { $0.kind == .fragment && $0.memoryKeys.contains(autoKey) })
         precondition(autoRows.flatMap(\.segments).flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 0.01 })
+
+        let calendar = Calendar.current
+        let archiveMidnight = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start)!)
+        let overnightStart = archiveMidnight.addingTimeInterval(-450)
+        let before = automaticRecording(in: context, session: overnightStart, offset: 0, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .stationary, true), (420, 45, .stationary, false)])
+        let after = automaticRecording(in: context, session: overnightStart, offset: 450, samples: [
+            (0, 45, .stationary, false), (330, 45, .stationary, false), (550, 0.002, .walking, true), (580, 0.003, .walking, false)])
+        try context.save()
+        let overnightKey = RouteMemoryKey(owner: before.id, start: overnightStart.addingTimeInterval(180))
+        try overnightKey.update(in: container) { memory, context in
+            memory.text = "跨午夜留言"
+            let photo = try memory.attachment(for: "次日合成照片", in: context)
+            photo.taken = archiveMidnight.addingTimeInterval(120)
+            photo.setVoice(audio: Data([3, 2, 1]), duration: 2, transcript: "次日语音")
+        }
+        let overnight = archive([before, after])
+        for day in overnight.days {
+            let interval = MemoryAnchor(start: max(day.date, overnightStart.addingTimeInterval(180)),
+                                        end: min(calendar.dateInterval(of: .day, for: day.date)!.end, overnightStart.addingTimeInterval(780)),
+                                        kind: .stay, coordinate: StoredCoordinate(.init(latitude: 0, longitude: 45)), source: before.id)
+            let edition = JournalEdition(selected: [overnightKey.value], selectedIntervals: [interval])
+            let kept = edition.project(day).entries
+            precondition(kept.count == 1 && kept[0].isLocationlessMemory && kept[0].memoryKeys.contains(overnightKey))
+        }
+        precondition(overnight.days(forShard: after).first?.entries.contains { $0.memoryKeys.contains(overnightKey) } == true)
 
         let trips = AutomaticTrips(context: context)
         let session = start.addingTimeInterval(8_000)

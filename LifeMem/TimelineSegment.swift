@@ -51,6 +51,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var sourceAnchors: [MemoryAnchor] = []
     var additionalMemoryKeys: [RouteMemoryKey] = []
     var memoryKeys: [RouteMemoryKey] { [memoryKey].compactMap { $0 } + additionalMemoryKeys }
+    var isLocationlessMemory: Bool { kind == .fragment && memoryKey != nil && segments.allSatisfy { $0.coordinates.isEmpty } }
 
     func displaying(_ key: RouteMemoryKey) -> Self {
         var copy = self

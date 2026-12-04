@@ -111,8 +111,9 @@ final class AutomaticTrips {
         let time = incoming?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
         if let incoming, !LocationSampling.acceptsSource(incoming) { return }
-        let reportedMode = motionActivity.flatMap { $0.since <= time ? $0.mode : nil }
-        let accuracy = LocationSampling(mode: stationary ? .stationary : reportedMode ?? mode).maximumAccuracy
+        let afterGap = lastFix.map { time.timeIntervalSince($0.timestamp) > LocationSampling.maximumGap } == true
+        let reportedMode = motionActivity.flatMap { $0.since <= time && $0.mode != .unknown ? $0.mode : nil }
+        let accuracy = LocationSampling(mode: stationary ? .stationary : reportedMode ?? (afterGap ? .unknown : mode)).maximumAccuracy
         var location: CLLocation?
         var trustChanged = false
         if let incoming, CLLocationCoordinate2DIsValid(incoming.coordinate),
@@ -156,7 +157,7 @@ final class AutomaticTrips {
         guard let location, CLLocationCoordinate2DIsValid(location.coordinate),
               (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy),
               time > (latestUpdate ?? .distantPast) else { return }
-        if let lastFix, time.timeIntervalSince(lastFix.timestamp) > LocationSampling.maximumGap {
+        if afterGap {
             mode = .unknown
             speed = SpeedModeEstimate()
             departureProbe = nil

@@ -641,22 +641,29 @@ enum SegmentBuilder {
         return meters >= noise ? meters : 0
     }
 
-    static func impossibleRoundTripPoints<ID>(_ points: [LocationPoint<ID>]) -> Set<ID> {
-        var excluded: Set<ID> = []
-        func impossible(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
-            let time = b.timestamp.timeIntervalSince(a.timestamp)
-            return time > 0 && a.fix.distance(from: b.fix) / time > LocationSampling.discontinuousSpeedLimit
-        }
+    private static func impossibleTransition<ID>(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
+        let time = b.timestamp.timeIntervalSince(a.timestamp)
+        return time > 0 && a.fix.distance(from: b.fix) / time > LocationSampling.discontinuousSpeedLimit
+    }
+
+    static func isolatedFirstPoint<ID>(_ points: [LocationPoint<ID>]) -> LocationPoint<ID>? {
+        guard points.count >= 2, points[1].startsRecordingRun == true, points[1].excludesPreviousDistance,
+              impossibleTransition(points[0], points[1]) else { return nil }
+        return points.first
+    }
+
+    static func geometryOutliers<ID>(_ points: [LocationPoint<ID>]) -> Set<ID> {
+        var excluded = Set(isolatedFirstPoint(points).map { [$0.id] } ?? [])
         var start = 1
         while start < points.count {
             let origin = points[start - 1]
-            guard impossible(origin, points[start]) else { start += 1; continue }
+            guard impossibleTransition(origin, points[start]) else { start += 1; continue }
             // A brief out-and-back with impossible transitions on both sides supplies
             // evidence against the entire island without penalizing one-way transfers.
             var index = start + 1
             while index < points.count, points[index].timestamp.timeIntervalSince(origin.timestamp) <= minimumPausedVisitDuration {
                 let point = points[index]
-                if point.fix.distance(from: origin.fix) <= 150, impossible(points[index - 1], point) {
+                if point.fix.distance(from: origin.fix) <= 150, impossibleTransition(points[index - 1], point) {
                     excluded.formUnion(points[start..<index].map(\.id))
                     break
                 }
@@ -675,10 +682,12 @@ enum SegmentBuilder {
     }
 
     private static func cleanRuns<ID: Hashable>(_ points: [LocationPoint<ID>], automatic: Bool) -> [[LocationPoint<ID>]] {
+        let isolatedSeed = isolatedFirstPoint(points)?.id
         var runs: [[LocationPoint<ID>]] = []
         var run: [LocationPoint<ID>] = []
         var previousObserved: LocationPoint<ID>?
         for (index, point) in points.enumerated() {
+            if isolatedSeed == point.id { continue }
             if let previousObserved {
                 let changesStationary = (point.mode == .stationary) != (previousObserved.mode == .stationary)
                 // Early versions also used the drawing flag for changes to and from stationary.
