@@ -19,11 +19,33 @@ struct MapPlaceSuggestion: Codable {
         var cityContext: String?
         var shortCityContext: String?
         var detailed: String?
+        var areasOfInterest: [String] = []
     }
 
     private struct RankedNames: Codable {
         let label: String?
         let choices: [String]
+
+        init(label: String?, choices: [String]) {
+            self.label = label
+            self.choices = choices
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            choices = try values.decode([String].self, forKey: .choices)
+            // Older caches omitted the label when only nearby choices were saved.
+            label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
+                : choices.first.map(MapPlaceSuggestion.nearbyLabel)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(label, forKey: .label)
+            try values.encode(choices, forKey: .choices)
+        }
+
+        private enum CodingKeys: String, CodingKey { case label, choices }
     }
 
     static let landmarkRadius: CLLocationDistance = 200
@@ -69,10 +91,14 @@ struct MapPlaceSuggestion: Codable {
             return name
         }
         let street = localName(address.street) ?? localName(address.formattedStreet, formatted: true) ?? localName(address.district)
+        var areaNames = Set<String>()
+        let areas = address.areasOfInterest.compactMap { localName($0) }.filter { areaNames.insert($0).inserted }
+        let area = areas.count == 1 ? areas.first : nil
         let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
-        let label = (trustedPoint ?? street ?? landmarks.first?.name ?? fallback).map(nearbyLabel)
+        let place = trustedPoint ?? street ?? landmarks.first?.name ?? area
+        let label = (place ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
-        let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } +
+        let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
         var result = Self(pointOfInterestNames: [], streetOrArea: nil, district: nil, city: nil)
@@ -97,10 +123,7 @@ struct MapPlaceSuggestion: Codable {
     }
 
     var displayName: String? {
-        if let rankedNames {
-            // Older caches sometimes saved nearby choices without a default label.
-            return rankedNames.label ?? rankedNames.choices.first.map(Self.nearbyLabel)
-        }
+        if let rankedNames { return rankedNames.label }
         if let poi = pointOfInterestNames.first { return "\(poi)附近" }
         return candidates.first
     }
@@ -113,7 +136,7 @@ final class PlaceResolver {
     private static let prefetchPreference = "prefetchPlaceNames"
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
-    private static let mainlandLookupVersion = 2
+    private static let mainlandLookupVersion = 3
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -428,6 +451,7 @@ final class PlaceResolver {
     ) async throws -> LookupResponse {
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         let request = MKLocalPointsOfInterestRequest(center: coordinate, radius: MapPlaceSuggestion.landmarkRadius)
+        request.pointOfInterestFilter = .includingAll
         let items: [MKMapItem]
         var lookupError: Error?
         do {
@@ -497,7 +521,8 @@ final class PlaceResolver {
                 city: item.addressRepresentations?.cityName,
                 cityContext: item.addressRepresentations?.cityWithContext,
                 shortCityContext: item.addressRepresentations?.cityWithContext(.short),
-                detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name
+                detailed: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true) ?? item.address?.fullAddress ?? item.name,
+                areasOfInterest: item.placemark.areasOfInterest ?? []
             )
         } else {
             guard let place = try await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
@@ -506,7 +531,8 @@ final class PlaceResolver {
                 district: place.subLocality,
                 city: place.locality,
                 cityContext: [place.locality, place.administrativeArea].compactMap { $0 }.joined(separator: ", "),
-                detailed: [place.postalAddress?.street, place.name].compactMap { $0 }.first { !$0.isEmpty }
+                detailed: [place.postalAddress?.street, place.name].compactMap { $0 }.first { !$0.isEmpty },
+                areasOfInterest: place.areasOfInterest ?? []
             )
         }
     }
