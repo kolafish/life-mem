@@ -2925,6 +2925,36 @@ struct RouteChecks {
                           accuracy: 5, mode: .unknown, startsNewSegment: i == 0, startsRecordingRun: i == 0)
         }
         precondition(!SegmentBuilder.group(sortedPoints: unknown, inferModes: true).contains { $0.mode == .cycling })
+        func fix(_ seconds: Int, _ meters: Double, _ mode: TravelMode = .unknown, restart: Bool = false) -> LocationPoint<Int> {
+            LocationPoint(id: seconds, timestamp: start.addingTimeInterval(Double(seconds)),
+                          coordinate: .init(latitude: 0, longitude: meters / 111_319.5), accuracy: 3,
+                          mode: mode, startsNewSegment: restart, startsRecordingRun: restart)
+        }
+        let sparse = SegmentBuilder.group(sortedPoints: [fix(0, 0), fix(40, 160)], inferModes: true)
+        precondition(sparse.map(\.mode) == [.unknown] && abs(sparse[0].distanceMeters - 160) < 1)
+        let approach = [fix(0, 0), fix(10, 40), fix(20, 80), fix(25, 100)]
+        let fasterEdge = SegmentBuilder.group(sortedPoints: approach, inferModes: true, trailingStayPoint: fix(35, 190, .stationary))
+        precondition(fasterEdge.map(\.mode) == [.unknown, .automotive])
+        precondition(abs(fasterEdge[0].distanceMeters - 100) < 1 && abs(fasterEdge[1].distanceMeters - 90) < 1)
+        let steadyEdge = SegmentBuilder.group(sortedPoints: approach, inferModes: true, trailingStayPoint: fix(35, 140, .stationary))
+        precondition(steadyEdge.map(\.mode) == [.unknown, .cycling] && abs(steadyEdge[1].distanceMeters - 40) < 1)
+        let endpoints = [fix(0, 0, .stationary), fix(20, 80, .stationary)]
+        let firstStop = SegmentBuilder.StayEvidence(id: 1001, start: start.addingTimeInterval(-600), end: start,
+                                                    coordinate: endpoints[0].coordinate, inferred: false)
+        let nextStop = SegmentBuilder.StayEvidence(id: 1002, start: endpoints[1].timestamp, end: start.addingTimeInterval(620),
+                                                   coordinate: endpoints[1].coordinate, inferred: false)
+        let between = SegmentBuilder.segment(cleaned: endpoints, visits: [firstStop, nextStop], events: [],
+                                             keepsShortStay: { _ in false }, ignore: { _, _ in false })
+        guard between.count == 3, case let .move(link) = between[1] else { preconditionFailure("Missing measured edge") }
+        let linkModes = SegmentBuilder.group(sortedPoints: link, inferModes: true)
+        precondition(linkModes.map(\.mode) == [.unknown] && abs(linkModes[0].distanceMeters - 80) < 1)
+        let interrupted = [fix(0, 0, .walking), fix(10, 10, .walking), fix(20, 30, .walking),
+                           fix(390, 30, .walking, restart: true), fix(410, 60, .walking), fix(420, 80, .walking)]
+        let visit = SegmentBuilder.StayEvidence(id: 1000, start: interrupted[1].timestamp, end: interrupted[4].timestamp,
+                                                coordinate: interrupted[2].coordinate, inferred: false)
+        let retained = SegmentBuilder.segment(cleaned: interrupted, visits: [visit], events: [],
+                                              keepsShortStay: { _ in false }, ignore: { _, _ in false })
+        precondition(retained.contains { if case .stay = $0 { return true }; return false })
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)

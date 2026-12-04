@@ -147,6 +147,7 @@ struct LocationSampling {
 }
 
 struct SpeedModeEstimate {
+    static let maximumObservationInterval: TimeInterval = 15
     static let minimumCyclingDuration: TimeInterval = 30
     private var candidate: TravelMode?
     private var firstObservation = Date.distantPast
@@ -182,7 +183,7 @@ struct SpeedModeEstimate {
 
         let interval = location.timestamp.timeIntervalSince(lastObservation)
         lastObservation = location.timestamp
-        guard candidate == next, interval > 0, interval <= 15 else {
+        guard candidate == next, interval > 0, interval <= Self.maximumObservationInterval else {
             candidate = next
             firstObservation = location.timestamp
             return nil
