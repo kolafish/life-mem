@@ -3311,11 +3311,32 @@ struct RouteChecks {
         precondition(written.count == 2 && written.contains { ($0["longitude"] as? Double) == -0.00003 })
         let offline = PlaceResolver(file: drifted, defaults: defaults) { _, _ in .init(nil) }
         precondition(offline.cached(near: edge)?.displayName == "合成图书馆附近")
+        let overlap = directory.appending(path: "overlapping-suggestions.json")
+        let overlappingLegacy = """
+        [
+          {"latitude":0,"longitude":0.000065,"rankingVersion":2,"suggestion":{"pointOfInterestNames":["合成图书馆"]}},
+          {"latitude":0,"longitude":0.000258,"rankingVersion":2,"suggestion":{"pointOfInterestNames":["邻近公园"]}}
+        ]
+        """
+        try Data(overlappingLegacy.utf8).write(to: overlap)
+        let park = CLLocationCoordinate2D(latitude: 0, longitude: 0.000255)
+        let refreshOverlap = PlaceResolver(file: overlap, defaults: defaults, minimumInterval: .zero) { _, _ in
+            .init(MapPlaceSuggestion(pointOfInterestNames: ["合成图书馆"], streetOrArea: nil, district: nil, city: nil))
+        }
+        precondition(refreshOverlap.cached(near: park)?.displayName == "邻近公园附近")
+        _ = await refreshOverlap.resolve(near: place, automatic: false)
+        let reopenedOverlap = PlaceResolver(file: overlap, defaults: defaults) { _, _ in .init(nil) }
+        precondition(reopenedOverlap.cached(near: park)?.displayName == "邻近公园附近")
 
         let directions = MapPlaceSuggestion.ranked(points: [], address: .init(formattedStreet: "合成支路 (商场旁)", detailed: "合成支路（商场对面）"))
         precondition(directions.displayName == "合成支路附近" && directions.candidates.contains("合成支路"))
         let detailed = MapPlaceSuggestion.ranked(points: [], address: .init(detailed: "合成路（从东入口步行50米）"))
         precondition(detailed.displayName == "合成路附近" && detailed.candidates == ["合成路附近", "合成路"])
+        let oldRanked = try JSONDecoder().decode(MapPlaceSuggestion.self,
+            from: Data(#"{"pointOfInterestNames":[],"rankedNames":{"label":"合成路附近","choices":["合成路附近","合成路（从东入口步行50米）"]}}"#.utf8))
+        precondition(oldRanked.candidates == detailed.candidates)
+        let store = MapPlaceSuggestion.ranked(points: [], address: .init(detailed: "合成书店（步行街店）"))
+        precondition(store.candidates.contains("合成书店（步行街店）"))
         let oldSuggestion = try JSONDecoder().decode(MapPlaceSuggestion.self,
             from: Data(#"{"pointOfInterestNames":[],"streetOrArea":"合成路（商场旁）"}"#.utf8))
         precondition(oldSuggestion.displayName == "合成路附近" && oldSuggestion.candidates == ["合成路附近"])
