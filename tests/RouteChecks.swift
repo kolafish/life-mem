@@ -3879,6 +3879,27 @@ struct RouteChecks {
         func t(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
         let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = container.mainContext
+        for automatic in [false, true] {
+            let midnightRoute = RecordedRoute(startedAt: day.addingTimeInterval(-90))
+            ctx.insert(midnightRoute)
+            midnightRoute.isAutomatic = automatic
+            for (i, mode) in [TravelMode.walking, .walking, .stationary, .stationary, .walking].enumerated() {
+                let date = midnightRoute.startedAt.addingTimeInterval(Double(i * 60))
+                let fix = location(longitude: 0, at: date)
+                ctx.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: [0, 2, 4].contains(i),
+                                      startsRecordingRun: i == 0, route: midnightRoute))
+                midnightRoute.pointCount += 1
+            }
+            try ctx.save()
+            let days = RouteReview(archive: [midnightRoute], visits: [], calendar: cal).days
+            precondition(days.count == 2)
+            for projected in days {
+                let sensor = DailySummary(day: projected)
+                let interval = cal.dateInterval(of: .day, for: projected.date)!
+                let seconds = RouteAnalytics.observedIntervals(sensor, during: interval).reduce(0) { $0 + $1.duration }
+                precondition(seconds == (projected.date == day ? 150 : 90))
+            }
+        }
         let route = RecordedRoute(startedAt: start)
         route.isAutomatic = true
         route.automaticSessionStart = start
@@ -3896,6 +3917,12 @@ struct RouteChecks {
         }
         let candidate = project([]).days.flatMap(\.entries).compactMap(\.stay).first!
         precondition(!candidate.continuesFromPreviousDay(day))
+        let existingSystem = try RecordedVisit.receive(arrival: t(2400), departure: t(3600), coordinate: .init(latitude: 0, longitude: 0),
+                                                      accuracy: 10, receivedAt: t(7400), sessionStart: start, in: ctx)!
+        try ctx.save()
+        let named = project([existingSystem]).days.flatMap(\.stays).first!
+        try VisitCorrection.apply(named, name: "只改地点", in: ctx)
+        precondition(analytics([existingSystem]).confirmedAdditionalDuration == 0)
         try VisitCorrection.apply(candidate, name: "测试地点", in: ctx)
         let before = analytics([])
         let system = try RecordedVisit.receive(arrival: t(2400), departure: t(3600), coordinate: .init(latitude: 0, longitude: 0),

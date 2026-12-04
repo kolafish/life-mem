@@ -103,6 +103,19 @@ struct TimelineGap: Identifiable, Sendable {
         let first: LocationPoint<PersistentIdentifier>
         let last: LocationPoint<PersistentIdentifier>
 
+        static func coverageByDay(_ spans: [Self], calendar: Calendar) -> [Date: [DateInterval]] {
+            var days: [Date: [DateInterval]] = [:]
+            for span in spans {
+                var start = span.first.timestamp
+                while start < span.last.timestamp, let day = calendar.dateInterval(of: .day, for: start) {
+                    let end = min(day.end, span.last.timestamp)
+                    days[day.start, default: []].append(DateInterval(start: start, end: end))
+                    start = end
+                }
+            }
+            return days
+        }
+
         static func continuous(_ points: ArraySlice<LocationPoint<PersistentIdentifier>>, route: UUID) -> [Self] {
             guard var first = points.first, let last = points.last else { return [] }
             var result: [Self] = []
@@ -217,6 +230,7 @@ struct RouteReviewDay: Identifiable {
         var adjacentEdges: [PhotoEdge] = []
     }
     var photoContext = PhotoContext()
+    var gpsCoverage: [DateInterval] = []
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
     var gapRows: [Int: [TimelineGap]] {
@@ -503,9 +517,10 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var isCandidate: Bool? = nil
     let visitID: PersistentIdentifier
     var decisionAnchor: MemoryAnchor?
+    var explicitlyConfirmedTime: Bool?
     var confirmedInterval: DateInterval? {
         guard isCandidate != true else { return nil }
-        if let anchor = decisionAnchor {
+        if let anchor = decisionAnchor, explicitlyConfirmedTime == true || isInferred == true {
             let start = max(anchor.start, startedAt), end = min(anchor.end, endedAt)
             return start < end ? DateInterval(start: start, end: end) : nil
         }

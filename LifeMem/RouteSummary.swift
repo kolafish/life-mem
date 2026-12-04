@@ -21,7 +21,7 @@ struct DailySummary: Codable, Sendable {
         date = day.date
         movement = day.movementIntervals
         stays = day.stays
-        sensorIntervals = day.entries.flatMap { entry in
+        sensorIntervals = day.gpsCoverage + day.entries.flatMap { entry in
             entry.stay?.sensorCoverage ?? entry.segments.flatMap(\.sensorIntervals)
         }
     }

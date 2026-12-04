@@ -66,6 +66,7 @@ final class RecordedRoute {
     }
 
     struct StayDecision {
+        var confirmsVisit: Bool { value == "confirmed" || value == "confirmedTime" }
         let anchor: MemoryAnchor
         let value: String
         let name: String?
@@ -233,7 +234,8 @@ enum VisitCorrection {
             context.insert(record)
         }
         record.anchor = anchor
-        record.stayDecision = decision
+        let confirmsTime = stay.isCandidate == true || existing?.stayDecision == "confirmedTime"
+        record.stayDecision = decision == "confirmed" && confirmsTime ? "confirmedTime" : decision
         record.customName = name
     }
 
