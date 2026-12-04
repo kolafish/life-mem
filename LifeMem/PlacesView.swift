@@ -7,15 +7,24 @@ struct PlacesView: View {
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var placeSearch = ""
+    @State private var namingTarget: PlaceNamingTarget?
+    @State private var ranking = RouteAnalytics.PlaceRanking.visits
     @State private var showsOverview = false
 
     var body: some View {
-        if review.places.isEmpty {
+        if review.places.isEmpty && placeNames.snapshot.uncategorizedPlaces.isEmpty {
             ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("停留后可查看历次到访。"))
         } else {
             let suggestions = PlaceSuggestions.candidates(in: review.places, calendar: calendar, category: placeNames.category(for:))
             let query = placeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = review.places.sorted { $0.visits.count > $1.visits.count }.filter { place in
+            let totals = Dictionary(uniqueKeysWithValues: review.places.map { place in
+                (place.id, place.visits.reduce(0) { $0 + ($1.observedSpans?.reduce(0) { $0 + $1.duration } ?? $1.endedAt.timeIntervalSince($1.startedAt)) })
+            })
+            let matches = review.places.sorted {
+                if ranking == .visits, $0.visits.count != $1.visits.count { return $0.visits.count > $1.visits.count }
+                let lhs = totals[$0.id, default: 0], rhs = totals[$1.id, default: 0]
+                return lhs != rhs ? lhs > rhs : $0.mostRecentVisit.startedAt > $1.mostRecentVisit.startedAt
+            }.filter { place in
                 if query.isEmpty { return true }
                 let labels: [String?] = place.visitName.map { [$0] } ?? [
                     placeNames.name(for: place.coordinate),
@@ -23,6 +32,9 @@ struct PlacesView: View {
                     placeResolver.cached(near: place.coordinate)?.displayName
                 ]
                 return labels.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+            }
+            let aliases = placeNames.snapshot.uncategorizedPlaces.filter { point in
+                query.isEmpty || placeNames.name(for: point.coordinate)?.localizedStandardContains(query) == true
             }
             List {
                 overview(matches, suggestions: suggestions, interactive: false)
@@ -38,7 +50,23 @@ struct PlacesView: View {
                     }
                     .listRowInsets(EdgeInsets())
 
-                if matches.isEmpty { ContentUnavailableView.search(text: query) }
+                if matches.isEmpty && aliases.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
+                if !aliases.isEmpty {
+                    Section("已命名地点待分类") {
+                        ForEach(aliases, id: \.self) { point in
+                            if let name = placeNames.name(for: point.coordinate) {
+                                let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
+                                let hint = placeResolver.cached(near: point.coordinate)?.displayName
+                                Button {
+                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
+                                } label: {
+                                    ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
+                }
                 if query.isEmpty, !suggestions.isEmpty {
                     Section("常用地点建议") {
                         ForEach(suggestions) { item in
@@ -56,9 +84,14 @@ struct PlacesView: View {
                     }
                 }
                 Section {
+                    if matches.count > 1 {
+                        Picker("地点排序", selection: $ranking) {
+                            ForEach(RouteAnalytics.PlaceRanking.allCases) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                    }
                     ForEach(matches) { place in
                         let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
-                        let visitCount = "\(place.visits.count) 次到访"
+                        let visitCount = "\(place.visits.count) 次到访 · " + routeDuration(totals[place.id, default: 0])
                         let lastVisit = "最近 \(place.mostRecentVisit.startedAt.formatted(.dateTime.year().month().day().hour().minute()))"
                         NavigationLink {
                             RoutePlaceReviewView(place: place, days: review.days)
@@ -78,6 +111,10 @@ struct PlacesView: View {
             }
             .listStyle(.insetGrouped)
             .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
+            .sheet(item: $namingTarget) { target in
+                PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
+                                category: placeNames.category(for: target.coordinate))
+            }
             .navigationDestination(isPresented: $showsOverview) {
                 overview(matches, suggestions: suggestions, interactive: true)
                     .navigationTitle("地点地图")

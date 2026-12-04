@@ -971,6 +971,13 @@ struct RouteChecks {
         let dwell = SegmentBuilder.ongoingStay(approach, arrival: arrival, until: nil, site: site, accuracy: 10)
         precondition(dwell?.start == approach[1].timestamp && dwell?.end == approach[2].timestamp)
         precondition(SegmentBuilder.ongoingStay(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10) == nil)
+        let daysAtRest = (0...12).map { nearArrival($0 * 21600, 0, .stationary) }
+        precondition(SegmentBuilder.ongoingStay(daysAtRest, arrival: arrival, until: nil, site: site, accuracy: 5)?.end ==
+                     arrival.addingTimeInterval(ArrivalMotion.maximumResumption))
+        precondition(PlaceCategory.suggestion(for: "家") == .home)
+        precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
+        precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
+        precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
