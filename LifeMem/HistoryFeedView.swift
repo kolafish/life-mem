@@ -81,7 +81,7 @@ private struct HistoryFeedView: View {
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
 
-    private enum Shortcut: Hashable { case places, report }
+    private enum Shortcut: Hashable { case places, report, day(Date), candidate(Date) }
 
     var body: some View {
         let days = index.days
@@ -165,8 +165,8 @@ private struct HistoryFeedView: View {
                                     } else { dayLink(date, day: nil, workouts: workoutLabels[date]) }
                                     HStack {
                                         journalButton(for: date, days: days)
-                                        if let day = days[date], let first = day.candidateEntries.first {
-                                            NavigationLink("查看待确认") { RouteDayReviewView(day: day, focus: first.id) }
+                                        if let day = days[date], !day.candidateEntries.isEmpty {
+                                            Button("查看待确认") { shortcut = .candidate(date) }
                                         }
                                     }
                                     .font(.subheadline).buttonStyle(.borderless)
@@ -194,6 +194,13 @@ private struct HistoryFeedView: View {
         }
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
+            case .day(let date):
+                if let day = days[date] { RouteDayReviewView(day: day) }
+                else { WorkoutOnlyDay(date: date) }
+            case .candidate(let date):
+                if let day = days[date], let first = day.candidateEntries.first {
+                    RouteDayReviewView(day: day, focus: first.id)
+                }
             case .places: PlacesView(review: review).navigationTitle("地点")
             case .report: AnalyticsView(summary: summary, review: review)
             }
@@ -209,10 +216,7 @@ private struct HistoryFeedView: View {
     }
 
     private func dayLink(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
-        NavigationLink {
-            if let day { RouteDayReviewView(day: day) }
-            else { WorkoutOnlyDay(date: date) }
-        } label: {
+        Button { shortcut = .day(date) } label: {
             if let day {
                 VStack(alignment: .leading, spacing: 4) {
                     HistoryDayCard(day: day, cache: photoCache,

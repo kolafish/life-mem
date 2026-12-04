@@ -33,6 +33,9 @@ struct PlacesView: View {
                 ]
                 return labels.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
             }
+            let aliases = placeNames.snapshot.uncategorizedPlaces.filter { point in
+                query.isEmpty || placeNames.name(for: point.coordinate)?.localizedStandardContains(query) == true
+            }
             List {
                 overview(matches, suggestions: suggestions, interactive: false)
                     .frame(height: 210)
@@ -47,12 +50,19 @@ struct PlacesView: View {
                     }
                     .listRowInsets(EdgeInsets())
 
-                if matches.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
-                if query.isEmpty && !placeNames.snapshot.uncategorizedPlaces.isEmpty {
-                    DisclosureGroup("已命名地点待分类") {
-                        ForEach(placeNames.snapshot.uncategorizedPlaces, id: \.self) { point in
+                if matches.isEmpty && aliases.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
+                if !aliases.isEmpty {
+                    Section("已命名地点待分类") {
+                        ForEach(aliases, id: \.self) { point in
                             if let name = placeNames.name(for: point.coordinate) {
-                                Button(name) { namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate) }
+                                let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
+                                let hint = placeResolver.cached(near: point.coordinate)?.displayName
+                                Button {
+                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
+                                } label: {
+                                    ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
+                                }
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     }

@@ -628,6 +628,17 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(named, in: app))
     }
 
+    func testPendingStopShortcutReturnsDirectlyToHistory() {
+        let app = launch(fixture: "paused-visit")
+        app.tabBars.buttons["回顾"].tap()
+        let shortcut = app.buttons["查看待确认"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 8))
+        shortcut.tap()
+        XCTAssertTrue(revealTimelineControl(app.buttons["确认到访"], in: app))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+    }
+
     func testConfirmPossibleStopFromReview() {
         let app = launch(fixture: "paused-visit")
         app.tabBars.buttons["回顾"].tap()

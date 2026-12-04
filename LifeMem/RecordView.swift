@@ -96,7 +96,7 @@ struct RecordView: View {
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 10) {
                                     if !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly }) {
-                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stays.count) 处停留")
+                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
                                             .font(.subheadline.weight(.medium)).monospacedDigit()
                                             .accessibilityIdentifier("today-metrics")
                                     }
