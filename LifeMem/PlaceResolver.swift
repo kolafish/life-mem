@@ -25,6 +25,27 @@ struct MapPlaceSuggestion: Codable {
     private struct RankedNames: Codable {
         let label: String?
         let choices: [String]
+
+        init(label: String?, choices: [String]) {
+            self.label = label
+            self.choices = choices
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            choices = try values.decode([String].self, forKey: .choices)
+            // Older caches omitted the label when only nearby choices were saved.
+            label = values.contains(.label) ? try values.decodeIfPresent(String.self, forKey: .label)
+                : choices.first.map(MapPlaceSuggestion.nearbyLabel)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(label, forKey: .label)
+            try values.encode(choices, forKey: .choices)
+        }
+
+        private enum CodingKeys: String, CodingKey { case label, choices }
     }
 
     static let landmarkRadius: CLLocationDistance = 200
@@ -102,10 +123,7 @@ struct MapPlaceSuggestion: Codable {
     }
 
     var displayName: String? {
-        if let rankedNames {
-            // Older caches sometimes saved nearby choices without a default label.
-            return rankedNames.label ?? rankedNames.choices.first.map(Self.nearbyLabel)
-        }
+        if let rankedNames { return rankedNames.label }
         if let poi = pointOfInterestNames.first { return "\(poi)附近" }
         return candidates.first
     }
