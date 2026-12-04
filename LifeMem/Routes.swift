@@ -1899,10 +1899,23 @@ actor AutomaticArchiveReader {
             let upper = range.end.addingTimeInterval(ArrivalMotion.maximumResumption)
             let fixes = try context.fetch(FetchDescriptor<RoutePoint>(predicate: #Predicate { lower <= $0.timestamp && $0.timestamp <= upper }))
             var owners = Set(fixes.compactMap { $0.route?.id })
+            if case .day = scope, fixes.isEmpty {
+                var earlier = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.timestamp < lower },
+                                                          sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+                var later = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.timestamp > upper },
+                                                        sortBy: [SortDescriptor(\.timestamp)])
+                earlier.fetchLimit = 1
+                later.fetchLimit = 1
+                if let from = try context.fetch(earlier).first?.route, let to = try context.fetch(later).first?.route,
+                   from.isAutomatic == true, to.isAutomatic == true, from.automaticSessionStart == to.automaticSessionStart {
+                    owners.insert(from.id)
+                    owners.insert(to.id)
+                }
+            }
             let past = Date.distantPast
+            let future = Date.distantFuture
             let saved = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
-                (lower <= ($0.gapStart ?? past) && ($0.gapStart ?? past) <= upper) ||
-                (lower <= ($0.gapEnd ?? past) && ($0.gapEnd ?? past) <= upper)
+                ($0.gapStart ?? future) <= upper && ($0.gapEnd ?? past) > lower
             }))
             for gap in saved {
                 if let owner = gap.owner?.id { owners.insert(owner) }

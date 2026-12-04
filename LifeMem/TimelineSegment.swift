@@ -230,10 +230,12 @@ struct TimelineGap: Identifiable, Sendable {
         for gap in gaps.values.sorted(by: {
             $0.interval.start == $1.interval.start ? $0.key.value < $1.key.value : $0.interval.start < $1.interval.start
         }) {
-            let startDay = calendar.startOfDay(for: gap.interval.start)
-            let endDay = calendar.startOfDay(for: gap.interval.end)
-            days[startDay, default: []].append(gap)
-            if startDay != endDay && gap.interval.end > endDay { days[endDay, default: []].append(gap) }
+            var day = calendar.startOfDay(for: gap.interval.start)
+            while day < gap.interval.end {
+                days[day, default: []].append(gap)
+                guard let next = calendar.dateInterval(of: .day, for: day)?.end, next > day else { break }
+                day = next
+            }
         }
         return days
     }

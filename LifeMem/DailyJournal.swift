@@ -7,7 +7,16 @@ enum JournalArchive {
 private struct JournalArchiveKey: EnvironmentKey {
     static let defaultValue = JournalArchive.ready(nil)
 }
+private struct ArchiveFailureKey: EnvironmentKey {
+    static var defaultValue: (() -> Void)? { nil }
+}
+
 extension EnvironmentValues {
+    var retryFailedArchive: (() -> Void)? {
+        get { self[ArchiveFailureKey.self] }
+        set { self[ArchiveFailureKey.self] = newValue }
+    }
+
     var journalArchive: JournalArchive {
         get { self[JournalArchiveKey.self] }
         set { self[JournalArchiveKey.self] = newValue }
@@ -39,6 +48,7 @@ struct JournalPresentation: View {
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @Environment(\.journalArchive) private var archive
+    @Environment(\.retryFailedArchive) private var retryFailedArchive
     @Environment(\.currentRouteReview) private var localReview
 
     private struct Snapshot { let day: RouteReviewDay?; let review: RouteReview? }
@@ -52,7 +62,14 @@ struct JournalPresentation: View {
                     ContentUnavailableView("今天的日记还是空白", systemImage: "book",
                                            description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
                 }
+            } else if let retryFailedArchive {
+                ContentUnavailableView {
+                    Label("暂时无法读取日记", systemImage: "exclamationmark.circle")
+                } actions: { Button("重试", action: retryFailedArchive) }
             } else { ProgressView("正在读取日记") }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if opened != nil, let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
         }
         .onAppear { capture() }
         .onChange(of: ready) { capture() }

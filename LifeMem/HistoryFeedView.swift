@@ -2,6 +2,23 @@ import Photos
 import SwiftData
 import SwiftUI
 
+struct ArchiveRetryBanner: View {
+    let retry: () -> Void
+
+    var body: some View {
+        Button(action: retry) {
+            Label("记录暂未更新，点此重试", systemImage: "arrow.clockwise")
+                .font(.footnote.weight(.medium))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, RouteStyle.pageMargin)
+        }
+        .buttonStyle(.plain)
+        .background(.regularMaterial)
+        .accessibilityIdentifier("retry-archive")
+    }
+}
+
 struct RouteHistoryView: View {
     let review: RouteReview?
     let summary: RouteSummary?
@@ -30,10 +47,8 @@ struct RouteHistoryView: View {
                 } actions: { Button("重试", action: retry) }
             } else { ProgressView() }
         }
-        .safeAreaInset(edge: .top) {
-            if archiveFailed && review != nil {
-                Button("回顾更新失败，点此重试", action: retry).padding(6)
-            }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if archiveFailed && review != nil { ArchiveRetryBanner(retry: retry) }
         }
         .task(id: review?.id) { index = review.map(HistoryIndex.init) }
         .sheet(item: $journal) { sheet in

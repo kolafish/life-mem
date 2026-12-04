@@ -204,6 +204,9 @@ private struct RootView: View {
 
         }
         .environment(\.archiveRequest, archiveRequest)
+        .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? {
+            archiveLoader.submit(archiveRequest, in: modelContext.container)
+        } : nil)
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, currentStays.filter { !$0.isSystemOnly })

@@ -184,8 +184,14 @@ struct RouteMapContainer: View {
     private func stayMarker(_ group: StayMarkers, name: String?) -> some View {
         let category = group.stays.first?.visitName == nil ? placeNames.category(for: group.coordinate) : nil
         let isSelected = group.stays.contains { $0.id == selected?.stay?.id }
-        let detail = group.stays[0].isCandidate == true ? "可能停留" :
-            (group.stays.count == 1 ? routeDuration(group.stays[0].duration) : "\(group.stays.count) 次停留")
+        let stay = group.stays[0]
+        let detail: String
+        if group.stays.count > 1 { detail = "\(group.stays.count) 次停留" }
+        else if stay.isCandidate == true { detail = "可能停留" }
+        else if stay.duration == 0 && stay.endedAt > stay.startedAt { detail = "缺少连续定位" }
+        else if stay.duration < 60 && stay.endedAt.timeIntervalSince(stay.startedAt) >= 60 {
+            detail = "已观测 " + routeDuration(stay.duration)
+        } else { detail = routeDuration(stay.duration) }
         return Group {
             if group.stays.count == 1 || openMap != nil {
                 Button {

@@ -594,7 +594,9 @@ struct RouteChecks {
             let projected = archive([stationaryFixes])
             let date = projected.days[0].date
             let report = RouteAnalytics(review: projected, range: date...date, calendar: .current, now: start.addingTimeInterval(3600), category: { _ in nil })
-            precondition(report.sensorDuration == 240)
+            precondition(report.sensorDuration == 240 && report.trackedDuration == 240)
+            precondition(report.time.first { $0.use == .observed }?.seconds == 240)
+            precondition(report.time.first { $0.use == .untracked }?.seconds == report.elapsedDuration - 240)
         }
         let a = route(300, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
         try context.save()
@@ -987,6 +989,20 @@ struct RouteChecks {
         guard case .failed? = failure else { preconditionFailure("Storage failures must allow retry") }
         let after = try await reader.load(.init(calendar: calendar, routes: remaining), visits: [], scope: .all, in: store)
         precondition(after.days.count == 1 && after.days[0].date == calendar.startOfDay(for: start))
+
+        let farDate = calendar.date(byAdding: .day, value: 7, to: start)!
+        let far = insertRoute(context: writer, start: farDate,
+                              samples: [(0, 0.03, .walking, true), (60, 0.031, .walking, false)])
+        far.isAutomatic = true
+        far.automaticSessionStart = first.automaticSessionStart
+        try writer.save()
+        let middle = calendar.date(byAdding: .day, value: 3, to: start)!
+        let gapRevision = RouteReviewRevision(calendar: calendar, routes: [far, first])
+        let gapOnly = try await AutomaticArchiveReader().load(gapRevision, visits: [], scope: .day(middle), in: store)
+        precondition(gapOnly.days.count == 1 && gapOnly.days[0].entries.isEmpty && gapOnly.days[0].gaps.count == 1)
+        writer.delete(far)
+        try writer.save()
+
         func systemVisit(at date: Date) throws -> RecordedVisit {
             let end = date.addingTimeInterval(900)
             return try RecordedVisit.receive(arrival: date, departure: end, coordinate: .init(latitude: 0, longitude: 0.1),
@@ -4081,6 +4097,16 @@ struct RouteChecks {
         precondition(day.entries.count == 2 && gap.interval.duration == 3540)
         precondition((200...230).contains(gap.endpointDistance ?? 0))
         precondition(day.movingDuration == 120 && day.stays.isEmpty)
+        let calendar = Calendar.current
+        let firstDay = calendar.startOfDay(for: start)
+        let dayAfter = calendar.date(byAdding: .day, value: 1, to: firstDay)!
+        let third = calendar.date(byAdding: .day, value: 2, to: firstDay)!
+        let exactFourth = calendar.date(byAdding: .day, value: 3, to: firstDay)!
+        let multiDay = TimelineGap(key: gap.key, interval: .init(start: start, end: exactFourth), endpointDistance: nil, isSaved: true)
+        let across = TimelineGap.byDay(spans: [], stays: [], saved: [multiDay], calendar: calendar)
+        precondition(Set(across.keys) == [firstDay, dayAfter, third])
+        precondition(across.values.flatMap { $0 }.allSatisfy { $0.key == gap.key && $0.interval == multiDay.interval })
+
         let overlapping = insertRoute(context: context, start: start.addingTimeInterval(10),
                                       samples: [(0, 0, .walking, true), (15, 0.0003, .walking, false)])
         try context.save()
