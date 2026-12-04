@@ -68,8 +68,8 @@ struct RouteMapContainer: View {
                                     lineWidth: focused ? 4 : 3, lineCap: .round, lineJoin: .round,
                                     dash: segment.mode == .walking ? [5, 6] : []
                                 ))
-                        } else if segment.mode != .stationary || entry.kind == .fragment {
-                            Annotation("定位点", coordinate: RouteMapProjection.standard.coordinate(for: segment.startCoordinate)) {
+                        } else if let point = coordinates.first, segment.mode != .stationary || entry.kind == .fragment {
+                            Annotation("定位点", coordinate: RouteMapProjection.standard.coordinate(for: point)) {
                                 Circle().fill(segment.mode.mapColor).frame(width: 8, height: 8)
                             }
                             .annotationTitles(.hidden)
@@ -267,25 +267,12 @@ struct RouteMapContainer: View {
     }
 
     private func camera(fitting coordinates: [CLLocationCoordinate2D], padding: Double) -> MapCameraPosition {
-        guard let firstCoordinate = coordinates.first else { return .automatic }
-        let first = RouteMapProjection.standard.coordinate(for: firstCoordinate)
-        var south = first.latitude
-        var north = first.latitude
-        var west = 0.0
-        var east = 0.0
-        for coordinate in coordinates.dropFirst() {
-            let point = RouteMapProjection.standard.coordinate(for: coordinate)
-            south = min(south, point.latitude)
-            north = max(north, point.latitude)
-            let offset = (point.longitude - first.longitude + 540).truncatingRemainder(dividingBy: 360) - 180
-            west = min(west, offset)
-            east = max(east, offset)
-        }
-        let longitude = (first.longitude + (west + east) / 2 + 540).truncatingRemainder(dividingBy: 360) - 180
+        let projected = coordinates.map(RouteMapProjection.standard.coordinate(for:))
+        guard let bounds = RouteMapBounds(projected) else { return .automatic }
         return .region(MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: (north + south) / 2, longitude: longitude),
-            span: MKCoordinateSpan(latitudeDelta: min(180, max(0.004, (north - south) * padding)),
-                                   longitudeDelta: min(360, max(0.004, (east - west) * padding)))
+            center: bounds.region.center,
+            span: MKCoordinateSpan(latitudeDelta: min(180, max(0.004, bounds.region.span.latitudeDelta * padding)),
+                                   longitudeDelta: min(360, max(0.004, bounds.region.span.longitudeDelta * padding)))
         ))
     }
 

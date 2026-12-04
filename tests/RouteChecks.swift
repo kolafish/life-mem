@@ -587,6 +587,94 @@ struct RouteChecks {
         func archive(_ routes: [RecordedRoute], _ visits: [RecordedVisit] = []) -> RouteReview {
             RouteReview(archive: routes, visits: visits, calendar: .current)
         }
+        let outliers = insertRoute(context: context, start: start, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false),
+            (180, 45, .walking, true), (210, 45.001, .walking, false),
+            (500, 0.002, .walking, true), (530, 0.003, .walking, false)])
+        for point in outliers.points { point.startsRecordingRun = point.startsNewSegment }
+        try context.save()
+        let oldKey = RouteMemoryKey(owner: outliers.id, start: start.addingTimeInterval(180))
+        try oldKey.update(in: container) { memory, context in
+            memory.text = "旧路径留言"
+            _ = try memory.attachment(for: "旧路径照片", in: context)
+        }
+        let retained = archive([outliers]).days.flatMap(\.entries)
+        let memoryOnly = retained.first { $0.memoryKeys.contains(oldKey) }
+        precondition(memoryOnly?.kind == .fragment && memoryOnly?.moves.isEmpty == true)
+        precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
+        precondition(outliers.points.count == 6)
+
+        for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
+            let restarted = insertRoute(context: context, start: start, samples: [
+                (0, wrongLongitude, .walking, true), (seconds, 0.002, .walking, true)])
+            let trusted = restarted.points.max { $0.timestamp < $1.timestamp }!
+            trusted.startsRecordingRun = true
+            trusted.excludesPreviousDistance = true
+            try context.save()
+            let oldOrigin = RouteMemoryKey(owner: restarted.id, start: start)
+            try oldOrigin.update(in: container) { memory, _ in memory.text = "起点留言" }
+            let recovered = archive([restarted]).days.flatMap(\.entries)
+            precondition(recovered.flatMap(\.segments).flatMap(\.coordinates).map(\.longitude) == [0.002])
+            precondition(recovered.contains { $0.isLocationlessMemory && $0.memoryKeys.contains(oldOrigin) })
+        }
+
+        let early = automaticRecording(in: context, session: start, offset: 0, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .walking, true)])
+        let laterShard = automaticRecording(in: context, session: start, offset: 210, samples: [
+            (0, 45.001, .walking, false), (290, 0.002, .walking, true), (320, 0.003, .walking, false)])
+        try context.save()
+        let autoKey = RouteMemoryKey(owner: early.id, start: start.addingTimeInterval(180))
+        try autoKey.update(in: container) { memory, _ in memory.text = "合成自动记录留言" }
+        let autoRows = archive([early, laterShard]).days.flatMap(\.entries)
+        precondition(autoRows.contains { $0.kind == .fragment && $0.memoryKeys.contains(autoKey) })
+        precondition(autoRows.flatMap(\.segments).flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 0.01 })
+
+        let calendar = Calendar.current
+        let archiveMidnight = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start)!)
+        let overnightStart = archiveMidnight.addingTimeInterval(-450)
+        let before = automaticRecording(in: context, session: overnightStart, offset: 0, samples: [
+            (0, 0, .walking, true), (30, 0.001, .walking, false), (180, 45, .stationary, true), (210, 45, .stationary, false)])
+        let after = automaticRecording(in: context, session: overnightStart, offset: 450, samples: [
+            (300, 45, .stationary, false), (330, 45, .stationary, false), (550, 0.002, .walking, true), (580, 0.003, .walking, false)])
+        try context.save()
+        let overnightKey = RouteMemoryKey(owner: before.id, start: overnightStart.addingTimeInterval(210))
+        try overnightKey.update(in: container) { memory, context in
+            memory.text = "跨午夜留言"
+            let photo = try memory.attachment(for: "次日合成照片", in: context)
+            photo.taken = archiveMidnight.addingTimeInterval(120)
+            photo.setVoice(audio: Data([3, 2, 1]), duration: 2, transcript: "次日语音")
+        }
+        let overnight = archive([before, after])
+        for day in overnight.days {
+            let interval = MemoryAnchor(start: max(day.date, overnightStart.addingTimeInterval(210)),
+                                        end: min(calendar.dateInterval(of: .day, for: day.date)!.end, overnightStart.addingTimeInterval(750)),
+                                        kind: .stay, coordinate: StoredCoordinate(.init(latitude: 0, longitude: 45)), source: before.id)
+            let edition = JournalEdition(selected: [overnightKey.value], selectedIntervals: [interval])
+            let picked = edition.project(day)
+            let kept = picked.entries
+            precondition(kept.count == 1 && kept[0].isLocationlessMemory && kept[0].memoryKeys.contains(overnightKey))
+            let placement = JournalMediaPlacement(day: edition.source(for: day), picked: picked, calendar: calendar)
+            precondition(placement.includes(kept[0].memoryKeys[0], entry: kept[0], taken: archiveMidnight.addingTimeInterval(120)))
+        }
+        precondition(overnight.days(forShard: after).first?.entries.contains { $0.memoryKeys.contains(overnightKey) } == true)
+
+        let trips = AutomaticTrips(context: context)
+        let session = start.addingTimeInterval(8_000)
+        trips.sessionStart = session
+        trips.receiveMotion(.walking, since: session)
+        func send(_ seconds: TimeInterval, longitude: Double, accuracy: Double = 5, stationary: Bool = false) throws {
+            let time = session.addingTimeInterval(seconds)
+            let fix = location(longitude: longitude, at: time, accuracy: accuracy)
+            try trips.receive(fix, stationary: stationary, receivedAt: time)
+        }
+        try send(0, longitude: 0)
+        try send(110, longitude: 45, accuracy: 49)
+        try send(140, longitude: 45)
+        precondition(trips.route?.pointCount == 1)
+        try send(200, longitude: 0.001)
+        try send(230, longitude: 45, stationary: true)
+        precondition(trips.route?.isFinished == true && trips.route?.pointCount == 2)
+
         let stationaryFixes = route(0, [0, 60, 120, 180, 240].map { (Double($0), 0, .stationary, $0 == 0) })
         try context.save()
         for automatic in [true, false] {
@@ -1311,6 +1399,36 @@ struct RouteChecks {
         precondition(driving.assess(afterGap, after: first, mode: .automotive)?.startsNewSegment == true)
         precondition(driving.assess(afterGap, after: nil, mode: .automotive)?.distance == 0)
         precondition(driving.assess(location(longitude: 0, at: start, accuracy: 51), after: nil, mode: .automotive) == nil)
+        let impossibleResume = location(longitude: 45, at: start.addingTimeInterval(120))
+        let laterTravel = location(longitude: 45, at: start.addingTimeInterval(18_000))
+        precondition(driving.assess(impossibleResume, after: first, mode: .automotive) == nil)
+        precondition(driving.assess(laterTravel, after: first, mode: .automotive)?.startsNewSegment == true)
+        let samples = [first, impossibleResume, afterGap, laterTravel].enumerated().map { index, fix in
+            LocationPoint(id: index, timestamp: fix.timestamp.addingTimeInterval(index == 2 ? 1 : 0),
+                          coordinate: fix.coordinate, accuracy: fix.horizontalAccuracy,
+                          mode: .automotive, startsNewSegment: true, startsRecordingRun: true)
+        }
+        precondition(SegmentBuilder.automaticPoints(samples).map(\.id) == [0, 2, 3])
+        precondition(SegmentBuilder.build(samples).flatMap { $0 }.flatMap(\.points).map(\.id) == [0, 2, 3])
+        let local = location(longitude: 0.0001, at: start.addingTimeInterval(150))
+        let initial = location(longitude: 45, at: start.addingTimeInterval(90))
+        let subsequent = location(longitude: 0.0003, at: start.addingTimeInterval(180))
+        var trust = RelocationCheck()
+        precondition(trust.resumes(at: impossibleResume, after: first) == nil)
+        precondition(trust.resumes(at: local, after: first) == false)
+        precondition(trust.resumes(at: local, after: initial) == nil)
+        precondition(trust.resumes(at: subsequent, after: initial) == true)
+        let unstableOrigin = [initial, local, subsequent].enumerated().map { index, fix in
+            LocationPoint(id: index, timestamp: fix.timestamp, coordinate: fix.coordinate,
+                          accuracy: fix.horizontalAccuracy, mode: .walking, startsNewSegment: index == 0, startsRecordingRun: index == 0)
+        }
+        precondition(SegmentBuilder.automaticPoints(unstableOrigin).map(\.id) == [1, 2])
+        var verifiedRestart = unstableOrigin[0...1].map { point in
+            LocationPoint(id: point.id, timestamp: point.timestamp, coordinate: point.coordinate, accuracy: point.accuracy,
+                          mode: point.mode, startsNewSegment: true, startsRecordingRun: true)
+        }
+        verifiedRestart[1].excludesPreviousDistance = true
+        precondition(SegmentBuilder.automaticPoints(verifiedRestart).map(\.id) == [1])
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)
@@ -1977,6 +2095,16 @@ struct RouteChecks {
         let invalid = projection.coordinate(for: .init(latitude: .nan, longitude: 116.3))
         precondition(invalid.latitude.isNaN && invalid.longitude == 116.3)
 
+        let acrossDateLine = [179.9, -179.8, 179.95].map { CLLocationCoordinate2D(latitude: 0, longitude: $0) }
+        let bounds = RouteMapBounds(acrossDateLine)!
+        precondition(abs(bounds.region.span.longitudeDelta - 0.3) < 1e-6)
+        let rect = bounds.snapshotRect(size: .init(width: 420, height: 190), padding: 1.25)
+        for point in acrossDateLine {
+            let p = bounds.point(for: point)
+            precondition((rect.minX...rect.maxX).contains(p.x) && (rect.minY...rect.maxY).contains(p.y))
+        }
+        let broad = RouteMapBounds([-50.0, 120, -120].map { .init(latitude: 0, longitude: $0) })!
+        precondition(broad.region.span.longitudeDelta == 190)
         let missingCoverage = RouteMapProjection(coverageURL: nil)
         let unchanged = missingCoverage.coordinate(for: haikou)
         precondition(unchanged.latitude == haikou.latitude && unchanged.longitude == haikou.longitude)

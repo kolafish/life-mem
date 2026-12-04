@@ -78,6 +78,11 @@ struct LocationSampling {
     static let maximumGap: TimeInterval = 90
     static let accuracyLimit: CLLocationAccuracy = 50
     static let speedLimit: CLLocationSpeed = 200 / 3.6
+    static let discontinuousSpeedLimit: CLLocationSpeed = 350
+
+    static func maximumPlausibleSpeed(after seconds: TimeInterval) -> CLLocationSpeed {
+        seconds > maximumGap ? discontinuousSpeedLimit : speedLimit
+    }
 
     // Keep simulator fixtures usable while excluding Xcode-injected fixes on a physical phone.
     static func acceptsSource(_ fix: CLLocation) -> Bool {
@@ -130,8 +135,10 @@ struct LocationSampling {
         guard let previous else { return .newSegment }
         let seconds = location.timestamp.timeIntervalSince(previous.timestamp)
         guard seconds > 0 else { return nil }
-        if seconds > Self.maximumGap { return .newSegment }
         let meters = location.distance(from: previous)
+        if seconds > Self.maximumGap {
+            return meters / seconds <= Self.discontinuousSpeedLimit ? .newSegment : nil
+        }
         guard meters / seconds <= maximumTravelSpeed else { return nil }
         if mode == .stationary {
             if previousMode != .stationary { return .newSegment }
@@ -190,6 +197,31 @@ struct SpeedModeEstimate {
             return nil
         }
         return location.timestamp.timeIntervalSince(firstObservation) >= minimumDuration ? next : nil
+    }
+}
+
+struct RelocationCheck {
+    private var pending: CLLocation?
+
+    /// True begins a fresh run at a second corroborating fix; nil rejects an isolated jump.
+    mutating func resumes(at fix: CLLocation, after previous: CLLocation?) -> Bool? {
+        guard let previous else { pending = nil; return false }
+        let elapsed = fix.timestamp.timeIntervalSince(previous.timestamp)
+        guard elapsed > 0 else { return nil }
+        let limit = LocationSampling.maximumPlausibleSpeed(after: elapsed)
+        if fix.distance(from: previous) / elapsed <= limit {
+            pending = nil
+            return false
+        }
+        guard let probe = pending else { pending = fix; return nil }
+        let interval = fix.timestamp.timeIntervalSince(probe.timestamp)
+        guard (1...LocationSampling.maximumGap).contains(interval),
+              fix.distance(from: probe) / interval <= LocationSampling.speedLimit else {
+            pending = fix
+            return nil
+        }
+        pending = nil
+        return true
     }
 }
 

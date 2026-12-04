@@ -20,15 +20,20 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
     let startCoordinate: CLLocationCoordinate2D
     var distanceMeters: CLLocationDistance
     fileprivate var samples: [TrackSample]
+    fileprivate var isMemoryOnly = false
 
     var movementStartedAt: Date { samples[0].timestamp }
     var endedAt: Date { samples[samples.count - 1].timestamp }
     var firstCoordinate: CLLocationCoordinate2D { samples[0].coordinate }
     var lastCoordinate: CLLocationCoordinate2D { samples[samples.count - 1].coordinate }
-    var coordinates: [CLLocationCoordinate2D] { mode == .stationary ? [startCoordinate] : samples.map(\.coordinate) }
+    var coordinates: [CLLocationCoordinate2D] {
+        if isMemoryOnly { return [] }
+        return mode == .stationary ? [startCoordinate] : samples.map(\.coordinate)
+    }
 
     var sensorIntervals: [DateInterval] {
-        zip(samples, samples.dropFirst()).compactMap { previous, next in
+        guard !isMemoryOnly else { return [] }
+        return zip(samples, samples.dropFirst()).compactMap { previous, next in
             let elapsed = next.timestamp.timeIntervalSince(previous.timestamp)
             guard elapsed > 0, elapsed <= LocationSampling.maximumGap else { return nil }
             return DateInterval(start: previous.timestamp, end: next.timestamp)
@@ -36,7 +41,7 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
     }
 
     func coordinate(at time: Date) -> CLLocationCoordinate2D? {
-        guard movementStartedAt <= time, time <= endedAt else { return nil }
+        guard !isMemoryOnly, movementStartedAt <= time, time <= endedAt else { return nil }
         var low = 0, high = samples.count - 1
         while low < high {
             let mid = (low + high) / 2
@@ -95,7 +100,7 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
         let containsStart = first.timestamp <= startedAt && startedAt <= last.timestamp
         return Self(id: id, mode: mode, startedAt: containsStart ? startedAt : first.timestamp,
                     startCoordinate: containsStart ? startCoordinate : first.coordinate,
-                    distanceMeters: samples.reduce(0) { $0 + $1.distanceFromPrevious }, samples: samples)
+                    distanceMeters: samples.reduce(0) { $0 + $1.distanceFromPrevious }, samples: samples, isMemoryOnly: isMemoryOnly)
     }
 }
 
@@ -637,11 +642,57 @@ enum SegmentBuilder {
         return meters >= noise ? meters : 0
     }
 
+    private static func impossibleTransition<ID>(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>) -> Bool {
+        let time = b.timestamp.timeIntervalSince(a.timestamp)
+        return time > 0 && a.fix.distance(from: b.fix) / time > LocationSampling.discontinuousSpeedLimit
+    }
+
+    static func isolatedFirstPoint<ID>(_ points: [LocationPoint<ID>]) -> LocationPoint<ID>? {
+        guard points.count >= 2, points[1].startsRecordingRun == true, points[1].excludesPreviousDistance else { return nil }
+        let first = points[0], restart = points[1]
+        let seconds = restart.timestamp.timeIntervalSince(first.timestamp)
+        guard seconds > 0, restart.fix.distance(from: first.fix) / seconds > LocationSampling.maximumPlausibleSpeed(after: seconds) else {
+            return nil
+        }
+        return first
+    }
+
+    static func geometryOutliers<ID>(_ points: [LocationPoint<ID>]) -> Set<ID> {
+        var excluded = Set(isolatedFirstPoint(points).map { [$0.id] } ?? [])
+        var start = 1
+        while start < points.count {
+            let origin = points[start - 1]
+            guard impossibleTransition(origin, points[start]) else { start += 1; continue }
+            // A brief out-and-back with impossible transitions on both sides supplies
+            // evidence against the entire island without penalizing one-way transfers.
+            var index = start + 1
+            while index < points.count, points[index].timestamp.timeIntervalSince(origin.timestamp) <= minimumPausedVisitDuration {
+                let point = points[index]
+                if point.fix.distance(from: origin.fix) <= 150, impossibleTransition(points[index - 1], point) {
+                    excluded.formUnion(points[start..<index].map(\.id))
+                    break
+                }
+                index += 1
+            }
+            start += 1
+        }
+        return excluded
+    }
+
+    static func memoryOnly<ID>(_ points: ArraySlice<LocationPoint<ID>>) -> ActivitySegment<ID> {
+        let first = points[points.startIndex]
+        return .init(id: first.id, mode: .unknown, startedAt: first.timestamp, startCoordinate: first.coordinate,
+                     distanceMeters: 0, samples: points.map { .init(timestamp: $0.timestamp, coordinate: $0.coordinate, distanceFromPrevious: 0) },
+                     isMemoryOnly: true)
+    }
+
     private static func cleanRuns<ID: Hashable>(_ points: [LocationPoint<ID>], automatic: Bool) -> [[LocationPoint<ID>]] {
+        let isolatedSeed = isolatedFirstPoint(points)?.id
         var runs: [[LocationPoint<ID>]] = []
         var run: [LocationPoint<ID>] = []
         var previousObserved: LocationPoint<ID>?
-        for point in points {
+        for (index, point) in points.enumerated() {
+            if isolatedSeed == point.id { continue }
             if let previousObserved {
                 let changesStationary = (point.mode == .stationary) != (previousObserved.mode == .stationary)
                 // Early versions also used the drawing flag for changes to and from stationary.
@@ -656,15 +707,35 @@ enum SegmentBuilder {
             previousObserved = point
             guard CLLocationCoordinate2DIsValid(point.coordinate),
                   (0...LocationSampling.accuracyLimit).contains(point.accuracy) else { continue }
-            if let previous = run.last {
+            var accepted = point
+            if let previous = run.last ?? runs.last?.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)
                 guard seconds > 0 else { continue }
-                if seconds <= LocationSampling.maximumGap,
-                   point.coordinate.location.distance(from: previous.coordinate.location) / seconds > LocationSampling.speedLimit {
-                    continue
+                let maximumSpeed = LocationSampling.maximumPlausibleSpeed(after: seconds)
+                if (!run.isEmpty || seconds > LocationSampling.maximumGap),
+                   point.fix.distance(from: previous.fix) / seconds > maximumSpeed {
+                    // Retain a coherent historic run and its attachments, even when the
+                    // transfer to its first point is uncertain. It begins without an edge.
+                    let next = points.dropFirst(index + 1).first
+                    let corroborated = next.map { candidate in
+                        candidate.continuesObservation(after: point) &&
+                            (0...LocationSampling.accuracyLimit).contains(candidate.accuracy) &&
+                            candidate.fix.distance(from: point.fix) / candidate.timestamp.timeIntervalSince(point.timestamp) <= LocationSampling.speedLimit
+                    } == true
+                    let savedRestart = point.startsRecordingRun == true && point.excludesPreviousDistance
+                    guard corroborated || savedRestart else { continue }
+                    if run.count == 1, runs.isEmpty { run.removeAll() }
+                    if !automatic, !run.isEmpty {
+                        runs.append(run)
+                        run = []
+                    }
+                    accepted = LocationPoint(id: point.id, timestamp: point.timestamp, coordinate: point.coordinate,
+                                             accuracy: point.accuracy, mode: point.mode, startsNewSegment: true,
+                                             startsRecordingRun: true, resumedAfterStationaryPause: point.resumedAfterStationaryPause,
+                                             excludesPreviousDistance: point.excludesPreviousDistance)
                 }
             }
-            run.append(point)
+            run.append(accepted)
         }
         if !run.isEmpty { runs.append(run) }
         return runs

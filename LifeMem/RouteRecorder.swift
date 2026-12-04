@@ -42,6 +42,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private let liveLocations: LiveLocations
     private var recordingStartedAt: Date?
     private var lastPoint: (location: CLLocation, mode: TravelMode)?
+    private var relocation = RelocationCheck()
+    private var lastTrustedFix: CLLocation?
     private var sensorMode: TravelMode = .unknown
     private var speedEstimate = SpeedModeEstimate()
     private var recordingID = UUID()
@@ -347,8 +349,13 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         let latestAllowed = Date().addingTimeInterval(5)
         for location in locations where location.timestamp >= recordingStartedAt && location.timestamp <= latestAllowed {
             guard LocationSampling.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
-                  (0...LocationSampling.accuracyLimit).contains(location.horizontalAccuracy) else { continue }
-            if let lastPoint, location.timestamp <= lastPoint.location.timestamp { continue }
+                  (0...LocationSampling(mode: sensorMode == .unknown ? mode : sensorMode).maximumAccuracy).contains(location.horizontalAccuracy) else { continue }
+            guard let relocated = relocation.resumes(at: location, after: lastTrustedFix) else { continue }
+            if relocated {
+                lastPoint = nil
+                speedEstimate = SpeedModeEstimate()
+                mode = sensorMode
+            }
             updateMode(from: location)
             let sampling = LocationSampling(mode: mode)
             guard let step = sampling.assess(location, after: lastPoint?.location, mode: mode, previousMode: lastPoint?.mode) else { continue }
@@ -359,12 +366,14 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 startsRecordingRun: lastPoint == nil,
                 route: route
             )
+            if relocated { point.excludesPreviousDistance = true }
             context.insert(point)
             route.pointCount += 1
             route.distanceMeters += step.distance
             do {
                 try context.save()
                 lastPoint = (location, mode)
+                lastTrustedFix = location
                 locationUnavailable = false
             } catch {
                 context.rollback()
@@ -434,6 +443,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         recordingStartedAt = .now
         recordingID = UUID()
         lastPoint = nil
+        relocation = RelocationCheck()
+        lastTrustedFix = activeRoute?.points.max { $0.timestamp < $1.timestamp }?.locationPoint.fix
         sensorMode = .unknown
         speedEstimate = SpeedModeEstimate()
         mode = .unknown
