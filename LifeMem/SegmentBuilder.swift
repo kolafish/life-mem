@@ -1106,7 +1106,7 @@ extension SegmentBuilder {
                        distance - originDistance > max(24, near.accuracy + point.accuracy) {
                         let close = originDistance <= stayRadius + max(visit.accuracy, near.accuracy)
                         func awayFromObservedSite(_ sample: LocationPoint<ID>) -> Bool {
-                            sample.fix.distance(from: center) > stayRadius + max(visit.accuracy, sample.accuracy)
+                            sample.fix.distance(from: center) > nearRadius + sample.accuracy
                         }
                         let tail = outward.dropFirst(index + offset + 1)
                         let afterCrossing = zip(tail, tail.dropFirst()).prefix { continuous($0, $1) }.map(\.1)

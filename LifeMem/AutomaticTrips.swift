@@ -87,11 +87,11 @@ final class AutomaticTrips {
             mode = last.mode
             lastMode = mode
             let cutoff = last.timestamp.addingTimeInterval(-LocationSampling.maximumGap)
-            let preceding = saved.points.filter { cutoff.addingTimeInterval(-LocationSampling.maximumGap) <= $0.timestamp && $0.timestamp < last.timestamp }
-                .sorted { $0.timestamp > $1.timestamp }
+            let from = cutoff.addingTimeInterval(-LocationSampling.maximumGap)
+            let samples = (try? recordingPoints(from: from, through: last.timestamp)) ?? saved.points.map(\.locationPoint)
+            let preceding = samples.filter { $0.timestamp < last.timestamp }.sorted { $0.timestamp > $1.timestamp }
             var next = last.locationPoint
-            for point in preceding {
-                let previous = point.locationPoint
+            for previous in preceding {
                 guard next.timestamp >= cutoff, next.continuesObservation(after: previous) else { break }
                 if !next.excludesPreviousDistance, [.walking, .cycling, .automotive].contains(next.mode),
                    let step = LocationSampling(mode: next.mode).assess(next.fix, after: previous.fix, mode: next.mode, previousMode: previous.mode),
@@ -125,19 +125,28 @@ final class AutomaticTrips {
     }
 
     func contradictsVisit(arrival: Date, departure: Date, coordinate: CLLocationCoordinate2D, accuracy: Double) -> Bool {
-        guard let sessionStart else { return false }
+        guard sessionStart != nil else { return false }
         return [arrival, departure].contains { time in
             guard time != .distantPast, time != .distantFuture else { return false }
-            let lower = time.addingTimeInterval(-LocationSampling.maximumGap)
-            let upper = time.addingTimeInterval(LocationSampling.maximumGap)
-            let query = FetchDescriptor<RoutePoint>(predicate: #Predicate { lower <= $0.timestamp && $0.timestamp <= upper },
-                                                    sortBy: [SortDescriptor(\RoutePoint.timestamp)])
-            guard let recorded = try? context.fetch(query) else { return false }
-            let points = recorded.filter { $0.route?.belongsToAutomaticSession(sessionStart) == true }.map(\.locationPoint)
+            // Keep the surrounding route before evaluating the short arrival window.
+            // Otherwise an out-and-back jump can masquerade as two trusted fixes.
+            let lower = time.addingTimeInterval(-ArrivalMotion.maximumResumption)
+            let upper = time.addingTimeInterval(ArrivalMotion.maximumResumption)
+            guard let points = try? recordingPoints(from: lower, through: upper) else { return false }
             let outliers = SegmentBuilder.geometryOutliers(points)
             let reliable = SegmentBuilder.automaticPoints(points.filter { !outliers.contains($0.id) })
             return SegmentBuilder.contradictsVisit(at: time, site: coordinate, accuracy: accuracy, points: reliable)
         }
+    }
+
+    private func recordingPoints(from lower: Date, through upper: Date) throws -> [LocationPoint<PersistentIdentifier>] {
+        guard let sessionStart else {
+            return (route?.points ?? []).filter { lower <= $0.timestamp && $0.timestamp <= upper }
+                .sorted { $0.timestamp < $1.timestamp }.map(\.locationPoint)
+        }
+        let query = FetchDescriptor<RoutePoint>(predicate: #Predicate { lower <= $0.timestamp && $0.timestamp <= upper },
+                                                sortBy: [SortDescriptor(\RoutePoint.timestamp)])
+        return try context.fetch(query).filter { $0.route?.belongsToAutomaticSession(sessionStart) == true }.map(\.locationPoint)
     }
 
     func receive(_ incoming: CLLocation?, stationary: Bool, receivedAt: Date) throws {

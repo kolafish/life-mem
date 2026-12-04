@@ -574,6 +574,19 @@ struct RouteChecks {
         precondition(overnight.route?.startedAt == midnight.addingTimeInterval(15))
         precondition(overnight.contradictsVisit(arrival: midnight.addingTimeInterval(-20), departure: .distantFuture,
                                                coordinate: remote, accuracy: 5))
+
+        let driftStart = start.addingTimeInterval(-150)
+        let drift = insertRoute(context: context, start: driftStart, samples: [
+            (0, 0, .walking, true), (40, 0, .walking, false), (150, 1, .walking, true),
+            (180, 1.0001, .walking, false), (260, 0, .walking, true), (300, 0, .walking, false)
+        ])
+        drift.isAutomatic = true
+        drift.automaticSessionStart = driftStart
+        try context.save()
+        let live = AutomaticTrips(context: context)
+        live.sessionStart = driftStart
+        precondition(!live.contradictsVisit(arrival: start, departure: .distantFuture,
+                                          coordinate: .init(latitude: 0, longitude: 0), accuracy: 5))
     }
 
     @MainActor
@@ -624,6 +637,24 @@ struct RouteChecks {
         precondition(!trips.showsMovement && trips.route?.pointCount == 1)
         try send(1_150, 40)
         precondition(trips.showsMovement)
+
+        let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
+        let recording = midnight.addingTimeInterval(-70)
+        trips.forget()
+        trips.sessionStart = recording
+        trips.receiveMotion(.walking, since: recording)
+        for (seconds, meters) in [(-45.0, 0.0), (-15.0, 20.0), (15.0, 20.0)] {
+            let time = midnight.addingTimeInterval(seconds)
+            try trips.receive(location(longitude: meters / 111_320, at: time), stationary: false, receivedAt: time)
+        }
+        precondition(trips.route?.pointCount == 1)
+        trips = AutomaticTrips(context: ModelContext(box))
+        trips.sessionStart = recording
+        try trips.restore(now: midnight.addingTimeInterval(20))
+        trips.receiveMotion(.walking, since: recording)
+        let conflict = midnight.addingTimeInterval(25)
+        try trips.receive(location(longitude: 35_000 / 111_320, at: conflict), stationary: true, receivedAt: conflict)
+        precondition(trips.showsMovement && trips.route?.pointCount == 1)
     }
 
     @MainActor
@@ -1495,6 +1526,13 @@ struct RouteChecks {
         precondition(SegmentBuilder.reconciledVisit(early, points: outbound).end == early.end)
         let inbound = loop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
         precondition(SegmentBuilder.reconciledVisit(early, points: inbound).start == early.start)
+        var broad = early
+        broad.accuracy = 125
+        let broadLoop: [(Int, Double)] = [(1_100, 0), (1_120, 70), (1_140, 140), (1_160, 170), (1_230, 0)]
+        let broadOutbound = broadLoop.map { nearArrival($0.0, $0.1 / 111_320, .walking) }
+        let broadInbound = broadLoop.reversed().map { nearArrival(1_200 - $0.0, $0.1 / 111_320, .walking) }
+        precondition(SegmentBuilder.reconciledVisit(broad, points: broadOutbound).end == broad.end)
+        precondition(SegmentBuilder.reconciledVisit(broad, points: broadInbound).start == broad.start)
         precondition(PlaceCategory.suggestion(for: "家") == .home)
         precondition(PlaceCategory.suggestion(for: "合成球馆") == .exercise)
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
