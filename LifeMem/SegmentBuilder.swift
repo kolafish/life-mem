@@ -687,7 +687,7 @@ enum SegmentBuilder {
                 // A sparse return edge may fit the outage speed limit even though the
                 // next fix confirms that the local trajectory resumed before another jump.
                 let gap = point.timestamp.timeIntervalSince(previous.timestamp)
-                guard supportedOrigin, gap > LocationSampling.maximumGap, index + 1 < fixes.count,
+                guard gap > LocationSampling.maximumGap, index + 1 < fixes.count,
                       previous.fix.distance(from: detached.fix) < previous.fix.distance(from: origin.fix) else { return false }
                 let next = fixes[index + 1]
                 let interval = next.timestamp.timeIntervalSince(point.timestamp)
@@ -696,7 +696,17 @@ enum SegmentBuilder {
                     origin.fix.distance(from: next.fix) < detached.fix.distance(from: next.fix)
             }
             if let returned {
-                excluded.formUnion(fixes[start..<returned].map(\.id))
+                let restoring = fixes[returned]
+                let impossibleReturn = impossibleTransition(fixes[returned - 1], restoring)
+                let stayedDetached = fixes[start..<returned].allSatisfy {
+                    detached.fix.distance(from: $0.fix) <= stayRadius + detached.accuracy + $0.accuracy
+                }
+                let resumesAtOrigin = restoring.fix.distance(from: origin.fix) <= stayRadius + origin.accuracy + restoring.accuracy
+                // A sparse return ends this search even when the detached run was real.
+                // Only discard an ambiguous island if it carries no measured travel.
+                if impossibleReturn || (stayedDetached && (supportedOrigin || resumesAtOrigin || returned == start + 1)) {
+                    excluded.formUnion(fixes[start..<returned].map(\.id))
+                }
                 originIndex = returned
             } else {
                 originIndex = start

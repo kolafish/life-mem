@@ -1564,6 +1564,19 @@ struct RouteChecks {
         let continuousReturn = geometry([(0, 0, 5)] + continuousSamples)
         precondition(SegmentBuilder.geometryOutliers(continuousReturn).isEmpty)
         precondition(SegmentBuilder.automaticPoints(continuousReturn).map(\.id) == Array(1...11))
+        let parkedThenTravelled = (1...20).compactMap { index -> (Double, Double, Double)? in
+            let time = 70 + index * 30
+            guard ![340, 370, 400].contains(time) else { return nil }
+            return (Double(time), 0.101 - Double(index) * 0.005, 5)
+        }
+        let interruptedReturn = geometry([(0, 0, 5), (30, 0.001, 5), (40, 0.101, 5), (70, 0.101, 5)] + parkedThenTravelled)
+        precondition(SegmentBuilder.geometryOutliers(interruptedReturn).isEmpty)
+        precondition(SegmentBuilder.automaticPoints(interruptedReturn).count == interruptedReturn.count)
+        let localTrack = (0...30).map { index -> (Double, Double, Double) in
+            (Double(130 + index * 60), 0.0002 + Double(index) * 0.0001, 5)
+        }
+        let firstJump = geometry([(0, 0, 5), (10, 0.1, 5)] + localTrack + [(1_940, 0.1, 5), (1_950, 0.0033, 5), (1_980, 0.0034, 5)])
+        precondition(SegmentBuilder.geometryOutliers(firstJump) == [1, 33])
         let delayedJump = geometry([(0, 0, 5), (30, 45, 5), (1_780, 45, 5), (1_850, 0.5, 150),
                                     (1_900, 0.002, 5), (1_930, 0.0021, 5)])
         precondition(SegmentBuilder.geometryOutliers(delayedJump) == [1, 2])
