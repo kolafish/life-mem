@@ -66,6 +66,7 @@ final class RecordedRoute {
     }
 
     struct StayDecision {
+        var confirmsVisit: Bool { value == "confirmed" || value == "confirmedTime" }
         let anchor: MemoryAnchor
         let value: String
         let name: String?
@@ -84,9 +85,14 @@ final class RecordedRoute {
             guard key.value == memory.key else { return nil }
             return TimelineGap(key: key, interval: DateInterval(start: start, end: end), endpointDistance: memory.gapDistance, isSaved: true)
         }
+        let confirmedPauses = Set(points.filter { $0.pauseVisitDecision == "confirmed" }.map(\.timestamp))
         let decisions = records.compactMap { record -> StayDecision? in
             guard let anchor = record.anchor, let value = record.stayDecision else { return nil }
-            return StayDecision(anchor: anchor, value: value, name: record.customName, previous: record.previous?.id)
+            let confirmedArrival = arrivalDecision == "confirmed" && record.previous != nil &&
+                record.previous?.id == previousAutomaticRouteID
+            let confirmedTime = value == "confirmed" && (confirmedArrival || confirmedPauses.contains(anchor.start))
+            return StayDecision(anchor: anchor, value: confirmedTime ? "confirmedTime" : value,
+                                name: record.customName, previous: record.previous?.id)
         }
         return (Set(records.filter(\.isAnnotated).map(\.key)), gaps, records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" }.compactMap(\.anchoredKey), decisions)
     }
@@ -107,6 +113,7 @@ final class RoutePoint {
     var startsNewSegment: Bool
     var startsRecordingRun: Bool?
     var resumedAfterStationaryPause: Bool?
+    var excludesPreviousDistance: Bool?
     var route: RecordedRoute?
 
     init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute) {
@@ -134,7 +141,8 @@ final class RoutePoint {
             accuracy: accuracy,
             mode: mode,
             startsNewSegment: startsNewSegment,
-            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause
+            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause,
+            excludesPreviousDistance: excludesPreviousDistance == true
         )
     }
 }
@@ -233,7 +241,8 @@ enum VisitCorrection {
             context.insert(record)
         }
         record.anchor = anchor
-        record.stayDecision = decision
+        let confirmsTime = stay.isCandidate == true || existing?.stayDecision == "confirmedTime"
+        record.stayDecision = decision == "confirmed" && confirmsTime ? "confirmedTime" : decision
         record.customName = name
     }
 

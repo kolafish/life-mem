@@ -23,6 +23,7 @@ struct ReplayTrace: Codable {
         var newSegment: Bool
         var run: Bool?
         var resumed: Bool?
+        var excludesPreviousDistance: Bool?
     }
 
     struct Route: Codable {
@@ -204,7 +205,8 @@ extension TripReplay {
                     let moved = anonymizer.map(point.coordinate)
                     return .init(t: point.timestamp.addingTimeInterval(shift), lat: moved.latitude, lon: moved.longitude,
                                  acc: point.accuracy, mode: point.travelMode, newSegment: point.startsNewSegment,
-                                 run: point.startsRecordingRun, resumed: point.resumedAfterStationaryPause)
+                                 run: point.startsRecordingRun, resumed: point.resumedAfterStationaryPause,
+                                 excludesPreviousDistance: point.excludesPreviousDistance)
                 }
             )
         }, visits: visits.map { visit in
@@ -336,6 +338,7 @@ extension TripReplay {
                 let point = RoutePoint(location: location, mode: TravelMode(rawValue: item.mode) ?? .unknown,
                                        startsNewSegment: item.newSegment, startsRecordingRun: item.run, route: route)
                 point.resumedAfterStationaryPause = item.resumed
+                point.excludesPreviousDistance = item.excludesPreviousDistance
                 context.insert(point)
                 route.pointCount += 1
                 if let last = previous, item.run == true || item.t.timeIntervalSince(last) > LocationSampling.maximumGap {

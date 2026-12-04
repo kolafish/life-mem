@@ -119,6 +119,8 @@ struct RouteAnalytics: Sendable {
     let days: [Day]
     let time: [TimeBucket]
     let places: [PlaceRank]
+    let sensorDuration: TimeInterval
+    let confirmedAdditionalDuration: TimeInterval
 
     var trackedDuration: TimeInterval {
         time.filter { $0.use != .untracked }.reduce(0) { $0 + $1.seconds }
@@ -151,6 +153,8 @@ struct RouteAnalytics: Sendable {
         now: Date = .now, category: (CLLocationCoordinate2D) -> PlaceCategory?
     ) {
         let summariesByDate = Dictionary(uniqueKeysWithValues: summary.days.map { ($0.date, $0) })
+        var sensorSeconds: TimeInterval = 0
+        var additionalSeconds: TimeInterval = 0
         var totals: [RouteTimeUse: TimeInterval] = [:]
         var durationByVisit: [RouteVisit.ID: TimeInterval] = [:]
         var days: [Day] = []
@@ -158,6 +162,16 @@ struct RouteAnalytics: Sendable {
         let lastDay = min(calendar.startOfDay(for: range.upperBound), calendar.startOfDay(for: now))
         while day <= lastDay, day < now, let interval = calendar.dateInterval(of: .day, for: day) {
             let elapsed = DateInterval(start: day, end: min(interval.end, now))
+            if let summary = summariesByDate[day] {
+                let sensors = summary.sensorIntervals
+                let confirmed = summary.stays.compactMap(\.confirmedInterval)
+                let measured = Self.mergedIntervals(sensors, during: elapsed).reduce(0) { $0 + $1.duration }
+                sensorSeconds += measured
+                if !confirmed.isEmpty {
+                    let accounted = Self.mergedIntervals(sensors + confirmed, during: elapsed).reduce(0) { $0 + $1.duration }
+                    additionalSeconds += max(0, accounted - measured)
+                }
+            }
             var seconds = Self.coverage(summariesByDate[day], during: elapsed, category: category) { visit, duration in
                 durationByVisit[visit.visitID, default: 0] += duration
             }
@@ -166,6 +180,8 @@ struct RouteAnalytics: Sendable {
             days.append(Day(date: day, time: Self.buckets(seconds)))
             day = interval.end
         }
+        sensorDuration = sensorSeconds
+        confirmedAdditionalDuration = additionalSeconds
         self.days = days
         time = Self.buckets(totals)
         places = summary.places.compactMap { place in
@@ -213,7 +229,10 @@ struct RouteAnalytics: Sendable {
 
     static func observedIntervals(_ day: DailySummary?, during interval: DateInterval) -> [DateInterval] {
         guard let day else { return [] }
-        let intervals = day.movement + day.stays.flatMap(\.coverage)
+        return mergedIntervals(day.sensorIntervals, during: interval)
+    }
+
+    private static func mergedIntervals(_ intervals: [DateInterval], during interval: DateInterval) -> [DateInterval] {
         let clipped = intervals.compactMap { clip($0, to: interval) }.sorted { $0.start < $1.start }
         var merged: [DateInterval] = []
         for span in clipped {

@@ -3,16 +3,21 @@ import SwiftUI
 
 struct TimelineGapRow: View {
     let gap: TimelineGap
+    let date: Date
+    @Environment(\.calendar) private var calendar
     @Environment(\.dayMemories) private var memories
     @State private var expanded = false
     @State private var editing = false
 
     var body: some View {
         let account = GapAccount(memories.notes[gap.key.value])
+        let window = calendar.dateInterval(of: .day, for: date)
+        let duration = window.flatMap { gap.interval.intersection(with: $0) }?.duration ?? gap.interval.duration
+        let continuation = window.map { gap.interval.start < $0.start ? "此前延续 · 当天 " : (gap.interval.end > $0.end ? "延续到次日 · 当天 " : "") } ?? ""
         VStack(alignment: .leading, spacing: 4) {
             Button { expanded.toggle() } label: {
                 HStack {
-                    Text((account.isEmpty ? "空档 " : "手动补记 · ") + routeDuration(gap.interval.duration))
+                    Text((account.isEmpty ? "空档 " : "手动补记 · ") + continuation + routeDuration(duration))
                         .font(.footnote)
                     Path { path in
                         path.move(to: .zero)

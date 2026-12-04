@@ -439,6 +439,100 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkOpenVisitOwnership(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = box.mainContext
+        func recording() -> RecordedRoute {
+            let route = RecordedRoute(startedAt: start)
+            route.isAutomatic = true
+            route.automaticSessionStart = start
+            ctx.insert(route)
+            return route
+        }
+        let first = recording()
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
+            coordinate: .init(latitude: 0, longitude: 0), accuracy: 30, receivedAt: start, sessionStart: start, in: ctx)!
+        func append(_ minute: Int, _ meters: Double, _ mode: TravelMode, to route: RecordedRoute) {
+            let fix = location(longitude: meters / 111_320, at: start.addingTimeInterval(Double(minute * 60)), accuracy: 20)
+            let point = RoutePoint(location: fix, mode: mode, startsNewSegment: minute == 0, startsRecordingRun: minute == 0, route: route)
+            ctx.insert(point)
+            route.pointCount += 1
+        }
+        func rows(_ route: RecordedRoute) throws -> [RouteReviewEntry] {
+            try ctx.save()
+            return RouteReview(archive: [route], visits: [arrival], calendar: .current).days.flatMap(\.entries)
+        }
+        // First the imprecise system coordinate represents the stop, then the GPS centre moves 70 m.
+        for minute in 0...9 {
+            append(minute, minute < 3 ? (minute.isMultiple(of: 2) ? 38 : -38) : 70,
+                   minute < 3 ? .walking : .stationary, to: first)
+        }
+        let initial = try rows(first).first { $0.stay?.isCandidate == true }!
+        try VisitCorrection.save(initial.stay!, name: "合成首站", in: box)
+        let key = try rows(first).first { $0.stay?.visitName == "合成首站" }!.memoryKey!
+        try key.update(in: box) { memory, _ in memory.text = "首站笔记" }
+        for minute in 10...30 { append(minute, 70, .stationary, to: first) }
+        let located = try rows(first).first { $0.stay?.isCandidate == false }!
+        precondition(located.stay?.visitName == "合成首站" && located.memoryKeys.contains(key))
+        precondition(located.stay!.coordinate.location.distance(from: location(longitude: 70 / 111_320, at: start)) < 5)
+        // Another site within the open event's accuracy envelope becomes the longer measured stay.
+        for minute in 31...33 { append(minute, 70 - Double(minute - 30) * 35, .walking, to: first) }
+        for minute in 34...79 { append(minute, -35, .stationary, to: first) }
+        let two = try rows(first).filter { $0.stay?.isCandidate == false }
+        precondition(two.count == 2 && two[0].sourceRoutes.contains(arrival.id) && !two[1].sourceRoutes.contains(arrival.id))
+        precondition(two[0].stay?.visitName == "合成首站" && two[0].memoryKeys.contains(key) && !two[1].memoryKeys.contains(key))
+
+        // Nearby walking either side of a measured stop stays provisional.
+        let other = recording()
+        for minute in 0...60 {
+            let measured = (15...43).contains(minute)
+            append(minute, measured ? 0 : (minute.isMultiple(of: 2) ? 65 : -65),
+                   measured ? .stationary : .walking, to: other)
+        }
+        let otherArrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture,
+            coordinate: .init(latitude: 0, longitude: 0), accuracy: 20, receivedAt: start,
+            sessionStart: start.addingTimeInterval(-10), recordingSessionStart: start, in: ctx)!
+        try ctx.save()
+        let stitched = RouteReview(archive: [other], visits: [otherArrival], calendar: .current).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(stitched.map { $0.isCandidate == true } == [true, false, true])
+        let observed = RouteReview(archive: [other], visits: [], calendar: .current).days.flatMap(\.stays)
+        precondition(observed.count == 1 && stitched[1].observedSpans == observed[0].observedSpans)
+        precondition(stitched[1].startedAt >= start.addingTimeInterval(14 * 60))
+        precondition(stitched[1].endedAt <= start.addingTimeInterval(44 * 60))
+    }
+
+    @MainActor
+    private static func checkRestDriftEdges(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        var trips = AutomaticTrips(context: box.mainContext)
+        trips.sessionStart = start
+        func send(_ seconds: Double, _ meters: Double, paused: Bool = false) throws {
+            let fix = location(longitude: meters / 111_320, at: start.addingTimeInterval(seconds), accuracy: 10)
+            try trips.receive(fix, stationary: paused, receivedAt: fix.timestamp)
+        }
+        func reopen(_ seconds: Double) throws -> (Double, Double) {
+            let ctx = ModelContext(box)
+            trips = AutomaticTrips(context: ctx)
+            trips.sessionStart = start
+            try trips.restore(now: start.addingTimeInterval(seconds))
+            let route = trips.route!
+            let review = RouteReview(archive: [route], visits: [], calendar: .current)
+            return (route.distanceMeters, review.days.reduce(0) { $0 + $1.movingDistanceMeters })
+        }
+        try send(0, 0)
+        try send(30, 0, paused: true)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(600))
+        for i in 0..<6 { try send(610 + Double(i * 20), i.isMultiple(of: 2) ? 15 : -15) }
+        let rest = try reopen(715)
+        precondition(!trips.showsMovement && rest.0 == 0 && rest.1 == 0)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(720))
+        try send(730, 100)
+        let departed = try reopen(740)
+        precondition(trips.showsMovement && departed.0 > 100 && abs(departed.0 - departed.1) < 0.01)
+    }
+
+    @MainActor
     private static func checkArchiveEvidence(at start: Date) throws {
         let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -455,6 +549,15 @@ struct RouteChecks {
         }
         func archive(_ routes: [RecordedRoute], _ visits: [RecordedVisit] = []) -> RouteReview {
             RouteReview(archive: routes, visits: visits, calendar: .current)
+        }
+        let stationaryFixes = route(0, [0, 60, 120, 180, 240].map { (Double($0), 0, .stationary, $0 == 0) })
+        try context.save()
+        for automatic in [true, false] {
+            stationaryFixes.isAutomatic = automatic
+            let projected = archive([stationaryFixes])
+            let date = projected.days[0].date
+            let report = RouteAnalytics(review: projected, range: date...date, calendar: .current, now: start.addingTimeInterval(3600), category: { _ in nil })
+            precondition(report.sensorDuration == 240)
         }
         let a = route(300, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
         try context.save()
@@ -1009,6 +1112,7 @@ struct RouteChecks {
         checkWeeklyVisits()
         try checkMemorySearch()
         try checkVisitCandidates()
+        try checkPartialVisitCoverage()
         try checkTimelineGapAccount()
         try checkScopedGapEndpoints()
         try checkInternalPauseVisits()
@@ -1064,6 +1168,8 @@ struct RouteChecks {
         let container = try RouteStore.open(directory: root)
         let context = container.mainContext
         try checkSystemVisits(context: context, at: start)
+        try checkOpenVisitOwnership(at: start)
+        try checkRestDriftEdges(at: start)
         try checkArchiveEvidence(at: start)
         try await checkArchiveReader(at: start)
         try checkAnchorProjection(context: context, start: start)
@@ -3908,6 +4014,81 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkPartialVisitCoverage() throws {
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: .now)
+        let start = day.addingTimeInterval(3600)
+        func t(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = container.mainContext
+        let midnightRecorder = AutomaticTrips(context: ctx)
+        midnightRecorder.sessionStart = day.addingTimeInterval(-120)
+        for offset in [-90, -30, 30, 90] {
+            let instant = day.addingTimeInterval(Double(offset))
+            try midnightRecorder.receive(location(longitude: 0, at: instant), stationary: false, receivedAt: instant)
+        }
+        let midnightShards = try ctx.fetch(FetchDescriptor<RecordedRoute>())
+        precondition(midnightShards.count == 2)
+        let recorderDays = RouteReview(archive: midnightShards, visits: [], calendar: cal).days
+        precondition(recorderDays.count == 2 && recorderDays.allSatisfy { day in
+            let window = cal.dateInterval(of: .day, for: day.date)!
+            return RouteAnalytics.observedIntervals(DailySummary(day: day), during: window).reduce(0) { $0 + $1.duration } == 90
+        })
+        for automatic in [false, true] {
+            let midnightRoute = RecordedRoute(startedAt: day.addingTimeInterval(-90))
+            ctx.insert(midnightRoute)
+            midnightRoute.isAutomatic = automatic
+            for (i, mode) in [TravelMode.walking, .walking, .stationary, .stationary, .walking].enumerated() {
+                let date = midnightRoute.startedAt.addingTimeInterval(Double(i * 60))
+                let fix = location(longitude: 0, at: date)
+                ctx.insert(RoutePoint(location: fix, mode: mode, startsNewSegment: [0, 2, 4].contains(i),
+                                      startsRecordingRun: i == 0, route: midnightRoute))
+                midnightRoute.pointCount += 1
+            }
+            try ctx.save()
+            let days = RouteReview(archive: [midnightRoute], visits: [], calendar: cal).days
+            precondition(days.count == 2)
+            for projected in days {
+                let sensor = DailySummary(day: projected)
+                let interval = cal.dateInterval(of: .day, for: projected.date)!
+                let seconds = RouteAnalytics.observedIntervals(sensor, during: interval).reduce(0) { $0 + $1.duration }
+                precondition(seconds == (projected.date == day ? 150 : 90))
+            }
+        }
+        let route = RecordedRoute(startedAt: start)
+        route.isAutomatic = true
+        route.automaticSessionStart = start
+        ctx.insert(route)
+        for seconds in [0.0, 7200.0] {
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: t(seconds))
+            ctx.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: true, route: route))
+            route.pointCount += 1
+        }
+        try ctx.save()
+        func project(_ visits: [RecordedVisit]) -> RouteReview { RouteReview(archive: [route], visits: visits, calendar: cal) }
+
+        func analytics(_ visits: [RecordedVisit]) -> RouteAnalytics {
+            RouteAnalytics(review: project(visits), range: day...day, calendar: cal, now: t(16000), category: { _ in nil })
+        }
+        let candidate = project([]).days.flatMap(\.entries).compactMap(\.stay).first!
+        precondition(!candidate.continuesFromPreviousDay(day))
+        let existingSystem = try RecordedVisit.receive(arrival: t(2400), departure: t(3600), coordinate: .init(latitude: 0, longitude: 0),
+                                                      accuracy: 10, receivedAt: t(7400), sessionStart: start, in: ctx)!
+        try ctx.save()
+        let named = project([existingSystem]).days.flatMap(\.stays).first!
+        try VisitCorrection.apply(named, name: "只改地点", in: ctx)
+        precondition(analytics([existingSystem]).confirmedAdditionalDuration == 0)
+        try VisitCorrection.apply(candidate, name: "测试地点", in: ctx)
+        let before = analytics([])
+        let system = try RecordedVisit.receive(arrival: t(2400), departure: t(3600), coordinate: .init(latitude: 0, longitude: 0),
+                                              accuracy: 10, receivedAt: t(7400), sessionStart: start, in: ctx)!
+        try ctx.save()
+        let after = analytics([system])
+        precondition(before.confirmedAdditionalDuration == 7200)
+        precondition(after.sensorDuration == 1200 && after.confirmedAdditionalDuration == 6000)
+    }
+
+    @MainActor
     private static func checkVisitCandidates() throws {
         let container = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -3943,6 +4124,18 @@ struct RouteChecks {
         let possibleKey = possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate)
         precondition(possible.places.isEmpty && possibleKey != nil)
         precondition(possible.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: nil) == nil)
+        let firstProjection = RouteReview(archive: [a, b], visits: [], calendar: calendar)
+        let candidate = firstProjection.days.flatMap(\.entries).compactMap(\.stay).first { $0.isCandidate == true }!
+        let coverageRange = midnight.addingTimeInterval(-86400)...midnight
+        func coverageReport(_ projection: RouteReview) -> RouteAnalytics {
+            RouteAnalytics(review: projection, range: coverageRange, calendar: calendar,
+                           now: midnight.addingTimeInterval(86400), category: { _ in nil })
+        }
+        let prior = coverageReport(firstProjection)
+        try VisitCorrection.apply(candidate, name: nil, in: context)
+        let updated = coverageReport(RouteReview(archive: [a, b], visits: [], calendar: calendar))
+        precondition(prior.sensorDuration == 120 && updated.sensorDuration == prior.sensorDuration)
+        precondition(prior.confirmedAdditionalDuration == 0 && updated.confirmedAdditionalDuration == 3540)
         try VisitCorrection.apply(projected[0], name: "测试书店", in: context)
         let confirmed = RouteReview(routes: [b, a], calendar: calendar)
         precondition(confirmed.days[0].memoryKey(forPhotoAt: nearMidnight, coordinate: projected[0].coordinate) == possibleKey)

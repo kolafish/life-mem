@@ -98,6 +98,9 @@ struct FootprintSnapshot: View {
     @MainActor private func load(_ key: Key) async -> Bool {
         let cacheKey = CacheKey(key)
         if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return true }
+        if result?.0 != key, let preview = await Self.render(key, drawing: drawing, basemap: false), !Task.isCancelled {
+            result = (key, preview.image)
+        }
         guard await SnapshotSlots.shared.acquire() else { return true }
         defer { SnapshotSlots.shared.release() }
         if let image = Self.images.object(forKey: cacheKey) { result = (key, image); return true }
@@ -109,7 +112,7 @@ struct FootprintSnapshot: View {
         return rendered.complete
     }
 
-    nonisolated private static func render(_ key: Key, drawing makeDrawing: () -> FootprintDrawing) async -> (image: UIImage, complete: Bool)? {
+    nonisolated private static func render(_ key: Key, drawing makeDrawing: () -> FootprintDrawing, basemap: Bool = true) async -> (image: UIImage, complete: Bool)? {
         let drawing = makeDrawing()
         let wide = key.wide
         let density = key.density
@@ -135,9 +138,9 @@ struct FootprintSnapshot: View {
         options.pointOfInterestFilter = .excludingAll
         options.traitCollection = UITraitCollection(userInterfaceStyle: key.dark ? .dark : .light)
         let snapshotter = MKMapSnapshotter(options: options)
-        let snapshot = await withTaskCancellationHandler {
+        let snapshot: MKMapSnapshotter.Snapshot? = basemap ? await withTaskCancellationHandler {
             try? await snapshotter.start()
-        } onCancel: { Task { @MainActor in snapshotter.cancel() } }
+        } onCancel: { Task { @MainActor in snapshotter.cancel() } } : nil
         guard !Task.isCancelled else { return nil }
         // Offline maps still show the route on a neutral background.
         let format = UIGraphicsImageRendererFormat()

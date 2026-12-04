@@ -277,6 +277,7 @@ struct RouteReview {
         var retainedKeys: [EarlierRouteLayout: Set<String>] = [:]
         var earlierLayouts: [EarlierRouteLayout: () -> Contribution] = [:]
         var spans: [TimelineGap.Span] = []
+        var gpsCoverage: [Date: [DateInterval]] = [:]
         var annotatedKeys: Set<String> = []
         var approachKeys: Set<RouteMemoryKey> = []
         var anchoredMemories: [RouteMemoryKey] = []
@@ -289,7 +290,7 @@ struct RouteReview {
 
         var summary: RouteSummaryRecord {
             let days = entriesByDay.map { date, entries in
-                DailySummary(day: RouteReviewDay(date: date, entries: entries))
+                DailySummary(day: RouteReviewDay(date: date, entries: entries, gpsCoverage: gpsCoverage[date] ?? []))
             }
             return RouteSummaryRecord(days: days, visits: visits, journeys: journeys, boundary: boundary)
         }
@@ -395,6 +396,7 @@ struct RouteReview {
             } }
         let gaps = TimelineGap.byDay(spans: contributions.flatMap(\.spans), stays: stayIntervals,
                                      saved: contributions.flatMap(\.savedGaps), calendar: calendar)
+        let coverage = contributions.reduce(into: [Date: [DateInterval]]()) { $0.merge($1.gpsCoverage, uniquingKeysWith: +) }
         let projected = entriesByDay.keys.sorted(by: >).map { date in
             var entries = resolved.joinDriveLegs(entriesByDay[date, default: []], start: \.startedAt) { first, next in
                 guard let from = first.endpoints, let to = next.endpoints else { return nil }
@@ -418,7 +420,7 @@ struct RouteReview {
                 let visible = Set(entries.compactMap { $0.memoryKey?.value })
                 retained[.indoor, default: []].formUnion(changedAnnotations.subtracting(visible).subtracting(retained[.original] ?? []))
             }
-            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained)
+            return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained, gpsCoverage: coverage[date] ?? [])
         }
         let bound = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
         days = RouteReviewDay.indexingPhotos(bound, calendar: calendar, resolveRetained: usesStopgapRules)
@@ -532,7 +534,7 @@ struct RouteReview {
                 }
             }
             return RouteReviewDay(date: day.date, entries: entries, gaps: day.gaps, archiveFallback: day.archiveFallback,
-                                  earlierTimelines: day.earlierTimelines, retainedKeys: retained, journalLayout: day.journalLayout)
+                                  earlierTimelines: day.earlierTimelines, retainedKeys: retained, journalLayout: day.journalLayout, gpsCoverage: day.gpsCoverage)
         }
     }
 
@@ -561,7 +563,7 @@ struct RouteReview {
                 photos.dates.merge(part.photoContext.dates) { Set($0).union($1).sorted() }
             }
             return RouteReviewDay(date: date, entries: rows, gaps: parts.flatMap(\.gaps).sorted { $0.interval.start < $1.interval.start },
-                                  retainedKeys: retained, photoContext: photos)
+                                  retainedKeys: retained, photoContext: photos, gpsCoverage: parts.flatMap(\.gpsCoverage))
         }
         days = RouteReviewDay.indexingPhotos(combined, calendar: calendar, resolveRetained: false)
         places = RoutePlace.group(reviews.flatMap(\.places).flatMap(\.visits), within: SegmentBuilder.stayRadius)
@@ -637,11 +639,12 @@ struct RouteReview {
             return visitSources[evidence.id].map { periods!.session(for: $0) } ?? .distantPast
         }
         let rawBySession = Dictionary(grouping: systemVisits) { knownSession ?? periods!.session(for: $0) }
-        let evidenceByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
+        let closedByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
         var allVisits = manual.places.flatMap(\.visits)
         var journeys = manual.journeys
         var decisions = manual.visitDecisions
+        var coverage = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.gpsCoverage) })
         var gaps: [Date: [TimelineGap]] = [:]
         for sessionID in Set(sessions.keys).union(visitsBySession.keys).sorted() {
             let shards = sessions[sessionID] ?? []
@@ -670,6 +673,7 @@ struct RouteReview {
                                                coordinate: site, accuracy: visit.horizontalAccuracy))
                 }
             }
+            let evidenceByID = Dictionary(uniqueKeysWithValues: sessionVisits.map { ($0.id, $0) })
             // Older layouts could infer a stay in a GPS outage. Its saved semantic anchor
             // is still owned by the original shard even when the new interval contains no fix.
             var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]
@@ -738,7 +742,7 @@ struct RouteReview {
                 return best
             }
             // An explicit edit is evidence for the old card, even when its GPS interval is short.
-            let savedShortStays = choices.filter { $0.1.value == "confirmed" }.map { ($0.0, $0.1.anchor) }
+            let savedShortStays = choices.filter { $0.1.confirmsVisit }.map { ($0.0, $0.1.anchor) }
                 + annotations.compactMap { key in annotatedKeys.contains(key.value) ? key.anchor.map { (key.owner, $0) } : nil }
             func keepsShortStay(_ evidence: Evidence) -> Bool {
                 let sources = routeSources(evidence, [])
@@ -748,7 +752,14 @@ struct RouteReview {
                     return overlap > 0 && overlap >= anchor.end.timeIntervalSince(anchor.start) / 2
                 }
             }
-            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events, keepsShortStay: keepsShortStay) { evidence, samples in
+            func savedOverlap(for id: PersistentIdentifier, during span: DateInterval) -> TimeInterval {
+                guard let owner = visitSources[id]?.id else { return 0 }
+                return anchors.lazy.filter { $0.0 == owner && $0.1.kind == .stay }.map { _, anchor in
+                    max(0, min(anchor.end, span.end).timeIntervalSince(max(anchor.start, span.start)))
+                }.max() ?? 0
+            }
+            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events,
+                                                   keepsShortStay: keepsShortStay, savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
                 return true
@@ -763,20 +774,18 @@ struct RouteReview {
                     let choice = existing?.edit
                     var visit = RouteVisit(id: evidence.id, date: calendar.startOfDay(for: evidence.start),
                                            startedAt: evidence.start, endedAt: evidence.end, coordinate: evidence.coordinate)
-                    visit.isConfirmed = !evidence.inferred || choice?.value == "confirmed"
+                    visit.isConfirmed = !evidence.inferred || choice?.confirmsVisit == true
                     visit.visitName = choice?.name
-                    if !evidence.inferred {
-                        let gps = samples.first.flatMap { owners[$0.id] }.map { owner in
-                            TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
-                        } ?? []
-                        let system = evidence.systemIDs.compactMap { evidenceByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
-                        let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
-                            if let last = coverage.last, last.end >= interval.start {
-                                coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
-                            } else { coverage.append(interval) }
-                        }
-                        visit.observedSpans = covered
+                    let gps = samples.first.flatMap { owners[$0.id] }.map { owner in
+                        TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
+                    } ?? []
+                    let system = evidence.systemIDs.compactMap { closedByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
+                    let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
+                        if let last = coverage.last, last.end >= interval.start {
+                            coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+                        } else { coverage.append(interval) }
                     }
+                    if !evidence.inferred { visit.observedSpans = covered }
                     if visit.isConfirmed { allVisits.append(visit) }
                     let systemOwners = evidence.systemIDs.compactMap { visitSources[$0] }.sorted {
                         if $0.arrivalDate != $1.arrivalDate { return ($0.arrivalDate ?? .distantPast) < ($1.arrivalDate ?? .distantPast) }
@@ -787,9 +796,11 @@ struct RouteReview {
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
+                        if evidence.inferred { stay.inferredSensorSpans = covered.compactMap { $0.intersection(with: daySpan) } }
                         stay.isInferred = evidence.inferred
                         stay.isCandidate = !visit.isConfirmed
                         stay.semanticOwner = owner
+                        stay.explicitlyConfirmedTime = choice?.value == "confirmedTime"
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
@@ -816,13 +827,8 @@ struct RouteReview {
                               coordinate.location.distance(from: sample.fix) <= Self.placeRadius) else { return nil }
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
-                        let edgeFix = fix.flatMap { point -> LocationPoint<PersistentIdentifier>? in
-                            guard connected else { return nil }
-                            let next = departure ? sample : point
-                            if next.startsNewSegment, sample.fix.distance(from: point.fix) <= sample.accuracy + point.accuracy { return nil }
-                            return point
-                        }
-                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.value == "confirmed")
+                        let edgeFix = connected ? fix : nil
+                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true)
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
@@ -852,6 +858,10 @@ struct RouteReview {
                     }
                 }
             }
+            if let first = shards.first {
+                let sessionSpans = TimelineGap.Span.continuous(ordered[...], route: first.id)
+                coverage.merge(TimelineGap.Span.coverageByDay(sessionSpans, calendar: calendar), uniquingKeysWith: +)
+            }
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
             gaps.merge(sessionGaps, uniquingKeysWith: +)
@@ -863,7 +873,7 @@ struct RouteReview {
             return RouteReviewDay(date: date, entries: rows[date, default: []].sorted { $0.startedAt < $1.startedAt },
                                   gaps: (manualDays[date]?.gaps ?? []) + dayGaps,
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
-                                  retainedKeys: manualDays[date]?.retainedKeys ?? [:])
+                                  retainedKeys: manualDays[date]?.retainedKeys ?? [:], gpsCoverage: coverage[date] ?? [])
         }
         let bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
                                         retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
@@ -886,6 +896,7 @@ struct RouteReview {
                     part.stay?.endedAt = min(end, row.endedAt)
                     if let stay = part.stay {
                         let window = DateInterval(start: stay.startedAt, end: stay.endedAt)
+                        part.stay?.inferredSensorSpans = stay.inferredSensorSpans?.compactMap { $0.intersection(with: window) }
                         part.stay?.observedSpans = stay.observedSpans?.compactMap { $0.intersection(with: window) }
                     }
                 }
@@ -970,6 +981,7 @@ struct RouteReview {
             default: return annotations.keys.contains(memoryKey(for: slice, refined: refined).value)
             }
         }
+        contribution.gpsCoverage = TimelineGap.Span.coverageByDay(contribution.spans, calendar: calendar)
         if layout == nil, coalescedStays {
             contribution.earlierLayouts[.intermediate] = { Self.contribution(for: route, calendar: calendar, layout: .intermediate) }
         }
@@ -1019,7 +1031,7 @@ struct RouteReview {
                 }
                 guard let best = matching.max(by: { $0.1 < $1.1 })?.0 else { continue }
                 if best.2 {
-                    pauseEdits[best.0] = (choice.value, choice.name, intermediatePauses.contains(best.0))
+                    pauseEdits[best.0] = (choice.confirmsVisit ? "confirmed" : choice.value, choice.name, intermediatePauses.contains(best.0))
                 } else if choice.value == "ignored" {
                     ignoredObservations.insert(best.0)
                 } else { edits[best.0] = choice.name }
@@ -1041,7 +1053,7 @@ struct RouteReview {
                 origin: StoredCoordinate(start.coordinate), destination: StoredCoordinate(end.coordinate),
                 startsWithVisit: first.visitCoordinate != nil, endsWithVisit: last.visitCoordinate != nil,
                 endedAtRest: route.endedAtRest == true,
-                decision: choice?.value ?? route.arrivalDecision, name: choice.map(\.name) ?? route.arrivalName)
+                decision: choice.map { $0.confirmsVisit ? "confirmed" : $0.value } ?? route.arrivalDecision, name: choice.map(\.name) ?? route.arrivalName)
             if !legacyJournal, let previous = route.previousAutomaticRouteID {
                 contribution.boundary?.hasArrivalMemory = annotations.keys.contains(RouteMemoryKey(arrival: previous, departure: route.id).value)
             }
@@ -1717,9 +1729,11 @@ private struct ArchiveDayValues: Sendable {
     let entries: [RouteReviewEntry]
     let gaps: [TimelineGap]
     let retained: [EarlierRouteLayout: Set<String>]
+    let gpsCoverage: [DateInterval]
     let photoContext: RouteReviewDay.PhotoContext
 
     init(_ day: RouteReviewDay) {
+        gpsCoverage = day.gpsCoverage
         date = day.date
         entries = day.entries
         gaps = day.gaps
@@ -1728,7 +1742,7 @@ private struct ArchiveDayValues: Sendable {
     }
 
     func day(fallback: LegacyJournalTimeline? = nil) -> RouteReviewDay {
-        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext)
+        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext, gpsCoverage: gpsCoverage)
     }
 }
 
@@ -2045,6 +2059,7 @@ struct ArchiveRequest: Equatable, Sendable {
         let review: RouteReview
         let summary: RouteSummary
     }
+    private(set) var failed = false
     private(set) var snapshot: Snapshot?
     @ObservationIgnored private var latest: ArchiveRequest?
     @ObservationIgnored private var pending: ArchiveRequest?
@@ -2054,6 +2069,7 @@ struct ArchiveRequest: Equatable, Sendable {
     init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
 
     func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
+        failed = false
         latest = request
         pending = request
         if let snapshot, request.map({ snapshot.request.canDisplay(whileAppending: $0) }) != true { self.snapshot = nil }
@@ -2063,10 +2079,15 @@ struct ArchiveRequest: Equatable, Sendable {
             defer { running = false }
             while let request = pending {
                 pending = nil
-                guard let review = try? await reader.load(request.routes, visits: request.visits, scope: .all, in: store),
-                      let summary = try? await reader.summary(request.routes, visits: request.visits, in: store),
-                      let latest, request.canDisplay(whileAppending: latest) else { continue }
-                snapshot = Snapshot(request: request, review: review, summary: summary)
+                do {
+                    let review = try await reader.load(request.routes, visits: request.visits, scope: .all, in: store)
+                    let summary = try await reader.summary(request.routes, visits: request.visits, in: store)
+                    guard let latest, request.canDisplay(whileAppending: latest) else { continue }
+                    snapshot = Snapshot(request: request, review: review, summary: summary)
+                    failed = false
+                } catch {
+                    if latest == request { failed = true }
+                }
             }
         }
     }

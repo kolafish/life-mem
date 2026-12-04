@@ -27,6 +27,14 @@ struct ActivitySegment<ID: Hashable>: Identifiable {
     var lastCoordinate: CLLocationCoordinate2D { samples[samples.count - 1].coordinate }
     var coordinates: [CLLocationCoordinate2D] { mode == .stationary ? [startCoordinate] : samples.map(\.coordinate) }
 
+    var sensorIntervals: [DateInterval] {
+        zip(samples, samples.dropFirst()).compactMap { previous, next in
+            let elapsed = next.timestamp.timeIntervalSince(previous.timestamp)
+            guard elapsed > 0, elapsed <= LocationSampling.maximumGap else { return nil }
+            return DateInterval(start: previous.timestamp, end: next.timestamp)
+        }
+    }
+
     func coordinate(at time: Date) -> CLLocationCoordinate2D? {
         guard movementStartedAt <= time, time <= endedAt else { return nil }
         var low = 0, high = samples.count - 1
@@ -506,7 +514,7 @@ enum SegmentBuilder {
             if let seconds, !seconds.isFinite || seconds <= 0 { continue }
             let distance = previousPoint.map { measuredDistance(from: $0, to: point) } ?? 0
             let observationGap = seconds.map { $0 > LocationSampling.maximumGap } ?? false
-            let startsDrawingSegment = observationGap || point.startsRecordingRun == true ||
+            let startsDrawingSegment = observationGap || point.startsRecordingRun == true || point.excludesPreviousDistance ||
                 (point.startsNewSegment && (leadingStayPoint == nil || !segments.isEmpty))
             let mode: TravelMode
             if inferModes, point.mode == .unknown, distance > 0, let seconds, !startsDrawingSegment {
@@ -604,6 +612,7 @@ enum SegmentBuilder {
     }
 
     private static func measuredDistance<ID: Hashable>(from first: LocationPoint<ID>, to second: LocationPoint<ID>) -> CLLocationDistance {
+        guard !second.excludesPreviousDistance else { return 0 }
         let meters = first.coordinate.location.distance(from: second.coordinate.location)
         let noise = (first.accuracy + second.accuracy) * 0.35
         return meters >= noise ? meters : 0
@@ -896,6 +905,7 @@ extension SegmentBuilder {
 
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
+                            savedOverlap: (ID, DateInterval) -> TimeInterval,
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
         var candidates: [StayEvidence<ID>] = []
@@ -942,19 +952,8 @@ extension SegmentBuilder {
             candidates.append(.init(id: left.id, start: left.timestamp, end: right.timestamp, coordinate: left.coordinate, pointIDs: [left.id, right.id]))
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
-        var gps = candidates
-        let systems = visits.compactMap { visit -> StayEvidence<ID>? in
-            if visit.inferred {
-                let overlaps = gps.indices.filter { !gps[$0].inferred && gps[$0].start < visit.end && visit.start < gps[$0].end }
-                if !overlaps.isEmpty {
-                    let nearby = overlaps.filter { gps[$0].coordinate.location.distance(from: visit.coordinate.location) <= stayRadius + visit.accuracy }
-                    if let best = nearby.max(by: {
-                        min(gps[$0].end, visit.end).timeIntervalSince(max(gps[$0].start, visit.start)) <
-                            min(gps[$1].end, visit.end).timeIntervalSince(max(gps[$1].start, visit.start))
-                    }) { gps[best].systemIDs.insert(visit.id) }
-                    return nil
-                }
-            }
+        let gps = candidates
+        let systems = visits.filter { !$0.inferred }.map { visit in
             var system = visit
             system.systemIDs.insert(visit.id)
             let matches = gps.filter { stop in
@@ -1036,14 +1035,56 @@ extension SegmentBuilder {
             }
             stays.append(candidate)
         }
+        // An unclosed arrival can explain nearby activity outside an established stop.
+        // Give observed stops their original intervals; the remaining pieces stay provisional.
+        for visit in visits where visit.inferred {
+            let overlapping = stays.indices.filter { stays[$0].start < visit.end && visit.start < stays[$0].end }
+            var eligible = overlapping.filter {
+                stays[$0].coordinate.location.distance(from: visit.coordinate.location) <= stayRadius + visit.accuracy
+            }
+            var cursor = visit.start
+            func addRemainder(from start: Date, to end: Date) {
+                guard end.timeIntervalSince(start) >= minimumVisitDuration else { return }
+                let samples = points.filter { start <= $0.timestamp && $0.timestamp <= end &&
+                    (start == visit.start || $0.timestamp > start) && (end == visit.end || $0.timestamp < end) }
+                guard let first = samples.first, let last = samples.last else { return }
+                eligible.append(stays.count)
+                stays.append(.init(id: overlapping.isEmpty ? visit.id : first.id, start: start, end: end,
+                                   coordinate: visit.coordinate, pointIDs: [first.id, last.id]))
+            }
+            for index in overlapping {
+                let next = stays[index]
+                addRemainder(from: cursor, to: next.start)
+                cursor = max(cursor, next.end)
+            }
+            addRemainder(from: cursor, to: visit.end)
+            // Keep the arrival on the previously edited interval. With no edit, the first
+            // observed site remains the owner even when a later site gathers more samples.
+            let primary = eligible.sorted { a, b in
+                let left = stays[a], right = stays[b]
+                let leftScore = savedOverlap(visit.id, DateInterval(start: left.start, end: left.end))
+                let rightScore = savedOverlap(visit.id, DateInterval(start: right.start, end: right.end))
+                if leftScore != rightScore { return leftScore > rightScore }
+                if left.inferred != right.inferred { return !left.inferred }
+                return left.start < right.start
+            }.first
+            if let primary { stays[primary].systemIDs.insert(visit.id) }
+            stays.sort { $0.start < $1.start }
+        }
         var episodes: [Episode<ID>] = []
         var movementStart = 0
         var index = 0
         var lastStayEnd: Date?
-        for stay in stays {
+        for (position, stay) in stays.enumerated() {
             while index < points.count && points[index].timestamp < stay.start { index += 1 }
             let first = index
-            while index < points.count && points[index].timestamp <= stay.end { index += 1 }
+            // A shared boundary fix belongs to the observed stop for its coverage calculation.
+            let next = position + 1
+            let sharesMeasuredStart = stay.inferred && next < stays.count && !stays[next].inferred && stays[next].start == stay.end
+            while index < points.count && points[index].timestamp <= stay.end {
+                if sharesMeasuredStart && points[index].timestamp == stay.end { break }
+                index += 1
+            }
             let samples = Array(points[first..<index])
             guard !ignore(stay, samples) else { continue }
             if movementStart < first {

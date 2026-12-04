@@ -161,7 +161,8 @@ final class AutomaticTrips {
         } == true
         // Keep the motion classification and raw fix for a subsequent real departure.
         // An edge that fits within the resting accuracy envelope has no measured displacement.
-        append(location, mode: sampleMode, to: current, step: atRest ? .newSegment : step, resumedAfterRest: resumed)
+        append(location, mode: sampleMode, to: current, step: atRest ? .newSegment : step, resumedAfterRest: resumed,
+               excludesPreviousDistance: atRest)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil
@@ -240,10 +241,11 @@ final class AutomaticTrips {
     }
 
     private func append(_ fix: CLLocation, mode: TravelMode, to route: RecordedRoute, step: RouteStep,
-                        resumedAfterRest: Bool? = nil) {
+                        resumedAfterRest: Bool? = nil, excludesPreviousDistance: Bool = false) {
         let point = RoutePoint(location: fix, mode: mode, startsNewSegment: step.startsNewSegment,
                                startsRecordingRun: lastFix == nil, route: route)
         point.resumedAfterStationaryPause = resumedAfterRest
+        point.excludesPreviousDistance = excludesPreviousDistance ? true : nil
         context.insert(point)
         route.pointCount += 1
         route.distanceMeters += step.distance

@@ -193,7 +193,10 @@ private struct RootView: View {
             .tag(Tab.record)
 
             NavigationStack {
-                RouteHistoryView(review: displayedReview, summary: displayedSummary, recorder: recorder)
+                RouteHistoryView(review: displayedReview, summary: displayedSummary, recorder: recorder,
+                                 archiveFailed: automatic && archiveLoader.failed) {
+                    archiveLoader.submit(archiveRequest, in: modelContext.container)
+                }
             }
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
