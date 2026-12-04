@@ -154,7 +154,9 @@ struct MapPlaceSuggestion: Codable {
               let subject = usableName(String(body[..<marker])) else { return name }
         let note = body[body.index(after: marker)..<body.index(before: body.endIndex)]
         let relative = ["旁", "对面", "附近", "隔壁"].contains { note.hasSuffix($0) }
-        let entryDirections = ["入口", "入口说明"].contains { note.hasSuffix($0) }
+        let entryDirections = note.hasSuffix("入口说明") ||
+            ((note.hasPrefix("从") || note.hasPrefix("由")) && note.contains("入口") &&
+             ["步行", "进入", "左转", "右转"].contains { note.contains($0) })
         let walkingDirections = note.contains("步行") && ["米", "公里", "分钟"].contains { note.hasSuffix($0) }
         let directions = entryDirections || walkingDirections
         guard relative || directions else { return name }
@@ -513,14 +515,14 @@ final class PlaceResolver {
                               suggestion: merged, lookupVersion: lookupVersion,
                               rankingVersion: partial ? nil : Self.rankingVersion,
                               partial: partial ? true : nil)
-        let refreshedChoices = Set(merged.candidates)
+        let refreshedChoices = merged.candidates
         let center = refreshed.location
         var sharedCenters: Set<AlternateCenter> = []
         var archivedCenters: [Entry] = []
         entries.removeAll { entry in
             let exact = sameCoordinate(entry)
             if partial { return exact && entry.partial == true }
-            let equivalent = entry.suggestion.displayName == merged.displayName && Set(entry.suggestion.candidates).isSubset(of: refreshedChoices)
+            let equivalent = entry.suggestion.displayName == merged.displayName && entry.suggestion.candidates == refreshedChoices
             if !exact {
                 guard equivalent, entry.partial == true || entry.rankingVersion != Self.rankingVersion || entry.lookupVersion != lookupVersion,
                       entry.location.distance(from: center) <= 8,
