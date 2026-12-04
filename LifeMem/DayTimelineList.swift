@@ -54,6 +54,7 @@ struct DayTimelineList<EntryRow: View>: View {
                     let title = day?.title(for: first) { resolver.label(near: $0, names: names) } ?? "可能停留"
                     let end = entries[entries.count - 1].endedAt
                     let outages = day?.candidateOutages(in: entries) ?? []
+                    let hasOutage = !outages.isEmpty || entries.dropFirst().contains { !(gaps[$0.id] ?? []).isEmpty }
                     VStack(alignment: .leading, spacing: 6) {
                         if !expanded {
                             ForEach(gaps[first.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
@@ -65,7 +66,7 @@ struct DayTimelineList<EntryRow: View>: View {
                             }
                         } label: {
                             HStack {
-                                ReviewTextRow(title: title, detail: outages.isEmpty ? nil : "含定位空档", time: clockRange(first.startedAt, end))
+                                ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: clockRange(first.startedAt, end))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                     .font(.footnote.weight(.semibold)).accessibilityHidden(true)
@@ -131,7 +132,7 @@ struct DayTimelineList<EntryRow: View>: View {
             .onChange(of: focusedEntry, initial: true) {
                 guard let focusedEntry,
                       let group = day?.timelineGroups.first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
-                      let first = group.first, first.id != focusedEntry else { return }
+                      let first = group.first else { return }
                 expandedCandidates.insert(first.id)
             }
             ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }

@@ -1420,6 +1420,12 @@ struct RouteChecks {
             [60, 120, 300, 360, 540, 600].map { nearArrival($0, 0.00018, .stationary) }
         let quiet = SegmentBuilder.ongoingStays(rested, arrival: arrival, until: nil, site: site, accuracy: 100)
         precondition(quiet.count == 1 && quiet[0].start == rested[2].timestamp && quiet[0].end == rested[7].timestamp)
+        let briefSamples = Array(rested.prefix(2)) + [60, 90, 210, 240, 360, 390, 570, 600].map { nearArrival($0, 0.00018, .stationary) }
+        let sustained = SegmentBuilder.ongoingStays(briefSamples, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(sustained.count == 1 && sustained[0].start == briefSamples[2].timestamp && sustained[0].end == briefSamples[9].timestamp)
+        let steppingOut = briefSamples + [nearArrival(630, 0.00032, .walking)]
+        let kept = SegmentBuilder.ongoingStays(steppingOut, arrival: arrival, until: nil, site: site, accuracy: 100)
+        precondition(kept.count == 1 && kept[0].end == sustained[0].end)
         let delayed = [nearArrival(0, 0.003, .automotive), nearArrival(160, 0.0002, .automotive),
                        nearArrival(240, 0.00021, .automotive), nearArrival(360, 0.0002, .stationary),
                        nearArrival(680, 0.0002, .stationary)]

@@ -637,12 +637,18 @@ final class ReviewUITests: XCTestCase {
         let group = app.buttons["candidate-stay-group"]
         XCTAssertTrue(revealTimelineControl(group, in: app))
         XCTAssertTrue(group.label.contains("合成停留地点"))
+        XCTAssertTrue(group.label.contains("含定位空档"))
         XCTAssertFalse(app.buttons["确认到访"].firstMatch.exists)
         group.tap()
         XCTAssertEqual(group.value as? String, "已展开")
         let firstCandidate = app.buttons.matching(identifier: "timeline-entry").firstMatch
         XCTAssertTrue(revealTimelineControl(firstCandidate, in: app))
         firstCandidate.tap()
+        XCTAssertTrue(revealTimelineControl(app.buttons["确认到访"].firstMatch, in: app))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let shortcut = app.buttons["查看待确认"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 8))
+        shortcut.tap()
         XCTAssertTrue(revealTimelineControl(app.buttons["确认到访"].firstMatch, in: app))
     }
 
