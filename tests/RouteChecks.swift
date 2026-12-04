@@ -603,6 +603,11 @@ struct RouteChecks {
         precondition(memoryOnly?.kind == .fragment && memoryOnly?.moves.isEmpty == true)
         precondition(memoryOnly?.segments.allSatisfy { $0.coordinates.isEmpty } == true)
         precondition(outliers.points.count == 6)
+        outliers.isAutomatic = false
+        let manual = archive([outliers]).days.flatMap(\.entries)
+        precondition(manual.contains { $0.memoryKeys.contains(oldKey) && $0.kind == .fragment })
+        precondition(manual.flatMap(\.segments).flatMap(\.coordinates).allSatisfy { abs($0.longitude) < 1 })
+        precondition(manual.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters } > 150)
 
         for (seconds, wrongLongitude) in [(60.0, 0.055), (120, 45)] {
             let restarted = insertRoute(context: context, start: start, samples: [
@@ -1501,6 +1506,24 @@ struct RouteChecks {
         }
         verifiedRestart[1].excludesPreviousDistance = true
         precondition(SegmentBuilder.automaticPoints(verifiedRestart).map(\.id) == [1])
+        func geometry(_ samples: [(seconds: Double, lon: Double, accuracy: Double)]) -> [LocationPoint<Int>] {
+            samples.enumerated().map { index, input in
+                .init(id: index, timestamp: start.addingTimeInterval(input.seconds),
+                      coordinate: .init(latitude: 0, longitude: input.lon), accuracy: input.accuracy,
+                      mode: .walking, startsNewSegment: index == 0, startsRecordingRun: index == 0)
+            }
+        }
+        let repeatedJump = geometry([(0, 0, 5), (30, 45, 5), (60, 45, 5), (90, 0.002, 5),
+                                     (120, 0.0021, 5), (150, 45, 5), (180, 0.0022, 5)])
+        precondition(SegmentBuilder.geometryOutliers(repeatedJump) == [1, 2, 5])
+        let delayedJump = geometry([(0, 0, 5), (30, 45, 5), (1_780, 45, 5), (1_850, 0.5, 150),
+                                    (1_900, 0.002, 5), (1_930, 0.0021, 5)])
+        precondition(SegmentBuilder.geometryOutliers(delayedJump) == [1, 2])
+        let realTransfer = geometry([(0, 0, 5), (30_000, 45, 5), (30_030, 45.0001, 5)])
+        precondition(SegmentBuilder.geometryOutliers(realTransfer).isEmpty)
+        precondition(SegmentBuilder.automaticPoints(realTransfer).map(\.id) == [0, 1, 2])
+        let staleFirst = geometry([(0, 45, 5), (30, 0, 5), (120, 45, 150), (540, 0.0001, 5)])
+        precondition(SegmentBuilder.automaticPoints(staleFirst).map(\.id) == [1, 3])
         let flyaway = location(longitude: 0.03, at: start.addingTimeInterval(5))
         precondition(driving.assess(flyaway, after: first, mode: .automotive, previousMode: .stationary) == nil)
         let heartbeat = LocationSampling(mode: .unknown).assess(stayEnd, after: stayStart, mode: .unknown)

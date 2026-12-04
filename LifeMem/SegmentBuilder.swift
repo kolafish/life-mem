@@ -658,25 +658,39 @@ enum SegmentBuilder {
     }
 
     static func geometryOutliers<ID>(_ points: [LocationPoint<ID>]) -> Set<ID> {
-        var excluded = Set(isolatedFirstPoint(points).map { [$0.id] } ?? [])
-        var start = 1
-        while start < points.count {
-            let origin = points[start - 1]
-            guard impossibleTransition(origin, points[start]) else { start += 1; continue }
-            // A brief out-and-back with impossible transitions on both sides supplies
-            // evidence against the entire island without penalizing one-way transfers.
-            var index = start + 1
-            while index < points.count, points[index].timestamp.timeIntervalSince(origin.timestamp) <= minimumPausedVisitDuration {
-                let point = points[index]
-                if point.fix.distance(from: origin.fix) <= 150, impossibleTransition(points[index - 1], point) {
-                    excluded.formUnion(points[start..<index].map(\.id))
-                    break
-                }
-                index += 1
+        let fixes = points.filter(validGeometryFix)
+        let isolated = isolatedFirstPoint(fixes)
+        var excluded = Set(isolated.map { [$0.id] } ?? [])
+        var originIndex = isolated == nil ? 0 : 1
+        while originIndex + 1 < fixes.count {
+            let start = originIndex + 1
+            let origin = fixes[originIndex]
+            let detached = fixes[start]
+            guard impossibleTransition(origin, detached) else { originIndex = start; continue }
+            let jumpDistance = origin.fix.distance(from: detached.fix)
+            let horizon = max(3_600, min(10_800, jumpDistance / LocationSampling.discontinuousSpeedLimit))
+            let returned = fixes.indices.dropFirst(start + 1).prefix {
+                fixes[$0].timestamp.timeIntervalSince(origin.timestamp) <= horizon
+            }.first { index in
+                let point = fixes[index]
+                let seconds = point.timestamp.timeIntervalSince(origin.timestamp)
+                let displacement = point.fix.distance(from: origin.fix)
+                return seconds > 0 && displacement / seconds <= LocationSampling.speedLimit &&
+                    displacement < point.fix.distance(from: detached.fix) &&
+                    impossibleTransition(fixes[index - 1], point)
             }
-            start += 1
+            if let returned {
+                excluded.formUnion(fixes[start..<returned].map(\.id))
+                originIndex = returned
+            } else {
+                originIndex = start
+            }
         }
         return excluded
+    }
+
+    private static func validGeometryFix<ID>(_ point: LocationPoint<ID>) -> Bool {
+        CLLocationCoordinate2DIsValid(point.coordinate) && (0...LocationSampling.accuracyLimit).contains(point.accuracy)
     }
 
     static func memoryOnly<ID>(_ points: ArraySlice<LocationPoint<ID>>) -> ActivitySegment<ID> {
@@ -687,7 +701,7 @@ enum SegmentBuilder {
     }
 
     private static func cleanRuns<ID: Hashable>(_ points: [LocationPoint<ID>], automatic: Bool) -> [[LocationPoint<ID>]] {
-        let isolatedSeed = isolatedFirstPoint(points)?.id
+        let isolatedSeed = isolatedFirstPoint(points.filter(validGeometryFix))?.id
         var runs: [[LocationPoint<ID>]] = []
         var run: [LocationPoint<ID>] = []
         var previousObserved: LocationPoint<ID>?
@@ -705,8 +719,7 @@ enum SegmentBuilder {
                 }
             }
             previousObserved = point
-            guard CLLocationCoordinate2DIsValid(point.coordinate),
-                  (0...LocationSampling.accuracyLimit).contains(point.accuracy) else { continue }
+            guard validGeometryFix(point) else { continue }
             var accepted = point
             if let previous = run.last ?? runs.last?.last {
                 let seconds = point.timestamp.timeIntervalSince(previous.timestamp)
@@ -716,11 +729,13 @@ enum SegmentBuilder {
                    point.fix.distance(from: previous.fix) / seconds > maximumSpeed {
                     // Retain a coherent historic run and its attachments, even when the
                     // transfer to its first point is uncertain. It begins without an edge.
-                    let next = points.dropFirst(index + 1).first
+                    let next = points.dropFirst(index + 1).first(where: validGeometryFix)
                     let corroborated = next.map { candidate in
-                        candidate.continuesObservation(after: point) &&
-                            (0...LocationSampling.accuracyLimit).contains(candidate.accuracy) &&
-                            candidate.fix.distance(from: point.fix) / candidate.timestamp.timeIntervalSince(point.timestamp) <= LocationSampling.speedLimit
+                        let interval = candidate.timestamp.timeIntervalSince(point.timestamp)
+                        let distance = candidate.fix.distance(from: point.fix)
+                        guard interval > 0 else { return false }
+                        return (candidate.continuesObservation(after: point) && distance / interval <= LocationSampling.speedLimit) ||
+                            (interval <= maximumOpenObservationGap && distance <= stayRadius)
                     } == true
                     let savedRestart = point.startsRecordingRun == true && point.excludesPreviousDistance
                     guard corroborated || savedRestart else { continue }
