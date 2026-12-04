@@ -782,6 +782,16 @@ struct RouteChecks {
         let returned = archive([revisited], [confirmedEnd]).days.flatMap(\.entries).compactMap(\.stay)
         precondition(returned.contains { $0.isCandidate == true && $0.startedAt == start.addingTimeInterval(1_860) && $0.duration == 3_600 })
 
+        let twoSitesStart = start.addingTimeInterval(18_000)
+        let walkToNextSite: [Sample] = (1...5).map { (Double(660 + 30 * $0), Double($0) * 0.00029, .walking, false) }
+        let twoSites = route(18_000, onsite + walkToNextSite + [(8_010, 0.00145, .walking, false), (8_040, 0.0019, .walking, false)])
+        twoSites.automaticSessionStart = twoSitesStart
+        let uncertainArrival = try RecordedVisit.receive(arrival: twoSitesStart, departure: .distantFuture, coordinate: near, accuracy: 190,
+                                                         receivedAt: twoSitesStart, sessionStart: twoSitesStart, in: context)!
+        try context.save()
+        let changedSite = archive([twoSites], [uncertainArrival]).days.flatMap(\.entries).compactMap(\.stay)
+        precondition(changedSite.contains { $0.isCandidate == true && $0.startedAt == twoSitesStart.addingTimeInterval(810) && $0.duration == 7_200 })
+
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
                                   (120, 0, .stationary, false), (150, 0, .stationary, false),

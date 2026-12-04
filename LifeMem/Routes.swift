@@ -694,14 +694,19 @@ struct RouteReview {
                 // a nearby GPS outage remain missing even with a final fix after departure.
                 let lower = visit.start.addingTimeInterval(-LocationSampling.maximumGap)
                 let upper = visit.end.addingTimeInterval(LocationSampling.maximumGap)
-                let center = visit.coordinate.location
-                let radius = visit.accuracy <= SegmentBuilder.stayRadius ? ArrivalMotion.resumptionRadius : SegmentBuilder.stayRadius
+                let measuredSite = visit.accuracy > SegmentBuilder.stayRadius ?
+                    SegmentBuilder.ongoingStays(ordered, arrival: visit.start, until: visit.end, includesEnd: true,
+                                                site: visit.coordinate, accuracy: visit.accuracy)
+                        .max { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }?.coordinate : nil
+                let center = (measuredSite ?? visit.coordinate).location
+                let trustedSite = visit.accuracy <= SegmentBuilder.stayRadius || measuredSite != nil
+                let radius = trustedSite ? ArrivalMotion.resumptionRadius : SegmentBuilder.stayRadius
                 for (before, after) in outages {
                     let observedFrom = spanStarts[before.id] ?? before.timestamp
                     let observedUntil = spanEnds[after.id] ?? after.timestamp
                     guard observedFrom <= upper && lower <= observedUntil else { continue }
-                    if before.timestamp > upper && !staysNearSite(from: visit.end, to: before.timestamp, near: center) { continue }
-                    if after.timestamp < lower && !staysNearSite(from: after.timestamp, to: visit.start, near: center) { continue }
+                    if before.timestamp > visit.end && !staysNearSite(from: visit.end, to: before.timestamp, near: center) { continue }
+                    if after.timestamp < visit.start && !staysNearSite(from: after.timestamp, to: visit.start, near: center) { continue }
                     keepGap(between: before, and: after, near: center, radius: radius, requiresBothEndpoints: false)
                 }
             }
@@ -734,20 +739,30 @@ struct RouteReview {
                 var evidenceCutoff = cutoff
                 if let cutoff, cutoff != next,
                    let prior = ordered.last(where: { $0.timestamp <= cutoff }),
-                   let late = ordered.first(where: { $0.timestamp > cutoff }),
-                   let outageCutoff, late.timestamp <= outageCutoff,
-                   late.fix.distance(from: prior.fix) <= max(4, late.accuracy + prior.accuracy) {
-                    evidenceCutoff = late.timestamp
+                   let outageCutoff {
+                    let stillAtSite = ordered.drop(while: { $0.timestamp <= cutoff }).prefix {
+                        $0.timestamp <= outageCutoff && $0.fix.distance(from: prior.fix) <= max(4, $0.accuracy + prior.accuracy)
+                    }
+                    evidenceCutoff = stillAtSite.last?.timestamp ?? cutoff
                 }
                 let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
                                                                                       until: evidenceCutoff, includesEnd: true, site: site,
                                                                                       accuracy: visit.horizontalAccuracy)
                 let latestObservation = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
                 let maximumEnd = min(outageCutoff ?? .distantFuture, latestObservation)
-                let center = site.location
+                let reportedCenter = site.location
+                let initialFix = ordered.first { point in
+                    let delay = point.timestamp.timeIntervalSince(visit.arrivalDate!)
+                    return (0...LocationSampling.maximumGap).contains(delay) &&
+                        point.fix.distance(from: reportedCenter) <= SegmentBuilder.stayRadius + point.accuracy
+                }
+                let center = initialFix?.fix ?? windows.first?.coordinate.location ?? reportedCenter
+                let observedArrival = initialFix?.timestamp ?? windows.first?.start ?? visit.arrivalDate!
                 let radius = max(ArrivalMotion.resumptionRadius, visit.horizontalAccuracy)
-                for (before, after) in outages where visit.arrivalDate! <= before.timestamp && (spanStarts[before.id] ?? before.timestamp) <= maximumEnd {
-                    if before.timestamp > maximumEnd && !staysNearSite(from: maximumEnd, to: before.timestamp, near: center) { continue }
+                for (before, after) in outages where observedArrival <= before.timestamp {
+                    let spanStart = spanStarts[before.id] ?? before.timestamp
+                    guard spanStart <= maximumEnd,
+                          staysNearSite(from: max(observedArrival, spanStart), to: before.timestamp, near: center) else { continue }
                     keepGap(between: before, and: after, near: center, radius: radius)
                 }
                 for (index, interval) in windows.enumerated() {
