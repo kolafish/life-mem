@@ -485,14 +485,23 @@ struct RouteReview {
             guard var key = row.memoryKey, !existingOwners.contains(key.owner), let anchor = windows[key] else { return row }
             var copy = row
             copy.stay?.fullAnchor = anchor
-            let records = (attached[key] ?? []).sorted {
+            var records = attached[key] ?? []
+            if row.stay != nil, !row.previousVisitKeys.isEmpty,
+               retainingArchivedKeys.contains(key.value), !used.contains(key.value) {
+                // A legacy note without an anchor still belongs to this known visit key.
+                var original = key
+                original.anchor = anchor
+                records.append(original)
+            }
+            records.sort {
                 if $0 == key { return $1 != key }
                 if $1 == key { return false }
                 return $0.value < $1.value
             }
             if let first = records.first {
                 copy.memoryKey = first
-                copy.additionalMemoryKeys = Array(records.dropFirst())
+                copy.additionalMemoryKeys = Set(records.dropFirst() + row.additionalMemoryKeys)
+                    .filter { $0 != first }.sorted { $0.value < $1.value }
             } else {
                 // The original storage key may already own a note anchored to a different row.
                 if used.contains(key.value) {
@@ -602,7 +611,7 @@ struct RouteReview {
             choices += data.decisions.map { (route.id, $0) }
             savedGaps += data.gaps
         }
-        let annotatedKeys = Set(pendingKeys.values.joined())
+        var annotatedKeys = Set(pendingKeys.values.joined())
         var archiveDayRanges: [String: ClosedRange<Date>] = [:]
         if !pendingKeys.isEmpty {
             let links = LegacyRouteLinks(automatic)
@@ -628,6 +637,7 @@ struct RouteReview {
                 let id = visit.id
                 records = (try? ModelContext(container).fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.systemVisit?.id == id }))) ?? visit.memories ?? []
             } else { records = visit.memories ?? [] }
+            annotatedKeys.formUnion(records.lazy.filter(\.isAnnotated).map(\.key))
             if records.contains(where: { $0.isAnnotated || $0.stayDecision != nil }) { editedVisits.insert(visit.persistentModelID) }
             for memory in records {
                 if let value = memory.stayDecision, let anchor = memory.anchor {
@@ -893,13 +903,18 @@ struct RouteReview {
                 guard let original = closedByID[visit.id], visit.end != original.end else { return nil }
                 return visit.id
             })
-            let revisedStarts = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Set<Date>)? in
+            let revisedStarts = Set(reconciledVisits.compactMap { visit -> PersistentIdentifier? in
                 guard let original = closedByID[visit.id], visit.start != original.start else { return nil }
-                let prior = (visitsBySession[sessionID] ?? []).filter {
+                return visit.id
+            })
+            let formerStartsByVisit = Dictionary(uniqueKeysWithValues: reconciledVisits.compactMap { visit -> (PersistentIdentifier, Set<Date>)? in
+                guard let original = closedByID[visit.id] else { return nil }
+                let preceding = (visitsBySession[sessionID] ?? []).filter {
                     $0.id != visit.id && $0.start < original.start && original.start < $0.end && $0.end < original.end &&
                         $0.coordinate.location.distance(from: original.coordinate.location) > SegmentBuilder.stayRadius
-                }.map(\.end)
-                return (visit.id, Set(prior + [original.start]))
+                }
+                guard revisedStarts.contains(visit.id) || preceding.contains(where: { revisedEnds.contains($0.id) }) else { return nil }
+                return (visit.id, Set(preceding.map(\.end) + [original.start]))
             })
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
@@ -926,7 +941,9 @@ struct RouteReview {
                         TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
                     } ?? []
                     let system = evidence.systemIDs.compactMap { closedByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
-                    let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
+                    let window = DateInterval(start: evidence.start, end: evidence.end)
+                    let clipped = (gps + system).compactMap { $0.intersection(with: window) }
+                    let covered: [DateInterval] = clipped.sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
                         if let last = coverage.last, last.end >= interval.start {
                             coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
                         } else { coverage.append(interval) }
@@ -939,16 +956,20 @@ struct RouteReview {
                     }.map(\.id)
                     let owner = existing?.owner ?? systemOwners.first ?? samples.first.flatMap { owners[$0.id] }
                     let systemID = owner.flatMap { id in evidence.systemIDs.first { visitSources[$0]?.id == id } }
-                    let formerStarts = systemID.flatMap { revisedStarts[$0] } ?? []
+                    let formerStarts = systemID.flatMap { formerStartsByVisit[$0] } ?? []
                     let formerKeys = owner.map { id in formerStarts.sorted().map { RouteMemoryKey(owner: id, start: $0) } } ?? []
-                    let key = owner.map { id in
-                        let current = RouteMemoryKey(owner: id, start: evidence.start)
+                    let current = owner.map { RouteMemoryKey(owner: $0, start: evidence.start) }
+                    let key = current.map { current in
+                        if annotatedKeys.contains(current.value) { return current }
                         if let annotated = formerKeys.first(where: { annotatedKeys.contains($0.value) }) { return annotated }
                         return formerStarts.contains(evidence.start) ? current : formerKeys.first ?? current
                     }
                     // Any overlapping visit may have supplied the old trim, depending on which
                     // visits survived filtering. The key still belongs to this same system visit.
-                    let previous = Set(formerKeys.filter { $0 != key }.map { "visit/" + $0.value })
+                    let aliases = Set(formerKeys + [current].compactMap { $0 }).filter { $0 != key }.sorted { $0.value < $1.value }
+                    let previous = Set(aliases.map { "visit/" + $0.value })
+                    let additional = aliases.filter { annotatedKeys.contains($0.value) }
+                    let correctedBoundary = !formerStarts.isEmpty || system.contains { $0.start < window.start || window.end < $0.end }
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
@@ -968,13 +989,15 @@ struct RouteReview {
                             }
                         }
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
-                            previousVisitKeys: previous, memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
+                            previousVisitKeys: previous, visitBoundaryWasCorrected: correctedBoundary, memoryKey: key,
+                            sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
                                 var clipped = original
                                 clipped.start = max(original.start, stay.startedAt)
                                 clipped.end = min(original.end, stay.endedAt)
                                 return clipped.start < clipped.end ? clipped : nil
-                            }, candidateArrival: stay.isCandidate == true && arrivals.count == 1 ? arrivals.first : nil,
+                            }, additionalMemoryKeys: additional,
+                            candidateArrival: stay.isCandidate == true && arrivals.count == 1 ? arrivals.first : nil,
                             kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
                     }
                     decisions[evidence.id] = .visit(evidence.start)
@@ -995,7 +1018,7 @@ struct RouteReview {
                         let edgeFix = connected ? fix : nil
                         let reconciled = connected && site.systemIDs.contains {
                             guard let closed = closedByID[$0], closed.accuracy <= SegmentBuilder.stayRadius else { return false }
-                            return departure ? revisedEnds.contains($0) : revisedStarts[$0] != nil
+                            return departure ? revisedEnds.contains($0) : revisedStarts.contains($0)
                         }
                         return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true, reconciled)
                     }

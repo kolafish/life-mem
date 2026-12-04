@@ -137,9 +137,12 @@ extension RouteReviewEntry {
     }
 
     func matchesWorkoutTarget(_ key: String, during range: DateInterval) -> Bool {
-        guard workoutTarget != nil, startedAt <= range.start, endedAt >= range.end else { return false }
-        return workoutTarget == key || previousTripKey.map { "trip/" + $0 == key } == true ||
-            previousVisitKeys.contains(key)
+        guard workoutTarget != nil,
+              workoutTarget == key || previousTripKey.map({ "trip/" + $0 == key }) == true || previousVisitKeys.contains(key) else { return false }
+        if startedAt <= range.start, endedAt >= range.end { return true }
+        // A manual link preserves the interval selected from the old card. Raw system
+        // visits cannot reconstruct it when GPS also contributed to the displayed stop.
+        return stay != nil && visitBoundaryWasCorrected && max(startedAt, range.start) < min(endedAt, range.end)
     }
 
     func workoutLink(during interval: DateInterval) -> WorkoutChoice.Link? {
