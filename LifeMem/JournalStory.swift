@@ -23,6 +23,11 @@ actor JournalStory {
         try add(title: heading, time: date, picture: picture, captions: captions, seconds: max(2.8, Double(captions.count) * 3))
     }
 
+    func gapNote(_ note: JournalLayout.GapNote) throws {
+        try add(title: "手动补记", time: note.time, picture: nil, captions: JournalCaptions.pages(for: note.words),
+                seconds: max(2.5, Double(note.words.count) / 7))
+    }
+
     func passage(_ section: JournalSection) throws {
         let chapter = section.weight() == .chapter
         let time = chapter ? section.time : section.passageTime()

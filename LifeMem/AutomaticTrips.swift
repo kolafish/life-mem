@@ -155,7 +155,14 @@ final class AutomaticTrips {
         }
         let current = shard(at: time)
         storeDeparture(on: current)
-        append(location, mode: sampleMode, to: current, step: step, resumedAfterRest: resumed)
+        let atRest = waitingSince != nil && restingFix.map {
+            location.distance(from: $0) <= max(LocationSampling(mode: .walking).distanceFilter,
+                                               $0.horizontalAccuracy + location.horizontalAccuracy)
+        } == true
+        // Keep the motion classification and raw fix for a subsequent real departure.
+        // An edge that fits within the resting accuracy envelope has no measured displacement.
+        append(location, mode: sampleMode, to: current, step: atRest ? .newSegment : step, resumedAfterRest: resumed,
+               excludesPreviousDistance: atRest)
         current.isFinished = false
         current.endedAtRest = nil
         current.automaticPauseAt = nil
@@ -166,7 +173,11 @@ final class AutomaticTrips {
     private func supportsDeparture(_ fix: CLLocation, since pause: Date) -> Bool {
         if let motionActivity, motionActivity.since > pause,
            (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(motionActivity.since)),
-           [.walking, .cycling, .automotive].contains(motionActivity.mode) { return true }
+           [.walking, .cycling, .automotive].contains(motionActivity.mode) {
+            guard let restingFix else { return true }
+            return fix.distance(from: restingFix) > max(LocationSampling(mode: .walking).distanceFilter,
+                                                        restingFix.horizontalAccuracy + fix.horizontalAccuracy)
+        }
         guard let departureProbe else { return false }
         func moved(from origin: CLLocation) -> Bool {
             let uncertainty = fix.horizontalAccuracy + origin.horizontalAccuracy
@@ -230,10 +241,11 @@ final class AutomaticTrips {
     }
 
     private func append(_ fix: CLLocation, mode: TravelMode, to route: RecordedRoute, step: RouteStep,
-                        resumedAfterRest: Bool? = nil) {
+                        resumedAfterRest: Bool? = nil, excludesPreviousDistance: Bool = false) {
         let point = RoutePoint(location: fix, mode: mode, startsNewSegment: step.startsNewSegment,
                                startsRecordingRun: lastFix == nil, route: route)
         point.resumedAfterStationaryPause = resumedAfterRest
+        point.excludesPreviousDistance = excludesPreviousDistance ? true : nil
         context.insert(point)
         route.pointCount += 1
         route.distanceMeters += step.distance

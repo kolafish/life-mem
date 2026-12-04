@@ -640,7 +640,8 @@ struct RouteReview {
             if let knownSession { return knownSession }
             return visitSources[evidence.id].map { periods!.session(for: $0) } ?? .distantPast
         }
-        let evidenceByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
+        let rawBySession = Dictionary(grouping: systemVisits) { knownSession ?? periods!.session(for: $0) }
+        let closedByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
         var allVisits = manual.places.flatMap(\.visits)
         var journeys = manual.journeys
@@ -654,7 +655,27 @@ struct RouteReview {
                 point.resumedAfterStationaryPause.map { SegmentBuilder.ResumeEvent(point: point.id, stationary: $0) }
             }
             let shardIDs = Set(shards.map(\.id))
-            let sessionVisits = visitsBySession[sessionID] ?? []
+            var sessionVisits = visitsBySession[sessionID] ?? []
+            let rawVisits = rawBySession[sessionID] ?? []
+            let arrivals = rawVisits.filter { $0.arrivalDate != nil }
+                .sorted { $0.arrivalDate! < $1.arrivalDate! }
+            for (index, visit) in arrivals.enumerated() where visit.departureDate == nil {
+                let next = arrivals.dropFirst(index + 1).first?.arrivalDate
+                let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                let departure = rawVisits.compactMap { event -> Date? in
+                    guard let end = event.departureDate, end > visit.arrivalDate!,
+                          (0...SegmentBuilder.stayRadius).contains(event.horizontalAccuracy) else { return nil }
+                    let distance = CLLocation(latitude: event.latitude, longitude: event.longitude).distance(from: site.location)
+                    return distance <= max(SegmentBuilder.stayRadius, event.horizontalAccuracy + visit.horizontalAccuracy) ? end : nil
+                }.min()
+                let cutoff = [next, departure].compactMap { $0 }.min()
+                if let interval = SegmentBuilder.ongoingStay(ordered, arrival: visit.arrivalDate!,
+                                                             until: cutoff, site: site, accuracy: visit.horizontalAccuracy) {
+                    sessionVisits.append(.init(id: visit.persistentModelID, start: interval.start, end: interval.end,
+                                               coordinate: site, accuracy: visit.horizontalAccuracy))
+                }
+            }
+            let evidenceByID = Dictionary(uniqueKeysWithValues: sessionVisits.map { ($0.id, $0) })
             // Older layouts could infer a stay in a GPS outage. Its saved semantic anchor
             // is still owned by the original shard even when the new interval contains no fix.
             var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]
@@ -736,7 +757,14 @@ struct RouteReview {
                     return overlap > 0 && overlap >= anchor.end.timeIntervalSince(anchor.start) / 2
                 }
             }
-            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events, keepsShortStay: keepsShortStay) { evidence, samples in
+            func savedOverlap(for id: PersistentIdentifier, during span: DateInterval) -> TimeInterval {
+                guard let owner = visitSources[id]?.id else { return 0 }
+                return anchors.lazy.filter { $0.0 == owner && $0.1.kind == .stay }.map { _, anchor in
+                    max(0, min(anchor.end, span.end).timeIntervalSince(max(anchor.start, span.start)))
+                }.max() ?? 0
+            }
+            let episodes = SegmentBuilder.segment(cleaned: ordered, visits: sessionVisits, events: events,
+                                                   keepsShortStay: keepsShortStay, savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
                 return true
@@ -756,7 +784,7 @@ struct RouteReview {
                     let gps = samples.first.flatMap { owners[$0.id] }.map { owner in
                         TimelineGap.Span.continuous(samples[...], route: owner).map { DateInterval(start: $0.first.timestamp, end: $0.last.timestamp) }
                     } ?? []
-                    let system = evidence.systemIDs.compactMap { evidenceByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
+                    let system = evidence.systemIDs.compactMap { closedByID[$0] }.map { DateInterval(start: $0.start, end: $0.end) }
                     let covered: [DateInterval] = (gps + system).sorted { $0.start < $1.start }.reduce(into: [DateInterval]()) { coverage, interval in
                         if let last = coverage.last, last.end >= interval.start {
                             coverage[coverage.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
@@ -804,7 +832,8 @@ struct RouteReview {
                               coordinate.location.distance(from: sample.fix) <= Self.placeRadius) else { return nil }
                         let edit = decision(for: site, samples: content)?.edit
                         guard edit?.value != "ignored" else { return nil }
-                        return (connected ? fix : nil, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true)
+                        let edgeFix = connected ? fix : nil
+                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, !site.inferred || edit?.confirmsVisit == true)
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
@@ -814,8 +843,12 @@ struct RouteReview {
                         $0.clipped(from: leading?.stay.time ?? $0.movementStartedAt, to: trailing?.stay.time ?? $0.endedAt)
                     }
                     let key = RouteMemoryKey(owner: owner, start: first.timestamp)
-                    for (date, pieces) in SegmentBuilder.project(segments, by: calendar) {
-                        let moving = pieces.contains { $0.distanceMeters > 0 }
+                    let excludedEdges = Set(samples.lazy.filter(\.excludesPreviousDistance).map(\.id))
+                    for (date, observedPieces) in SegmentBuilder.project(segments, by: calendar) {
+                        let moving = observedPieces.contains { $0.distanceMeters > 0 }
+                        // Keep the storage key above. A departure begins with its measured edge
+                        // when earlier segments on that day consist solely of rejected drift.
+                        let pieces = moving ? Array(observedPieces.drop { $0.distanceMeters == 0 && excludedEdges.contains($0.id) }) : observedPieces
                         let departure = leading.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         let arrival = trailing.flatMap { calendar.isDate($0.stay.time, inSameDayAs: date) ? $0 : nil }
                         var endpoints = Self.endpoints(in: pieces, previousVisit: departure?.stay.coordinate, nextVisit: arrival?.stay.coordinate)

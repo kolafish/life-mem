@@ -3,27 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct DayLibraryRevision: Equatable {
-    struct Entry: Equatable {
-        let key: RouteMemoryKey?
-        let start: Date
-        let end: Date
-        let segments: Int
-        let observations: [DateInterval]
-        let isStay: Bool
-        let startPosition: StoredCoordinate?
-        let endPosition: StoredCoordinate?
-
-        init(_ entry: RouteReviewEntry) {
-            key = entry.memoryKey
-            start = entry.startedAt
-            end = entry.endedAt
-            segments = entry.segments.count
-            observations = entry.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
-            isStay = entry.stay != nil
-            startPosition = entry.observedPhotoBoundary(atStart: true).map(StoredCoordinate.init)
-            endPosition = entry.observedPhotoBoundary(atStart: false).map(StoredCoordinate.init)
-        }
-    }
+    typealias Entry = RouteReviewEntry.PhotoMatchingRevision
     let date: Date
     let entries: [Entry]
     let enabled: Bool
@@ -299,6 +279,7 @@ struct PendingPhotoPicker: View {
         do {
             try key.update(in: context.container) { memory, writer in
                 let photo = try memory.attachment(for: asset.localIdentifier, in: writer)
+                photo.retainLocation(asset.location?.coordinate)
                 if photo.taken == nil { photo.taken = asset.creationDate }
                 photo.hidden = false
             }

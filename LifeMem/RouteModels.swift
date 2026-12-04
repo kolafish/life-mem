@@ -113,6 +113,7 @@ final class RoutePoint {
     var startsNewSegment: Bool
     var startsRecordingRun: Bool?
     var resumedAfterStationaryPause: Bool?
+    var excludesPreviousDistance: Bool?
     var route: RecordedRoute?
 
     init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute) {
@@ -140,7 +141,8 @@ final class RoutePoint {
             accuracy: accuracy,
             mode: mode,
             startsNewSegment: startsNewSegment,
-            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause
+            startsRecordingRun: startsRecordingRun, resumedAfterStationaryPause: resumedAfterStationaryPause,
+            excludesPreviousDistance: excludesPreviousDistance == true
         )
     }
 }
@@ -479,6 +481,12 @@ final class MemoryPhoto {
         hidden = true
         writer.delete(self)
         if !origin.isAnnotated { origin.owner?.visitRevision = UUID() }
+    }
+
+    func retainLocation(_ coordinate: CLLocationCoordinate2D?) {
+        guard self.coordinate == nil, let coordinate, CLLocationCoordinate2DIsValid(coordinate) else { return }
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
     }
 
     var coordinate: CLLocationCoordinate2D? {

@@ -70,6 +70,40 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var visitCoordinate: CLLocationCoordinate2D? { stay?.coordinate }
     var editableNoteKey: RouteMemoryKey? { stay?.isCandidate == true ? nil : memoryKey }
 
+    // A photo already assigned to the trip keeps its chapter outside the original
+    // two-minute arrival layout. Five-minute attribution only applies to unassigned assets.
+    func presentsPhotoAtArrival(taken: Date?, coordinate: CLLocationCoordinate2D?, at stay: StayEvent) -> Bool {
+        guard let taken, startedAt <= taken, taken <= endedAt, let end = endpoints?.end,
+              (0...120).contains(stay.startedAt.timeIntervalSince(endedAt)),
+              (0...120).contains(stay.startedAt.timeIntervalSince(taken)),
+              end.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius else { return false }
+        return coordinate.map { $0.location.distance(from: stay.coordinate.location) <= RouteReview.placeRadius } ?? true
+    }
+
+    struct PhotoMatchingRevision: Equatable {
+        let key: RouteMemoryKey?
+        let start: Date
+        let end: Date
+        let segments: Int
+        let observations: [DateInterval]
+        let confirmedDestination: StoredCoordinate?
+        let isStay: Bool
+        let startPosition: StoredCoordinate?
+        let endPosition: StoredCoordinate?
+
+        init(_ entry: RouteReviewEntry) {
+            key = entry.memoryKey
+            start = entry.startedAt
+            end = entry.endedAt
+            segments = entry.segments.count
+            observations = entry.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+            confirmedDestination = entry.stay.flatMap { $0.isCandidate == true ? nil : StoredCoordinate($0.coordinate) }
+            isStay = entry.stay != nil
+            startPosition = entry.observedPhotoBoundary(atStart: true).map(StoredCoordinate.init)
+            endPosition = entry.observedPhotoBoundary(atStart: false).map(StoredCoordinate.init)
+        }
+    }
+
     func observedPhotoBoundary(atStart: Bool) -> CLLocationCoordinate2D? {
         if let stay {
             guard stay.isCandidate != true else { return nil }
@@ -297,6 +331,25 @@ struct RouteReviewDay: Identifiable {
                     (time < stay.startedAt ? row.startedAt == stay.startedAt : row.endedAt == stay.endedAt)
             }) { return .outsideDetail }
             return .record(key)
+        }
+        if timed.count == 1, let trip = timed.first, trip.kind == .trip,
+           let coordinate, CLLocationCoordinate2DIsValid(coordinate),
+           let endpoint = trip.endpoints?.end,
+           let arrival = entries.lazy.map(\.startedAt).filter({ $0 > time }).min(),
+           (0...LocationSampling.maximumGap).contains(arrival.timeIntervalSince(trip.endedAt)),
+           (0...300).contains(arrival.timeIntervalSince(time)),
+           trip.segments.contains(where: { $0.coordinate(at: time).map { $0.location.distance(from: coordinate.location) <= SegmentBuilder.stayRadius } == true }) {
+            let destinations = Set(entries.compactMap { row -> RouteMemoryKey? in
+                guard row.startedAt == arrival, let stay = row.stay, stay.isCandidate != true,
+                      endpoint.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius,
+                      coordinate.location.distance(from: stay.coordinate.location) <= SegmentBuilder.stayRadius else { return nil }
+                return row.memoryKey
+            })
+            if destinations.count > 1 { return unmatched() }
+            if let key = destinations.first {
+                if let detail, !detail.entries.contains(where: { $0.memoryKey == key && $0.stay != nil && $0.startedAt == arrival }) { return .outsideDetail }
+                return .record(key)
+            }
         }
         guard let canonical = observedPhotoKey(at: time, coordinate: coordinate, entries: timed) else { return unmatched() }
         guard let detail else { return .record(canonical) }
