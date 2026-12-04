@@ -2662,6 +2662,16 @@ struct RouteChecks {
 
         let cityOnly = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市", city: "示例市", detailed: "示例市"))
         precondition(cityOnly.displayName == "示例市（城市范围）")
+        let oneArea = MapPlaceSuggestion.ranked(points: [], address: .init(city: "示例市", areasOfInterest: ["测试公园", "测试公园"]))
+        precondition(oneArea.displayName == "测试公园附近")
+        let multipleAreas = MapPlaceSuggestion.ranked(points: [], address: .init(city: "示例市", areasOfInterest: ["测试山", "测试公园"]))
+        precondition(multipleAreas.displayName == "示例市（城市范围）" && multipleAreas.candidates.contains("测试山附近"))
+        let areasOnly = MapPlaceSuggestion.ranked(points: [], address: .init(areasOfInterest: ["测试山", "测试公园"]))
+        let cachedAreasOnly = try JSONDecoder().decode(MapPlaceSuggestion.self, from: JSONEncoder().encode(areasOnly))
+        for suggestion in [areasOnly, cachedAreasOnly] {
+            precondition(suggestion.displayName == nil)
+            precondition(suggestion.candidates == ["测试山附近", "测试公园附近"])
+        }
         let cityDistrict = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市", district: "合成新区", city: "示例市"))
         precondition(cityDistrict.displayName == "合成新区附近")
         let courtyard = MapPlaceSuggestion.ranked(points: [], address: .init(formattedStreet: "示例市 合成路院内（入口说明）", city: "示例市"))
