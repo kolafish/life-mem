@@ -216,8 +216,10 @@ private struct HistoryFeedView: View {
                 if let day = days[date] { RouteDayReviewView(day: day) }
                 else { WorkoutOnlyDay(date: date) }
             case .candidate(let date):
-                if let day = days[date], let first = day.candidateEntries.first {
-                    RouteDayReviewView(day: day, focus: first.id)
+                if let day = days[date] {
+                    RouteDayReviewView(day: day, focus: day.candidateEntries.first?.id)
+                } else {
+                    WorkoutOnlyDay(date: date)
                 }
             case .places: PlacesView(review: review).navigationTitle("地点")
             case .report: AnalyticsView(summary: summary, review: review)

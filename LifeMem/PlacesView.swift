@@ -58,7 +58,8 @@ struct PlacesView: View {
                                 let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
                                 let hint = placeResolver.cached(near: point.coordinate)?.displayName
                                 Button {
-                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
+                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate,
+                                                                   suggestedCategory: PlaceCategory.suggestion(for: name))
                                 } label: {
                                     ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
                                 }
@@ -113,7 +114,7 @@ struct PlacesView: View {
             .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
             .sheet(item: $namingTarget) { target in
                 PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
-                                category: placeNames.category(for: target.coordinate))
+                                category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory)
             }
             .navigationDestination(isPresented: $showsOverview) {
                 overview(matches, suggestions: suggestions, interactive: true)

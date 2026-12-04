@@ -66,8 +66,9 @@ struct PlaceNamingView: View {
                     }
                     .pickerStyle(.navigationLink)
                     .onChange(of: category) { previous, selected in
+                        let hasSavedAlias = placeNames.name(for: target.coordinate) != nil
                         if let selected, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                            name == previous?.defaultName {
+                            (!hasSavedAlias && name == previous?.defaultName) {
                             name = selected.defaultName
                         }
                     }
