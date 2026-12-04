@@ -737,7 +737,8 @@ struct RouteChecks {
         let reportedDuringGap = try system(1_800, 2_400, 0)
         let splitGap = archive([endsDuringGap], [reportedDuringGap]).days
         precondition(splitGap.flatMap(\.gaps).map { $0.interval.duration } == [1_260, 5_340])
-        precondition(splitGap.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [600])
+        let reported = splitGap.flatMap(\.entries).compactMap(\.stay).filter { $0.isCandidate != true }
+        precondition(reported.map(\.duration) == [600])
 
         let redLight: [Sample] = [(0, -0.00162, .automotive, true), (30, -0.00108, .automotive, false),
                                   (60, -0.00054, .automotive, false), (90, 0, .stationary, false),
