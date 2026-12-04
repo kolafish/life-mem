@@ -78,6 +78,15 @@ struct LocationSampling {
     static let accuracyLimit: CLLocationAccuracy = 50
     static let speedLimit: CLLocationSpeed = 200 / 3.6
 
+    // Keep simulator fixtures usable while excluding Xcode-injected fixes on a physical phone.
+    static func acceptsSource(_ fix: CLLocation) -> Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return fix.sourceInformation?.isSimulatedBySoftware != true
+        #endif
+    }
+
     let desiredAccuracy: CLLocationAccuracy
     let distanceFilter: CLLocationDistance
     let maximumAccuracy: CLLocationAccuracy
@@ -114,7 +123,7 @@ struct LocationSampling {
     }
 
     func assess(_ location: CLLocation, after previous: CLLocation?, mode: TravelMode, previousMode: TravelMode? = nil) -> RouteStep? {
-        guard CLLocationCoordinate2DIsValid(location.coordinate),
+        guard Self.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
               location.horizontalAccuracy.isFinite,
               (0...maximumAccuracy).contains(location.horizontalAccuracy) else { return nil }
         guard let previous else { return .newSegment }

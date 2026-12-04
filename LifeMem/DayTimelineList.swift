@@ -23,10 +23,8 @@ struct DayTimelineList<EntryRow: View>: View {
     @ViewBuilder
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(gaps) { gap in TimelineGapRow(gap: gap) }
-            if hasContent(entry) {
-                entryContent(entry)
-            }
+            ForEach(gaps) { gap in TimelineGapRow(gap: gap, date: date) }
+            if hasContent(entry) { entryContent(entry) }
             ForEach(placements?.attached[entry.id] ?? []) { item in
                 WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
             }
@@ -86,7 +84,7 @@ struct DayTimelineList<EntryRow: View>: View {
                     }
                 }
             }
-            ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap) }
+            ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
         } else if loading {
             ProgressView(calendar.isDateInToday(date) ? "正在读取今天的行程" : "正在读取当天的行程")
         } else {

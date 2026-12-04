@@ -2028,6 +2028,7 @@ struct ArchiveRequest: Equatable, Sendable {
         let review: RouteReview
         let summary: RouteSummary
     }
+    private(set) var failed = false
     private(set) var snapshot: Snapshot?
     @ObservationIgnored private var latest: ArchiveRequest?
     @ObservationIgnored private var pending: ArchiveRequest?
@@ -2037,6 +2038,7 @@ struct ArchiveRequest: Equatable, Sendable {
     init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
 
     func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
+        failed = false
         latest = request
         pending = request
         if let snapshot, request.map({ snapshot.request.canDisplay(whileAppending: $0) }) != true { self.snapshot = nil }
@@ -2046,10 +2048,15 @@ struct ArchiveRequest: Equatable, Sendable {
             defer { running = false }
             while let request = pending {
                 pending = nil
-                guard let review = try? await reader.load(request.routes, visits: request.visits, scope: .all, in: store),
-                      let summary = try? await reader.summary(request.routes, visits: request.visits, in: store),
-                      let latest, request.canDisplay(whileAppending: latest) else { continue }
-                snapshot = Snapshot(request: request, review: review, summary: summary)
+                do {
+                    let review = try await reader.load(request.routes, visits: request.visits, scope: .all, in: store)
+                    let summary = try await reader.summary(request.routes, visits: request.visits, in: store)
+                    guard let latest, request.canDisplay(whileAppending: latest) else { continue }
+                    snapshot = Snapshot(request: request, review: review, summary: summary)
+                    failed = false
+                } catch {
+                    if latest == request { failed = true }
+                }
             }
         }
     }
