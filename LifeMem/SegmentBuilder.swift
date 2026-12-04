@@ -1120,6 +1120,7 @@ extension SegmentBuilder {
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
                             recordedVisits: [ID: StayEvidence<ID>] = [:],
                             unsupportedVisitGaps: [DateInterval] = [],
+                            keepsConfirmedTime: (StayEvidence<ID>) -> Bool = { _ in false },
                             savedOverlap: (ID, DateInterval) -> TimeInterval = { _, _ in 0 },
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
@@ -1176,7 +1177,7 @@ extension SegmentBuilder {
             }
         }
         let gps = candidates.filter { stop in
-            !stop.inferred || !unsupported.contains { stop.start < $0.end && $0.start < stop.end }
+            !stop.inferred || !unsupported.contains { stop.start < $0.end && $0.start < stop.end } || keepsConfirmedTime(stop)
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
         let systems = visits.compactMap { visit -> StayEvidence<ID>? in

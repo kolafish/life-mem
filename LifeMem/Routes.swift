@@ -673,6 +673,9 @@ struct RouteReview {
             let outages = zip(ordered, ordered.dropFirst()).filter {
                 $1.timestamp.timeIntervalSince($0.timestamp) > SegmentBuilder.maximumOpenObservationGap
             }
+            let sessionSpans = shards.first.map { TimelineGap.Span.continuous(ordered[...], route: $0.id) } ?? []
+            let spanStarts = Dictionary(uniqueKeysWithValues: sessionSpans.map { ($0.last.id, $0.first.timestamp) })
+            let spanEnds = Dictionary(uniqueKeysWithValues: sessionSpans.map { ($0.first.id, $0.last.timestamp) })
             var unsupportedGaps: Set<DateInterval> = []
             func keepGap(between before: LocationPoint<PersistentIdentifier>, and after: LocationPoint<PersistentIdentifier>,
                          near center: CLLocation, accuracy: Double) {
@@ -687,8 +690,12 @@ struct RouteReview {
                 let lower = visit.start.addingTimeInterval(-LocationSampling.maximumGap)
                 let upper = visit.end.addingTimeInterval(LocationSampling.maximumGap)
                 let center = visit.coordinate.location
-                for (before, after) in outages where before.timestamp <= upper && lower <= after.timestamp {
-                    keepGap(between: before, and: after, near: center, accuracy: visit.accuracy)
+                for (before, after) in outages {
+                    let observedFrom = spanStarts[before.id] ?? before.timestamp
+                    let observedUntil = spanEnds[after.id] ?? after.timestamp
+                    if observedFrom <= upper && lower <= observedUntil {
+                        keepGap(between: before, and: after, near: center, accuracy: visit.accuracy)
+                    }
                 }
             }
             let arrivals = rawVisits.filter { $0.arrivalDate != nil }
@@ -723,7 +730,7 @@ struct RouteReview {
                 let latestObservation = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
                 let maximumEnd = min(evidenceCutoff ?? .distantFuture, latestObservation)
                 let center = site.location
-                for (before, after) in outages where visit.arrivalDate! <= before.timestamp && before.timestamp <= maximumEnd {
+                for (before, after) in outages where visit.arrivalDate! <= before.timestamp && (spanStarts[before.id] ?? before.timestamp) <= maximumEnd {
                     keepGap(between: before, and: after, near: center, accuracy: visit.horizontalAccuracy)
                 }
                 for (index, interval) in windows.enumerated() {
@@ -822,6 +829,11 @@ struct RouteReview {
                     max(0, min(anchor.end, span.end).timeIntervalSince(max(anchor.start, span.start)))
                 }.max() ?? 0
             }
+            func keepsConfirmedTime(_ evidence: Evidence) -> Bool {
+                let measured = ordered.filter { evidence.start <= $0.timestamp && $0.timestamp <= evidence.end }
+                guard let edit = decision(for: evidence, samples: measured)?.edit, edit.value == "confirmedTime" else { return false }
+                return edit.anchor.start <= evidence.start && evidence.end <= edit.anchor.end
+            }
             let reconciledVisits = sessionVisits.map {
                 $0.inferred ? $0 : SegmentBuilder.reconciledVisit($0, points: ordered)
             }
@@ -840,6 +852,7 @@ struct RouteReview {
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
                                                    unsupportedVisitGaps: Array(unsupportedGaps),
+                                                   keepsConfirmedTime: keepsConfirmedTime,
                                                    savedOverlap: savedOverlap) { evidence, samples in
                 guard decision(for: evidence, samples: samples)?.edit.value == "ignored" else { return false }
                 decisions[evidence.id] = .ignored
@@ -968,10 +981,7 @@ struct RouteReview {
                     }
                 }
             }
-            if let first = shards.first {
-                let sessionSpans = TimelineGap.Span.continuous(ordered[...], route: first.id)
-                coverage.merge(TimelineGap.Span.coverageByDay(sessionSpans, calendar: calendar), uniquingKeysWith: +)
-            }
+            coverage.merge(TimelineGap.Span.coverageByDay(sessionSpans, calendar: calendar), uniquingKeysWith: +)
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
             for gap in sessionGaps.values.joined() where unsupportedGaps.contains(where: { ($0.intersection(with: gap.interval)?.duration ?? 0) > 0 }) {
