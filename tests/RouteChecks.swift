@@ -2886,6 +2886,13 @@ struct RouteChecks {
                                    ignore: { _, _ in false }).filter { if case .stay = $0 { return true }; return false }.count
         }
         precondition(stayCount(protected: false) == 0 && stayCount(protected: true) == 1)
+        let unknown: [LocationPoint<Int>] = (0...2).map { i in
+            let time = start.addingTimeInterval(Double(i * 5))
+            return LocationPoint(id: i, timestamp: time,
+                          coordinate: CLLocationCoordinate2D(latitude: 0, longitude: Double(i) * 0.00018),
+                          accuracy: 5, mode: .unknown, startsNewSegment: i == 0, startsRecordingRun: i == 0)
+        }
+        precondition(!SegmentBuilder.group(sortedPoints: unknown, inferModes: true).contains { $0.mode == .cycling })
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)

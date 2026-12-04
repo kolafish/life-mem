@@ -138,6 +138,7 @@ struct LocationSampling {
 }
 
 struct SpeedModeEstimate {
+    static let minimumCyclingDuration: TimeInterval = 30
     private var candidate: TravelMode?
     private var firstObservation = Date.distantPast
     private var lastObservation = Date.distantPast
@@ -161,7 +162,7 @@ struct SpeedModeEstimate {
             minimumDuration = 0
         case 2.8..<7.5 where currentMode != .automotive && location.speedAccuracy <= 1.5:
             next = .cycling
-            minimumDuration = 30
+            minimumDuration = Self.minimumCyclingDuration
         case 0..<0.7 where location.speedAccuracy <= 1:
             next = .stationary
             minimumDuration = 12

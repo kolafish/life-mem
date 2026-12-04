@@ -724,7 +724,9 @@ struct RouteReview {
                 + annotations.compactMap { key in annotatedKeys.contains(key.value) ? key.anchor.map { (key.owner, $0) } : nil }
             func keepsShortStay(_ evidence: Evidence) -> Bool {
                 if !evidence.systemIDs.isDisjoint(with: editedVisits) { return true }
-                let sources = routeSources(evidence, [])
+                let measured = ordered.filter { $0.timestamp >= evidence.start && $0.timestamp <= evidence.end }
+                let sources = routeSources(evidence, measured)
+                if sources.contains(where: { annotatedKeys.contains(RouteMemoryKey(owner: $0, start: evidence.start).value) }) { return true }
                 let fragment = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay, coordinate: StoredCoordinate(evidence.coordinate))
                 return savedShortStays.contains { owner, anchor in
                     guard sources.contains(owner), let overlap = anchor.overlap(with: fragment) else { return false }
@@ -821,7 +823,7 @@ struct RouteReview {
                             endpoints: endpoints, stay: nil))
                     }
                     if let result = Self.journey(in: segments, points: samples[...], departure: leading?.confirmed == true ? leading?.stay.coordinate : nil,
-                                                arrival: trailing?.confirmed == true ? trailing?.stay : nil) {
+                                                arrival: trailing?.confirmed == true ? trailing?.stay : nil, clippedDeparture: leading?.stay.time) {
                         var journey = result.journey
                         if journey.departureStay != nil {
                             journey.departureStay = leading?.stay
@@ -1150,7 +1152,7 @@ struct RouteReview {
     private static func journey(
         in segments: [RouteActivitySegment], points: ArraySlice<LocationPoint<PersistentIdentifier>>,
         departure: CLLocationCoordinate2D?,
-        arrival: RouteJourney.StayConnection?
+        arrival: RouteJourney.StayConnection?, clippedDeparture: Date? = nil
     ) -> (journey: RouteJourney, connectedStart: Bool, connectedEnd: Bool)? {
         let moving = segments.filter { $0.distanceMeters > 0 }
         guard let first = moving.first, let last = moving.last else { return nil }
@@ -1167,9 +1169,10 @@ struct RouteReview {
             $0[$1.mode, default: 0] += $1.endedAt.timeIntervalSince($1.movementStartedAt)
         }
         let mode = RouteJourney.dominantMode(in: durations)
+        let departureTime = clippedDeparture.map { max($0, first.movementStartedAt) } ?? first.startedAt
         let journey = RouteJourney(
-            id: first.id, endpoints: endpoints, departedAt: first.startedAt, duration: seconds, mode: mode,
-            departureStay: departure.map { RouteJourney.StayConnection(coordinate: $0, time: first.startedAt) },
+            id: first.id, endpoints: endpoints, departedAt: departureTime, duration: seconds, mode: mode,
+            departureStay: departure.map { RouteJourney.StayConnection(coordinate: $0, time: departureTime) },
             arrivalStay: arrival, modeDurations: durations
         )
         return (journey, !detachedStart, !detachedEnd)
