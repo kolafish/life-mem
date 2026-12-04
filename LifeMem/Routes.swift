@@ -711,7 +711,11 @@ struct RouteReview {
                 }
             }
             let arrivals = rawVisits.filter { $0.arrivalDate != nil }
-                .sorted { $0.arrivalDate! < $1.arrivalDate! }
+                .sorted { lhs, rhs in
+                    if lhs.arrivalDate != rhs.arrivalDate { return lhs.arrivalDate! < rhs.arrivalDate! }
+                    return lhs.id.uuidString < rhs.id.uuidString
+                }
+            var openWindows: [UUID: [Evidence]] = [:]
             for (index, visit) in arrivals.enumerated() where visit.departureDate == nil {
                 let next = arrivals.dropFirst(index + 1).first?.arrivalDate
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
@@ -741,7 +745,8 @@ struct RouteReview {
                    let prior = ordered.last(where: { $0.timestamp <= cutoff }),
                    let outageCutoff {
                     let stillAtSite = ordered.drop(while: { $0.timestamp <= cutoff }).prefix {
-                        $0.timestamp <= outageCutoff && $0.fix.distance(from: prior.fix) <= max(4, $0.accuracy + prior.accuracy)
+                        $0.timestamp <= outageCutoff && $0.timestamp < (next ?? .distantFuture) &&
+                        $0.fix.distance(from: prior.fix) <= max(4, $0.accuracy + prior.accuracy)
                     }
                     evidenceCutoff = stillAtSite.last?.timestamp ?? cutoff
                 }
@@ -767,13 +772,16 @@ struct RouteReview {
                 }
                 for (index, interval) in windows.enumerated() {
                     let id = index == 0 ? visit.persistentModelID : interval.id
+                    guard index == 0 || visitSources[id] == nil else { continue }
                     visitSources[id] = visit
-                    sessionVisits.append(.init(id: id, start: interval.start, end: interval.end,
-                                               coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy,
-                                               openArrival: visit.persistentModelID))
+                    let evidence = Evidence(id: id, start: interval.start, end: interval.end,
+                                            coordinate: interval.coordinate, accuracy: visit.horizontalAccuracy,
+                                            openArrival: visit.persistentModelID)
+                    sessionVisits.append(evidence)
+                    openWindows[visit.id, default: []].append(evidence)
                 }
             }
-            let evidenceByID = Dictionary(uniqueKeysWithValues: sessionVisits.map { ($0.id, $0) })
+            let evidenceByID = Dictionary(sessionVisits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Older layouts could infer a stay in a GPS outage. Its saved semantic anchor
             // is still owned by the original shard even when the new interval contains no fix.
             var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]
@@ -951,6 +959,14 @@ struct RouteReview {
                         stay.explicitlyConfirmedTime = choice?.value == "confirmedTime"
                         stay.decisionAnchor = existing?.edit.anchor
                         stay.fullAnchor = anchor
+                        let arrivals = openWindows.keys.filter { id in
+                            let windows = openWindows[id, default: []]
+                            guard let first = windows.first, let last = windows.last,
+                                  first.start < evidence.end, evidence.start < last.end else { return false }
+                            return windows.contains {
+                                $0.coordinate.location.distance(from: evidence.coordinate.location) <= SegmentBuilder.stayRadius
+                            }
+                        }
                         rows[date, default: []].append(.init(journalKey: key?.value ?? String(describing: evidence.id),
                             previousVisitKeys: previous, memoryKey: key, sourceRoutes: routeSources(evidence, samples).union(systemOwners),
                             sourceAnchors: originalAnchors(evidence).compactMap { original in
@@ -958,7 +974,8 @@ struct RouteReview {
                                 clipped.start = max(original.start, stay.startedAt)
                                 clipped.end = min(original.end, stay.endedAt)
                                 return clipped.start < clipped.end ? clipped : nil
-                            }, kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
+                            }, candidateArrival: stay.isCandidate == true && arrivals.count == 1 ? arrivals.first : nil,
+                            kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
                     }
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
