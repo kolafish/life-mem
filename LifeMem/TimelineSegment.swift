@@ -64,6 +64,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var observedVisits: [RouteVisit] = []
     var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
+    var candidateArrival: UUID?
     var kind: Kind
     var followsGap: Bool
     var segments: [RouteActivitySegment]
@@ -555,7 +556,60 @@ struct RouteReviewDay: Identifiable {
     }
 
     var timeline: [TimelineSegment] { entries.flatMap(\.timeline) }
-    var candidateEntries: [RouteReviewEntry] { entries.filter { $0.stay?.isCandidate == true } }
+    /// Keep each candidate's decision and observation interval. Only fold the timeline rows.
+    var timelineGroups: [[RouteReviewEntry]] {
+        var result: [[RouteReviewEntry]] = []
+        var index = 0
+        while index < entries.count {
+            let first = entries[index]
+            guard let arrival = first.candidateArrival, let site = first.stay?.coordinate.location else {
+                result.append([first])
+                index += 1
+                continue
+            }
+            var last = index
+            for next in entries.indices.dropFirst(index + 1) {
+                let row = entries[next]
+                if row.candidateArrival == arrival, let other = row.stay?.coordinate.location,
+                   site.distance(from: other) <= SegmentBuilder.stayRadius,
+                   row.startedAt.timeIntervalSince(entries[last].endedAt) <= 3600 {
+                    last = next
+                } else if row.kind != .fragment || !row.memoryKeys.isEmpty || !row.moves.isEmpty ||
+                    row.segments.contains(where: { segment in
+                        segment.coordinates.contains { site.distance(from: $0.location) > SegmentBuilder.stayRadius }
+                    }) {
+                    break
+                }
+            }
+            result.append(Array(entries[index...last]))
+            index = last + 1
+        }
+        return result
+    }
+
+    var candidateEntries: [RouteReviewEntry] {
+        timelineGroups.compactMap { $0.first }.filter { $0.stay?.isCandidate == true }
+    }
+
+    func candidateOutages(in group: [RouteReviewEntry]) -> [DateInterval] {
+        guard let first = group.first, let last = group.last else { return [] }
+        let interval = DateInterval(start: first.startedAt, end: last.endedAt)
+        let represented = gaps.map(\.interval) + group.flatMap { $0.stay?.sensorCoverage ?? [] }
+        let recorded = (gpsCoverage + represented).compactMap { $0.intersection(with: interval) }
+            .sorted { $0.start < $1.start }
+        var missing: [DateInterval] = []
+        var end = interval.start
+        for span in recorded {
+            if span.start.timeIntervalSince(end) >= TimelineGap.minimumDuration {
+                missing.append(DateInterval(start: end, end: span.start))
+            }
+            end = max(end, span.end)
+        }
+        if interval.end.timeIntervalSince(end) >= TimelineGap.minimumDuration {
+            missing.append(DateInterval(start: end, end: interval.end))
+        }
+        return missing
+    }
 
     var stopCountLabel: String {
         let pending = candidateEntries.count

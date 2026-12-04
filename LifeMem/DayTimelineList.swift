@@ -9,7 +9,9 @@ struct DayTimelineList<EntryRow: View>: View {
     var loading = false
     var includeWorkouts = true
     var showsGaps = true
+    var focusedEntry: RouteReviewEntry.ID?
     @ViewBuilder let entryContent: (RouteReviewEntry) -> EntryRow
+    @State private var expandedCandidates: Set<RouteReviewEntry.ID> = []
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
@@ -29,7 +31,6 @@ struct DayTimelineList<EntryRow: View>: View {
                 WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
             }
         }
-        .id(entry.id)
     }
 
     @ViewBuilder
@@ -47,7 +48,50 @@ struct DayTimelineList<EntryRow: View>: View {
                 switch row {
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
-                    entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? [])
+                    entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []).id(entry.id)
+                case let .candidate(first, entries):
+                    let expanded = expandedCandidates.contains(first.id)
+                    let title = day?.title(for: first) { resolver.label(near: $0, names: names) } ?? "可能停留"
+                    let end = entries[entries.count - 1].endedAt
+                    let outages = day?.candidateOutages(in: entries) ?? []
+                    let hasOutage = !outages.isEmpty || entries.dropFirst().contains { !(gaps[$0.id] ?? []).isEmpty }
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !expanded {
+                            ForEach(gaps[first.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
+                        }
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                if expanded { expandedCandidates.remove(first.id) }
+                                else { expandedCandidates.insert(first.id) }
+                            }
+                        } label: {
+                            HStack {
+                                ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: clockRange(first.startedAt, end))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RouteRowButtonStyle())
+                        .accessibilityValue(expanded ? "已展开" : "已收起")
+                        .accessibilityIdentifier("candidate-stay-group")
+                        if expanded {
+                            ForEach(outages, id: \.self) { gap in
+                                ReviewTextRow(title: "定位空档", detail: nil, time: clockRange(gap.start, gap.end))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.leading, 16)
+                            }
+                            ForEach(entries) { entry in entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []) }
+                                .padding(.leading, 16)
+                        } else {
+                            ForEach(entries.flatMap { placements?.attached[$0.id] ?? [] }) { item in
+                                WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
+                            }
+                        }
+                    }
+                    .id(first.id)
                 case let .stay(stay, entries):
                     let visible = entries.filter { hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
                     if !visible.isEmpty {
@@ -85,6 +129,12 @@ struct DayTimelineList<EntryRow: View>: View {
                     }
                 }
             }
+            .onChange(of: focusedEntry, initial: true) {
+                guard let focusedEntry,
+                      let group = day?.timelineGroups.first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
+                      let first = group.first else { return }
+                expandedCandidates.insert(first.id)
+            }
             ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
         } else if loading {
             ProgressView(calendar.isDateInToday(date) ? "正在读取今天的行程" : "正在读取当天的行程")
@@ -98,12 +148,14 @@ struct DayTimelineList<EntryRow: View>: View {
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
         case stay(TodayPlaceStay, [RouteReviewEntry])
+        case candidate(RouteReviewEntry, [RouteReviewEntry])
 
         var id: AnyHashable {
             switch self {
             case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
             case let .stay(stay, _): AnyHashable(stay.id)
+            case let .candidate(first, _): AnyHashable(first.id)
             }
         }
 
@@ -112,13 +164,19 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
             case let .stay(stay, _): stay.startedAt
+            case let .candidate(first, _): first.startedAt
             }
         }
     }
 
     private func timeline(_ placements: DayWorkoutPlacements?) -> [Row] {
-        var entries = day?.entries ?? []
+        let groups = day?.timelineGroups ?? []
+        var entries = groups.filter { $0.count == 1 }.compactMap(\.first)
         var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
+        rows += groups.compactMap { group in
+            guard let first = group.first, group.count > 1 else { return nil }
+            return .candidate(first, group)
+        }
         for stay in stays {
             let covered = entries.filter(stay.covers)
             let ids = Set(covered.map(\.id))
