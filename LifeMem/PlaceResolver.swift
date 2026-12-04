@@ -90,15 +90,17 @@ struct MapPlaceSuggestion: Codable {
             }
             return name
         }
-        let street = localName(address.street) ?? localName(address.formattedStreet, formatted: true) ?? localName(address.district)
+        let district = localName(address.district)
+        let street = [localName(address.street), localName(address.formattedStreet, formatted: true)]
+            .compactMap { $0 }.first { $0 != district }
         var areaNames = Set<String>()
         let areas = address.areasOfInterest.compactMap { localName($0) }.filter { areaNames.insert($0).inserted }
         let area = areas.count == 1 ? areas.first : nil
         let fallback = localName(address.detailed, formatted: true) ?? ordered.first?.name
-        let place = trustedPoint ?? street ?? landmarks.first?.name ?? area
+        let place = trustedPoint ?? street ?? landmarks.first?.name ?? area ?? district
         let label = (place ?? fallback).map(nearbyLabel)
             ?? city.map { "\($0)（城市范围）" }
-        let choices = [label, usableName(address.detailed), street.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
+        let choices = [label, usableName(address.detailed), street.map(nearbyLabel), district.map(nearbyLabel)].compactMap { $0 } + areas.map(nearbyLabel) +
             close.prefix(5).map(\.name) + landmarks.prefix(3).map { nearbyLabel($0.name) }
         seen.removeAll()
         var result = Self(pointOfInterestNames: [], streetOrArea: nil, district: nil, city: nil)
@@ -136,7 +138,7 @@ final class PlaceResolver {
     private static let prefetchPreference = "prefetchPlaceNames"
     private static let introductionPreference = "dismissedAutomaticPlaceIntroduction"
     private static let cacheRadius: CLLocationDistance = 25
-    private static let mainlandLookupVersion = 3
+    private static let mainlandLookupVersion = 4
 
     private enum AutomaticMode {
         case off, review, prefetch
@@ -237,10 +239,7 @@ final class PlaceResolver {
             automaticMode = .off
         }
         let data = try? Data(contentsOf: file)
-        let stored = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-        entries = stored.filter { entry in
-            entry.lookupVersion == Self.lookupVersion(for: entry.location.coordinate, projection: projection)
-        }
+        entries = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 
     func setAutomaticEnabled(_ enabled: Bool, includesPrefetch: Bool = false) {
@@ -267,17 +266,24 @@ final class PlaceResolver {
     }
 
     func cached(near coordinate: CLLocationCoordinate2D) -> MapPlaceSuggestion? {
-        guard !entries.isEmpty else { return nil }
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        return cached(near: location, lookupVersion: Self.lookupVersion(for: coordinate, projection: projection))
+        let version = Self.lookupVersion(for: coordinate, projection: projection)
+        return suggestion(near: location, version: version) ?? suggestion(near: location, version: version, stale: true)
     }
 
-    private func cached(near location: CLLocation, lookupVersion: Int?) -> MapPlaceSuggestion? {
-        let nearest = entries.lazy.filter { $0.lookupVersion == lookupVersion }
-            .map { (suggestion: $0.suggestion, distance: $0.location.distance(from: location)) }
-            .min { $0.distance < $1.distance }
-        guard let nearest, nearest.distance <= Self.cacheRadius else { return nil }
-        return nearest.suggestion
+    private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool) -> Int? {
+        entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
+            let entry = self.entries[index]
+            guard (entry.lookupVersion != version) == stale else { return nil }
+            let distance = entry.location.distance(from: location)
+            guard distance <= Self.cacheRadius,
+                  Self.lookupVersion(for: entry.location.coordinate, projection: self.projection) == version else { return nil }
+            return (index, distance)
+        }.min { $0.distance < $1.distance }?.index
+    }
+
+    private func suggestion(near location: CLLocation, version: Int?, stale: Bool = false) -> MapPlaceSuggestion? {
+        cacheIndex(near: location, version: version, stale: stale).map { entries[$0].suggestion }
     }
 
     func label(near coordinate: CLLocationCoordinate2D, names: RoutePlaceNames) -> String? {
@@ -316,8 +322,9 @@ final class PlaceResolver {
             guard isPrefetchEnabled, names.loadIssue == nil, remaining > 0, !Task.isCancelled,
                   cache == cacheRevision, permission == automaticRevision else { return }
             if let retryAfter, clock.now < retryAfter { return }
+            let version = Self.lookupVersion(for: visit.coordinate, projection: projection)
             guard visit.visitName == nil, !prefetchedVisits.contains(visit.id), names.name(for: visit.coordinate) == nil,
-                  cached(near: visit.coordinate) == nil else { continue }
+                  suggestion(near: visit.coordinate.location, version: version) == nil else { continue }
             await resolveAutomatically(near: visit.coordinate, names: names)
             guard !Task.isCancelled, cache == cacheRevision, permission == automaticRevision else { return }
             if let retryAfter, clock.now < retryAfter { return }
@@ -340,8 +347,10 @@ final class PlaceResolver {
         let revision = cacheRevision
         return await withTaskCancellationHandler {
             while !Task.isCancelled, revision == cacheRevision, isEligible(demand) {
-                if let cached = cached(near: demand.location, lookupVersion: lookupVersion) { return cached }
-                if let retryAfter, clock.now < retryAfter { return nil }
+                if let cached = suggestion(near: demand.location, version: lookupVersion) { return cached }
+                if let retryAfter, clock.now < retryAfter {
+                    return automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true)
+                }
                 let task: Task<LookupOutcome, Never>
                 if let active {
                     task = active.task
@@ -356,7 +365,8 @@ final class PlaceResolver {
                     active = ActiveLookup(id: id, location: demand.location, lookupVersion: lookupVersion, task: task, demands: [id: demand])
                 }
                 if case let .completed(result) = await task.value {
-                    return !Task.isCancelled && revision == cacheRevision && isEligible(demand) ? result : nil
+                    guard !Task.isCancelled, revision == cacheRevision, isEligible(demand) else { return nil }
+                    return result ?? (automatic ? nil : suggestion(near: demand.location, version: lookupVersion, stale: true))
                 }
             }
             return nil
@@ -428,8 +438,17 @@ final class PlaceResolver {
             retryAfter = nil
         }
         guard let suggestion = result.suggestion, !suggestion.candidates.isEmpty else { return .completed(nil) }
-        entries.append(Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
-                             suggestion: suggestion, lookupVersion: lookupVersion))
+        let staleIndex = cacheIndex(near: current.location, version: lookupVersion, stale: true)
+        // A partial response during a Maps error can complement an empty cache.
+        // Keep a previous result while waiting for a complete refresh.
+        if result.shouldBackOff, staleIndex != nil { return .completed(nil) }
+        let refreshed = Entry(latitude: coordinate.latitude, longitude: coordinate.longitude,
+                              suggestion: suggestion, lookupVersion: lookupVersion)
+        if let staleIndex {
+            entries[staleIndex] = refreshed
+        } else {
+            entries.append(refreshed)
+        }
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }

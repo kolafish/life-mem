@@ -2773,7 +2773,8 @@ struct RouteChecks {
 
         let cityOnly = MapPlaceSuggestion.ranked(points: [], address: .init(street: "示例市", city: "示例市", detailed: "示例市"))
         precondition(cityOnly.displayName == "示例市（城市范围）")
-        let oneArea = MapPlaceSuggestion.ranked(points: [], address: .init(city: "示例市", areasOfInterest: ["测试公园", "测试公园"]))
+        let oneArea = MapPlaceSuggestion.ranked(points: [], address: .init(formattedStreet: "示例市 测试街区", district: "测试街区",
+                                                                            city: "示例市", areasOfInterest: ["测试公园", "测试公园"]))
         precondition(oneArea.displayName == "测试公园附近")
         let multipleAreas = MapPlaceSuggestion.ranked(points: [], address: .init(city: "示例市", areasOfInterest: ["测试山", "测试公园"]))
         precondition(multipleAreas.displayName == "示例市（城市范围）" && multipleAreas.candidates.contains("测试山附近"))
@@ -2813,7 +2814,9 @@ struct RouteChecks {
         let landmark = MapPlaceSuggestion.ranked(points: [outside, fartherStore, mall], address: .init(city: "测试城市"))
         precondition(landmark.displayName == "城市购物中心附近" && !landmark.candidates.contains("范围外的公园附近"))
         let district = MapPlaceSuggestion.ranked(points: [mall], address: .init(street: " ", district: "测试街区"))
-        precondition(district.displayName == "测试街区附近")
+        precondition(district.displayName == "城市购物中心附近" && district.candidates.contains("测试街区附近"))
+        let ambiguousDistrict = MapPlaceSuggestion.ranked(points: [], address: .init(district: "测试街区", areasOfInterest: ["测试山", "测试公园"]))
+        precondition(ambiguousDistrict.displayName == "测试街区附近" && ambiguousDistrict.candidates.contains("测试山附近"))
         let empty = MapPlaceSuggestion.ranked(points: [outside], address: .init())
         precondition(empty.displayName == nil && empty.candidates.isEmpty)
 
@@ -2976,7 +2979,19 @@ struct RouteChecks {
             queries.append(coordinate)
             return .init(.ranked(points: [], address: .init(street: "合成街道")))
         }
-        precondition(resolver.cached(near: mainland) == nil && resolver.cached(near: named) == nil)
+        let offline = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            throw CLError(.network)
+        }
+        let partial = PlaceResolver(file: file, defaults: defaults, minimumInterval: .zero, projection: projection) { _, _ in
+            .init(.ranked(points: [], address: .init(city: "临时城市")), shouldBackOff: true)
+        }
+        for unavailable in [offline, partial] {
+            let suggestion = await unavailable.resolve(near: mainland, automatic: false)
+            precondition(suggestion?.displayName == "偏移地址附近")
+            precondition(unavailable.cached(near: named)?.displayName == "偏移地址附近")
+        }
+        precondition(resolver.cached(near: mainland)?.displayName == "偏移地址附近" &&
+                     resolver.cached(near: named)?.displayName == "偏移地址附近")
         precondition(resolver.label(near: named, names: names) == "手动保存的地名" && names.category(for: named) == .home)
         precondition(resolver.label(near: abroad, names: names) == "海外街道附近")
         resolver.setAutomaticEnabled(false)
@@ -2993,6 +3008,13 @@ struct RouteChecks {
         precondition(resolver.cached(near: queries[0]) == nil, "Cache must use the raw route coordinate.")
 
         resolver.setAutomaticEnabled(false)
+        let partiallyRefreshed = PlaceResolver(file: file, defaults: defaults, projection: projection) { _, _ in
+            preconditionFailure("Displaying a cached name must not start a lookup.")
+        }
+        precondition(partiallyRefreshed.cached(near: mainland)?.displayName == "合成街道附近")
+        precondition(partiallyRefreshed.cached(near: named)?.displayName == "偏移地址附近")
+        let refreshedEntries = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]]
+        precondition(refreshedEntries?.count == 3)
         let explicitLookup = await resolver.resolve(near: named, automatic: false)
         precondition(explicitLookup?.displayName == "合成街道附近" && queries.count == 2)
         precondition(abs(queries[1].latitude - 31.22845773757727) < 1e-9)
