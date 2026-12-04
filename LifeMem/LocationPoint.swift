@@ -161,7 +161,7 @@ struct SpeedModeEstimate {
             minimumDuration = 0
         case 2.8..<7.5 where currentMode != .automotive && location.speedAccuracy <= 1.5:
             next = .cycling
-            minimumDuration = 8
+            minimumDuration = 30
         case 0..<0.7 where location.speedAccuracy <= 1:
             next = .stationary
             minimumDuration = 12

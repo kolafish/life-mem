@@ -917,7 +917,7 @@ extension SegmentBuilder {
         }
         // Resolve uncertain system coordinates only when sustained GPS evidence identifies one site.
         let gps = candidates
-        let systems = visits.map { visit in
+        let systems = visits.compactMap { visit -> StayEvidence<ID>? in
             var system = visit
             system.systemIDs.insert(visit.id)
             let matches = gps.filter { stop in
@@ -931,6 +931,16 @@ extension SegmentBuilder {
                 }
                 guard let first = observed.first, let last = observed.last else { return false }
                 return last.timestamp.timeIntervalSince(first.timestamp) >= min(60, overlap / 2)
+            }
+            if matches.isEmpty, visit.end.timeIntervalSince(visit.start) < minimumVisitDuration,
+               !keepsShortStay(system),
+               let before = points.last(where: { $0.timestamp < visit.start }),
+               let after = points.first(where: { $0.timestamp > visit.end }),
+               visit.start.timeIntervalSince(before.timestamp) <= LocationSampling.maximumGap,
+               after.timestamp.timeIntervalSince(visit.end) <= LocationSampling.maximumGap,
+               before.mode == after.mode, [.automotive, .walking].contains(before.mode),
+               points.contains(where: { $0.timestamp >= visit.start && $0.timestamp <= visit.end && $0.mode == before.mode }) {
+                return nil
             }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
                matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {

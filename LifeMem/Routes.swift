@@ -619,12 +619,14 @@ struct RouteReview {
             return .init(id: visit.persistentModelID, start: start, end: end,
                          coordinate: .init(latitude: visit.latitude, longitude: visit.longitude), accuracy: visit.horizontalAccuracy, inferred: false)
         }
+        var editedVisits: Set<PersistentIdentifier> = []
         for visit in systemVisits {
             let records: [RouteMemory]
             if let container = visit.modelContext?.container {
                 let id = visit.id
                 records = (try? ModelContext(container).fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.systemVisit?.id == id }))) ?? visit.memories ?? []
             } else { records = visit.memories ?? [] }
+            if records.contains(where: { $0.isAnnotated || $0.stayDecision != nil }) { editedVisits.insert(visit.persistentModelID) }
             for memory in records {
                 if let value = memory.stayDecision, let anchor = memory.anchor {
                     choices.append((visit.id, .init(anchor: anchor, value: value, name: memory.customName, previous: nil)))
@@ -721,6 +723,7 @@ struct RouteReview {
             let savedShortStays = choices.filter { $0.1.value == "confirmed" }.map { ($0.0, $0.1.anchor) }
                 + annotations.compactMap { key in annotatedKeys.contains(key.value) ? key.anchor.map { (key.owner, $0) } : nil }
             func keepsShortStay(_ evidence: Evidence) -> Bool {
+                if !evidence.systemIDs.isDisjoint(with: editedVisits) { return true }
                 let sources = routeSources(evidence, [])
                 let fragment = MemoryAnchor(start: evidence.start, end: evidence.end, kind: .stay, coordinate: StoredCoordinate(evidence.coordinate))
                 return savedShortStays.contains { owner, anchor in
@@ -800,8 +803,11 @@ struct RouteReview {
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
-                    let segments = SegmentBuilder.group(sortedPoints: samples, inferModes: true,
+                    let observed = SegmentBuilder.group(sortedPoints: samples, inferModes: true,
                                                         leadingStayPoint: leading?.point, trailingStayPoint: trailing?.point)
+                    let segments = observed.compactMap {
+                        $0.clipped(from: leading?.stay.time ?? $0.movementStartedAt, to: trailing?.stay.time ?? $0.endedAt)
+                    }
                     let key = RouteMemoryKey(owner: owner, start: first.timestamp)
                     for (date, pieces) in SegmentBuilder.project(segments, by: calendar) {
                         let moving = pieces.contains { $0.distanceMeters > 0 }

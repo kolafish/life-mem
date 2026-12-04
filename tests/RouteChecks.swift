@@ -2872,6 +2872,20 @@ struct RouteChecks {
     }
 
     private static func checkSpeedEstimate(start: Date) {
+        let near = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let points: [LocationPoint<Int>] = (0...8).map { i in
+            let time = start.addingTimeInterval(TimeInterval(i * 30))
+            return LocationPoint(id: i, timestamp: time,
+                          coordinate: CLLocationCoordinate2D(latitude: 0, longitude: Double(i) / 1000),
+                          accuracy: 5, mode: .automotive, startsNewSegment: i == 0, startsRecordingRun: i == 0)
+        }
+        let stop = SegmentBuilder.StayEvidence(id: 20, start: points[1].timestamp, end: points[7].timestamp,
+                                               coordinate: near, inferred: false)
+        func stayCount(protected: Bool) -> Int {
+            SegmentBuilder.segment(cleaned: points, visits: [stop], events: [], keepsShortStay: { _ in protected },
+                                   ignore: { _, _ in false }).filter { if case .stay = $0 { return true }; return false }.count
+        }
+        precondition(stayCount(protected: false) == 0 && stayCount(protected: true) == 1)
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)
@@ -2889,7 +2903,7 @@ struct RouteChecks {
         precondition(estimate.observe(sample(10, 4, uncertainty: 2), currentMode: .walking) == nil)
         precondition(estimate.observe(sample(11, 4), currentMode: .walking) == nil)
         precondition(estimate.observe(sample(18, 4), currentMode: .walking) == nil)
-        precondition(estimate.observe(sample(19, 4), currentMode: .walking) == .cycling)
+        precondition(estimate.observe(sample(19, 4), currentMode: .walking) == nil)
         precondition(estimate.observe(sample(20, 7.5), currentMode: .cycling) == nil)
         precondition(estimate.observe(sample(21, 7.5), currentMode: .cycling) == .automotive)
         precondition(estimate.observe(sample(22, 4), currentMode: .automotive) == nil)
@@ -2899,6 +2913,8 @@ struct RouteChecks {
         precondition(estimate.observe(sample(40, 8), currentMode: .automotive) == nil)
         precondition(estimate.observe(sample(41, 0.1), currentMode: .automotive) == nil)
         precondition(estimate.observe(sample(53, 0.1), currentMode: .automotive) == .stationary)
+        for t in [60.0, 70, 80] { precondition(estimate.observe(sample(t, 4), currentMode: .walking) == nil) }
+        precondition(estimate.observe(sample(90, 4), currentMode: .walking) == .cycling)
         precondition(estimate.observe(sample(150, 0.1), currentMode: .stationary) == nil)
         precondition(estimate.observe(sample(151, 1.2), currentMode: .stationary) == nil)
         precondition(estimate.observe(sample(152, 1.2), currentMode: .stationary) == .walking)

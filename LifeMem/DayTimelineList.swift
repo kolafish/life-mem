@@ -20,7 +20,9 @@ struct DayTimelineList<EntryRow: View>: View {
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(gaps) { gap in TimelineGapRow(gap: gap) }
-            entryContent(entry)
+            if entry.kind != .fragment || !entry.memoryKeys.isEmpty || !entry.moves.isEmpty {
+                entryContent(entry)
+            }
             ForEach(placements?.attached[entry.id] ?? []) { item in
                 WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
             }
