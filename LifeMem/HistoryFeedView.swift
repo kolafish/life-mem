@@ -163,8 +163,13 @@ private struct HistoryFeedView: View {
                                     if let day = days[date] {
                                         dayLink(date, day: day, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
                                     } else { dayLink(date, day: nil, workouts: workoutLabels[date]) }
-                                    journalButton(for: date, days: days)
-                                        .font(.subheadline).buttonStyle(.borderless)
+                                    HStack {
+                                        journalButton(for: date, days: days)
+                                        if let day = days[date], let first = day.candidateEntries.first {
+                                            NavigationLink("查看待确认") { RouteDayReviewView(day: day, focus: first.id) }
+                                        }
+                                    }
+                                    .font(.subheadline).buttonStyle(.borderless)
                                 }
                                 .id(date)
                             }
@@ -350,7 +355,7 @@ private struct HistoryDayCard: View {
                 .frame(width: 90, height: 90).clipShape(.rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
-                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stays.count) 处停留" + (summary.map { " · \($0.count) 张照片" } ?? ""))
+                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
                     .font(.caption).foregroundStyle(.secondary)
                 if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
                     Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → ")).font(.subheadline).lineLimit(2)

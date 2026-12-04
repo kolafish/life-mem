@@ -89,7 +89,7 @@ struct JournalLayout {
         var sections = picked.entries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
-            let home = stay.map { $0.visitName == nil && names.category(for: $0.coordinate) == .home } == true || name == "家"
+            let home = stay.map { $0.visitName == nil && names.category(for: $0.coordinate) == .home } == true
             if let stay, !home {
                 awayStops.append(stay)
                 if stay.isCandidate != true, let name, stops.last != name { stops.append(name) }

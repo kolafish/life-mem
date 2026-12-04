@@ -13,7 +13,7 @@ struct DailySummaryCard: View {
                 if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
                     Text(clockRange(start, end)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("\(routeDistance(day.movingDistanceMeters)) · \(routeDuration(day.movingDuration)) · \(day.stays.count) 处停留")
+                Text("\(routeDistance(day.movingDistanceMeters)) · \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
             }
             .frame(minHeight: 44)

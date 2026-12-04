@@ -31,6 +31,15 @@ enum PlaceCategory: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    static func suggestion(for name: String) -> Self? {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if label == "家" { return .home }
+        if label == "公司" || label == "学校" { return .work }
+        if ["球馆", "健身房", "游泳馆"].contains(where: label.hasSuffix) { return .exercise }
+        if ["食堂", "饭店", "餐厅"].contains(where: label.hasSuffix) { return .dining }
+        return nil
+    }
+
     var defaultName: String { self == .work ? "公司" : title }
 }
 
@@ -55,6 +64,10 @@ struct RoutePlaceSnapshot: Sendable {
         guard let index = matchingIndex(for: coordinate) else { return nil }
         let place = places[index]
         return (place.name, place.location.coordinate)
+    }
+
+    var uncategorizedPlaces: [StoredCoordinate] {
+        places.filter { $0.category == nil }.map { StoredCoordinate($0.location.coordinate) }
     }
 
     func hasCategory(_ category: PlaceCategory) -> Bool {
