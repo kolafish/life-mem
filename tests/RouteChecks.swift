@@ -1965,6 +1965,29 @@ struct RouteChecks {
                          "Unexpected midnight entries for automatic=\(automatic): \(nextDay.entries.map(\.kind))")
             precondition(result.days.allSatisfy { Set($0.entries.map(\.id)).count == $0.entries.count })
         }
+        // The arriving trip and the link to the next station can share the same recorded endpoint.
+        let stationA = 160 / 111_319.0, stationB = 300 / 111_319.0
+        let following: [Sample] = [(62, stationA, .stationary, false), (80, stationB, .automotive, false)]
+        let twoStops = automaticRecording(in: context, session: origin, offset: 0, samples: approach + following)
+        let firstShard = automaticRecording(in: context, session: origin, offset: 0, samples: approach)
+        let secondShard = automaticRecording(in: context, session: origin, offset: 62, samples: [
+            (0, stationA, .stationary, false), (18, stationB, .automotive, false)])
+        let stations = try [(32.0, 62.0, stationA), (80.0, 800.0, stationB)].compactMap { from, to, longitude in
+            try RecordedVisit.receive(arrival: origin.addingTimeInterval(from), departure: origin.addingTimeInterval(to),
+                                      coordinate: .init(latitude: 0, longitude: longitude), accuracy: 5,
+                                      receivedAt: origin.addingTimeInterval(to + 1), sessionStart: origin, in: context)
+        }
+        try context.save()
+        func stationIDs(_ shards: [RecordedRoute]) -> [RouteReviewEntry.ID] {
+            let review = RouteReview(archive: shards, visits: stations, calendar: .current)
+            let day = review.days.first { $0.date == midnight }!
+            precondition(day.entries.map(\.kind) == [.trip, .visit, .trip, .visit])
+            return day.entries.map(\.id)
+        }
+        for recordings in [[twoStops], [firstShard, secondShard]] {
+            let ids = stationIDs(recordings)
+            precondition(Set(ids).count == 4 && stationIDs(recordings) == ids)
+        }
         let traffic = entries(approaching + sparse + [(510, 0.004, .automotive, false)])
         precondition(traffic.map(\.kind) == [.trip] && traffic[0].moves.count == 2)
         precondition(traffic[0].endedAt == start.addingTimeInterval(510))
