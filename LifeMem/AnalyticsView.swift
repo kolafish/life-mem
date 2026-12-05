@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct AnalyticsView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let summary: RouteSummary?
     let review: RouteReview
     var anchor: Date? = nil
@@ -180,8 +181,10 @@ struct AnalyticsView: View {
     private func coverageMetric(_ data: RouteAnalytics) -> some View {
         let share = RouteAnalytics.coverageLabel(tracked: data.sensorDuration, elapsed: data.elapsedDuration)
         return VStack(alignment: .leading, spacing: 4) {
-            LabeledContent("记录覆盖率", value: share)
-            Text("定位或系统已观测 " + routeDuration(data.sensorDuration) + " / " + routeDuration(data.elapsedDuration))
+            LabeledContent("已观测时间占比", value: share)
+            Text("定位和系统记录覆盖了 " + routeDuration(data.sensorDuration) + "，所选范围已过去 " + routeDuration(data.elapsedDuration) + "。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("手机静止或系统未交付定位的时段也计入总时长。")
                 .font(.caption).foregroundStyle(.secondary)
             if data.confirmedAdditionalDuration > 0 {
                 Text("手动确认补足 " + routeDuration(data.confirmedAdditionalDuration)).font(.caption).foregroundStyle(.secondary)
@@ -231,19 +234,56 @@ struct AnalyticsView: View {
             let count = (calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day ?? 0) + 1
             previousStart = calendar.date(byAdding: .day, value: -count, to: range.lowerBound) ?? range.lowerBound
         }
-        let previous = review.days.filter { previousStart <= $0.date && $0.date < range.lowerBound }
-        let previousEnd = calendar.date(byAdding: .day, value: -1, to: range.lowerBound) ?? previousStart
-        let format = Date.FormatStyle(calendar: calendar).year().month().day()
-        let priorLabel = anchor != nil ? previousStart.formatted(format) + " – " + previousEnd.formatted(format) : period == .week ? "上周全周" : period == .month ? "上月全月" : "上一时段"
+        let today = calendar.startOfDay(for: now)
+        let fullEnd = calendar.date(byAdding: .day, value: 1, to: range.upperBound) ?? range.upperBound
+        let elapsedEnd = min(today, fullEnd)
+        let elapsed = calendar.dateComponents([.day], from: range.lowerBound, to: elapsedEnd).day ?? 0
+        let previousLength = calendar.dateComponents([.day], from: previousStart, to: range.lowerBound).day ?? 0
+        let matchedDays = max(0, min(elapsed, previousLength))
+        let previousEnd = elapsedEnd == fullEnd ? range.lowerBound :
+            calendar.date(byAdding: .day, value: matchedDays, to: previousStart) ?? previousStart
+        let comparisonEnd = elapsedEnd == fullEnd ? fullEnd :
+            calendar.date(byAdding: .day, value: matchedDays, to: range.lowerBound) ?? range.lowerBound
+        let previous = review.days.filter { previousStart <= $0.date && $0.date < previousEnd }
+        let comparable = days.filter { $0.date < comparisonEnd }
+        let showChange = !previous.isEmpty && !comparable.isEmpty
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                                                   : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
         return analyticsCard("里程与移动时长") {
-            LabeledContent("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }))
-            LabeledContent("移动时长", value: routeDuration(days.reduce(0) { $0 + $1.movingDuration }))
-            if !previous.isEmpty {
-                Text(priorLabel + " · " + routeDistance(previous.reduce(0) { $0 + $1.movingDistanceMeters }) + " · " +
-                     routeDuration(previous.reduce(0) { $0 + $1.movingDuration }))
-                    .font(.subheadline).foregroundStyle(.secondary)
+            layout {
+                periodMetric("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }),
+                             current: comparable.reduce(0) { $0 + $1.movingDistanceMeters },
+                             previous: previous.reduce(0) { $0 + $1.movingDistanceMeters }, showChange: showChange)
+                periodMetric("移动时长", value: routeDuration(days.reduce(0) { $0 + $1.movingDuration }),
+                             current: comparable.reduce(0) { $0 + $1.movingDuration },
+                             previous: previous.reduce(0) { $0 + $1.movingDuration }, showChange: showChange)
+            }
+            if showChange {
+                Text(elapsedEnd == fullEnd ? "与上期相比" : "与上期前 \(matchedDays) 天相比")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func periodMetric(_ title: String, value: String, current: Double, previous: Double, showChange: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).font(.title2.weight(.semibold))
+            if showChange, previous > 0 {
+                let change = ((current - previous) / previous * 100).rounded() / 100
+                Label(abs(change).formatted(.percent.precision(.fractionLength(0))),
+                      systemImage: change == 0 ? "minus" : change > 0 ? "arrow.up" : "arrow.down")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .foregroundStyle(RouteStyle.accent)
+                    .background(RouteStyle.accent.opacity(0.09), in: .capsule)
+                    .accessibilityLabel(change == 0 ? "与上期持平" : (change > 0 ? "增加 " : "减少 ") + abs(change).formatted(.percent.precision(.fractionLength(0))))
+            } else if showChange, current > 0 {
+                Text("上期为零").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func newPlaces(_ range: ClosedRange<Date>) -> some View {

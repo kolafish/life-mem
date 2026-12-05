@@ -168,7 +168,7 @@ enum VisitCorrection {
             let systemVisit = route == nil ? try context.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first : nil
             guard route != nil || systemVisit != nil else { throw Failure.sourceUnavailable }
             if ignore {
-                try releasePhotos(for: RouteMemoryKey(owner: id, start: anchor.start), also: stay.attachedMemoryValues,
+                try releaseMedia(for: RouteMemoryKey(owner: id, start: anchor.start), also: stay.attachedMemoryValues,
                                   remove: removePhotos, in: context)
             }
             try saveDecision(for: stay, owner: route, systemVisit: systemVisit, previous: nil, name: savedName,
@@ -189,7 +189,7 @@ enum VisitCorrection {
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
             if ignore {
-                try releasePhotos(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
+                try releaseMedia(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
             }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
@@ -201,7 +201,7 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releasePhotos(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
+                    try releaseMedia(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
                 }
                 if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
@@ -246,13 +246,17 @@ enum VisitCorrection {
         record.customName = name
     }
 
-    private static func releasePhotos(for key: RouteMemoryKey, also linked: [String]?, remove: Bool, in context: ModelContext) throws {
-        let values = linked ?? [key.value]
+    private static func releaseMedia(for key: RouteMemoryKey, also linked: [String]?, remove: Bool, in context: ModelContext) throws {
+        let values = Array(Set((linked ?? []) + [key.value]))
         let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
             !$0.hidden && ($0.memory.flatMap { values.contains($0.key) } ?? false)
         }))
-        guard photos.isEmpty || remove else { throw Failure.hasAttachedPhotos }
+        let recordings = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
+            values.contains($0.key) && $0.voiceDuration != nil
+        }))
+        guard remove || (photos.isEmpty && recordings.isEmpty) else { throw Failure.hasAttachedPhotos }
         for photo in photos { context.delete(photo) }
+        for recording in recordings { recording.setVoice(audio: nil, duration: nil, transcript: nil) }
     }
 }
 
@@ -354,6 +358,9 @@ final class RouteMemory {
     @Attribute(.unique) var key: String
     var text: String
     var draft: String?
+    @Attribute(.externalStorage) var voiceAudio: Data?
+    var voiceDuration: Double?
+    var voiceTranscript: String?
     var gapPlaceName: String?
     var gapStart: Date?
     var gapEnd: Date?
@@ -393,7 +400,13 @@ final class RouteMemory {
     var previous: RecordedRoute?
 
     var isAnnotated: Bool {
-        !text.isEmpty || gapPlaceName != nil || draft != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true
+        !text.isEmpty || gapPlaceName != nil || draft != nil || voiceDuration != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true
+    }
+
+    func setVoice(audio: Data?, duration: Double?, transcript: String?) {
+        voiceAudio = audio
+        voiceDuration = duration
+        voiceTranscript = transcript
     }
 
     func attachment(for assetID: String?, in writer: ModelContext) throws -> MemoryPhoto {

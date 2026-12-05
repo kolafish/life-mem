@@ -82,24 +82,30 @@ struct RecordedVisitDestination: View {
 
 struct VisitMemoryLink: View {
     let stay: StayEvent
+    var includesFirstVisit = false
     @Environment(\.visitRecall) private var recall
     @Environment(\.calendar) private var calendar
 
     var body: some View {
-        if stay.isCandidate != true, let memory = recall[stay.visitID] {
+        if stay.isCandidate != true, let memory = recall[stay.visitID], memory.previous != nil || includesFirstVisit {
             NavigationLink {
                 RecordedVisitDestination(visit: memory.previous ?? memory.visit)
             } label: {
-                if let previous = memory.previous {
-                    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: previous.startedAt),
-                                                       to: calendar.startOfDay(for: memory.visit.startedAt)).day ?? 0
-                    let when = previous.startedAt.formatted(.dateTime.month().day().hour().minute())
-                    Text(days > 0 ? "上次记录在 \(days) 天前 · \(when)" : "同日上次到访 · \(when)")
-                } else { Text("首次记录到这里") }
+                Label(title(for: memory), systemImage: "clock.arrow.circlepath")
+                    .frame(minHeight: 44)
             }
+            .buttonStyle(.borderless)
             .font(.footnote)
             .accessibilityIdentifier("visit-memory")
         }
+    }
+
+    private func title(for memory: VisitRecallIndex.Memory) -> String {
+        guard let previous = memory.previous else { return "首次记录到这里" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: previous.startedAt),
+                                           to: calendar.startOfDay(for: memory.visit.startedAt)).day ?? 0
+        let when = previous.startedAt.formatted(.dateTime.month().day().hour().minute())
+        return days > 0 ? "上次记录在 \(days) 天前 · \(when)" : "同日上次到访 · \(when)"
     }
 }
 
@@ -164,6 +170,8 @@ private struct ManagedRecordList: View {
     private var routes: [RecordedRoute]
     @Environment(\.modelContext) private var context
     @Query(sort: \RecordedVisit.receivedAt, order: .reverse) private var visits: [RecordedVisit]
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
     @State private var visitToDelete: RecordedVisit?
     @State private var routeToDelete: RecordedRoute?
     @State private var deleteFailed = false
@@ -198,8 +206,13 @@ private struct ManagedRecordList: View {
                     if !visits.isEmpty {
                         Section("系统停留") {
                             ForEach(visits) { visit in
-                                ReviewTextRow(title: (visit.arrivalDate ?? visit.departureDate ?? visit.receivedAt).formatted(date: .abbreviated, time: .shortened),
-                                              detail: visit.departureDate.map { "离开 · " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "尚未收到离开时间")
+                                let start = visit.arrivalDate ?? visit.departureDate ?? visit.receivedAt
+                                let arrival = start.formatted(date: .abbreviated, time: .shortened)
+                                let departure = visit.departureDate.map { "离开 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "尚未收到离开时间"
+                                let coordinate = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
+                                let title = resolver.label(near: coordinate, names: names) ?? "未命名地点"
+                                ReviewTextRow(title: title, detail: "\(arrival) · \(departure)")
+                                    .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(coordinate)]))
                                     .accessibilityElement(children: .combine)
                                     .accessibilityIdentifier("managed-system-visit")
                                     .swipeActions(allowsFullSwipe: false) {
@@ -239,12 +252,8 @@ private struct ManagedRecordList: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: { visit in
-            if recorder.isCurrentVisit(visit) {
-                Text("同时删除这次停留的笔记、照片和语音。为防止系统重复写入，本机会加密保留到离时间、位置和精度，直到关闭自动记录或结束本轮停留监听。GPS 路线会保留。")
-            } else {
-                Text("同时删除保存在这次系统停留上的笔记、照片和语音。GPS 路线会保留。")
-            }
+        } message: { _ in
+            Text("这次停留的笔记、照片和语音也会删除。行程路线会保留。")
         }
         .alert("暂时无法删除记录", isPresented: $deleteFailed) {
             Button("好", role: .cancel) {}

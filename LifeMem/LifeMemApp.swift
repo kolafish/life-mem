@@ -817,6 +817,13 @@ enum ReviewTestFixture {
                 try context.save()
             }
         }
+        if scenario == "voice-day" {
+            let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
+            if let key = RouteReview(routes: routes, calendar: calendar).days.first?.entries.first(where: { $0.stay != nil })?.memoryKey {
+                try key.memory(in: context).setVoice(audio: sampleRecording(in: directory), duration: 4, transcript: "在停留地点录下的原声")
+                try context.save()
+            }
+        }
         if ["photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "arrival-photo"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let entries = RouteReview(routes: routes, calendar: calendar).days.first?.entries ?? []

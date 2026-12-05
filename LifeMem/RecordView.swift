@@ -15,7 +15,9 @@ struct RecordView: View {
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var selection: RouteReviewEntry.ID?
-    @State private var expandedStays: Set<Date> = []
+    @State private var expandedStays: [Date: Bool] = [:]
+    @State private var headerHeight: CGFloat = 0
+    @GestureState private var drawerDrag: CGFloat = 0
     @State private var focusRequest = UUID()
     @State private var drawer = Drawer.half
     @State private var namingTarget: PlaceNamingTarget?
@@ -72,6 +74,9 @@ struct RecordView: View {
             changeDrawer(.compact)
         })
         GeometryReader { area in
+            let available = area.size.height
+            let height = max(drawerHeight(.compact, available: available),
+                             min(available, drawerHeight(drawer, available: available) - drawerDrag))
             VStack(spacing: 0) {
                 RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest,
                                   overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
@@ -82,23 +87,33 @@ struct RecordView: View {
                 }
                 .frame(maxHeight: .infinity)
                 .overlay(alignment: .topLeading) {
-                    if selected != nil { Button("显示全天") { focus(nil) }.buttonStyle(.borderedProminent).padding(8) }
+                    if selected != nil {
+                        MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
+                    }
                 }
-                .frame(minHeight: drawer == .full ? area.size.height * 0.47 : 0)
-                .frame(height: drawer == .full ? 0 : nil, alignment: .top)
+                .frame(minHeight: 1)
+                .frame(height: max(0, available - height), alignment: .top)
                 .clipped()
-                .accessibilityHidden(drawer == .full)
-                .allowsHitTesting(drawer != .full)
+                .accessibilityHidden(height >= available)
+                .allowsHitTesting(height < available)
                 VStack(spacing: 0) {
-                    drawerHandle
-                    recordingControl
-                    LocationPermissionHint(recorder: recorder, banner: true)
-                    if drawer != .compact {
+                    VStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            drawerHandle
+                            recordingControl
+                        }
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(drawerGesture(available: available))
+                        LocationPermissionHint(recorder: recorder, banner: true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    if drawer != .compact || drawerDrag < 0 {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 10) {
                                     if !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly }) {
-                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
+                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
                                             .font(.subheadline.weight(.medium)).monospacedDigit()
                                             .accessibilityIdentifier("today-metrics")
                                     }
@@ -121,9 +136,11 @@ struct RecordView: View {
                         }
                     }
                 }
-                .frame(maxHeight: drawer == .compact ? nil : drawer == .half ? area.size.height * (textSize.isAccessibilitySize ? 0.76 : 0.53) : .infinity, alignment: .top)
                 .frame(maxWidth: .infinity)
-                .background(RouteStyle.page)
+                .frame(height: height, alignment: .top)
+                .background(RouteStyle.page, in: UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
+                .clipped()
+                .shadow(color: .black.opacity(0.12), radius: 6, y: -3)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -131,6 +148,7 @@ struct RecordView: View {
         }
         .modifier(DayPhotoPicker())
         .modifier(EntryNotePresentation())
+        .modifier(EntryVoicePresentation())
         .sheet(item: $namingTarget) { target in
             PlaceNamingView(target: target, initialName: resolver.label(near: target.coordinate, names: names),
                             category: names.category(for: target.coordinate))
@@ -138,10 +156,17 @@ struct RecordView: View {
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }))
-        .onChange(of: date) { focus(nil); changeDrawer(.half) }
+        .onChange(of: date) {
+            expandedStays = [:]
+            focus(nil)
+            changeDrawer(.half)
+        }
         .navigationTitle("今天")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "gearshape").labelStyle(.iconOnly) }
+            }
             ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date, title: "今日日记").disabled(loading) }
         }
         .confirmationDialog("丢弃这次记录？", isPresented: Binding(
@@ -170,7 +195,7 @@ struct RecordView: View {
     private func focus(_ id: RouteReviewEntry.ID?) {
         if let id, let entry = day?.entries.first(where: { $0.id == id }),
            let stay = stays.first(where: { $0.covers(entry) }) {
-            expandedStays.insert(stay.id)
+            expandedStays[stay.id] = true
         }
         selection = id
         photoCoordinate = nil
@@ -196,12 +221,30 @@ struct RecordView: View {
             if direction == .increment { changeDrawer(Drawer(rawValue: min(2, drawer.rawValue + 1)) ?? .full) }
             if direction == .decrement { changeDrawer(Drawer(rawValue: max(0, drawer.rawValue - 1)) ?? .compact) }
         }
-        .highPriorityGesture(DragGesture(minimumDistance: 12).onEnded { value in
-            let delta = value.translation.height
-            guard abs(delta) > 20 else { return }
-            let next = drawer.rawValue + (delta < 0 ? 1 : -1)
-            if let next = Drawer(rawValue: next) { changeDrawer(next) }
-        })
+    }
+
+    private func drawerHeight(_ state: Drawer, available: CGFloat) -> CGFloat {
+        switch state {
+        case .compact: min(available, max(headerHeight, 96))
+        case .half: min(available, max(headerHeight, available * (textSize.isAccessibilitySize ? 0.76 : 0.53)))
+        case .full: available
+        }
+    }
+
+    private func drawerGesture(available: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($drawerDrag) { value, translation, _ in
+                translation = value.translation.height
+            }
+            .onEnded { value in
+                guard abs(value.translation.height) > 20 else { return }
+                let projected = drawerHeight(drawer, available: available) - value.predictedEndTranslation.height
+                if let next = Drawer.allCases.min(by: {
+                    abs(drawerHeight($0, available: available) - projected) < abs(drawerHeight($1, available: available) - projected)
+                }) {
+                    changeDrawer(next)
+                }
+            }
     }
 
     private var recordingControl: some View {
@@ -210,10 +253,12 @@ struct RecordView: View {
                 Image(systemName: statusSymbol).font(.title2).foregroundStyle(RouteStyle.accent)
             } else {
                 Button(action: primaryAction) {
-                    Image(systemName: primarySymbol).frame(width: 46, height: 46)
+                    Image(systemName: primarySymbol)
+                        .offset(x: primarySymbol == "play.fill" ? 1.5 : 0)
+                        .frame(width: 46, height: 46)
                         .foregroundStyle(.white).background(RouteStyle.accent, in: .circle)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RecordControlButtonStyle())
                 .accessibilityLabel(primaryTitle)
                 .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
             }

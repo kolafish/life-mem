@@ -72,3 +72,36 @@ struct CaptureStatus: View {
         .background(Color.red.opacity(0.09), in: .capsule)
     }
 }
+
+struct MapOverlayButton: View {
+    let title: String
+    let symbol: String
+    var iconOnly = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
+                else { Label(title, systemImage: symbol).lineLimit(1) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, iconOnly ? 0 : 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(.regularMaterial, in: .capsule)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+    }
+}
+
+struct RecordControlButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
