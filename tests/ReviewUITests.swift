@@ -1158,6 +1158,25 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, app.debugDescription)
     }
 
+    func testOpensSavedVoiceWhenTimelineMemoryReadFails() {
+        let app = launch(fixture: "voice-day", failDayRead: true)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let readError = app.alerts["暂时无法读取这一天的文字和照片"]
+        XCTAssertTrue(readError.waitForExistence(timeout: 5))
+        readError.buttons["关闭"].tap()
+        let stay = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stay, in: app), app.debugDescription)
+        stay.tap()
+        let record = app.buttons["录制原声"]
+        XCTAssertTrue(revealTimelineControl(record, in: app), app.debugDescription)
+        record.tap()
+        XCTAssertTrue(app.buttons["重新录音"].waitForExistence(timeout: 5))
+        let transcript = app.descendants(matching: .any).matching(identifier: "photo-voice-transcript").firstMatch
+        XCTAssertEqual(transcript.value as? String, "在停留地点录下的原声")
+    }
+
     #if targetEnvironment(simulator)
     func testDictationFallbackPreservesTypedNote() {
         XCUIApplication().resetAuthorizationStatus(for: .microphone)

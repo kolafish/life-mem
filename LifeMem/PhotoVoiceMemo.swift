@@ -276,6 +276,14 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     }
 }
 
+private struct EntryVoiceTarget: Identifiable {
+    let key: RouteMemoryKey
+    let audio: Data?
+    let duration: Double?
+    let transcript: String?
+    var id: String { key.value }
+}
+
 struct PhotoVoiceEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -297,12 +305,11 @@ struct PhotoVoiceEditor: View {
                                                    transcript: photo.saved?.voiceTranscript))
     }
 
-    init(key: RouteMemoryKey, memory: RouteMemory?) {
+    fileprivate init(entry: EntryVoiceTarget) {
         photo = nil
-        self.key = key
-        hadRecording = memory?.voiceDuration != nil
-        _draft = State(initialValue: VoiceMemoDraft(audio: memory?.voiceAudio, duration: memory?.voiceDuration,
-                                                   transcript: memory?.voiceTranscript))
+        key = entry.key
+        hadRecording = entry.duration != nil
+        _draft = State(initialValue: VoiceMemoDraft(audio: entry.audio, duration: entry.duration, transcript: entry.transcript))
     }
 
     var body: some View {
@@ -432,26 +439,33 @@ extension EnvironmentValues {
 }
 
 struct EntryVoicePresentation: ViewModifier {
-    @Environment(\.dayMemories) private var memories
-    @State private var target: RouteMemoryKey?
+    @Environment(\.modelContext) private var context
+    @State private var target: EntryVoiceTarget?
     @State private var playback = MemoPlayback()
-
-    private struct Target: Identifiable {
-        let key: RouteMemoryKey
-        var id: String { key.value }
-    }
+    @State private var loadFailed = false
 
     func body(content: Content) -> some View {
         content
             .environment(\.timelinePlayback, playback)
-            .environment(\.editEntryVoice, { key in
-                playback.stop()
-                target = key
-            })
+            .environment(\.editEntryVoice, open)
             .modifier(MemoPlaybackLifecycle(playback: playback))
-            .sheet(item: Binding(get: { target.map(Target.init) }, set: { target = $0?.key })) { target in
-                PhotoVoiceEditor(key: target.key, memory: memories.notes[target.key.value])
-            }
+            .sheet(item: $target) { PhotoVoiceEditor(entry: $0) }
+            .alert("暂时无法读取原声", isPresented: $loadFailed) {
+                Button("好", role: .cancel) {}
+            } message: { Text("请稍后重新打开原声编辑器。") }
+    }
+
+    private func open(_ key: RouteMemoryKey) {
+        playback.stop()
+        do {
+            // Load the saved recording even if the timeline's preview is still loading or failed.
+            let reader = ModelContext(context.container)
+            let memory = try key.existingMemory(in: reader)
+            let audio = memory?.voiceAudio
+            let duration = memory?.voiceDuration
+            guard duration == nil || audio != nil else { throw CocoaError(.fileReadCorruptFile) }
+            target = EntryVoiceTarget(key: key, audio: audio, duration: duration, transcript: memory?.voiceTranscript)
+        } catch { loadFailed = true }
     }
 }
 
