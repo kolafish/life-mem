@@ -72,6 +72,16 @@ struct RoutePlaceSnapshot: Sendable {
         return (place.name, place.location.coordinate)
     }
 
+    func routePatternPlace(near coordinate: CLLocationCoordinate2D, visitName: String?)
+        -> (center: CLLocationCoordinate2D, category: PlaceCategory?)? {
+        let location = coordinate.location
+        let candidates = places.filter { $0.location.distance(from: location) <= SegmentBuilder.stayRadius }
+        // Where saved places overlap, an observation needs a name to distinguish them.
+        let matches = candidates.count > 1 ? candidates.filter { $0.name == visitName } : candidates
+        guard matches.count == 1, let match = matches.first else { return nil }
+        return (match.location.coordinate, match.category)
+    }
+
     var uncategorizedPlaces: [StoredCoordinate] {
         places.filter { $0.category == nil }.map { StoredCoordinate($0.location.coordinate) }
     }

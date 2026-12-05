@@ -868,6 +868,33 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["停留原声"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testEditingPlaceVisitKeepsOtherDaysPhotoPreview() {
+        let app = launch(fixture: "place-visit-previews")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons["地点"].tap()
+        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch.tap()
+        let rows = app.buttons.matching(identifier: "place-visit")
+        func visit(_ note: String) -> XCUIElement {
+            rows.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", note, "到访照片")).firstMatch
+        }
+        let unchanged = visit("First office note")
+        let editable = visit("Second office note")
+        XCTAssertTrue(unchanged.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(editable.waitForExistence(timeout: 5), app.debugDescription)
+        editable.tap()
+        let note = app.buttons.matching(identifier: "entry-note").firstMatch
+        XCTAssertTrue(revealTimelineControl(note, in: app), app.debugDescription)
+        note.tap()
+        let input = app.textViews["这次记录的一句话"]
+        input.tap()
+        input.typeKey(.rightArrow, modifierFlags: .command)
+        input.typeText(" updated")
+        app.buttons["保存"].tap()
+        app.navigationBars.buttons["测试办公室"].tap()
+        XCTAssertTrue(unchanged.exists, app.debugDescription)
+        XCTAssertTrue(visit("Second office note updated").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testPreviousVisitOpensSourceFromToday() {
         let app = launch(fixture: "day")
         let office = app.buttons.matching(identifier: "today-stop")

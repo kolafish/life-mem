@@ -102,10 +102,10 @@ struct RouteInsights: Sendable {
     }
 
     static func routePatterns(in journeys: [RouteJourney], calendar: Calendar,
-                              savedCenter: (CLLocationCoordinate2D) -> CLLocationCoordinate2D? = { _ in nil },
+                              places: RoutePlaceSnapshot? = nil,
                               category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RouteBehavior.RoutePattern] {
         let complete = journeys.filter { $0.departureStay != nil && $0.arrivalStay != nil }
-        return RouteBehavior.routePatterns(in: complete, calendar: calendar, savedCenter: savedCenter, category: category)
+        return RouteBehavior.routePatterns(in: complete, calendar: calendar, places: places, category: category)
     }
 
     private static func completedSamples(

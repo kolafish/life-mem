@@ -17,7 +17,11 @@ struct DayLibraryRevision: Equatable {
 @MainActor @Observable
 final class PhotoLibraryChanges: NSObject, PHPhotoLibraryChangeObserver {
     private(set) var revision = 0
-    private var observing = false
+    @ObservationIgnored private var observing = false
+
+    deinit {
+        if observing { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
+    }
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor [weak self] in self?.revision &+= 1 }

@@ -174,7 +174,10 @@ struct RoutePlaceReviewView: View {
     @State private var librarySession = UUID()
     @State private var reader = PlaceVisitMediaReader()
     @State private var previews: PlaceVisitMedia?
-    @State private var previewGeneration = UUID()
+    @State private var loadedMemoryKeys: Set<String> = []
+    @State private var changedMemoryKeys: Set<String> = []
+    @State private var photoDecisionRevision = UUID()
+    @State private var photoDecisionVersions: [String: UUID] = [:]
     @State private var readFailed = false
 
     private struct PreviewRequest: Hashable {
@@ -219,7 +222,7 @@ struct RoutePlaceReviewView: View {
             }
             Section("到访记录") {
                 if readFailed {
-                    Button { memoryRevision = UUID() } label: {
+                    Button { refreshMemories(keys) } label: {
                         Label("暂时无法读取留言和照片，点此重试", systemImage: "arrow.clockwise").frame(minHeight: 44)
                     }
                 }
@@ -229,10 +232,12 @@ struct RoutePlaceReviewView: View {
                             RouteDayReviewView(day: day, focus: visitEntries[visit.id]?.id, allowsAutomaticLookup: suggestedCategory == nil)
                         } label: {
                             PlaceVisitRow(visit: visit, day: day, keys: visitEntries[visit.id]?.memoryKeys ?? [],
-                                          previews: previews, revision: previewGeneration, matchesPhotos: matchesPhotos,
+                                          previews: previews, matchesPhotos: matchesPhotos,
+                                          decisionRevision: photoDecisionRevision, decisionVersions: photoDecisionVersions,
                                           libraryVersion: library, active: scenePhase == .active,
                                           reader: reader, container: context.container)
                         }
+                        .accessibilityIdentifier("place-visit")
                     }
                 }
             }
@@ -241,31 +246,46 @@ struct RoutePlaceReviewView: View {
         .navigationTitle(name ?? "停留地点")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { notification in
-            guard let scope = RouteMemoryChange.scope(of: notification) else { memoryRevision = UUID(); return }
-            if !keys.isDisjoint(with: scope.keys) { memoryRevision = UUID() }
-            else if matchesPhotos, !scope.assets.isEmpty {
-                Task {
-                    if await reader.hasCandidate(in: scope.assets) { memoryRevision = UUID() }
-                }
+            guard let scope = RouteMemoryChange.scope(of: notification) else {
+                refreshMemories(keys)
+                photoDecisionRevision = UUID()
+                photoDecisionVersions.removeAll()
+                return
+            }
+            refreshMemories(keys.intersection(scope.keys))
+            if !scope.assets.isEmpty {
+                let version = UUID()
+                for id in scope.assets { photoDecisionVersions[id] = version }
             }
         }
         .task(id: PreviewRequest(keys: keys.sorted(), revision: memoryRevision)) {
+            loadedMemoryKeys.formIntersection(keys)
+            let needed = keys.subtracting(loadedMemoryKeys).union(changedMemoryKeys.intersection(keys))
+            guard previews == nil || !needed.isEmpty else { return }
+            let revision = memoryRevision
             do {
-                let result = try await reader.read(keys: keys.sorted(), in: context.container)
-                guard !Task.isCancelled else { return }
-                previews = result
-                previewGeneration = UUID()
+                let result = try await reader.read(keys: needed.sorted(), in: context.container)
+                guard !Task.isCancelled, revision == memoryRevision else { return }
+                var updated = previews ?? .init()
+                for key in needed {
+                    updated.notes[key] = result.notes[key]
+                    updated.photos[key] = result.photos[key]
+                }
+                previews = updated
+                loadedMemoryKeys.formUnion(needed)
+                changedMemoryKeys.subtract(needed)
                 readFailed = false
             } catch {
                 if !Task.isCancelled { readFailed = true }
             }
         }
-        .task(id: scenePhase) {
+        .onChange(of: scenePhase) {
             if scenePhase == .active { librarySession = UUID() }
+        }
+        .task(id: scenePhase) {
             let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             changes.observe(scenePhase == .active && (authorization == .authorized || authorization == .limited))
         }
-        .onDisappear { changes.observe(false) }
         .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: canLookUp))
         .fullScreenCover(isPresented: $expandedMap) {
             NavigationStack {
@@ -286,6 +306,12 @@ struct RoutePlaceReviewView: View {
                 category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory
             )
         }
+    }
+
+    private func refreshMemories(_ keys: Set<String>) {
+        guard !keys.isEmpty else { return }
+        changedMemoryKeys.formUnion(keys)
+        memoryRevision = UUID()
     }
 
     private func placeMap(_ name: String?, interactive: Bool) -> some View {
@@ -309,7 +335,7 @@ private struct PlacePhotoLibraryVersion: Equatable {
 }
 
 private struct PlaceVisitMedia: Sendable {
-    struct Photo: Sendable {
+    struct Photo: Equatable, Sendable {
         let assetID: String?
         let taken: Date?
         let added: Date
@@ -322,13 +348,9 @@ private struct PlaceVisitMedia: Sendable {
 
 private actor PlaceVisitMediaReader {
     private var decisionRevision: UUID?
-    private var decisions: [String: Bool] = [:]
+    private var decisions: [String: (version: UUID?, excluded: Bool)] = [:]
     private var libraryVersion: PlacePhotoLibraryVersion?
     private var matchedDays: [(request: DayLibraryRevision, task: Task<DayPhotoAssets, Error>)] = []
-
-    func hasCandidate(in assets: Set<String>) -> Bool {
-        assets.contains { decisions[$0] != nil }
-    }
 
     func matchingPhotos(on day: RouteReviewDay, calendar: Calendar, version: PlacePhotoLibraryVersion) async throws -> DayPhotoAssets {
         if libraryVersion != version {
@@ -372,19 +394,23 @@ private actor PlaceVisitMediaReader {
         )
     }
 
-    func exclusions(for assets: Set<String>, revision: UUID, in container: ModelContainer) throws -> Set<String> {
+    func exclusions(for assets: Set<String>, revision: UUID, versions: [String: UUID], in container: ModelContainer) throws -> Set<String> {
+        try Task.checkCancellation()
         if decisionRevision != revision {
             decisionRevision = revision
             decisions.removeAll()
         }
-        let pending = assets.filter { decisions[$0] == nil }
+        let pending = assets.filter { id in
+            guard let cached = decisions[id] else { return true }
+            return cached.version != versions[id]
+        }
         if !pending.isEmpty {
             var query = DayMemories.decisions(for: Array(pending))
             query.propertiesToFetch = [\.assetID]
             let excluded = try Set(ModelContext(container).fetch(query).compactMap(\.assetID))
-            for id in pending { decisions[id] = excluded.contains(id) }
+            for id in pending { decisions[id] = (versions[id], excluded.contains(id)) }
         }
-        return assets.filter { decisions[$0] == true }
+        return assets.filter { decisions[$0]?.excluded == true }
     }
 }
 
@@ -393,14 +419,16 @@ private struct PlaceVisitRow: View {
     let day: RouteReviewDay
     let keys: [RouteMemoryKey]
     let previews: PlaceVisitMedia?
-    let revision: UUID
     let matchesPhotos: Bool
+    let decisionRevision: UUID
+    let decisionVersions: [String: UUID]
     let libraryVersion: PlacePhotoLibraryVersion
     let active: Bool
     let reader: PlaceVisitMediaReader
     let container: ModelContainer
     @Environment(\.calendar) private var calendar
-    @State private var loaded: (request: PreviewRequest, preview: Preview)?
+    @State private var loaded: (request: PreviewRequest, preview: Preview?)?
+    @State private var candidateAssets: Set<String> = []
 
     private enum Preview {
         case thumbnail(UIImage)
@@ -409,7 +437,9 @@ private struct PlaceVisitRow: View {
 
     private struct PreviewRequest: Equatable {
         let keys: [RouteMemoryKey]
-        let revision: UUID
+        let photos: [PlaceVisitMedia.Photo]?
+        let decisionRevision: UUID
+        let candidateVersions: [String: UUID]
         let libraryVersion: PlacePhotoLibraryVersion
         let enabled: Bool
         let active: Bool
@@ -419,7 +449,9 @@ private struct PlaceVisitRow: View {
         let duration = visit.observedSpans?.reduce(0) { $0 + $1.duration } ?? visit.endedAt.timeIntervalSince(visit.startedAt)
         let time = visit.startedAt.formatted(.dateTime.hour().minute())
         let note = keys.lazy.compactMap { previews?.notes[$0.value] }.first
-        let request = PreviewRequest(keys: keys, revision: revision, libraryVersion: libraryVersion,
+        let savedPhotos = previews.map { media in keys.flatMap { media.photos[$0.value] ?? [] } }
+        let request = PreviewRequest(keys: keys, photos: savedPhotos, decisionRevision: decisionRevision,
+                                     candidateVersions: decisionVersions.filter { candidateAssets.contains($0.key) }, libraryVersion: libraryVersion,
                                      enabled: matchesPhotos, active: active)
         let shown = loaded.flatMap { $0.request == request ? $0.preview : nil }
         HStack(alignment: .top, spacing: 10) {
@@ -439,10 +471,11 @@ private struct PlaceVisitRow: View {
             }
         }
         .task(id: request) {
+            guard loaded?.request != request else { return }
             guard active, let previews else { loaded = nil; return }
             let preview = await loadPhoto(previews: previews)
             guard !Task.isCancelled else { return }
-            loaded = preview.map { (request, $0) }
+            loaded = (request, preview)
         }
     }
 
@@ -458,7 +491,9 @@ private struct PlaceVisitRow: View {
 
         guard !Task.isCancelled else { return nil }
         let assetIDs = Set(keys.flatMap { library.matches[$0] ?? [] }.map(\.localIdentifier))
-        let excluded = assetIDs.isEmpty ? [] : (try? await reader.exclusions(for: assetIDs, revision: revision, in: container)) ?? assetIDs
+        candidateAssets = assetIDs
+        let excluded = assetIDs.isEmpty ? [] : (try? await reader.exclusions(for: assetIDs, revision: decisionRevision,
+                                                                            versions: decisionVersions, in: container)) ?? assetIDs
         var candidates: [(Date, Data?, PHAsset?)] = []
         for key in keys {
             let dates = day.photoContext.dates[key] ?? [day.date]

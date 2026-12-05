@@ -3405,18 +3405,22 @@ struct RouteChecks {
             return trip
         }
         let workSamples = [changedDestination(journeys[3], .init(latitude: 0, longitude: 0.01957)),
-                           changedDestination(journeys[4], .init(latitude: 0, longitude: 0.02043), name: "这次的公司")]
-        func center(_ point: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
-            [home, work].first { $0.location.distance(from: point.location) <= SegmentBuilder.stayRadius }
-        }
+                           changedDestination(journeys[4], .init(latitude: 0, longitude: 0.02043), name: "公司")]
+        let ambiguous = changedDestination(journeys[9], .init(latitude: 0, longitude: 0.02044), name: "今日工位")
+        let neighboringPlaces = RoutePlaceNames(file: directory.appending(path: "neighboring-places.json"))
+        try neighboringPlaces.save("家", category: .home, for: home)
+        try neighboringPlaces.save("公司", category: .work, for: work)
+        try neighboringPlaces.save("隔壁餐厅", category: .dining, for: restaurant)
+        let placeSnapshot = neighboringPlaces.snapshot
         // Both orders keep the real commute together, including fixes on opposite edges of its saved place.
         for restaurants in [[journeys[0], journeys[1]], [journeys[5], journeys[7]]] {
             let nearby = restaurants.map { changedDestination($0, restaurant, name: "隔壁餐厅") }
-            let separated = RouteInsights.routePatterns(in: workSamples + nearby, calendar: calendar,
-                                                        savedCenter: center, category: { center($0).flatMap(category) })
+            let separated = RouteInsights.routePatterns(in: workSamples + nearby + [ambiguous], calendar: calendar,
+                                                        places: placeSnapshot, category: placeSnapshot.category(for:))
             let commute = separated.first { $0.endCategory == .work }
             precondition(separated.count == 2 && commute?.samples.map(\.duration) == workSamples.map(\.duration))
             precondition(commute?.end.longitude == work.longitude)
+            precondition(separated.first { $0.endCategory == .dining }?.samples.map(\.duration) == nearby.map(\.duration))
         }
 
         let singleDay = week...week

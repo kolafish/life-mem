@@ -82,10 +82,13 @@ struct RouteBehavior: Sendable {
         let savedCenter: StoredCoordinate?
         let category: PlaceCategory?
 
-        init(_ coordinate: CLLocationCoordinate2D, center: CLLocationCoordinate2D?, category: PlaceCategory?) {
+        init(_ coordinate: CLLocationCoordinate2D, name: String?, places: RoutePlaceSnapshot?,
+             category: (CLLocationCoordinate2D) -> PlaceCategory?) {
+            let place = places?.routePatternPlace(near: coordinate, visitName: name)
+            let center = place?.center
             location = (center ?? coordinate).location
             savedCenter = center.map(StoredCoordinate.init)
-            self.category = category
+            self.category = places == nil ? category(coordinate) : place?.category
         }
 
         func distance(to other: Self) -> CLLocationDistance? {
@@ -100,7 +103,7 @@ struct RouteBehavior: Sendable {
     }
 
     init(summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar,
-         savedCenter: (CLLocationCoordinate2D) -> CLLocationCoordinate2D? = { _ in nil },
+         places: RoutePlaceSnapshot? = nil,
          category: (CLLocationCoordinate2D) -> PlaceCategory?) {
         var homeTimes: [RoutinePoint.ID: Date] = [:]
         for journey in summary.journeys {
@@ -115,7 +118,7 @@ struct RouteBehavior: Sendable {
         }
         patterns = Self.routePatterns(
             in: summary.journeys.filter { range.contains(calendar.startOfDay(for: $0.departedAt)) },
-            calendar: calendar, savedCenter: savedCenter, category: category
+            calendar: calendar, places: places, category: category
         )
         routine = homeTimes.map { key, time in
             let hour = Double(calendar.component(.hour, from: time)) + Double(calendar.component(.minute, from: time)) / 60
@@ -124,7 +127,7 @@ struct RouteBehavior: Sendable {
     }
 
     static func routePatterns(in journeys: [RouteJourney], calendar: Calendar,
-                              savedCenter: (CLLocationCoordinate2D) -> CLLocationCoordinate2D? = { _ in nil },
+                              places: RoutePlaceSnapshot? = nil,
                               category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RoutePattern] {
         var trips: [PatternGroup] = []
         for journey in journeys.sorted(by: { $0.departedAt < $1.departedAt }) {
@@ -132,8 +135,8 @@ struct RouteBehavior: Sendable {
             let origin = journey.departureStay?.coordinate ?? journey.endpoints.start
             let destination = journey.arrivalStay?.coordinate ?? journey.endpoints.end
             guard origin.location.distance(from: destination.location) > RouteReview.placeRadius else { continue }
-            let start = GroupEndpoint(origin, center: savedCenter(origin), category: category(origin))
-            let end = GroupEndpoint(destination, center: savedCenter(destination), category: category(destination))
+            let start = GroupEndpoint(origin, name: journey.endpoints.startName, places: places, category: category)
+            let end = GroupEndpoint(destination, name: journey.endpoints.endName, places: places, category: category)
             if let site = start.savedCenter, site == end.savedCenter { continue }
             let sample = TravelSample(departedAt: journey.departedAt, arrivedAt: journey.arrivalStay?.time,
                                       startingHour: calendar.component(.hour, from: journey.departedAt), duration: journey.duration)
@@ -151,7 +154,8 @@ struct RouteBehavior: Sendable {
             } else {
                 let pattern = RoutePattern(
                     id: journey.id, start: start.location.coordinate, end: end.location.coordinate,
-                    mode: journey.mode, startCategory: start.category, endCategory: end.category, startName: journey.endpoints.startName, endName: journey.endpoints.endName, samples: [sample]
+                    mode: journey.mode, startCategory: start.category, endCategory: end.category,
+                    startName: journey.endpoints.startName, endName: journey.endpoints.endName, samples: [sample]
                 )
                 trips.append(PatternGroup(pattern: pattern, start: start, end: end))
             }
