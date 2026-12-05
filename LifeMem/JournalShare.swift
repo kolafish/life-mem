@@ -141,7 +141,7 @@ struct JournalShare: View {
                 if wantsMovie && previewAudioUnavailable {
                     Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
                 } else if ready == request && hasVoice {
-                    Text(wantsMovie ? "视频含照片原声" : "切换到视频可听照片原声")
+                    Text(wantsMovie ? "视频含原声" : "切换到视频可听原声")
                         .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("journal-voice-hint")
                 } else if ready == request && wantsMovie {
                     Text("静音视频").font(.caption).foregroundStyle(.secondary)
@@ -248,13 +248,13 @@ struct JournalShare: View {
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
         let photosInOrder = layout.sections.flatMap(\.photos)
-        hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil }
+        hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil } ||
+            layout.sections.contains { $0.recordings.contains { $0.readAudio() != nil } }
         let route = JournalRoute(day: picked) { resolver.label(near: $0, names: names) }
         let map = try await JournalRouteMap.prepare(route, size: requested.movie ? CGSize(width: 344, height: 284) : JournalRouteMap.size)
         try Task.checkCancellation()
         let legs = picked.entries.filter { $0.kind == .trip && !$0.moves.isEmpty }.count
-        let voices = layout.sections.flatMap(\.photos).filter(\.voiced).count
-        routeDescription = (["\(legs) 段行程"] + (map?.names ?? []) + ["\(voices) 段原声"]).joined(separator: "，")
+        routeDescription = (["\(legs) 段行程"] + (map?.names ?? []) + ["\(layout.voiceCount) 段原声"]).joined(separator: "，")
         if requested.movie {
             let sources = directory.appending(path: "scenes", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: false,
@@ -271,6 +271,11 @@ struct JournalShare: View {
                 case let .section(_, value): section = value
                 }
                 try await story.passage(section)
+                for recording in section.recordings {
+                    try await story.memory(section: section, picture: nil, transcript: recording.transcript,
+                                           audio: recording.readAudio(), time: nil, routeSection: section.id, voiceLabel: "停留原声",
+                                           missingMedia: "原声当前不可用")
+                }
                 for item in section.photos {
                     try Task.checkCancellation()
                     let picture = await image(item.photo)
@@ -312,6 +317,7 @@ struct JournalShare: View {
             }
             try Task.checkCancellation()
             try await cards.entry(section)
+            for recording in section.recordings { try await cards.recording(duration: recording.duration, transcript: recording.transcript, entryName: section.title) }
             for row in section.photoRows(cover: feature) {
                 try Task.checkCancellation()
                 if row.first.matches(feature) {

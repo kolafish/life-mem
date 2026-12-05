@@ -20,6 +20,7 @@ final class NoteDictation {
     private var timeout: Task<Void, Never>?
 
     func start(append: @escaping (String) -> Void) async {
+        MemoPlayback.stopActive()
         guard !Task.isCancelled, phase == .idle else { return }
         let id = UUID()
         transcript = NoteTranscript()

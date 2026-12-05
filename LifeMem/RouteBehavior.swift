@@ -83,8 +83,7 @@ struct RouteBehavior: Sendable {
         var homeTimes: [RoutinePoint.ID: Date] = [:]
         for journey in summary.journeys {
             for (kind, connection) in [(RoutineKind.departure, journey.departureStay), (.arrival, journey.arrivalStay)] {
-                let corrected = kind == .departure ? journey.endpoints.startName : journey.endpoints.endName
-                guard corrected == nil, let connection else { continue }
+                guard let connection else { continue }
                 let date = calendar.startOfDay(for: connection.time)
                 guard range.contains(date), category(connection.coordinate) == .home else { continue }
                 let key = RoutinePoint.ID(day: date, kind: kind)
@@ -113,8 +112,7 @@ struct RouteBehavior: Sendable {
                                       startingHour: calendar.component(.hour, from: journey.departedAt), duration: journey.duration)
             let nearest = trips.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
                 let group = trips[index]
-                guard group.pattern.mode == journey.mode, group.pattern.startName == journey.endpoints.startName,
-                      group.pattern.endName == journey.endpoints.endName else { return nil }
+                guard group.pattern.mode == journey.mode else { return nil }
                 let a = startLocation.distance(from: group.start)
                 guard a <= RouteReview.placeRadius else { return nil }
                 let b = endLocation.distance(from: group.end)
@@ -122,7 +120,10 @@ struct RouteBehavior: Sendable {
                 return (index, a + b)
             }.min { $0.distance < $1.distance }
             if let nearest {
-                trips[nearest.index].pattern.samples.append(sample)
+                let index = nearest.index
+                trips[index].pattern.samples.append(sample)
+                if trips[index].pattern.startName != journey.endpoints.startName { trips[index].pattern.startName = nil }
+                if trips[index].pattern.endName != journey.endpoints.endName { trips[index].pattern.endName = nil }
             } else {
                 let pattern = RoutePattern(
                     id: journey.id, start: journey.endpoints.start, end: journey.endpoints.end,

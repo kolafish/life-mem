@@ -17,7 +17,8 @@ struct RecordView: View {
     @State private var selection: RouteReviewEntry.ID?
     @State private var expandedStays: [Date: Bool] = [:]
     @State private var headerHeight: CGFloat = 0
-    @GestureState private var drawerDrag: CGFloat = 0
+    @State private var drawerDrag: CGFloat = 0
+    @GestureState private var draggingDrawer = false
     @State private var focusRequest = UUID()
     @State private var drawer = Drawer.half
     @State private var namingTarget: PlaceNamingTarget?
@@ -91,19 +92,17 @@ struct RecordView: View {
                         MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
                     }
                 }
-                .frame(minHeight: 1)
+                .frame(height: max(0, available - height) + 20)
+                .opacity(height < available ? 1 : 0)
                 .frame(height: max(0, available - height), alignment: .top)
-                .clipped()
                 .accessibilityHidden(height >= available)
                 .allowsHitTesting(height < available)
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            drawerHandle
-                            recordingControl
+                            drawerHandle.simultaneousGesture(drawerGesture(available: available))
+                            recordingControl(available: available)
                         }
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(drawerGesture(available: available))
                         LocationPermissionHint(recorder: recorder, banner: true)
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -156,8 +155,14 @@ struct RecordView: View {
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
         .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }))
+        .onChange(of: stays.filter { $0.end == nil }.map(\.id), initial: true) { _, current in
+            for id in current where expandedStays[id] == nil { expandedStays[id] = true }
+        }
+        .onChange(of: draggingDrawer) {
+            if !draggingDrawer && drawerDrag != 0 { changeDrawer(drawer) }
+        }
         .onChange(of: date) {
-            expandedStays = [:]
+            expandedStays = Dictionary(uniqueKeysWithValues: stays.filter { $0.end == nil }.map { ($0.id, true) })
             focus(nil)
             changeDrawer(.half)
         }
@@ -203,7 +208,10 @@ struct RecordView: View {
     }
 
     private func changeDrawer(_ next: Drawer) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { drawer = next }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            drawer = next
+            drawerDrag = 0
+        }
     }
 
     private var drawerHandle: some View {
@@ -233,11 +241,10 @@ struct RecordView: View {
 
     private func drawerGesture(available: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($drawerDrag) { value, translation, _ in
-                translation = value.translation.height
-            }
+            .updating($draggingDrawer) { _, active, _ in active = true }
+            .onChanged { drawerDrag = $0.translation.height }
             .onEnded { value in
-                guard abs(value.translation.height) > 20 else { return }
+                guard abs(value.translation.height) > 20 else { changeDrawer(drawer); return }
                 let projected = drawerHeight(drawer, available: available) - value.predictedEndTranslation.height
                 if let next = Drawer.allCases.min(by: {
                     abs(drawerHeight($0, available: available) - projected) < abs(drawerHeight($1, available: available) - projected)
@@ -247,7 +254,7 @@ struct RecordView: View {
             }
     }
 
-    private var recordingControl: some View {
+    private func recordingControl(available: CGFloat) -> some View {
         HStack(spacing: 12) {
             if recorder.automaticEnabled {
                 Image(systemName: statusSymbol).font(.title2).foregroundStyle(RouteStyle.accent)
@@ -267,7 +274,9 @@ struct RecordView: View {
                     .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
                 Text(statusDetail).font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(drawerGesture(available: available))
             if recorder.state == .paused, let route = recorder.activeRoute {
                 Menu {
                     if route.pointCount > 0 {

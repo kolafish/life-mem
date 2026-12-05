@@ -97,6 +97,7 @@ struct EntryMemoryView: View {
             // A failed attachment read or an older day snapshot must never seed an empty edit.
             let reader = ModelContext(context.container)
             let saved = try key.existingMemory(in: reader)
+            MemoPlayback.stopActive()
             editNote(EntryNoteTarget(key: key, title: title, time: time, initial: saved?.draft ?? saved?.text ?? ""))
         } catch { readFailed = true }
     }

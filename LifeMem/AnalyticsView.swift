@@ -74,7 +74,7 @@ struct AnalyticsView: View {
                         if !days.isEmpty {
                             analyticsCard("足迹分布") {
                                 FootprintSnapshot(days: days, reviewID: review.id, wide: true, density: true)
-                                    .frame(height: 180).clipShape(.rect(cornerRadius: 12))
+                                    .frame(height: 180).photoFrame(radius: 8)
                                 Text("颜色越深，经过次数越多").font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -418,7 +418,7 @@ struct AnalyticsView: View {
         let maximum = top.map { rank == .visits ? Double($0.visits) : $0.seconds }.max() ?? 1
         return analyticsCard("常去地点") {
             FootprintSnapshot(places: top.map(\.place), wide: true)
-                .frame(height: 115).clipShape(.rect(cornerRadius: 10))
+                .frame(height: 115).photoFrame(radius: 8)
             Picker("排行方式", selection: $rank) {
                 ForEach(RouteAnalytics.PlaceRanking.allCases) { item in Text(item.rawValue).tag(item) }
             }
@@ -467,7 +467,7 @@ struct AnalyticsView: View {
 }
 
 func analyticsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-    analyticsSection(title, content: content).routeCard()
+    analyticsSection(title, content: content).routeCard(radius: 24)
 }
 
 private func analyticsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

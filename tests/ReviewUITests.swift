@@ -871,7 +871,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(selected.label.contains("测试办公室"))
     }
 
-    func testFirstVisitOpensSourceFromDailyReview() {
+    func testFirstVisitIsShownWithoutOpeningAnotherCopyOfTheDay() {
         let app = launch(fixture: "day")
         app.tabBars.buttons["回顾"].tap()
         let yesterdayRow = app.buttons.matching(identifier: "review-day").element(boundBy: 1)
@@ -884,10 +884,10 @@ final class ReviewUITests: XCTestCase {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
         let source = app.descendants(matching: .any).matching(identifier: "memory-source-\(Int(yesterday.timeIntervalSince1970))").firstMatch
         XCTAssertFalse(source.exists)
-        let first = app.buttons.matching(identifier: "visit-memory").matching(NSPredicate(format: "label CONTAINS %@", "首次")).firstMatch
-        XCTAssertTrue(revealTimelineControl(first, in: app), app.debugDescription)
-        first.tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
+        let first = app.descendants(matching: .any).matching(identifier: "first-visit-memory").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["first-visit-memory"].exists)
+        XCTAssertFalse(source.exists)
         XCTAssertTrue(office.isSelected)
     }
 
@@ -1140,6 +1140,30 @@ final class ReviewUITests: XCTestCase {
         photoVoice.tap()
         XCTAssertTrue(app.buttons["停止照片原声"].firstMatch.exists)
         XCTAssertFalse(app.navigationBars["照片语音留言"].exists)
+    }
+
+    func testStopsOriginalVoiceWhenOpeningAndLeavingFullScreenMap() {
+        let app = launch(fixture: "voice-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let stay = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stay, in: app))
+        stay.tap()
+        let play = app.buttons["memo-play"].firstMatch
+        XCTAssertTrue(revealTimelineControl(play, in: app), app.debugDescription)
+        play.tap()
+        XCTAssertTrue(play.label.contains("停止播放"))
+        app.buttons["展开地图"].tap()
+        let fullScreenPlay = app.scrollViews["map-entry-card"].buttons["memo-play"].firstMatch
+        XCTAssertTrue(fullScreenPlay.waitForExistence(timeout: 5))
+        XCTAssertTrue(fullScreenPlay.label.contains("播放原声"))
+        if !fullScreenPlay.isHittable { app.scrollViews["map-entry-card"].swipeUp() }
+        fullScreenPlay.tap()
+        XCTAssertTrue(fullScreenPlay.label.contains("停止播放"))
+        app.buttons["返回时间线"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(play.label.contains("播放原声"))
     }
 
     func testCanEditOriginalVoiceReclassifiedAsTrip() {
@@ -1411,7 +1435,7 @@ final class ReviewUITests: XCTestCase {
         let send = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: send)
         waitForExpectations(timeout: 75)
-        XCTAssertEqual(app.staticTexts["journal-voice-hint"].label, "视频含照片原声")
+        XCTAssertEqual(app.staticTexts["journal-voice-hint"].label, "视频含原声")
 
     }
 
@@ -1505,6 +1529,31 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["多张图片"].isSelected)
     }
 
+    func testStandaloneVoiceAppearsInHistoryJournalAndExport() {
+        let app = launch(fixture: "stop-voice-only")
+        app.tabBars.buttons["回顾"].tap()
+        let card = app.buttons.matching(identifier: "review-day")
+            .matching(NSPredicate(format: "label CONTAINS %@", "在停留地点录下的原声")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        card.tap()
+        app.buttons["open-journal"].tap()
+        let memo = app.buttons["journal-stop-voice"].firstMatch
+        scrollTo(memo, in: app)
+        XCTAssertTrue(memo.isHittable, app.debugDescription)
+        let metric = app.descendants(matching: .any).matching(identifier: "journal-cover-metric")
+            .matching(NSPredicate(format: "label CONTAINS %@", "语音瞬间")).firstMatch
+        XCTAssertTrue(metric.exists)
+        app.buttons["分享日记"].tap()
+        let hint = app.staticTexts["journal-voice-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 20))
+        XCTAssertEqual(hint.label, "切换到视频可听原声")
+        app.buttons["视频"].tap()
+        let share = app.buttons["journal-system-share"]
+        expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
+        waitForExpectations(timeout: 80)
+        XCTAssertEqual(hint.label, "视频含原声")
+    }
+
     func testJournalVoiceMoviePreviewAndShare() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
@@ -1512,14 +1561,14 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["视频"].waitForExistence(timeout: 15))
         let hint = app.staticTexts["journal-voice-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 20))
-        XCTAssertEqual(hint.label, "切换到视频可听照片原声")
+        XCTAssertEqual(hint.label, "切换到视频可听原声")
         let screen = XCTAttachment(screenshot: app.screenshot())
         screen.name = "Share cards"; screen.lifetime = .keepAlways; add(screen)
         app.buttons["视频"].tap()
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true AND label == %@", "分享视频"), evaluatedWith: share)
         waitForExpectations(timeout: 60)
-        XCTAssertEqual(hint.label, "视频含照片原声")
+        XCTAssertEqual(hint.label, "视频含原声")
         share.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }

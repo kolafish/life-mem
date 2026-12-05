@@ -88,15 +88,23 @@ struct VisitMemoryLink: View {
 
     var body: some View {
         if stay.isCandidate != true, let memory = recall[stay.visitID], memory.previous != nil || includesFirstVisit {
-            NavigationLink {
-                RecordedVisitDestination(visit: memory.previous ?? memory.visit)
-            } label: {
-                Label(title(for: memory), systemImage: "clock.arrow.circlepath")
-                    .frame(minHeight: 44)
+            if let previous = memory.previous {
+                NavigationLink {
+                    RecordedVisitDestination(visit: previous)
+                } label: {
+                    Label(title(for: memory), systemImage: "clock.arrow.circlepath")
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .font(.footnote)
+                .foregroundStyle(RouteStyle.accent)
+                .accessibilityIdentifier("visit-memory")
+            } else {
+                Label("首次记录到这里", systemImage: "clock.arrow.circlepath")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("first-visit-memory")
             }
-            .buttonStyle(.borderless)
-            .font(.footnote)
-            .accessibilityIdentifier("visit-memory")
         }
     }
 
@@ -212,7 +220,6 @@ private struct ManagedRecordList: View {
                                 let coordinate = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
                                 let title = resolver.label(near: coordinate, names: names) ?? "未命名地点"
                                 ReviewTextRow(title: title, detail: "\(arrival) · \(departure)")
-                                    .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(coordinate)]))
                                     .accessibilityElement(children: .combine)
                                     .accessibilityIdentifier("managed-system-visit")
                                     .swipeActions(allowsFullSwipe: false) {
@@ -225,6 +232,7 @@ private struct ManagedRecordList: View {
                 .listStyle(.insetGrouped)
             }
         }
+        .modifier(ItineraryPlaceNames(additional: visits.map { StoredCoordinate(.init(latitude: $0.latitude, longitude: $0.longitude)) }))
         .navigationTitle("管理记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -254,7 +262,7 @@ private struct ManagedRecordList: View {
             Button("取消", role: .cancel) {}
         } message: { visit in
             if recorder.isCurrentVisit(visit) {
-                Text("笔记、照片和语音也会删除。到离时间、地点和定位精度会加密保留到本轮监听结束，以防重复显示。行程路线会保留。")
+                Text("笔记、照片和语音会删除，路线会保留。为防这次停留再次出现，到达与离开的时间、位置和定位精度会暂存在这台 iPhone 上，停止系统停留记录后清除。")
             } else {
                 Text("这次停留的笔记、照片和语音也会删除。行程路线会保留。")
             }

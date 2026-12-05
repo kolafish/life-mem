@@ -5,7 +5,10 @@ import SwiftUI
 
 @MainActor @Observable
 final class MemoPlayback: NSObject, AVAudioPlayerDelegate {
+    private static weak var active: MemoPlayback?
     private var player: AVAudioPlayer?
+
+    static func stopActive() { active?.stop() }
     private(set) var playing: String?
     var error: String?
 
@@ -13,6 +16,7 @@ final class MemoPlayback: NSObject, AVAudioPlayerDelegate {
         let wasPlaying = playing == id
         stop()
         guard !wasPlaying else { return }
+        Self.stopActive()
         do {
             guard let data else { throw CocoaError(.fileReadCorruptFile) }
             let player = try AVAudioPlayer(data: data)
@@ -23,6 +27,7 @@ final class MemoPlayback: NSObject, AVAudioPlayerDelegate {
             player.delegate = self
             guard player.play() else { throw CocoaError(.fileReadUnknown) }
             playing = id
+            Self.active = self
         } catch {
             stop()
             self.error = "原声暂时无法播放，请检查声音输出后重试。"
@@ -34,6 +39,7 @@ final class MemoPlayback: NSObject, AVAudioPlayerDelegate {
         player.stop()
         self.player = nil
         playing = nil
+        if Self.active === self { Self.active = nil }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -145,6 +151,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
 
     func start() async {
         guard !Task.isCancelled, !requestingMic, !recording else { return }
+        MemoPlayback.stopActive()
         cancelRecognition()
         let token = generation
         message = nil
@@ -441,7 +448,7 @@ extension EnvironmentValues {
 struct EntryVoicePresentation: ViewModifier {
     @Environment(\.modelContext) private var context
     @State private var target: EntryVoiceTarget?
-    @State private var playback = MemoPlayback()
+    @State var playback = MemoPlayback()
     @State private var loadFailed = false
 
     func body(content: Content) -> some View {

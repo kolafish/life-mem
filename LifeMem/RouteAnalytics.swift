@@ -252,7 +252,7 @@ struct RouteAnalytics: Sendable {
             clip(item, to: elapsed).map { Observation(use: .moving, interval: $0) }
         }
         for stay in summary.stays.sorted(by: { $0.startedAt < $1.startedAt }) where stay.duration > 0 {
-            let use = RouteTimeUse(category: stay.visitName == nil ? category(stay.coordinate) : nil)
+            let use = RouteTimeUse(category: category(stay.coordinate))
             for span in stay.coverage {
                 guard let observed = clip(span, to: elapsed) else { continue }
                 observations.append(Observation(use: use, interval: observed))

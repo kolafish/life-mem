@@ -377,7 +377,7 @@ enum ReviewTestFixture {
         }
     }
 
-    private static func sampleRecording(in directory: URL) throws -> Data {
+    private static func sampleRecording(in directory: URL, seconds: Int = 4) throws -> Data {
         let url = directory.appending(path: "test-tone.m4a")
         defer { try? FileManager.default.removeItem(at: url) }
         // Use the same AAC container as an iPhone microphone recording.
@@ -385,7 +385,7 @@ enum ReviewTestFixture {
             let file = try AVAudioFile(forWriting: url, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1
             ])
-            let frames: AVAudioFrameCount = 4 * 44_100
+            let frames = AVAudioFrameCount(seconds * 44_100)
             guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
                   let samples = buffer.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
             buffer.frameLength = frames
@@ -744,7 +744,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -817,11 +817,13 @@ enum ReviewTestFixture {
                 try context.save()
             }
         }
-        if scenario == "voice-day" || scenario == "voice-rebound" {
+        if ["voice-day", "voice-rebound", "stop-voice-only"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let kind: RouteReviewEntry.Kind = scenario == "voice-rebound" ? .trip : .visit
             if let key = RouteReview(routes: routes, calendar: calendar).days.first?.entries.first(where: { $0.kind == kind })?.memoryKey {
-                try key.memory(in: context).setVoice(audio: sampleRecording(in: directory), duration: 4, transcript: "在停留地点录下的原声")
+                let seconds = scenario == "voice-day" ? 15 : 4
+                try key.memory(in: context).setVoice(audio: sampleRecording(in: directory, seconds: seconds),
+                                                     duration: Double(seconds), transcript: "在停留地点录下的原声")
                 try context.save()
             }
         }

@@ -29,6 +29,7 @@ struct RouteDayReviewView: View {
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoLibrary = DayPhotoLibrary()
+    @State private var playback = MemoPlayback()
     @AppStorage("matchDayPhotos") private var matchDayPhotos = false
     @State private var showsPhotoSettings = false
     @State private var showsPending = false
@@ -67,6 +68,7 @@ struct RouteDayReviewView: View {
         }, showMap: { request in
             selection.focus(request.entryID)
             photoRequest = request
+            playback.stop()
             expandedMap = true
         })
         ScrollViewReader { proxy in
@@ -82,6 +84,7 @@ struct RouteDayReviewView: View {
                         .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
                         .overlay(alignment: .topTrailing) {
                             MapOverlayButton(title: "展开地图", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
+                                playback.stop()
                                 expandedMap = true
                             }
                         }
@@ -118,9 +121,10 @@ struct RouteDayReviewView: View {
             }
             .modifier(DayPhotoPicker())
             .modifier(EntryNotePresentation())
-            .modifier(EntryVoicePresentation())
+            .modifier(EntryVoicePresentation(playback: playback))
             .fullScreenCover(isPresented: $expandedMap, onDismiss: {
                 scrollToSelection(using: proxy)
+                playback.stop()
                 photoRequest = nil
                 mapCardHeight = nil
             }) {
@@ -159,7 +163,7 @@ struct RouteDayReviewView: View {
                 }
                 .modifier(DayPhotoPicker())
                 .modifier(EntryNotePresentation())
-                .modifier(EntryVoicePresentation())
+                .modifier(EntryVoicePresentation(playback: playback))
                 .sheet(item: $mapNamingTarget) { namingEditor($0) }
             }
             .task {
@@ -198,7 +202,7 @@ struct RouteDayReviewView: View {
         .background(RouteStyle.page)
         .toolbar {
             if currentReview != nil {
-                ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day) }
+                ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date) }
             }
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
@@ -236,6 +240,8 @@ struct RouteDayReviewView: View {
 
     private func changeDate(_ direction: Int) {
         guard let next = calendar.date(byAdding: .day, value: direction, to: date) else { return }
+        playback.stop()
+        photoLibrary.reset()
         selection.focus(nil)
         date = next
     }
