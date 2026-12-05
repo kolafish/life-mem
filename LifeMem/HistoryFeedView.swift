@@ -439,12 +439,16 @@ private struct HistoryPhotoSummary {
         }
         let entryKeys = day.entries.flatMap(\.memoryKeys)
         let note = entryKeys.lazy.compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty }
-        let recording = entryKeys.lazy.compactMap { key -> String? in
+        var seenRecordings = Set<RouteMemoryKey>()
+        let recordings = entryKeys.compactMap { key -> RouteMemory? in
+            guard seenRecordings.insert(key).inserted else { return nil }
             let dates = day.photoContext.dates[key] ?? [day.date]
             guard RouteReviewDay.journalDay(for: nil, on: dates, calendar: request.calendar) == day.date,
                   let memory = memories.notes[key.value], memory.voiceDuration != nil else { return nil }
-            return memory.voiceTranscript
-        }.first { !$0.isEmpty }
+            return memory
+        }
+        let transcript = recordings.lazy.compactMap(\.voiceTranscript).first { !$0.isEmpty }
+        let recording = transcript ?? (recordings.isEmpty ? nil : "\(recordings.count) 段停留原声")
         let result = HistoryPhotoSummary(count: seen.count, previews: previews, note: note, recording: recording)
         recent.append((request, result))
         if recent.count > 24 { recent.removeFirst() }

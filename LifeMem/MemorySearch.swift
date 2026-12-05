@@ -80,7 +80,7 @@ enum MemorySearch {
                 ($0.key, noteText[$0.key] ?? $0.voiceTranscript.flatMap { $0.isEmpty ? nil : $0 } ?? "停留原声")
             })
         }
-        let keys = Array(Set(noteText.keys).union(recordingMatches.keys))
+        let keys = filter == .photos ? Array(Set(noteText.keys).union(recordingMatches.keys)) : Array(noteText.keys)
         let voiceOnly = filter == .voice
         let predicate: Predicate<MemoryPhoto>
         if term.isEmpty {
@@ -142,6 +142,7 @@ enum MemorySearch {
         for (key, rows) in destinations {
             let note = noteText[key]
             let recording = content.recordings[key]
+            let photoRecording = filter == .photos ? recording : nil
             let dates = Set(rows.map { $0.day.date }).sorted()
             var snippets: [Int: String] = [:]
             if filter == .all { snippets[0] = note ?? recording }
@@ -150,7 +151,7 @@ enum MemorySearch {
                 let asset = photo.assetID.flatMap { libraryAssets[$0] }
                 guard !photo.requiresLibraryAsset || asset != nil else { continue }
                 let words = photo.transcript
-                guard term.isEmpty || note != nil || recording != nil || words.localizedStandardContains(term) else { continue }
+                guard term.isEmpty || note != nil || photoRecording != nil || words.localizedStandardContains(term) else { continue }
                 let taken = photo.taken ?? asset?.taken
                 let date = RouteReviewDay.journalDay(for: taken, on: dates, calendar: calendar)
                 let sameDay = rows.indices.filter { rows[$0].day.date == date }
@@ -158,7 +159,7 @@ enum MemorySearch {
                     rows[$0].row.startedAt <= time && time <= rows[$0].row.endedAt
                 } }
                 guard let index = timed ?? sameDay.first, snippets[index] == nil else { continue }
-                snippets[index] = note ?? recording ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
+                snippets[index] = note ?? photoRecording ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
             }
             for (index, content) in snippets {
                 let destination = rows[index]

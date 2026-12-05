@@ -231,7 +231,8 @@ struct RoutePlaceReviewView: View {
                         } label: {
                             PlaceVisitRow(visit: visit, day: day, keys: visitEntries[visit.id]?.memoryKeys ?? [],
                                           previews: previews, revision: previewGeneration, matchesPhotos: matchesPhotos,
-                                          photoRevision: changes.revision, active: scenePhase == .active)
+                                          photoRevision: changes.revision, active: scenePhase == .active,
+                                          reader: reader, container: context.container)
                         }
                     }
                 }
@@ -303,10 +304,12 @@ private struct PlaceVisitMedia: Sendable {
 
     var notes: [String: String] = [:]
     var photos: [String: [Photo]] = [:]
-    var assignedIDs: Set<String> = []
 }
 
 private actor PlaceVisitMediaReader {
+    private var decisionRevision: UUID?
+    private var decisions: [String: Bool] = [:]
+
     func read(keys: [String], in container: ModelContainer) throws -> PlaceVisitMedia {
         guard !keys.isEmpty else { return .init() }
         let reader = ModelContext(container)
@@ -314,8 +317,7 @@ private actor PlaceVisitMediaReader {
         notes.propertiesToFetch = [\.key, \.text, \.voiceTranscript]
         var photos = DayMemories.photos(for: keys)
         photos.propertiesToFetch = [\.memory, \.assetID, \.taken, \.added, \.thumbnail]
-        var decisions = FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.assetID != nil })
-        decisions.propertiesToFetch = [\.assetID]
+        photos.relationshipKeyPathsForPrefetching = [\.memory]
         let previews = try reader.fetch(photos).compactMap { item -> (String, PlaceVisitMedia.Photo)? in
             guard let key = item.memory?.key else { return nil }
             return (key, .init(assetID: item.assetID, taken: item.taken, added: item.added, thumbnail: item.thumbnail))
@@ -324,9 +326,23 @@ private actor PlaceVisitMediaReader {
             notes: try Dictionary(uniqueKeysWithValues: reader.fetch(notes).compactMap { memory in
                 [memory.text, memory.voiceTranscript ?? ""].first { !$0.isEmpty }.map { (memory.key, $0) }
             }),
-            photos: Dictionary(grouping: previews, by: { $0.0 }).mapValues { $0.map(\.1) },
-            assignedIDs: try Set(reader.fetch(decisions).compactMap(\.assetID))
+            photos: Dictionary(grouping: previews, by: { $0.0 }).mapValues { $0.map(\.1) }
         )
+    }
+
+    func exclusions(for assets: Set<String>, revision: UUID, in container: ModelContainer) throws -> Set<String> {
+        if decisionRevision != revision {
+            decisionRevision = revision
+            decisions.removeAll()
+        }
+        let pending = assets.filter { decisions[$0] == nil }
+        if !pending.isEmpty {
+            var query = DayMemories.decisions(for: Array(pending))
+            query.propertiesToFetch = [\.assetID]
+            let excluded = try Set(ModelContext(container).fetch(query).compactMap(\.assetID))
+            for id in pending { decisions[id] = excluded.contains(id) }
+        }
+        return assets.filter { decisions[$0] == true }
     }
 }
 
@@ -339,9 +355,15 @@ private struct PlaceVisitRow: View {
     let matchesPhotos: Bool
     let photoRevision: Int
     let active: Bool
+    let reader: PlaceVisitMediaReader
+    let container: ModelContainer
     @Environment(\.calendar) private var calendar
-    @State private var image: UIImage?
-    @State private var asset: PHAsset?
+    @State private var loaded: (request: PreviewRequest, preview: Preview)?
+
+    private enum Preview {
+        case thumbnail(UIImage)
+        case library(PHAsset)
+    }
 
     private struct PreviewRequest: Equatable {
         let keys: [RouteMemoryKey]
@@ -357,6 +379,9 @@ private struct PlaceVisitRow: View {
         let time = visit.startedAt.formatted(.dateTime.hour().minute())
         let note = keys.lazy.compactMap { previews?.notes[$0.value] }.first
         let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let request = PreviewRequest(keys: keys, revision: revision, libraryVersion: photoRevision,
+                                     authorization: authorization, enabled: matchesPhotos, active: active)
+        let shown = loaded.flatMap { $0.request == request ? $0.preview : nil }
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 ReviewTextRow(title: visit.startedAt.formatted(.dateTime.year().month().day().weekday(.abbreviated)),
@@ -365,22 +390,23 @@ private struct PlaceVisitRow: View {
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let image {
+            if case let .thumbnail(image)? = shown {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: 54, height: 54).photoFrame(radius: 6).accessibilityLabel("到访照片")
-            } else if let asset {
+            } else if case let .library(asset)? = shown {
                 LibraryImage(asset: asset, fullSize: false)
                     .frame(width: 54, height: 54).photoFrame(radius: 6).accessibilityLabel("到访照片")
             }
         }
-        .task(id: PreviewRequest(keys: keys, revision: revision, libraryVersion: photoRevision,
-                                 authorization: authorization, enabled: matchesPhotos, active: active)) {
-            guard active, let previews else { image = nil; asset = nil; return }
-            await loadPhoto(previews: previews, authorization: authorization)
+        .task(id: request) {
+            guard active, let previews else { loaded = nil; return }
+            let preview = await loadPhoto(previews: previews, authorization: authorization)
+            guard !Task.isCancelled else { return }
+            loaded = preview.map { (request, $0) }
         }
     }
 
-    private func loadPhoto(previews: PlaceVisitMedia, authorization: PHAuthorizationStatus) async {
+    private func loadPhoto(previews: PlaceVisitMedia, authorization: PHAuthorizationStatus) async -> Preview? {
         let saved = keys.flatMap { previews.photos[$0.value] ?? [] }
         var library = DayPhotoAssets()
         if authorization == .authorized || authorization == .limited {
@@ -392,6 +418,9 @@ private struct PlaceVisitRow: View {
             library = (try? await DayPhotoAssets.match(found, day: day, detail: nil, assignedIDs: assigned)) ?? .init()
         }
 
+        guard !Task.isCancelled else { return nil }
+        let assetIDs = Set(keys.flatMap { library.matches[$0] ?? [] }.map(\.localIdentifier))
+        let excluded = assetIDs.isEmpty ? [] : (try? await reader.exclusions(for: assetIDs, revision: revision, in: container)) ?? assetIDs
         var candidates: [(Date, Data?, PHAsset?)] = []
         for key in keys {
             let dates = day.photoContext.dates[key] ?? [day.date]
@@ -403,15 +432,16 @@ private struct PlaceVisitRow: View {
                     candidates.append((taken ?? photo.added, photo.thumbnail, asset))
                 }
             }
-            for photo in library.matches[key] ?? [] where !previews.assignedIDs.contains(photo.localIdentifier) {
+            for photo in library.matches[key] ?? [] where !excluded.contains(photo.localIdentifier) {
                 if let taken = photo.creationDate { candidates.append((taken, nil, photo)) }
             }
         }
         for (_, thumbnail, candidate) in candidates.sorted(by: { $0.0 < $1.0 }) {
             let decoded = await Task.detached { GalleryPhoto.preview(thumbnail, maxPixels: 180) }.value
-            guard !Task.isCancelled else { return }
-            if decoded != nil || candidate != nil { image = decoded; asset = candidate; return }
+            guard !Task.isCancelled else { return nil }
+            if let decoded { return .thumbnail(decoded) }
+            if let candidate { return .library(candidate) }
         }
-        if !Task.isCancelled { image = nil; asset = nil }
+        return nil
     }
 }

@@ -2252,6 +2252,8 @@ struct RouteChecks {
         try writer.save()
         let noteWithRecording = try results("river", .all)
         let recordingWithPhoto = try results("wind", .photos)
+        let voiceFiltered = try results("wind", .voice)
+        precondition(voiceFiltered.count == 1 && voiceFiltered[0].day.date < midnight)
         precondition(noteWithRecording.first?.snippet.contains("River") == true)
         precondition(recordingWithPhoto.count == 1 && recordingWithPhoto[0].snippet.contains("Wind") && recordingWithPhoto[0].day.date == midnight)
         memory.setVoice(audio: nil, duration: nil, transcript: nil)
