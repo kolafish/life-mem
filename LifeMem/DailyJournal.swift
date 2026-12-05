@@ -30,7 +30,10 @@ struct JournalLink: View {
     @State private var presented = false
 
     var body: some View {
-        Button { presented = true } label: { Text(title) }
+        Button {
+            MemoPlayback.stopActive()
+            presented = true
+        } label: { Text(title).frame(minWidth: 44, minHeight: 44) }
             .accessibilityIdentifier("open-journal")
             .sheet(isPresented: $presented) {
                 NavigationStack {

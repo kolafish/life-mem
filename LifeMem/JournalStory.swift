@@ -49,17 +49,17 @@ actor JournalStory {
                 seconds: words.isEmpty ? 1.5 : max(2.5, Double(words.count) / 7))
     }
 
-    func memory(section: JournalSection, picture: UIImage?, transcript: String?, audio: Data?, time: Date?, routeSection: String) throws {
+    func memory(section: JournalSection, picture: UIImage?, transcript: String?, audio: Data?, time: Date?, routeSection: String, voiceLabel: String = "照片原声", missingMedia: String = "照片当前不可用") throws {
         let band = time.map { $0.formatted(.dateTime.hour().minute()) } ?? section.time
         let voice = try audio.map { data in
             let url = directory.appending(path: UUID().uuidString + ".m4a")
             try data.write(to: url, options: .completeFileProtection)
             return url
         }
-        let fallback = picture == nil && voice == nil ? "照片当前不可用" : ""
+        let fallback = picture == nil && voice == nil ? missingMedia : ""
         let caption = JournalCaptions.pages(for: transcript ?? fallback, spoken: true)
         try add(title: JournalCaptions.titles(for: section.title).first ?? section.title, time: band, picture: picture ?? map?.image(highlighting: routeSection),
-                captions: caption, seconds: max(2.6, Double(caption.count) * 2.6), voice: voice,
+                captions: caption, seconds: max(2.6, Double(caption.count) * 2.6), voice: voice, voiceLabel: voiceLabel,
                 isMemory: true, backdrop: picture.flatMap(Self.softBackdrop), insetMap: picture == nil ? nil : map?.image(highlighting: routeSection))
     }
 
@@ -71,7 +71,7 @@ actor JournalStory {
     }
 
     private func add(title: String, time: String, picture: UIImage?, captions: [String], seconds: Double,
-                     voice: URL? = nil, isMemory: Bool = false, backdrop: UIImage? = nil, insetMap: UIImage? = nil) throws {
+                     voice: URL? = nil, voiceLabel: String = "原声", isMemory: Bool = false, backdrop: UIImage? = nil, insetMap: UIImage? = nil) throws {
         var frames: [JournalMovie.Frame] = []
         for caption in captions {
             try Task.checkCancellation()
@@ -118,7 +118,7 @@ actor JournalStory {
                     if voice != nil {
                         UIImage(systemName: "waveform")?.withTintColor(accent, renderingMode: .alwaysOriginal)
                             .draw(in: CGRect(x: inset, y: 455, width: 23, height: 19))
-                        Self.text("照片原声", in: CGRect(x: 52, y: 456, width: 170, height: 20),
+                        Self.text(voiceLabel, in: CGRect(x: 52, y: 456, width: 170, height: 20),
                                   font: .systemFont(ofSize: 12, weight: .medium), color: accent)
                     }
                     Self.text(caption, in: CGRect(x: inset, y: 486, width: 316, height: 130),

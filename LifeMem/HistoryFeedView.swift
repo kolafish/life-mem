@@ -112,7 +112,7 @@ private struct HistoryFeedView: View {
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
 
-    private enum Shortcut: Hashable { case places, report, day(Date), candidate(Date) }
+    private enum Shortcut: Hashable { case places, report, week(Date), day(Date), candidate(Date) }
 
     var body: some View {
         let days = index.days
@@ -176,18 +176,19 @@ private struct HistoryFeedView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.subheadline.weight(.medium))
+                        .listRowBackground(Color.clear)
                         if dates.isEmpty {
                             ContentUnavailableView("还没有记录", systemImage: "calendar")
                         } else {
                             weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
+                                .listRowBackground(Color.clear)
                             let weeks = Dictionary(grouping: dates) { calendar.dateInterval(of: .weekOfYear, for: $0)?.start ?? $0 }
                             ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
                                 let dates = weeks[start] ?? []
-                                NavigationLink {
-                                    AnalyticsView(summary: summary, review: review, anchor: dates.first ?? start)
-                                } label: {
+                                Button { shortcut = .week(dates.first ?? start) } label: {
                                     HistoryWeekCard(reviewID: review.id, start: start, days: dates.compactMap { days[$0] }, summary: summary)
                                 }
+                                .buttonStyle(.plain)
                                 .listRowBackground(Color.clear)
                                 .accessibilityIdentifier("history-week-report")
                                 ForEach(dates, id: \.self) { date in
@@ -196,11 +197,13 @@ private struct HistoryFeedView: View {
                                         ViewThatFits(in: .horizontal) {
                                             HStack(alignment: .top, spacing: 4) {
                                                 dayPreview(link, day: days[date], date: date)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
                                                 journalButton(for: date, days: days, compact: true)
                                             }
                                             VStack(alignment: .trailing, spacing: 4) {
                                                 journalButton(for: date, days: days)
                                                 dayPreview(link, day: days[date], date: date)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
                                             }
                                         }
                                         if let day = days[date], !day.candidateEntries.isEmpty {
@@ -211,6 +214,7 @@ private struct HistoryFeedView: View {
                                         }
                                     }
                                     .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
                                     .listRowBackground(Color.clear)
                                     .id(date)
@@ -219,7 +223,7 @@ private struct HistoryFeedView: View {
                         }
                     }
                 }
-                .listRowSeparator(.hidden)
+                .listRowSeparator(searching ? .automatic : .hidden)
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
@@ -251,6 +255,7 @@ private struct HistoryFeedView: View {
                 }
             case .places: PlacesView(review: review).navigationTitle("地点")
             case .report: AnalyticsView(summary: summary, review: review)
+            case .week(let anchor): AnalyticsView(summary: summary, review: review, anchor: anchor)
             }
         }
     }
@@ -308,8 +313,11 @@ private struct HistoryFeedView: View {
                                    active: scenePhase == .active, readFailed: $photoReadFailed)
                     if let workouts { Label(workouts, systemImage: "figure.run").font(.caption) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             } else {
                 Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
+                    .frame(minHeight: 44)
             }
         }
         .buttonStyle(.plain)
@@ -394,6 +402,7 @@ private struct HistoryPhotoSummary {
     let count: Int
     let previews: [HistoryPhotoPreview]
     let note: String?
+    let recording: String?
 }
 
 @MainActor private final class HistoryPhotoCache {
@@ -428,8 +437,19 @@ private struct HistoryPhotoSummary {
                 }
             }
         }
-        let note = day.entries.lazy.flatMap(\.memoryKeys).compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty }
-        let result = HistoryPhotoSummary(count: seen.count, previews: previews, note: note)
+        let entryKeys = day.entries.flatMap(\.memoryKeys)
+        let note = entryKeys.lazy.compactMap { memories.notes[$0.value]?.text }.first { !$0.isEmpty }
+        var seenRecordings = Set<RouteMemoryKey>()
+        let recordings = entryKeys.compactMap { key -> RouteMemory? in
+            guard seenRecordings.insert(key).inserted else { return nil }
+            let dates = day.photoContext.dates[key] ?? [day.date]
+            guard RouteReviewDay.journalDay(for: nil, on: dates, calendar: request.calendar) == day.date,
+                  let memory = memories.notes[key.value], memory.voiceDuration != nil else { return nil }
+            return memory
+        }
+        let transcript = recordings.lazy.compactMap(\.voiceTranscript).first { !$0.isEmpty }
+        let recording = transcript ?? (recordings.isEmpty ? nil : "\(recordings.count) 段停留原声")
+        let result = HistoryPhotoSummary(count: seen.count, previews: previews, note: note, recording: recording)
         recent.append((request, result))
         if recent.count > 24 { recent.removeFirst() }
         return result
@@ -468,7 +488,11 @@ private struct HistoryDayCard: View {
                             photo.image.frame(width: 32, height: 32).photoFrame(radius: 5)
                         }
                     }
-                } else if let note = summary?.note { Text(note).font(.caption).lineLimit(1) }
+                }
+                if let note = summary?.note { Text(note).font(.caption).lineLimit(2) }
+                if let recording = summary?.recording {
+                    Label(recording, systemImage: "waveform").font(.caption).lineLimit(2)
+                }
             }
         }
         .task(id: active ? request : nil) {

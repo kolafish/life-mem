@@ -167,8 +167,8 @@ struct TimelineSegmentRow: View {
 
     @ViewBuilder
     private func candidateActions(_ stay: StayEvent) -> some View {
-        Button { save(stay, name: nil) } label: { Text("确认到访").frame(minHeight: 36) }
-        Button { save(stay, name: nil, ignore: true) } label: { Text("忽略").frame(minHeight: 36) }
+        Button { save(stay, name: nil) } label: { Text("确认到访").frame(minWidth: 44, minHeight: 44) }
+        Button { save(stay, name: nil, ignore: true) } label: { Text("忽略").frame(minWidth: 44, minHeight: 44) }
             .disabled(photoActions.importing)
     }
 

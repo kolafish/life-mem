@@ -2248,6 +2248,15 @@ struct RouteChecks {
         precondition(note.count == 1 && note[0].snippet.contains("River") && note[0].day.date < midnight)
         precondition(audio.count == 1 && audio[0].day.date == midnight && filtered.first?.day.date == midnight)
         precondition(draft.isEmpty)
+        memory.setVoice(audio: Data([2]), duration: 1, transcript: "Wind by the lake")
+        try writer.save()
+        let noteWithRecording = try results("river", .all)
+        let recordingWithPhoto = try results("wind", .photos)
+        let voiceFiltered = try results("wind", .voice)
+        precondition(voiceFiltered.count == 1 && voiceFiltered[0].day.date < midnight)
+        precondition(noteWithRecording.first?.snippet.contains("River") == true)
+        precondition(recordingWithPhoto.count == 1 && recordingWithPhoto[0].snippet.contains("Wind") && recordingWithPhoto[0].day.date == midnight)
+        memory.setVoice(audio: nil, duration: nil, transcript: nil)
         photo.setVoice(audio: nil, duration: nil, transcript: nil)
         try writer.save()
         for term in ["", "river"] {
@@ -3330,7 +3339,12 @@ struct RouteChecks {
             let origin = reverse ? work : home
             let destination = reverse ? home : work
             let arrival = RouteJourney.StayConnection(coordinate: destination, time: departure.addingTimeInterval(seconds))
-            return RouteJourney(id: ids[index], endpoints: .init(start: origin, end: destination), departedAt: departure,
+            var endpoints = RouteReviewEntry.Endpoints(start: origin, end: destination)
+            if index == 0 || index == 4 {
+                endpoints.startName = "这次的家"
+                endpoints.endName = "今日工位"
+            }
+            return RouteJourney(id: ids[index], endpoints: endpoints, departedAt: departure,
                                 duration: seconds, mode: mode,
                                 departureStay: .init(coordinate: origin, time: departure), arrivalStay: hasArrival ? arrival : nil)
         }
@@ -3344,12 +3358,16 @@ struct RouteChecks {
 
         let stay = insertRoute(context: context, start: week, samples: stop(start: 0, longitude: 0))
         try context.save()
+        stay.points.min(by: { $0.timestamp < $1.timestamp })?.visitName = "这次的家"
+        try context.save()
         let stays = RouteReview(routes: [stay], calendar: calendar)
         let knownHome = stays.places[0].visits[0]
         let priorStay = insertRoute(context: context, start: week.addingTimeInterval(-86_400),
                                     samples: stop(start: 0, longitude: 0) + [
                                         (510, 0.0003, .walking, true), (540, 0.0006, .walking, false)
                                     ])
+        try context.save()
+        priorStay.points.min(by: { $0.timestamp < $1.timestamp })?.visitName = "这次的家"
         try context.save()
         let prior = RouteReview(routes: [priorStay], calendar: calendar)
         let priorHome = prior.places[0].visits[0]
@@ -5415,7 +5433,7 @@ struct RouteChecks {
         let changed = RouteReview(routes: [observed], calendar: calendar)
         precondition(changed.journeys.first?.endpoints.startName == "隔壁咖啡店")
         let behavior = RouteBehavior(review: changed, range: midnight...midnight, calendar: calendar) { _ in .home }
-        precondition(behavior.routine.isEmpty)
+        precondition(behavior.routine.contains { $0.kind == .departure && $0.time == changed.journeys.first?.departureStay?.time })
         var firstVisit = confirmed.places[0].visits[0]
         firstVisit.visitName = "书店"
         var laterVisit = edited.places[0].visits[0]

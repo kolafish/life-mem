@@ -17,6 +17,14 @@ struct JournalPhoto: Identifiable {
     func matches(_ other: JournalPhoto?) -> Bool { id == other?.id && key == other?.key }
 }
 
+struct JournalRecording: Identifiable {
+    let key: RouteMemoryKey
+    let duration: Double
+    let transcript: String?
+    let readAudio: @MainActor () -> Data?
+    var id: String { key.value }
+}
+
 struct JournalPhotoRow: Identifiable {
     let first: JournalPhoto
     let second: JournalPhoto?
@@ -38,10 +46,11 @@ struct JournalSection: Identifiable {
     let detail: String
     let notes: [String]
     var photos: [JournalPhoto]
+    var recordings: [JournalRecording] = []
     var id: String { entry.journalKey }
 
     func weight(hasWorkout: Bool = false) -> Weight {
-        if hasWorkout || !notes.isEmpty || !photos.isEmpty { return .chapter }
+        if hasWorkout || !notes.isEmpty || !photos.isEmpty || !recordings.isEmpty { return .chapter }
         return entry.stay != nil && !home ? .stop : .passage
     }
 
@@ -98,6 +107,7 @@ struct JournalLayout {
     let sections: [JournalSection]
     let routeMetrics: [JournalMetric]
     let mediaMetrics: [JournalMetric]
+    let voiceCount: Int
     let summary: String
     let coverTitle: String
     let date: Date
@@ -124,7 +134,7 @@ struct JournalLayout {
         var sections = picked.entries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
-            let home = stay.map { $0.visitName == nil && savedPlaces.isJournalHome(near: $0.coordinate) } == true
+            let home = stay.map { savedPlaces.isJournalHome(near: $0.coordinate) } == true
             if let stay, !home {
                 awayStops.append(stay)
                 if stay.isCandidate != true, let name, stops.last != name { stops.append(name) }
@@ -133,6 +143,14 @@ struct JournalLayout {
             let notes = entry.memoryKeys.compactMap { key -> String? in
                 guard placement.includes(key, entry: entry), let text = memories.notes[key.value]?.text, !text.isEmpty else { return nil }
                 return text
+            }
+            let recordings = entry.memoryKeys.compactMap { key -> JournalRecording? in
+                guard RouteReviewDay.journalDay(for: nil, on: dates[key] ?? [picked.date], calendar: calendar) == picked.date,
+                      placement.includes(key, entry: entry), let memory = memories.notes[key.value],
+                      let duration = memory.voiceDuration else { return nil }
+                return JournalRecording(key: key, duration: duration,
+                                        transcript: memory.voiceTranscript.flatMap { $0.isEmpty ? nil : $0 },
+                                        readAudio: { memory.voiceAudio })
             }
             let photos = entry.memoryKeys.flatMap { key in
                 GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library,
@@ -153,7 +171,7 @@ struct JournalLayout {
             if distance > 0 { details.append(Self.distance(distance)) }
             return JournalSection(entry: entry, title: title, home: home,
                                   time: Self.time(entry.startedAt, entry.endedAt, day: picked.date, calendar: calendar),
-                                  detail: details.joined(separator: " · "), notes: notes, photos: photos)
+                                  detail: details.joined(separator: " · "), notes: notes, photos: photos, recordings: recordings)
         }
         Self.groupArrivalPhotos(in: &sections, source: source)
         if sections.count > 1 {
@@ -181,10 +199,10 @@ struct JournalLayout {
         if places > 0 { route.append(JournalMetric(label: placeLabel, value: "\(places) 处")) }
         routeMetrics = route
         let photos = sections.flatMap(\.photos)
-        let voices = photos.filter(\.voiced).count
+        voiceCount = photos.filter(\.voiced).count + sections.reduce(0) { $0 + $1.recordings.count }
         var media: [JournalMetric] = []
         if !photos.isEmpty { media.append(JournalMetric(label: "收录照片", value: "\(photos.count) 张")) }
-        if voices > 0 { media.append(JournalMetric(label: "语音瞬间", value: "\(voices) 段")) }
+        if voiceCount > 0 { media.append(JournalMetric(label: "语音瞬间", value: "\(voiceCount) 段")) }
         mediaMetrics = media
     }
 

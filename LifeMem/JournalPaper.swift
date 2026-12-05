@@ -134,6 +134,17 @@ struct JournalPaper: View {
                 ForEach(Array(section.notes.enumerated()), id: \.offset) { _, note in
                     Text(note).font(.body).lineSpacing(5).textSelection(.enabled)
                 }
+                ForEach(section.recordings) { recording in
+                    VStack(alignment: .leading, spacing: 8) {
+                        MemoPlayButton(playback: playback, id: recording.id, duration: recording.duration, journal: true) { recording.readAudio() }
+                            .accessibilityIdentifier("journal-stop-voice")
+                        if let transcript = recording.transcript {
+                            Text(transcript).font(.body).lineSpacing(5).textSelection(.enabled)
+                        }
+                    }
+                    .padding(10)
+                    .background(journalSheet, in: .rect(cornerRadius: 12))
+                }
                 LazyVStack(spacing: 10) {
                     ForEach(section.photoRows()) { row in
                         JournalPhotoSpread(row: row, playback: playback, open: open)

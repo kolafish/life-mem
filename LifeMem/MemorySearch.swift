@@ -63,7 +63,24 @@ enum MemorySearch {
             notes = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.text.localizedStandardContains(term) || ($0.gapPlaceName.flatMap { $0.localizedStandardContains(term) } ?? false) }))
         }
         let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, [$0.gapPlaceName, $0.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")) })
-        let keys = Array(noteText.keys)
+        let recordingMatches: [String: String]
+        if term.isEmpty && filter == .photos {
+            recordingMatches = [:]
+        } else {
+            let predicate: Predicate<RouteMemory>
+            if term.isEmpty {
+                predicate = #Predicate { $0.voiceDuration != nil }
+            } else {
+                predicate = #Predicate { $0.voiceDuration != nil &&
+                    ($0.text.localizedStandardContains(term) || ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false)) }
+            }
+            var recordingsQuery = FetchDescriptor(predicate: predicate)
+            recordingsQuery.propertiesToFetch = [\.key, \.voiceTranscript]
+            recordingMatches = try Dictionary(uniqueKeysWithValues: context.fetch(recordingsQuery).map {
+                ($0.key, noteText[$0.key] ?? $0.voiceTranscript.flatMap { $0.isEmpty ? nil : $0 } ?? "停留原声")
+            })
+        }
+        let keys = filter == .photos ? Array(Set(noteText.keys).union(recordingMatches.keys)) : Array(noteText.keys)
         let voiceOnly = filter == .voice
         let predicate: Predicate<MemoryPhoto>
         if term.isEmpty {
@@ -92,25 +109,7 @@ enum MemorySearch {
                          transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
                          requiresLibraryAsset: references.contains(photo.id))
         }
-        let recordings: [String: String]
-        if filter == .photos {
-            recordings = [:]
-        } else {
-            let predicate: Predicate<RouteMemory>
-            if term.isEmpty {
-                predicate = #Predicate { $0.voiceDuration != nil }
-            } else {
-                predicate = #Predicate { $0.voiceDuration != nil &&
-                    ($0.text.localizedStandardContains(term) || ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false)) }
-            }
-            var recordingsQuery = FetchDescriptor(predicate: predicate)
-            recordingsQuery.propertiesToFetch = [\.key, \.text, \.voiceTranscript, \.voiceDuration]
-            recordings = try Dictionary(uniqueKeysWithValues: context.fetch(recordingsQuery).map {
-                let transcript = $0.voiceTranscript ?? ""
-                return ($0.key, transcript.isEmpty ? ($0.text.isEmpty ? "停留原声" : $0.text) : transcript)
-            })
-        }
-        return MemorySearchContent(notes: noteText, photos: photos, recordings: recordings)
+        return MemorySearchContent(notes: noteText, photos: photos, recordings: recordingMatches)
     }
 
     private struct Destination {
@@ -142,15 +141,17 @@ enum MemorySearch {
         var results: [MemorySearchResult] = []
         for (key, rows) in destinations {
             let note = noteText[key]
+            let recording = content.recordings[key]
+            let photoRecording = filter == .photos ? recording : nil
             let dates = Set(rows.map { $0.day.date }).sorted()
             var snippets: [Int: String] = [:]
-            if let recording = content.recordings[key] { snippets[0] = recording }
-            if let note, filter == .all, snippets[0] == nil { snippets[0] = note }
+            if filter == .all { snippets[0] = note ?? recording }
+            if filter == .voice, let recording { snippets[0] = note ?? recording }
             for photo in assets[key, default: []] {
                 let asset = photo.assetID.flatMap { libraryAssets[$0] }
                 guard !photo.requiresLibraryAsset || asset != nil else { continue }
                 let words = photo.transcript
-                guard term.isEmpty || note != nil || words.localizedStandardContains(term) else { continue }
+                guard term.isEmpty || note != nil || photoRecording != nil || words.localizedStandardContains(term) else { continue }
                 let taken = photo.taken ?? asset?.taken
                 let date = RouteReviewDay.journalDay(for: taken, on: dates, calendar: calendar)
                 let sameDay = rows.indices.filter { rows[$0].day.date == date }
@@ -158,7 +159,7 @@ enum MemorySearch {
                     rows[$0].row.startedAt <= time && time <= rows[$0].row.endedAt
                 } }
                 guard let index = timed ?? sameDay.first, snippets[index] == nil else { continue }
-                snippets[index] = note ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
+                snippets[index] = note ?? photoRecording ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
             }
             for (index, content) in snippets {
                 let destination = rows[index]

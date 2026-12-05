@@ -22,10 +22,10 @@ extension TravelMode {
 }
 
 extension View {
-    func routeCard() -> some View {
+    func routeCard(radius: CGFloat = RouteStyle.cardRadius) -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
+            .background(RouteStyle.surface, in: .rect(cornerRadius: radius))
     }
 }
 

@@ -36,6 +36,7 @@ final class DayPhotoLibrary {
     private let changes = PhotoLibraryChanges()
     var revision: Int { changes.revision }
     private(set) var assets = DayPhotoAssets()
+    private(set) var loadedDate: Date?
     var available: [String: PHAsset] { assets.available }
     private(set) var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     private var cachedDay: Date?
@@ -50,12 +51,16 @@ final class DayPhotoLibrary {
         }
     }
 
+    func reset() {
+        loadedDate = nil
+        assets = DayPhotoAssets()
+        cachedDay = nil
+        cachedAssets = []
+    }
+
     func refresh(_ day: RouteReviewDay, detail: RouteReviewDay?, enabled: Bool, assignedIDs: Set<String>) async {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if status != authorization {
-            cachedDay = nil
-            self.assets = DayPhotoAssets()
-        }
+        if status != authorization || (loadedDate != nil && loadedDate != day.date) { reset() }
         authorization = status
         guard enabled || !assignedIDs.isEmpty, authorization == .authorized || authorization == .limited,
               let interval = Calendar.current.dateInterval(of: .day, for: day.date) else {
@@ -80,6 +85,7 @@ final class DayPhotoLibrary {
         guard !Task.isCancelled else { return }
         if let result = try? await DayPhotoAssets.match(assets, day: day, detail: detail, assignedIDs: assignedIDs), !Task.isCancelled {
             self.assets = result
+            loadedDate = day.date
         }
     }
 }
@@ -164,7 +170,7 @@ struct PendingDayPhotosButton: View {
         let ids = Set(libraryContext.pending().map(\.localIdentifier))
         if !ids.isEmpty && ids != dismissedIDs {
             HStack {
-                Button("有 \(ids.count) 张照片待归档") { choose = true }
+                Button { choose = true } label: { Text("有 \(ids.count) 张照片待归档").frame(minHeight: 44) }
                 Spacer()
                 Button { dismissedIDs = ids } label: { Image(systemName: "xmark") }
                     .accessibilityLabel("关闭提示")
@@ -365,7 +371,7 @@ struct DayPhotoSource: ViewModifier {
     let enabled: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var context
-    @State private var contents = DayMemories()
+    @State private var stored: (date: Date, contents: DayMemories)?
     @State private var decisions: (request: Request, excluded: Set<String>)?
     @State private var version = 0
     @State private var loadFailed = false
@@ -375,25 +381,32 @@ struct DayPhotoSource: ViewModifier {
         let version: Int
     }
 
+    private struct DayContentsRequest: Equatable {
+        let date: Date
+        let request: Request
+    }
+
     func body(content: Content) -> some View {
         let matchingDay = fullPhotoDay ?? day
         let keys = DayMemories.keys(for: day)
-        let candidateIDs = library.available.keys.sorted()
+        let contents = stored?.date == day.date ? stored?.contents ?? DayMemories() : DayMemories()
+        let assets = library.loadedDate == matchingDay.date ? library.assets : DayPhotoAssets()
+        let candidateIDs = assets.available.keys.sorted()
         let assignedIDs = Set(contents.photos.values.flatMap { $0.compactMap(\.assetID) })
         let decisionRequest = Request(values: candidateIDs, version: version)
         // Hold automatic matches until cross-day moves and hides have been checked.
         let excluded = decisions.flatMap { $0.request == decisionRequest ? $0.excluded : nil } ?? Set(candidateIDs)
         content
             .environment(\.dayMemories, contents)
-            .environment(\.dayLibrary, DayLibraryContext(assets: library.assets, excluded: excluded))
-            .task(id: Request(values: keys, version: version)) {
+            .environment(\.dayLibrary, DayLibraryContext(assets: assets, excluded: excluded))
+            .task(id: DayContentsRequest(date: day.date, request: Request(values: keys, version: version))) {
                 do {
                     #if DEBUG && targetEnvironment(simulator)
                     if version == 0, ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] == "1" {
                         throw CocoaError(.fileReadUnknown)
                     }
                     #endif
-                    contents = try DayMemories.load(keys: keys, in: context.container)
+                    stored = (day.date, try DayMemories.load(keys: keys, in: context.container))
                 } catch { loadFailed = true }
             }
             .task(id: decisionRequest) {
