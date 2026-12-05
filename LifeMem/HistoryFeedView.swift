@@ -459,7 +459,8 @@ private struct HistoryDayCard: View {
                 Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
-                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → ")).font(.subheadline).lineLimit(2)
+                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → "))
+                        .font(.subheadline).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
                 if let summary, !summary.previews.isEmpty {
                     HStack(spacing: 4) {
@@ -490,6 +491,7 @@ private struct HistoryWeekCard: View {
     let days: [RouteReviewDay]
     let summary: RouteSummary?
     @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var top: [RoutePlace] = []
@@ -497,7 +499,9 @@ private struct HistoryWeekCard: View {
 
     var body: some View {
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
-        HStack {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 10))
+        layout {
             FootprintSnapshot(days: days, reviewID: reviewID)
                 .frame(width: 90, height: 72).photoFrame(radius: 6)
             VStack(alignment: .leading, spacing: 4) {
@@ -506,7 +510,7 @@ private struct HistoryWeekCard: View {
                     .font(.subheadline.monospacedDigit())
                 if !top.isEmpty {
                     Text(top.map { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) ?? "停留地点" }.joined(separator: "、"))
-                        .font(.caption).lineLimit(2)
+                        .font(.caption).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
             }
         }
