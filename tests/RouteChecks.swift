@@ -1804,6 +1804,7 @@ struct RouteChecks {
         try checkTimelineGapAccount()
         try checkScopedGapEndpoints()
         try checkInternalPauseVisits()
+        try checkIgnoringVisitWithReboundMedia()
         try checkIntermediateStops()
         try checkRecordedPauseEvidence()
         try checkIndoorGapAroundPause()
@@ -4877,6 +4878,56 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkIgnoringVisitWithReboundMedia() throws {
+        let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+        let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let route = insertRoute(context: context, start: start, samples: [
+            (0, 0, .stationary, true), (1200, 0, .stationary, false)
+        ])
+        try context.save()
+        let points = route.points.sorted { $0.timestamp < $1.timestamp }
+        func candidate(at point: RoutePoint) -> RouteReviewEntry {
+            let key = RouteMemoryKey(owner: route.id, start: point.timestamp)
+            var stay = StayEvent(id: point.persistentModelID, visitID: point.persistentModelID,
+                                 coordinate: coordinate, startedAt: point.timestamp,
+                                 endedAt: point.timestamp.addingTimeInterval(600))
+            stay.isCandidate = true
+            stay.isInferred = true
+            stay.semanticOwner = route.id
+            return .init(journalKey: key.value, memoryKey: key, kind: .visit, followsGap: false, segments: [], stay: stay)
+        }
+        let entries = points.map(candidate)
+        let original = entries[0].memoryKey!
+        let archived = RouteMemoryKey(owner: route.id, value: original.value, previous: nil, anchor: entries[1].semanticAnchor)
+        try archived.update(in: store) { memory, writer in
+            memory.setVoice(audio: Data([1, 2, 3]), duration: 1, transcript: "第二站原声")
+            _ = try memory.attachment(for: "other-stop-photo", in: writer)
+        }
+
+        let projected = RouteReviewDay(date: Calendar.current.startOfDay(for: start), entries: entries)
+        let rebound = RouteReview.attachMemories([archived], to: [projected])[0].entries
+        let unrelated = rebound[0]
+        let ownsMedia = rebound[1]
+        precondition(!unrelated.memoryKeys.contains(archived) && ownsMedia.memoryKeys.contains(archived))
+
+        try VisitCorrection.save(unrelated.stay!, name: nil, ignore: true, in: store)
+        let reader = ModelContext(store)
+        let untouched = try archived.existingMemory(in: reader)
+        precondition(untouched?.voiceTranscript == "第二站原声" && untouched?.photos?.count == 1)
+
+        do {
+            try VisitCorrection.save(ownsMedia.stay!, name: nil, ignore: true, in: store)
+            preconditionFailure("Ignoring a candidate that owns media requires confirmation")
+        } catch VisitCorrection.Failure.hasAttachedMedia {}
+        try VisitCorrection.save(ownsMedia.stay!, name: nil, ignore: true, removeMedia: true, in: store)
+        let updated = try archived.existingMemory(in: ModelContext(store))
+        precondition(updated?.voiceDuration == nil && updated?.voiceAudio == nil && updated?.photos?.isEmpty == true)
+    }
+
+    @MainActor
     private static func checkInternalPauseVisits() throws {
         let store = try ModelContainer(for: RecordedRoute.self, RoutePoint.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -4943,10 +4994,10 @@ struct RouteChecks {
         do {
             try VisitCorrection.apply(second.stay!, name: nil, ignore: true, in: context)
             preconditionFailure("Ignoring a stop with assigned photos needs an explicit decision")
-        } catch VisitCorrection.Failure.hasAttachedPhotos {}
+        } catch VisitCorrection.Failure.hasAttachedMedia {}
         precondition(today.movingDuration + yesterday.movingDuration < 400)
         try VisitCorrection.apply(first.stay!, name: "测试花园", in: context)
-        try VisitCorrection.apply(second.stay!, name: nil, ignore: true, removePhotos: true, in: context)
+        try VisitCorrection.apply(second.stay!, name: nil, ignore: true, removeMedia: true, in: context)
         let remaining = try ModelContext(store).fetch(FetchDescriptor<MemoryPhoto>())
         precondition(remaining.count == 1 && remaining[0].memory?.key == first.memoryKey?.value)
         precondition(remaining[0].voiceAudio == Data([1, 2, 3]) && remaining[0].voiceTranscript == "停留中的留言")

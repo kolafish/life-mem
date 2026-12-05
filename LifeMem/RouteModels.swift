@@ -149,17 +149,17 @@ final class RoutePoint {
 
 @MainActor
 enum VisitCorrection {
-    enum Failure: Error { case sourceUnavailable, hasAttachedPhotos }
+    enum Failure: Error { case sourceUnavailable, hasAttachedMedia }
 
-    static func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
+    static func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false,
                      in container: ModelContainer) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
-        try apply(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context)
-        if ignore && removePhotos { NotificationCenter.default.post(name: .routeMemoriesChanged, object: container) }
+        try apply(stay, name: name, ignore: ignore, removeMedia: removeMedia, in: context)
+        if ignore && removeMedia { NotificationCenter.default.post(name: .routeMemoriesChanged, object: container) }
     }
 
-    static func apply(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false,
+    static func apply(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false,
                       in context: ModelContext) throws {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
@@ -169,7 +169,7 @@ enum VisitCorrection {
             guard route != nil || systemVisit != nil else { throw Failure.sourceUnavailable }
             if ignore {
                 try releaseMedia(for: RouteMemoryKey(owner: id, start: anchor.start), also: stay.attachedMemoryValues,
-                                  remove: removePhotos, in: context)
+                                  remove: removeMedia, in: context)
             }
             try saveDecision(for: stay, owner: route, systemVisit: systemVisit, previous: nil, name: savedName,
                              decision: ignore ? "ignored" : "confirmed", in: context)
@@ -189,7 +189,7 @@ enum VisitCorrection {
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
             if ignore {
-                try releaseMedia(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
+                try releaseMedia(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removeMedia, in: context)
             }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
@@ -201,7 +201,7 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releaseMedia(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removePhotos, in: context)
+                    try releaseMedia(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removeMedia, in: context)
                 }
                 if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
@@ -247,14 +247,15 @@ enum VisitCorrection {
     }
 
     private static func releaseMedia(for key: RouteMemoryKey, also linked: [String]?, remove: Bool, in context: ModelContext) throws {
-        let values = Array(Set((linked ?? []) + [key.value]))
+        // A fallback key can be rebound to another visit when the timeline is refined.
+        let values = linked ?? [key.value]
         let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
             !$0.hidden && ($0.memory.flatMap { values.contains($0.key) } ?? false)
         }))
         let recordings = try context.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate {
             values.contains($0.key) && $0.voiceDuration != nil
         }))
-        guard remove || (photos.isEmpty && recordings.isEmpty) else { throw Failure.hasAttachedPhotos }
+        guard remove || (photos.isEmpty && recordings.isEmpty) else { throw Failure.hasAttachedMedia }
         for photo in photos { context.delete(photo) }
         for recording in recordings { recording.setVoice(audio: nil, duration: nil, transcript: nil) }
     }

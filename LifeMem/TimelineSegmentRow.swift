@@ -147,7 +147,7 @@ struct TimelineSegmentRow: View {
         .alert("忽略这次停留并移除附件？", isPresented: $confirmIgnore) {
             Button("取消", role: .cancel) {}
             Button("忽略并移除", role: .destructive) {
-                if let stay = entry.stay { save(stay, name: nil, ignore: true, removePhotos: true) }
+                if let stay = entry.stay { save(stay, name: nil, ignore: true, removeMedia: true) }
             }
         } message: { Text("保存在这次停留里的照片和原声会从记录里移除。系统相册中的原图会保留。") }
         .alert("未能保存到访", isPresented: $saveError) {
@@ -181,9 +181,9 @@ struct TimelineSegmentRow: View {
         EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), compact: compact)
     }
 
-    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {
-        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context.container) }
-        catch VisitCorrection.Failure.hasAttachedPhotos { confirmIgnore = true }
+    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false) {
+        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removeMedia: removeMedia, in: context.container) }
+        catch VisitCorrection.Failure.hasAttachedMedia { confirmIgnore = true }
         catch { saveError = true }
     }
 
