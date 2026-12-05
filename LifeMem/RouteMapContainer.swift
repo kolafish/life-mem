@@ -9,9 +9,8 @@ struct RouteMapContainer: View {
     var overview = Overview.automatic
     var liveTrack: [RouteReviewEntry]? = nil
     var photo: CLLocationCoordinate2D? = nil
-    var groupCoordinate: CLLocationCoordinate2D? = nil
     var showsUserLocation = false
-    var openMap: ((CLLocationCoordinate2D?) -> Void)? = nil
+    var preview = false
     let selectEntry: (RouteReviewEntry.ID) -> Void
 
     @Environment(\.currentRouteReview) private var review
@@ -32,29 +31,17 @@ struct RouteMapContainer: View {
     }
 
     var body: some View {
-        if let openMap {
-            routeMap
-                .accessibilityLabel("当天地图预览")
-                .accessibilityHint("轻点两下打开全屏地图")
-                .accessibilityAction { openMap(nil) }
-                .accessibilityIdentifier("day-map-preview")
-        } else {
-            routeMap
-        }
-    }
-
-    private var routeMap: some View {
         let stops = visibleStayMarkers
         let padded = overview == .compact || (overview == .dayDetail && typeSize.isAccessibilitySize)
         return MapReader { proxy in
-            Map(position: $position, interactionModes: openMap == nil ? [.pan, .zoom] : []) {
+            Map(position: $position, interactionModes: [.pan, .zoom]) {
                 if showsUserLocation { UserAnnotation() }
                 ForEach(stops) { group in
                     let name = group.stays.first?.visitName ?? placeResolver.label(near: group.coordinate, names: placeNames)
                     let focused = selected == nil || group.stays.contains { $0.id == selected?.stay?.id }
                     Annotation(name ?? "停留", coordinate: RouteMapProjection.standard.coordinate(for: group.coordinate)) {
                         stayMarker(group, name: name)
-                            .opacity(openMap == nil && !focused ? 0.7 : 1)
+                            .opacity(!focused ? 0.7 : 1)
                     }
                     .annotationTitles(focused && name != nil ? .visible : .hidden)
                 }
@@ -103,22 +90,20 @@ struct RouteMapContainer: View {
                 }
             }
             .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
-            .accessibilityIdentifier(openMap == nil ? "daily-route-map" : "day-map-preview")
+            .accessibilityIdentifier(preview ? "day-map-preview" : "daily-route-map")
             .onChange(of: Viewport(selection: selected?.id, request: focusRequest), initial: true) {
                 if let photo {
                     position = .region(MKCoordinateRegion(center: RouteMapProjection.standard.coordinate(for: photo),
                                                           latitudinalMeters: 240, longitudinalMeters: 240))
-                } else if let groupCoordinate {
-                    position = stayCamera(at: groupCoordinate)
                 } else if let selected { position = camera(for: selected) }
                 else { position = overviewCamera(padded: padded) }
             }
             .onChange(of: padded ? (review?.id ?? focusRequest) : nil) {
-                guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
+                guard selected == nil, photo == nil, !position.positionedByUser else { return }
                 position = overviewCamera(padded: padded)
             }
             .onChange(of: showsUserLocation && entries.isEmpty) {
-                guard selected == nil, photo == nil, groupCoordinate == nil, !position.positionedByUser else { return }
+                guard selected == nil, photo == nil, !position.positionedByUser else { return }
                 position = overviewCamera(padded: padded)
             }
             .onChange(of: selected?.endedAt) {
@@ -126,7 +111,6 @@ struct RouteMapContainer: View {
             }
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                 if let id = trip(at: tap.location, proxy: proxy) { selectEntry(id) }
-                else { openMap?(nil) }
             })
         }
     }
@@ -182,7 +166,7 @@ struct RouteMapContainer: View {
     }
 
     private func stayMarker(_ group: StayMarkers, name: String?) -> some View {
-        let category = group.stays.first?.visitName == nil ? placeNames.category(for: group.coordinate) : nil
+        let category = placeNames.category(for: group.coordinate)
         let isSelected = group.stays.contains { $0.id == selected?.stay?.id }
         let stay = group.stays[0]
         let detail: String
@@ -198,11 +182,9 @@ struct RouteMapContainer: View {
             detail = "已观测 " + routeDuration(stay.duration)
         } else { detail = routeDuration(stay.duration) }
         return Group {
-            if group.stays.count == 1 || openMap != nil {
+            if group.stays.count == 1 {
                 Button {
-                    if group.stays.count == 1 { selectEntry(.visit(group.id)) }
-                    else if let id = selected?.id, isSelected { selectEntry(id) }
-                    else { openMap?(group.coordinate) }
+                    selectEntry(.visit(group.id))
                 } label: {
                     markerLabel(detail, category: category, selected: isSelected)
                 }
@@ -211,6 +193,7 @@ struct RouteMapContainer: View {
                 Menu {
                     ForEach(group.stays) { stay in
                         Button(clockRange(stay.startedAt, stay.endedAt)) { selectEntry(.visit(stay.id)) }
+                            .accessibilityIdentifier("map-visit-option")
                     }
                 } label: {
                     markerLabel(detail, category: category, selected: isSelected)

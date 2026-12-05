@@ -79,7 +79,8 @@ struct EntryMemoryView: View {
                       systemImage: note.isEmpty ? "square.and.pencil" : "quote.opening")
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(1)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minWidth: 44, minHeight: 44, alignment: compact ? .center : .leading)
             }
             .accessibilityLabel(note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note)

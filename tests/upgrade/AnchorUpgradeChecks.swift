@@ -78,13 +78,25 @@ import SwiftData
         let whole = RouteReviewDay(date: firstDay.date, entries: [other, crossing])
         let placement = JournalMediaPlacement(day: whole, picked: firstDay)
         precondition(placement.includes(crossing.memoryKey!, entry: crossing))
-        if CommandLine.arguments.count > 2 {
+        let deleting = CommandLine.arguments.count > 2
+        if deleting {
+            precondition(note.voiceAudio == Data([4, 5, 6]) && note.voiceTranscript == "停留原声")
             for route in try context.fetch(FetchDescriptor<RecordedRoute>()) {
                 try RecordedRoute.deleteWithMemories(id: route.id, in: store)
             }
             let reader = ModelContext(store)
             let count = try reader.fetchCount(FetchDescriptor<RouteMemory>()) + reader.fetchCount(FetchDescriptor<MemoryPhoto>())
             precondition(count == 0)
+        } else {
+            precondition(note.voiceAudio == nil && note.voiceDuration == nil && note.voiceTranscript == nil)
+            precondition(!note.owner!.isFinished)
+            try crossing.memoryKey!.update(in: store) { memory, _ in
+                memory.setVoice(audio: Data([4, 5, 6]), duration: 3, transcript: "停留原声")
+            }
+            let voice = try MemorySearch.read(term: "停留原声", filter: .voice, in: ModelContext(store))
+            precondition(voice.recordings[note.key] == "停留原声")
+            precondition(MemorySearch.results(term: "停留原声", filter: .voice, content: voice,
+                                               days: days, calendar: .current).first?.storageKey == note.key)
         }
         #endif
         print("Anchor upgrade check passed.")

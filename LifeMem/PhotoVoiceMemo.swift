@@ -99,7 +99,7 @@ struct MemoPlayButton: View {
 }
 
 @MainActor @Observable
-private final class PhotoVoiceDraft: NSObject, AVAudioRecorderDelegate {
+private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     var audio: Data?
     var duration: Double?
     var transcript: String
@@ -121,10 +121,17 @@ private final class PhotoVoiceDraft: NSObject, AVAudioRecorderDelegate {
         return root
     }()
 
-    init(photo: MemoryPhoto?) {
-        audio = photo?.voiceAudio
-        duration = photo?.voiceDuration
-        transcript = photo?.voiceTranscript ?? ""
+    init(audio: Data?, duration: Double?, transcript: String?) {
+        self.audio = audio
+        self.duration = duration
+        self.transcript = transcript ?? ""
+    }
+
+    func recordingSample() -> (seconds: Int, level: Double) {
+        guard let recorder else { return (0, 0) }
+        recorder.updateMeters()
+        let power = Double(recorder.averagePower(forChannel: 0))
+        return (min(60, Int(recorder.currentTime)), min(1, max(0, (power + 50) / 50)))
     }
 
     private func temporaryFile() throws -> URL {
@@ -157,6 +164,7 @@ private final class PhotoVoiceDraft: NSObject, AVAudioRecorderDelegate {
             ])
             self.recorder = recorder
             recorder.delegate = self
+            recorder.isMeteringEnabled = true
             guard recorder.record(forDuration: 60) else { throw CocoaError(.fileWriteUnknown) }
             recording = true
         } catch {
@@ -268,31 +276,49 @@ private final class PhotoVoiceDraft: NSObject, AVAudioRecorderDelegate {
     }
 }
 
+private struct EntryVoiceTarget: Identifiable {
+    let key: RouteMemoryKey
+    let audio: Data?
+    let duration: Double?
+    let transcript: String?
+    var id: String { key.value }
+}
+
 struct PhotoVoiceEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var draft: PhotoVoiceDraft
+    @State private var draft: VoiceMemoDraft
     @State private var playback = MemoPlayback()
     @State private var failure = false
     @State private var confirmRemove = false
     @State private var micStart: Task<Void, Never>?
-    let photo: GalleryPhoto
+    let photo: GalleryPhoto?
     let key: RouteMemoryKey
+    private let hadRecording: Bool
 
     init(photo: GalleryPhoto, key: RouteMemoryKey) {
         self.photo = photo
         self.key = key
-        _draft = State(initialValue: PhotoVoiceDraft(photo: photo.saved))
+        hadRecording = photo.saved?.voiceDuration != nil
+        _draft = State(initialValue: VoiceMemoDraft(audio: photo.saved?.voiceAudio, duration: photo.saved?.voiceDuration,
+                                                   transcript: photo.saved?.voiceTranscript))
+    }
+
+    fileprivate init(entry: EntryVoiceTarget) {
+        photo = nil
+        key = entry.key
+        hadRecording = entry.duration != nil
+        _draft = State(initialValue: VoiceMemoDraft(audio: entry.audio, duration: entry.duration, transcript: entry.transcript))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    photo.image(full: true).frame(height: 180)
+                    if let photo { photo.image(full: true).frame(height: 180) }
                     if let duration = draft.duration, !draft.recording {
-                        MemoPlayButton(playback: playback, id: photo.id, duration: duration) { draft.audio }
+                        MemoPlayButton(playback: playback, id: photo?.id ?? key.value, duration: duration) { draft.audio }
                     }
                     Button {
                         playback.stop()
@@ -305,7 +331,17 @@ struct PhotoVoiceEditor: View {
                     }
                     .disabled(draft.requestingMic)
                     if draft.recording {
-                        CaptureStatus(text: "正在录音，最长一分钟")
+                        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                            let sample = draft.recordingSample()
+                            VStack(alignment: .leading, spacing: 8) {
+                                CaptureStatus(text: "正在录音")
+                                Text(String(format: "%d:%02d / 1:00", sample.seconds / 60, sample.seconds % 60))
+                                    .font(.title3.monospacedDigit()).accessibilityLabel("已录制 \(sample.seconds) 秒，最多一分钟")
+                                ProgressView(value: sample.level)
+                                    .tint(.red)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     } else if draft.audio == nil {
                         Text("最多录一分钟，结束后在本机转写普通话。")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -322,23 +358,23 @@ struct PhotoVoiceEditor: View {
                         }
                     }
                     if let message = draft.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                    if photo.saved?.voiceDuration != nil, !draft.recording {
+                    if hadRecording, !draft.recording, !draft.requestingMic {
                         Button("移除留言", role: .destructive) { confirmRemove = true }.frame(minHeight: 44)
                     }
                 }.padding(20)
             }
-            .navigationTitle("照片语音留言").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(photo == nil ? "记录原声" : "照片语音留言").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save(remove: false) }.disabled(draft.audio == nil || draft.recording || draft.requestingMic || draft.transcribing)
                 }
             }
-            .confirmationDialog("移除这张照片的原声和转写？", isPresented: $confirmRemove, titleVisibility: .visible) {
-                Button("移除留言", role: .destructive) { save(remove: true) }
+            .confirmationDialog("移除原声和转写？", isPresented: $confirmRemove, titleVisibility: .visible) {
+                Button("移除原声", role: .destructive) { save(remove: true) }
             }
             .alert("留言未能保存", isPresented: $failure) { Button("好") {} } message: {
-                Text("请确认照片仍在这段记录中，并检查可用空间后重试。")
+                Text("请确认这段记录仍然存在，并检查可用空间后重试。")
             }
         }
         .modifier(MemoPlaybackLifecycle(playback: playback))
@@ -355,6 +391,14 @@ struct PhotoVoiceEditor: View {
     private func save(remove: Bool) {
         do {
             try key.update(in: context.container) { memory, writer in
+                let words = draft.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                let audio = remove ? nil : draft.audio
+                let duration = remove ? nil : draft.duration
+                let transcript = remove || words.isEmpty ? nil : words
+                guard let photo else {
+                    memory.setVoice(audio: audio, duration: duration, transcript: transcript)
+                    return
+                }
                 let attachment: MemoryPhoto
                 if let id = photo.saved?.id {
                     guard let saved = try writer.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.id == id })).first,
@@ -364,13 +408,107 @@ struct PhotoVoiceEditor: View {
                     attachment = try memory.attachment(for: asset.localIdentifier, in: writer)
                     guard !attachment.hidden else { throw VisitCorrection.Failure.sourceUnavailable }
                 } else { throw VisitCorrection.Failure.sourceUnavailable }
-                let text = draft.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                 attachment.retainLocation(photo.coordinate)
                 if attachment.taken == nil { attachment.taken = photo.taken }
-                attachment.setVoice(audio: remove ? nil : draft.audio, duration: remove ? nil : draft.duration,
-                                    transcript: remove || text.isEmpty ? nil : text)
+                attachment.setVoice(audio: audio, duration: duration, transcript: transcript)
             }
+            playback.stop()
             dismiss()
         } catch { failure = true }
+    }
+}
+
+private struct TimelineVoiceKey: EnvironmentKey {
+    static let defaultValue: MemoPlayback? = nil
+}
+
+private struct EditEntryVoiceKey: EnvironmentKey {
+    static let defaultValue: (RouteMemoryKey) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var timelinePlayback: MemoPlayback? {
+        get { self[TimelineVoiceKey.self] }
+        set { self[TimelineVoiceKey.self] = newValue }
+    }
+
+    fileprivate var editEntryVoice: (RouteMemoryKey) -> Void {
+        get { self[EditEntryVoiceKey.self] }
+        set { self[EditEntryVoiceKey.self] = newValue }
+    }
+}
+
+struct EntryVoicePresentation: ViewModifier {
+    @Environment(\.modelContext) private var context
+    @State private var target: EntryVoiceTarget?
+    @State private var playback = MemoPlayback()
+    @State private var loadFailed = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.timelinePlayback, playback)
+            .environment(\.editEntryVoice, open)
+            .modifier(MemoPlaybackLifecycle(playback: playback))
+            .sheet(item: $target) { PhotoVoiceEditor(entry: $0) }
+            .alert("暂时无法读取原声", isPresented: $loadFailed) {
+                Button("好", role: .cancel) {}
+            } message: { Text("请稍后重新打开原声编辑器。") }
+    }
+
+    private func open(_ key: RouteMemoryKey) {
+        playback.stop()
+        do {
+            // Load the saved recording even if the timeline's preview is still loading or failed.
+            let reader = ModelContext(context.container)
+            let memory = try key.existingMemory(in: reader)
+            let audio = memory?.voiceAudio
+            let duration = memory?.voiceDuration
+            guard duration == nil || audio != nil else { throw CocoaError(.fileReadCorruptFile) }
+            target = EntryVoiceTarget(key: key, audio: audio, duration: duration, transcript: memory?.voiceTranscript)
+        } catch { loadFailed = true }
+    }
+}
+
+struct EntryVoiceMemo: View {
+    let key: RouteMemoryKey
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.timelinePlayback) private var playback
+
+    var body: some View {
+        if let playback, let memory = memories.notes[key.value], let duration = memory.voiceDuration {
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { controls(playback: playback, memory: memory, duration: duration) }
+                    VStack(alignment: .leading, spacing: 4) { controls(playback: playback, memory: memory, duration: duration) }
+                }
+                if let text = memory.voiceTranscript, !text.isEmpty {
+                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    @ViewBuilder
+    private func controls(playback: MemoPlayback, memory: RouteMemory, duration: Double) -> some View {
+        MemoPlayButton(playback: playback, id: key.value, duration: duration) { memory.voiceAudio }
+        EditEntryVoiceButton(key: key, editing: true)
+            .labelStyle(.iconOnly)
+    }
+}
+
+struct EditEntryVoiceButton: View {
+    let key: RouteMemoryKey
+    var editing = false
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.editEntryVoice) private var editVoice
+
+    var body: some View {
+        if editing || memories.notes[key.value]?.voiceDuration == nil {
+            Button { editVoice(key) } label: {
+                Label(editing ? "编辑原声" : "录制原声", systemImage: editing ? "square.and.pencil" : "mic")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+        }
     }
 }

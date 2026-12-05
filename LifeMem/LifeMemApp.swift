@@ -744,7 +744,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -814,6 +814,14 @@ enum ReviewTestFixture {
             if let key = day?.entries.first(where: { $0.kind == .trip })?.memoryKey {
                 let memory = try key.memory(in: context)
                 memory.text = (1...580).map { "第\($0)行合成行程记录。" }.joined(separator: "\n")
+                try context.save()
+            }
+        }
+        if scenario == "voice-day" || scenario == "voice-rebound" {
+            let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
+            let kind: RouteReviewEntry.Kind = scenario == "voice-rebound" ? .trip : .visit
+            if let key = RouteReview(routes: routes, calendar: calendar).days.first?.entries.first(where: { $0.kind == kind })?.memoryKey {
+                try key.memory(in: context).setVoice(audio: sampleRecording(in: directory), duration: 4, transcript: "在停留地点录下的原声")
                 try context.save()
             }
         }

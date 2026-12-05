@@ -128,7 +128,7 @@ struct WorkoutTimelineCard: View {
         .font(.subheadline)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: JournalPalette.readingAccent).opacity(0.07), in: .rect(cornerRadius: 12))
+        .background(RouteStyle.accent.opacity(0.07), in: .rect(cornerRadius: 12))
         .sheet(isPresented: $choosesEntry) {
             NavigationStack {
                 List {
@@ -168,7 +168,7 @@ struct WorkoutHeadline: View {
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 34
 
     var body: some View {
-        let accent = Color(uiColor: JournalPalette.readingAccent)
+        let accent = RouteStyle.accent
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: item.workout.symbol)
                 .font(.body.weight(.medium)).foregroundStyle(accent)

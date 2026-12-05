@@ -197,6 +197,8 @@ struct EntryPhotosView: View {
     let key: RouteMemoryKey
     @Environment(\.dayMemories) private var memories
 
+    @Environment(\.timelinePlayback) private var playback
+
     private var photos: [GalleryPhoto] {
         GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: libraryContext,
                              on: day, calendar: calendar)
@@ -205,22 +207,49 @@ struct EntryPhotosView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !photos.isEmpty {
-                HStack(spacing: 5) {
+                HStack(alignment: .top, spacing: 5) {
                     ForEach(Array(photos.prefix(3))) { photo in
-                        Button { actions.view(day, entry, key, photo) } label: {
-                            Color.clear.aspectRatio(1, contentMode: .fit)
-                                .frame(maxWidth: 84)
-                                .overlay { photo.image(full: false) }
-                                .photoFrame(radius: 9)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if photos.count > 3 && photo.id == photos[2].id {
-                                        Text("+\(photos.count - 3)").font(.caption.bold()).padding(4).foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
+                        VStack(spacing: 2) {
+                            Button {
+                                playback?.stop()
+                                actions.view(day, entry, key, photo)
+                            } label: {
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                    .frame(maxWidth: 84)
+                                    .overlay { photo.image(full: false) }
+                                    .photoFrame(radius: 6)
+                                    .overlay(alignment: .topLeading) {
+                                        if photo.saved?.voiceDuration != nil {
+                                            Image(systemName: "waveform")
+                                                .font(.caption2.weight(.semibold)).padding(4)
+                                                .foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
+                                                .padding(3)
+                                                .accessibilityHidden(true)
+                                        }
                                     }
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if photos.count > 3 && photo.id == photos[2].id {
+                                            Text("+\(photos.count - 3)").font(.caption.bold()).padding(4)
+                                                .foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(photo.saved?.voiceDuration == nil ? "查看照片" : "查看带原声的照片")
+                            .accessibilityIdentifier("查看照片")
+                            if let playback, let memo = photo.saved, memo.voiceDuration != nil {
+                                Button {
+                                    playback.toggle(memo.voiceAudio, id: photo.id)
+                                } label: {
+                                    Label(playback.playing == photo.id ? "停止照片原声" : "播放照片原声",
+                                          systemImage: playback.playing == photo.id ? "stop.circle.fill" : "play.circle")
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.borderless)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("查看照片")
                     }
                 }
             }

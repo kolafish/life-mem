@@ -643,7 +643,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(group.value as? String, "已展开")
         let firstCandidate = app.buttons.matching(identifier: "timeline-entry").firstMatch
         XCTAssertTrue(revealTimelineControl(firstCandidate, in: app))
-        firstCandidate.tap()
+        XCTAssertFalse(firstCandidate.isSelected)
         XCTAssertTrue(revealTimelineControl(app.buttons["确认到访"].firstMatch, in: app))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let shortcut = app.buttons["查看待确认"].firstMatch
@@ -744,6 +744,9 @@ final class ReviewUITests: XCTestCase {
         app.buttons["today-drawer"].tap()
         scrollTo(stay, in: app)
         XCTAssertTrue(stay.isHittable, app.debugDescription)
+        XCTAssertEqual(stay.value as? String, "已展开")
+        stay.tap()
+        XCTAssertEqual(stay.value as? String, "已收起")
         stay.tap()
         XCTAssertEqual(stay.value as? String, "已展开")
         let groupedStop = app.buttons.matching(identifier: "today-stop").allElementsBoundByIndex.last
@@ -856,9 +859,9 @@ final class ReviewUITests: XCTestCase {
         let office = app.buttons.matching(identifier: "today-stop")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         scrollTo(office, in: app)
-        office.tap()
-        app.buttons["更多"].tap()
-        let last = app.buttons.matching(identifier: "visit-memory").matching(NSPredicate(format: "label CONTAINS %@", "上次")).firstMatch
+        XCTAssertFalse(office.isSelected)
+        let last = app.buttons.matching(identifier: "visit-memory")
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "上次", "09:17")).firstMatch
         XCTAssertTrue(revealTimelineControl(last, in: app), app.debugDescription)
         last.tap()
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
@@ -881,12 +884,23 @@ final class ReviewUITests: XCTestCase {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
         let source = app.descendants(matching: .any).matching(identifier: "memory-source-\(Int(yesterday.timeIntervalSince1970))").firstMatch
         XCTAssertFalse(source.exists)
-        app.buttons["更多"].tap()
         let first = app.buttons.matching(identifier: "visit-memory").matching(NSPredicate(format: "label CONTAINS %@", "首次")).firstMatch
         XCTAssertTrue(revealTimelineControl(first, in: app), app.debugDescription)
         first.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(office.isSelected)
+    }
+
+    func testTodayDrawerCanDragFromRecordingStatus() {
+        let app = launch(fixture: "day")
+        let drawer = app.buttons["today-drawer"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        let status = app.staticTexts["可以开始记录"]
+        XCTAssertTrue(status.isHittable)
+        let start = status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: -235))
+        start.press(forDuration: 0.15, thenDragTo: end)
+        XCTAssertEqual(drawer.value as? String, "全屏", app.debugDescription)
     }
 
     func testTodayShowsStopsAndOpensSelectedEntry() {
@@ -1019,84 +1033,148 @@ final class ReviewUITests: XCTestCase {
         let previewStop = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         XCTAssertTrue(previewStop.waitForExistence(timeout: 5), app.debugDescription)
-        let blankMap = CGVector(dx: 0.78, dy: 0.22)
-        app.buttons["展开地图"].tap()
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
-        let marker = app.buttons.matching(identifier: "stay-marker")
-            .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
-        XCTAssertTrue(marker.waitForExistence(timeout: 5), app.debugDescription)
-        let overview = XCTAttachment(screenshot: app.screenshot())
-        overview.name = "Full-screen route with named stops"
-        overview.lifetime = .keepAlways
-        add(overview)
-        marker.tap()
+        previewStop.tap()
+        XCTAssertFalse(app.navigationBars["当天地图"].exists)
         let reset = app.buttons["显示全天"]
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
-        app.buttons["返回时间线"].tap()
-        XCTAssertTrue(app.buttons["编辑地名"].waitForExistence(timeout: 5))
-        let screen = XCTAttachment(screenshot: app.screenshot())
-        screen.name = "Focused stay on iPhone SE"
-        screen.lifetime = .keepAlways
-        add(screen)
-        reset.tap()
-        XCTAssertFalse(reset.exists)
-
-        previewStop.tap()
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
-        let focusedStop = app.buttons.matching(identifier: "timeline-entry").firstMatch
-        XCTAssertTrue(focusedStop.waitForExistence(timeout: 5))
-        XCTAssertTrue(focusedStop.label.contains("测试办公室") && !focusedStop.label.contains("→"))
-        app.buttons["返回时间线"].tap()
-        reset.tap()
-
-        preview.coordinate(withNormalizedOffset: blankMap).tap()
-        let map = app.descendants(matching: .any).matching(identifier: "daily-route-map").firstMatch
-        map.swipeLeft()
-        XCTAssertTrue(reset.isEnabled)
-        reset.tap()
-        app.buttons["返回时间线"].tap()
-
         let office = app.buttons.matching(identifier: "timeline-entry")
             .matching(NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "测试办公室", "→")).firstMatch
         XCTAssertTrue(revealTimelineControl(office, in: app), app.debugDescription)
-        office.tap()
-        XCTAssertTrue(office.isSelected, app.debugDescription)
+        XCTAssertTrue(office.isSelected)
         let chosen = office.label
-        preview.coordinate(withNormalizedOffset: blankMap).tap()
+
+        app.buttons["展开地图"].tap()
         XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
-        let card = app.buttons.matching(identifier: "timeline-entry").firstMatch
-        XCTAssertEqual(card.label, chosen)
+        let mapCard = app.scrollViews["map-entry-card"]
+        XCTAssertEqual(mapCard.buttons.matching(identifier: "timeline-entry").firstMatch.label, chosen)
+        let editName = mapCard.buttons["编辑地名"]
+        if !editName.isHittable { mapCard.swipeUp() }
+        XCTAssertTrue(editName.isHittable, app.debugDescription)
+        editName.tap()
+        XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["取消"].tap()
+        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
         app.buttons["返回时间线"].tap()
-        XCTAssertTrue(office.isHittable)
         XCTAssertTrue(office.isSelected, app.debugDescription)
+        reset.tap()
+        XCTAssertFalse(reset.exists)
+        preview.swipeDown()
+        XCTAssertFalse(app.navigationBars["当天地图"].exists)
     }
 
-    func testPreviewOpensRepeatedStopWithoutChoosingAVisit() {
+    func testPreviewLetsYouChooseARepeatedStopWithoutLeavingTimeline() {
         let app = launch(fixture: "mainland-day")
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
-        let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
-        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
-        let previewGroup = app.buttons.matching(identifier: "stay-marker")
-            .matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
-        XCTAssertTrue(previewGroup.waitForExistence(timeout: 5), app.debugDescription)
-        previewGroup.tap()
-        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
         let group = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
-        XCTAssertTrue(group.waitForExistence(timeout: 5))
-        XCTAssertFalse(group.isSelected)
-        XCTAssertEqual(group.frame.midX, app.frame.midX, accuracy: 32)
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
         group.tap()
-        let lastVisit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "08:35")).firstMatch
-        XCTAssertTrue(lastVisit.waitForExistence(timeout: 5))
-        lastVisit.tap()
+        let visit = app.buttons.matching(identifier: "map-visit-option")
+            .matching(NSPredicate(format: "label CONTAINS %@", "08:35")).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+        visit.tap()
+        XCTAssertFalse(app.navigationBars["当天地图"].exists)
         let card = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "08:35", "测试之家")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label BEGINSWITH %@", "08:35", "测试之家,")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.isHittable)
-        XCTAssertTrue(group.isSelected)
+        XCTAssertTrue(card.isSelected, app.debugDescription)
+    }
+
+    func testAdjacentDaysAndTodaySettings() {
+        let app = launch(fixture: "day")
+        let settings = app.buttons["设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["今天"].tap()
+
+        app.tabBars.buttons["回顾"].tap()
+        let journal = app.buttons.matching(identifier: "open-journal").firstMatch
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
+        let days = app.buttons.matching(identifier: "review-day")
+        XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 5))
+        days.firstMatch.tap()
+        let previous = app.buttons["前一天"]
+        let next = app.buttons["后一天"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 5))
+        previous.tap()
+        XCTAssertTrue(next.isEnabled)
+        previous.tap()
+        XCTAssertTrue(app.staticTexts["这一天没有行程"].waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["day-metrics"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testHistoryShortcutsAndDayCardAtAccessibilitySize() {
+        let app = launch(fixture: "day", largeType: true)
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.buttons["地点"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["本周报告"].exists)
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        scrollTo(day, in: app)
+        XCTAssertTrue(day.isHittable, app.debugDescription)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "History on iPhone SE with accessibility text"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        day.tap()
+        XCTAssertTrue(app.buttons["展开地图"].waitForExistence(timeout: 5))
+        let earlier = app.buttons["前一天"]
+        XCTAssertTrue(revealTimelineControl(earlier, in: app), app.debugDescription)
+        earlier.tap()
+        XCTAssertTrue(app.buttons["后一天"].isEnabled)
+    }
+
+    func testPlaysStopAndPhotoVoiceFromTimeline() {
+        let app = launch(fixture: "voice-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let memo = app.buttons["memo-play"].firstMatch
+        XCTAssertTrue(revealTimelineControl(memo, in: app), app.debugDescription)
+        memo.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "停止播放")).firstMatch.exists)
+        memo.tap()
+        let photoVoice = app.buttons["播放照片原声"].firstMatch
+        XCTAssertTrue(revealTimelineControl(photoVoice, in: app))
+        photoVoice.tap()
+        XCTAssertTrue(app.buttons["停止照片原声"].firstMatch.exists)
+        XCTAssertFalse(app.navigationBars["照片语音留言"].exists)
+    }
+
+    func testCanEditOriginalVoiceReclassifiedAsTrip() {
+        let app = launch(fixture: "voice-rebound")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let edit = app.buttons["编辑原声"]
+        XCTAssertTrue(revealTimelineControl(edit, in: app), app.debugDescription)
+        edit.tap()
+        let transcript = app.descendants(matching: .any).matching(identifier: "photo-voice-transcript").firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(transcript.value as? String, "在停留地点录下的原声")
+        app.buttons["移除留言"].tap()
+        app.buttons["移除原声"].tap()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: edit)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, app.debugDescription)
+    }
+
+    func testOpensSavedVoiceWhenTimelineMemoryReadFails() {
+        let app = launch(fixture: "voice-day", failDayRead: true)
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let readError = app.alerts["暂时无法读取这一天的文字和照片"]
+        XCTAssertTrue(readError.waitForExistence(timeout: 5))
+        readError.buttons["关闭"].tap()
+        let stay = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stay, in: app), app.debugDescription)
+        stay.tap()
+        let record = app.buttons["录制原声"]
+        XCTAssertTrue(revealTimelineControl(record, in: app), app.debugDescription)
+        record.tap()
+        XCTAssertTrue(app.buttons["重新录音"].waitForExistence(timeout: 5))
+        let transcript = app.descendants(matching: .any).matching(identifier: "photo-voice-transcript").firstMatch
+        XCTAssertEqual(transcript.value as? String, "在停留地点录下的原声")
     }
 
     #if targetEnvironment(simulator)
@@ -1141,7 +1219,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         app.buttons["当天选项"].tap()
-        let legacy = app.buttons["旧版行程的留言与照片"]
+        let legacy = app.buttons["早期保存的留言与照片"]
         XCTAssertTrue(legacy.waitForExistence(timeout: 5))
         legacy.tap()
         let trip = app.buttons.matching(identifier: "timeline-entry").firstMatch
@@ -1706,7 +1784,7 @@ final class ReviewUITests: XCTestCase {
             days.element(boundBy: index).tap()
             let preview = app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.16)).tap()
+            app.buttons["展开地图"].tap()
             XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
             for name in ["起点", "终点"] {
                 let pin = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch

@@ -108,6 +108,7 @@ private struct HistoryFeedView: View {
     @State private var photoVersion = 0
     @State private var photoReadFailed = false
     @State private var week = Date.now
+    @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
 
@@ -129,88 +130,101 @@ private struct HistoryFeedView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScrollViewReader { proxy in
             List {
-                if searching {
-                    Picker("记忆筛选", selection: $filter) {
-                        ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-                    if !term.isEmpty {
-                        let matches = review.places.filter { place in
-                            [place.visitName, names.name(for: place.coordinate), resolver.label(near: place.coordinate, names: names)]
-                                .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
-                        }
-                        if !matches.isEmpty {
-                            Section("地点") {
-                                ForEach(matches) { place in
-                                    NavigationLink { RoutePlaceReviewView(place: place, days: review.days) } label: {
-                                        Label(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点", systemImage: "mappin")
+                Group {
+                    if searching {
+                        Picker("记忆筛选", selection: $filter) {
+                            ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                        if !term.isEmpty {
+                            let matches = review.places.filter { place in
+                                [place.visitName, names.name(for: place.coordinate), resolver.label(near: place.coordinate, names: names)]
+                                    .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
+                            }
+                            if !matches.isEmpty {
+                                Section("地点") {
+                                    ForEach(matches) { place in
+                                        NavigationLink { RoutePlaceReviewView(place: place, days: review.days) } label: {
+                                            Label(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点", systemImage: "mappin")
+                                        }
+                                        .accessibilityIdentifier("search-place")
                                     }
-                                    .accessibilityIdentifier("search-place")
                                 }
                             }
                         }
-                    }
-                    let matchingDates = dates.filter { date in
-                        if term.isEmpty {
-                            return !calendar.isDateInToday(date) && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
-                                && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
-                        }
-                        let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
-                        return date.formatted(style.locale(locale)).localizedStandardContains(term)
-                            || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
-                            || String(format: "%04d-%02d-%02d", calendar.component(.year, from: date), calendar.component(.month, from: date), calendar.component(.day, from: date)).contains(term)
-                    }
-                    if !matchingDates.isEmpty {
-                        Section(term.isEmpty ? "那年今日" : "日期") {
-                            ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], workouts: workoutLabels[date]) }
-                        }
-                    }
-                    Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
-                        MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
-                    }
-                } else {
-                    let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                    layout {
-                        Button { shortcut = .places } label: { Label("地点", systemImage: "mappin") }
-                        Spacer()
-                        Button { shortcut = .report } label: { Label("本周报告", systemImage: "chart.bar") }
-                        Spacer()
-                        journalButton(for: dates.first ?? .now, days: days, latest: dates.first != nil)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.subheadline.weight(.medium))
-                    if dates.isEmpty {
-                        ContentUnavailableView("还没有记录", systemImage: "calendar")
-                    } else {
-                        weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
-                        let weeks = Dictionary(grouping: dates) { calendar.dateInterval(of: .weekOfYear, for: $0)?.start ?? $0 }
-                        ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
-                            let dates = weeks[start] ?? []
-                            NavigationLink {
-                                AnalyticsView(summary: summary, review: review, anchor: dates.first ?? start)
-                            } label: {
-                                HistoryWeekCard(reviewID: review.id, start: start, days: dates.compactMap { days[$0] }, summary: summary)
+                        let matchingDates = dates.filter { date in
+                            if term.isEmpty {
+                                return !calendar.isDateInToday(date) && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
+                                    && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
                             }
-                            .accessibilityIdentifier("history-week-report")
-                            ForEach(dates, id: \.self) { date in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if let day = days[date] {
-                                        dayLink(date, day: day, workouts: workoutLabels[date]).modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
-                                    } else { dayLink(date, day: nil, workouts: workoutLabels[date]) }
-                                    HStack {
-                                        journalButton(for: date, days: days)
+                            let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
+                            return date.formatted(style.locale(locale)).localizedStandardContains(term)
+                                || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
+                                || String(format: "%04d-%02d-%02d", calendar.component(.year, from: date), calendar.component(.month, from: date), calendar.component(.day, from: date)).contains(term)
+                        }
+                        if !matchingDates.isEmpty {
+                            Section(term.isEmpty ? "那年今日" : "日期") {
+                                ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], workouts: workoutLabels[date]) }
+                            }
+                        }
+                        Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
+                            MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { shortcuts(date: dates.first ?? .now, days: days) }
+                            VStack(spacing: 8) { shortcuts(date: dates.first ?? .now, days: days) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.subheadline.weight(.medium))
+                        if dates.isEmpty {
+                            ContentUnavailableView("还没有记录", systemImage: "calendar")
+                        } else {
+                            weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
+                            let weeks = Dictionary(grouping: dates) { calendar.dateInterval(of: .weekOfYear, for: $0)?.start ?? $0 }
+                            ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
+                                let dates = weeks[start] ?? []
+                                NavigationLink {
+                                    AnalyticsView(summary: summary, review: review, anchor: dates.first ?? start)
+                                } label: {
+                                    HistoryWeekCard(reviewID: review.id, start: start, days: dates.compactMap { days[$0] }, summary: summary)
+                                }
+                                .listRowBackground(Color.clear)
+                                .accessibilityIdentifier("history-week-report")
+                                ForEach(dates, id: \.self) { date in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        let link = dayLink(date, day: days[date], workouts: workoutLabels[date])
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack(alignment: .top, spacing: 4) {
+                                                dayPreview(link, day: days[date], date: date)
+                                                journalButton(for: date, days: days, compact: true)
+                                            }
+                                            VStack(alignment: .trailing, spacing: 4) {
+                                                journalButton(for: date, days: days)
+                                                dayPreview(link, day: days[date], date: date)
+                                            }
+                                        }
                                         if let day = days[date], !day.candidateEntries.isEmpty {
-                                            Button("查看待确认") { shortcut = .candidate(date) }
+                                            Button { shortcut = .candidate(date) } label: {
+                                                Label("查看待确认", systemImage: "mappin.and.ellipse").frame(minHeight: 44)
+                                            }
+                                            .font(.subheadline).buttonStyle(.borderless)
                                         }
                                     }
-                                    .font(.subheadline).buttonStyle(.borderless)
+                                    .padding(10)
+                                    .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
+                                    .listRowBackground(Color.clear)
+                                    .id(date)
                                 }
-                                .id(date)
                             }
                         }
                     }
                 }
+                .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .background(RouteStyle.page)
         }
         .task(id: scenePhase) {
             let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -228,8 +242,7 @@ private struct HistoryFeedView: View {
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
             case .day(let date):
-                if let day = days[date] { RouteDayReviewView(day: day) }
-                else { WorkoutOnlyDay(date: date) }
+                RouteDayReviewView(day: days[date] ?? RouteReviewDay(date: date, entries: []))
             case .candidate(let date):
                 if let day = days[date] {
                     RouteDayReviewView(day: day, focus: day.candidateEntries.first?.id)
@@ -242,12 +255,47 @@ private struct HistoryFeedView: View {
         }
     }
 
-    private func journalButton(for date: Date, days: [Date: RouteReviewDay], latest: Bool = false) -> some View {
+    @ViewBuilder
+    private func shortcuts(date: Date, days: [Date: RouteReviewDay]) -> some View {
+        Button { shortcut = .places } label: { shortcutLabel("地点", symbol: "mappin") }
+        Button { shortcut = .report } label: { shortcutLabel("本周报告", symbol: "chart.bar") }
+        Button { openJournal(days[date], date) } label: { shortcutLabel("日记", symbol: "book") }
+            .accessibilityValue(date.formatted(.dateTime.year().month().day()))
+            .accessibilityIdentifier("open-journal")
+    }
+
+    private func shortcutLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 8)
+            .background(RouteStyle.accent.opacity(0.08), in: .capsule)
+            .contentShape(Capsule())
+            .foregroundStyle(RouteStyle.accent)
+    }
+
+    private func journalButton(for date: Date, days: [Date: RouteReviewDay], compact: Bool = false) -> some View {
         Button { openJournal(days[date], date) } label: {
-            Text("日记").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            Group {
+                if compact { Label("日记", systemImage: "book").labelStyle(.iconOnly) }
+                else { Label("日记", systemImage: "book") }
+            }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, compact ? 0 : 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(RouteStyle.accent.opacity(0.08), in: .capsule)
+                .foregroundStyle(RouteStyle.accent)
         }
-        .accessibilityValue((latest ? "最近记录，" : "") + date.formatted(.dateTime.year().month().day()))
+        .buttonStyle(.plain)
+        .accessibilityValue(date.formatted(.dateTime.year().month().day()))
         .accessibilityIdentifier("open-journal")
+    }
+
+    @ViewBuilder
+    private func dayPreview(_ link: some View, day: RouteReviewDay?, date: Date) -> some View {
+        if let day {
+            link.modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
+        } else { link }
     }
 
     private func dayLink(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
@@ -279,7 +327,8 @@ private struct HistoryFeedView: View {
                 DatePicker("跳到日期", selection: Binding(get: { week }, set: { chosen in
                     week = chosen
                     let date = calendar.startOfDay(for: chosen)
-                    if dates.contains(date) { select(date) }
+                    emptyDate = dates.contains(date) ? nil : date
+                    if emptyDate == nil { select(date) }
                 }), displayedComponents: .date).labelsHidden()
                 Spacer()
                 Button { moveWeek(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
@@ -288,7 +337,10 @@ private struct HistoryFeedView: View {
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { offset in
                     if let date = calendar.date(byAdding: .day, value: offset, to: start) {
-                        Button { select(date) } label: {
+                        Button {
+                            emptyDate = dates.contains(date) ? nil : date
+                            if emptyDate == nil { select(date) }
+                        } label: {
                             VStack(spacing: 4) {
                                 Text(date, format: .dateTime.weekday(.narrow)).font(.caption)
                                 Text(date, format: .dateTime.day()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
@@ -297,14 +349,21 @@ private struct HistoryFeedView: View {
                             }.frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
-                        .disabled(!dates.contains(date))
+                        .foregroundStyle(dates.contains(date) ? Color.primary : Color.secondary)
+                        .accessibilityValue(dates.contains(date) ? "有记录" : "没有记录")
                     }
                 }
+            }
+            if let emptyDate {
+                Text("\(emptyDate.formatted(.dateTime.month().day()))没有记录")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
         }.buttonStyle(.borderless)
     }
 
     private func moveWeek(_ count: Int) {
+        emptyDate = nil
         if let next = calendar.date(byAdding: .weekOfYear, value: count, to: week) { week = next }
     }
 }
@@ -383,6 +442,7 @@ private struct HistoryDayCard: View {
     let request: HistoryPhotoRequest
     let active: Bool
     @Binding var readFailed: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.modelContext) private var context
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
@@ -390,15 +450,17 @@ private struct HistoryDayCard: View {
 
     var body: some View {
         let summary = loaded.flatMap { active && $0.0 == request ? $0.1 : nil }
-        return HStack(alignment: .top, spacing: 12) {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        return layout {
             FootprintSnapshot(days: [day], reviewID: request.review)
-                .frame(width: 90, height: 90).clipShape(.rect(cornerRadius: 12))
+                .frame(width: 76, height: 76).photoFrame(radius: 6)
             VStack(alignment: .leading, spacing: 5) {
                 Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
                 Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
-                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → ")).font(.subheadline).lineLimit(2)
+                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → "))
+                        .font(.subheadline).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
                 if let summary, !summary.previews.isEmpty {
                     HStack(spacing: 4) {
@@ -429,6 +491,7 @@ private struct HistoryWeekCard: View {
     let days: [RouteReviewDay]
     let summary: RouteSummary?
     @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var top: [RoutePlace] = []
@@ -436,19 +499,24 @@ private struct HistoryWeekCard: View {
 
     var body: some View {
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
-        HStack {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 10))
+        layout {
             FootprintSnapshot(days: days, reviewID: reviewID)
-                .frame(width: 90, height: 72).clipShape(.rect(cornerRadius: 12))
+                .frame(width: 90, height: 72).photoFrame(radius: 6)
             VStack(alignment: .leading, spacing: 4) {
                 Text(start.formatted(.dateTime.month().day()) + " 当周小结").font(.headline)
                 Text(routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }) + (newCount.map { " · \($0) 个新地点" } ?? ""))
-                    .font(.subheadline)
+                    .font(.subheadline.monospacedDigit())
                 if !top.isEmpty {
                     Text(top.map { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) ?? "停留地点" }.joined(separator: "、"))
-                        .font(.caption).lineLimit(2)
+                        .font(.caption).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
         .task(id: summary?.id) {
             top = []
             newCount = nil

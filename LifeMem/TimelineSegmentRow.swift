@@ -25,7 +25,7 @@ struct TimelineSegmentRow: View {
     @Environment(PlaceResolver.self) private var placeResolver
 
     var body: some View {
-        let category = entry.stay.flatMap { $0.visitName == nil ? placeNames.category(for: $0.coordinate) : nil }
+        let category = entry.stay.flatMap { placeNames.category(for: $0.coordinate) }
         let moves = entry.moves
         let color = category?.mapColor ?? (entry.kind == .visit ? RouteStyle.stay : moves.first?.mode.mapColor ?? .secondary)
         return VStack(alignment: .leading, spacing: 0) {
@@ -62,12 +62,6 @@ struct TimelineSegmentRow: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(RouteStyle.accent)
-                            .accessibilityHidden(true)
-                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .contentShape(Rectangle())
@@ -82,15 +76,18 @@ struct TimelineSegmentRow: View {
             if let key = entry.editableNoteKey {
                 noteButton(key, compact: false)
             }
+            if let key = entry.memoryKey { EntryVoiceMemo(key: key) }
             ForEach(entry.additionalMemoryKeys, id: \.self) { key in
                 if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
                 EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
                                 time: clockRange(entry.startedAt, entry.endedAt))
+                EntryVoiceMemo(key: key)
             }
             if selected || showMemoryActions {
-                HStack(spacing: 12) {
+                HStack(spacing: 4) {
                     if let key = entry.editableNoteKey { noteButton(key, compact: true) }
                     if let key = entry.memoryKey {
+                        if entry.stay != nil { EditEntryVoiceButton(key: key) }
                         Button { photoActions.pick(key) } label: { Label("照片", systemImage: "photo.badge.plus").frame(minWidth: 44, minHeight: 44) }
                             .disabled(photoActions.importing)
                             .accessibilityLabel("添加照片")
@@ -99,7 +96,6 @@ struct TimelineSegmentRow: View {
                         namingAction(for: entry)
                         Menu {
                             if let stay = entry.stay {
-                                VisitMemoryLink(stay: stay)
                                 Button("只改这次地点") {
                                     draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
                                     editVisit = true
@@ -124,12 +120,16 @@ struct TimelineSegmentRow: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if selected, let stay = entry.stay, stay.isCandidate == true {
-                HStack {
-                    Button("确认到访") { save(stay, name: nil) }
-                    Button("忽略") { save(stay, name: nil, ignore: true) }.disabled(photoActions.importing)
+            if let stay = entry.stay {
+                if stay.isCandidate == true {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { candidateActions(stay) }
+                        VStack(alignment: .leading) { candidateActions(stay) }
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    VisitMemoryLink(stay: stay, includesFirstVisit: selected)
                 }
-                .buttonStyle(.bordered)
             }
             if selected && showsMoves {
                 ForEach(moves) { move in
@@ -144,16 +144,16 @@ struct TimelineSegmentRow: View {
             Button("保存") { if let stay = entry.stay { save(stay, name: draftName) } }
             Button("取消", role: .cancel) {}
         } message: { Text("留空会使用附近地点的默认名称。") }
-        .alert("忽略这次停留并移除照片？", isPresented: $confirmIgnore) {
+        .alert("忽略这次停留并移除附件？", isPresented: $confirmIgnore) {
             Button("取消", role: .cancel) {}
             Button("忽略并移除", role: .destructive) {
-                if let stay = entry.stay { save(stay, name: nil, ignore: true, removePhotos: true) }
+                if let stay = entry.stay { save(stay, name: nil, ignore: true, removeMedia: true) }
             }
-        } message: { Text("保存在这次停留里的照片和语音留言会从记录里移除。系统相册中的原图会保留。") }
+        } message: { Text("保存在这次停留里的照片和原声会从记录里移除。系统相册中的原图会保留。") }
         .alert("未能保存到访", isPresented: $saveError) {
             Button("好", role: .cancel) {}
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(showMemoryActions ? Color.clear : RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
         .overlay {
@@ -165,6 +165,13 @@ struct TimelineSegmentRow: View {
         }
     }
 
+    @ViewBuilder
+    private func candidateActions(_ stay: StayEvent) -> some View {
+        Button { save(stay, name: nil) } label: { Text("确认到访").frame(minHeight: 36) }
+        Button { save(stay, name: nil, ignore: true) } label: { Text("忽略").frame(minHeight: 36) }
+            .disabled(photoActions.importing)
+    }
+
     private var entryTime: some View {
         Text(clockRange(entry.startedAt, entry.endedAt))
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -174,9 +181,9 @@ struct TimelineSegmentRow: View {
         EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), compact: compact)
     }
 
-    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removePhotos: Bool = false) {
-        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removePhotos: removePhotos, in: context.container) }
-        catch VisitCorrection.Failure.hasAttachedPhotos { confirmIgnore = true }
+    private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false) {
+        do { try VisitCorrection.save(stay, name: name, ignore: ignore, removeMedia: removeMedia, in: context.container) }
+        catch VisitCorrection.Failure.hasAttachedMedia { confirmIgnore = true }
         catch { saveError = true }
     }
 

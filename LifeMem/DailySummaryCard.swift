@@ -13,7 +13,7 @@ struct DailySummaryCard: View {
                 if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
                     Text(clockRange(start, end)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("\(routeDistance(day.movingDistanceMeters)) · \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
+                Text("\(routeDistance(day.movingDistanceMeters)) · 移动 \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
             }
             .frame(minHeight: 44)
@@ -23,7 +23,7 @@ struct DailySummaryCard: View {
 
     private var stayDistribution: some View {
         let durations = day.stays.reduce(into: [PlaceCategory: TimeInterval]()) { result, stay in
-            result[(stay.visitName == nil ? placeNames.category(for: stay.coordinate) : nil) ?? .other, default: 0] += stay.duration
+            result[placeNames.category(for: stay.coordinate) ?? .other, default: 0] += stay.duration
         }
         let categories = PlaceCategory.allCases.filter { (durations[$0] ?? 0) > 0 }
         let total = durations.values.reduce(0, +)

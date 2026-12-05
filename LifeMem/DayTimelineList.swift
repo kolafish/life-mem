@@ -4,7 +4,7 @@ struct DayTimelineList<EntryRow: View>: View {
     let date: Date
     let day: RouteReviewDay?
     var stays: [TodayPlaceStay] = []
-    @Binding var expandedStays: Set<Date>
+    @Binding var expandedStays: [Date: Bool]
     var workoutStays: [TodayPlaceStay] = []
     var loading = false
     var includeWorkouts = true
@@ -95,11 +95,10 @@ struct DayTimelineList<EntryRow: View>: View {
                 case let .stay(stay, entries):
                     let visible = entries.filter { hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
                     if !visible.isEmpty {
-                        let expanded = expandedStays.contains(stay.id)
+                        let expanded = expandedStays[stay.id] ?? (stay.end == nil)
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                if expanded { expandedStays.remove(stay.id) }
-                                else { expandedStays.insert(stay.id) }
+                                expandedStays[stay.id] = !expanded
                             }
                         } label: {
                             HStack {
@@ -121,7 +120,7 @@ struct DayTimelineList<EntryRow: View>: View {
                     } else if stay.isSystemOnly {
                         stayLabel(stay).accessibilityIdentifier("today-open-system-visit")
                     } else { stayLabel(stay) }
-                    let closed = !expandedStays.contains(stay.id)
+                    let closed = !(expandedStays[stay.id] ?? (stay.end == nil))
                     let workouts = (placements?.standalone ?? []).filter { $0.nearbyStay?.id == stay.id } +
                         (closed ? entries.flatMap { placements?.attached[$0.id] ?? [] } : [])
                     ForEach(workouts.sorted { $0.interval.start < $1.interval.start }) { item in

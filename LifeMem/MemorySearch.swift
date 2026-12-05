@@ -45,6 +45,7 @@ struct MemorySearchContent: Sendable {
 
     let notes: [String: String]
     let photos: [Photo]
+    var recordings: [String: String] = [:]
 }
 
 actor MemorySearchReader {
@@ -91,7 +92,25 @@ enum MemorySearch {
                          transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
                          requiresLibraryAsset: references.contains(photo.id))
         }
-        return MemorySearchContent(notes: noteText, photos: photos)
+        let recordings: [String: String]
+        if filter == .photos {
+            recordings = [:]
+        } else {
+            let predicate: Predicate<RouteMemory>
+            if term.isEmpty {
+                predicate = #Predicate { $0.voiceDuration != nil }
+            } else {
+                predicate = #Predicate { $0.voiceDuration != nil &&
+                    ($0.text.localizedStandardContains(term) || ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false)) }
+            }
+            var recordingsQuery = FetchDescriptor(predicate: predicate)
+            recordingsQuery.propertiesToFetch = [\.key, \.text, \.voiceTranscript, \.voiceDuration]
+            recordings = try Dictionary(uniqueKeysWithValues: context.fetch(recordingsQuery).map {
+                let transcript = $0.voiceTranscript ?? ""
+                return ($0.key, transcript.isEmpty ? ($0.text.isEmpty ? "停留原声" : $0.text) : transcript)
+            })
+        }
+        return MemorySearchContent(notes: noteText, photos: photos, recordings: recordings)
     }
 
     private struct Destination {
@@ -104,7 +123,7 @@ enum MemorySearch {
                         days: [RouteReviewDay], calendar: Calendar, libraryAssets: [String: MemorySearchContent.LibraryAsset] = [:]) -> [MemorySearchResult] {
         let noteText = content.notes
         let assets = Dictionary(grouping: content.photos, by: \.key)
-        let keys = Set(noteText.keys).union(assets.keys)
+        let keys = Set(noteText.keys).union(assets.keys).union(content.recordings.keys)
         guard !keys.isEmpty else { return [] }
         var destinations: [String: [Destination]] = [:]
         func add(_ day: RouteReviewDay, fullPhotoDay: RouteReviewDay? = nil) {
@@ -125,7 +144,8 @@ enum MemorySearch {
             let note = noteText[key]
             let dates = Set(rows.map { $0.day.date }).sorted()
             var snippets: [Int: String] = [:]
-            if let note, filter == .all { snippets[0] = note }
+            if let recording = content.recordings[key] { snippets[0] = recording }
+            if let note, filter == .all, snippets[0] == nil { snippets[0] = note }
             for photo in assets[key, default: []] {
                 let asset = photo.assetID.flatMap { libraryAssets[$0] }
                 guard !photo.requiresLibraryAsset || asset != nil else { continue }
