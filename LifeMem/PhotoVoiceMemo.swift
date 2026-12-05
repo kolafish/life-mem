@@ -59,13 +59,19 @@ final class MemoPlayback: NSObject, AVAudioPlayerDelegate {
 struct MemoPlaybackLifecycle: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     let playback: MemoPlayback
+    var active = true
 
     func body(content: Content) -> some View {
         content
-            .onDisappear { playback.stop() }
-            .onChange(of: scenePhase) { if scenePhase != .active { playback.stop() } }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
-            .alert("语音播放", isPresented: Binding(get: { playback.error != nil }, set: { if !$0 { playback.error = nil } })) {
+            .onDisappear { if active { playback.stop() } }
+            .onChange(of: scenePhase) { if active && scenePhase != .active { playback.stop() } }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
+                if active { playback.stop() }
+            }
+            .alert("语音播放", isPresented: Binding(
+                get: { active && playback.error != nil },
+                set: { if active && !$0 { playback.error = nil } }
+            )) {
                 Button("好") {}
             } message: { Text(playback.error ?? "") }
     }
@@ -181,12 +187,16 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         }
     }
 
-    func finish(transcribe: Bool) {
+    func finish(transcribe: Bool, interrupted: Bool = false) {
         guard let recorder else { return }
         self.recorder = nil
         recorder.stop()
         recording = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if interrupted, audio != nil {
+            message = "录音已中断，已保留此前的原声和文字。"
+            return
+        }
         do {
             let file = recorder.url
             let data = try Data(contentsOf: file)
@@ -202,7 +212,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         Task { @MainActor in
             guard self.recorder === recorder else { return }
-            self.finish(transcribe: flag)
+            self.finish(transcribe: flag, interrupted: !flag)
         }
     }
 
@@ -274,7 +284,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     func interrupt() {
         cancelRecognition()
         requestingMic = false
-        finish(transcribe: false)
+        finish(transcribe: false, interrupted: true)
     }
 
     func close() {
@@ -449,13 +459,14 @@ struct EntryVoicePresentation: ViewModifier {
     @Environment(\.modelContext) private var context
     @State private var target: EntryVoiceTarget?
     @State var playback = MemoPlayback()
+    var playbackActive = true
     @State private var loadFailed = false
 
     func body(content: Content) -> some View {
         content
             .environment(\.timelinePlayback, playback)
             .environment(\.editEntryVoice, open)
-            .modifier(MemoPlaybackLifecycle(playback: playback))
+            .modifier(MemoPlaybackLifecycle(playback: playback, active: playbackActive))
             .sheet(item: $target) { PhotoVoiceEditor(entry: $0) }
             .alert("暂时无法读取原声", isPresented: $loadFailed) {
                 Button("好", role: .cancel) {}
@@ -489,7 +500,7 @@ struct EntryVoiceMemo: View {
                     VStack(alignment: .leading, spacing: 4) { controls(playback: playback, memory: memory, duration: duration) }
                 }
                 if let text = memory.voiceTranscript, !text.isEmpty {
-                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                    Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
                 }
             }
             .buttonStyle(.borderless)
@@ -513,7 +524,7 @@ struct EditEntryVoiceButton: View {
     var body: some View {
         if editing || memories.notes[key.value]?.voiceDuration == nil {
             Button { editVoice(key) } label: {
-                Label(editing ? "编辑原声" : "录制原声", systemImage: editing ? "square.and.pencil" : "mic")
+                Label(editing ? "编辑原声" : "录制原声", systemImage: editing ? "waveform" : "mic")
                     .frame(minWidth: 44, minHeight: 44)
             }
         }

@@ -172,7 +172,8 @@ struct AnalyticsView: View {
                     RecordedVisitDestination(visit: visit)
                 } label: {
                     Text(visit.startedAt.formatted(.dateTime.month().day().weekday(.wide)))
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -299,6 +300,8 @@ struct AnalyticsView: View {
                     RoutePlaceReviewView(place: place, days: review.days)
                 } label: {
                     Label(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点", systemImage: "mappin")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
             }
         }

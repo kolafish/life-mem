@@ -108,16 +108,22 @@ struct DayPhotoAssets {
             }
         }
         var visible = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
-        let missing = assignedIDs.subtracting(visible.keys)
-        if !missing.isEmpty {
-            let pinned = await Task.detached {
-                let found = PHAsset.fetchAssets(withLocalIdentifiers: Array(missing), options: nil)
-                return found.objects(at: IndexSet(integersIn: 0..<found.count))
-            }.value
-            try Task.checkCancellation()
-            for asset in pinned where !asset.isHidden { visible[asset.localIdentifier] = asset }
-        }
+        let pinned = await referencedAssets(assignedIDs.subtracting(visible.keys))
+        try Task.checkCancellation()
+        visible.merge(pinned) { current, _ in current }
         return Self(matches: grouped, pending: others, available: visible)
+    }
+
+    static func referencedAssets(_ ids: Set<String>) async -> [String: PHAsset] {
+        guard !ids.isEmpty else { return [:] }
+        return await Task.detached {
+            let found = PHAsset.fetchAssets(withLocalIdentifiers: Array(ids), options: nil)
+            var visible: [String: PHAsset] = [:]
+            found.enumerateObjects { asset, _, _ in
+                if !asset.isHidden { visible[asset.localIdentifier] = asset }
+            }
+            return visible
+        }.value
     }
 
     static func fetchAssets(in interval: DateInterval) async -> [PHAsset] {

@@ -744,7 +744,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -817,13 +817,15 @@ enum ReviewTestFixture {
                 try context.save()
             }
         }
-        if ["voice-day", "voice-rebound", "stop-voice-only"].contains(scenario) {
+        if ["voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice"].contains(scenario) {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let kind: RouteReviewEntry.Kind = scenario == "voice-rebound" ? .trip : .visit
             if let key = RouteReview(routes: routes, calendar: calendar).days.first?.entries.first(where: { $0.kind == kind })?.memoryKey {
                 let seconds = scenario == "voice-day" ? 15 : 4
-                try key.memory(in: context).setVoice(audio: sampleRecording(in: directory, seconds: seconds),
-                                                     duration: Double(seconds), transcript: "在停留地点录下的原声")
+                let unreadable = scenario == "unreadable-stop-voice"
+                let audio = unreadable ? nil : try sampleRecording(in: directory, seconds: seconds)
+                try key.memory(in: context).setVoice(audio: audio, duration: Double(seconds),
+                                                     transcript: unreadable ? nil : "在停留地点录下的原声")
                 try context.save()
             }
         }

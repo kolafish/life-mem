@@ -3382,11 +3382,11 @@ struct RouteChecks {
             return coordinate.longitude == 0.02 ? .work : nil
         }
         let range = week...upper
-        let patterns = RouteInsights.routePatterns(in: journeys, calendar: calendar)
+        let patterns = RouteInsights.routePatterns(in: journeys, calendar: calendar, category: category)
         let analytics = RouteAnalytics(summary: summary, range: range, calendar: calendar, now: now, category: category)
         let priorShare = RouteInsights.homeShareBefore(week, summary: summary, calendar: calendar, category: category)
         let insights = RouteInsights(summary: summary, analytics: analytics, range: range, calendar: calendar, now: now,
-                                     patterns: patterns, hasHome: true, priorHomeShare: priorShare, category: category)
+                                     patterns: patterns, hasHome: true, priorHomeShare: priorShare)
         precondition(insights.newPlaceCount == 1 && insights.home?.share == 1)
         precondition(insights.home?.previousShare == 480.0 / 540.0)
         precondition(insights.home?.trackedDuration == 480 && insights.home?.elapsedDuration == 3 * 86_400)
@@ -3395,10 +3395,34 @@ struct RouteChecks {
         precondition(insights.commute?.fastestSample.duration == 1_380)
         precondition(insights.routes.count == 1 && insights.routes[0].fastest == 1_200 && insights.routes[0].slowest == 2_400)
 
+        let restaurant = CLLocationCoordinate2D(latitude: 0, longitude: 0.02072)
+        func changedDestination(_ trip: RouteJourney, _ coordinate: CLLocationCoordinate2D, name: String? = nil) -> RouteJourney {
+            var trip = trip
+            trip.endpoints = .init(start: home, end: coordinate)
+            trip.endpoints.endName = name
+            trip.departureStay = .init(coordinate: home, time: trip.departedAt)
+            trip.arrivalStay = .init(coordinate: coordinate, time: trip.departedAt.addingTimeInterval(trip.duration))
+            return trip
+        }
+        let workSamples = [changedDestination(journeys[3], .init(latitude: 0, longitude: 0.01957)),
+                           changedDestination(journeys[4], .init(latitude: 0, longitude: 0.02043), name: "这次的公司")]
+        func center(_ point: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
+            [home, work].first { $0.location.distance(from: point.location) <= SegmentBuilder.stayRadius }
+        }
+        // Both orders keep the real commute together, including fixes on opposite edges of its saved place.
+        for restaurants in [[journeys[0], journeys[1]], [journeys[5], journeys[7]]] {
+            let nearby = restaurants.map { changedDestination($0, restaurant, name: "隔壁餐厅") }
+            let separated = RouteInsights.routePatterns(in: workSamples + nearby, calendar: calendar,
+                                                        savedCenter: center, category: { center($0).flatMap(category) })
+            let commute = separated.first { $0.endCategory == .work }
+            precondition(separated.count == 2 && commute?.samples.map(\.duration) == workSamples.map(\.duration))
+            precondition(commute?.end.longitude == work.longitude)
+        }
+
         let singleDay = week...week
         let singleDayAnalytics = RouteAnalytics(summary: summary, range: singleDay, calendar: calendar, now: now, category: category)
         let sparse = RouteInsights(summary: summary, analytics: singleDayAnalytics, range: singleDay,
-                                   calendar: calendar, now: now, patterns: patterns, hasHome: false, priorHomeShare: nil, category: category)
+                                   calendar: calendar, now: now, patterns: patterns, hasHome: false, priorHomeShare: nil)
         precondition(sparse.commute == nil && sparse.routes.isEmpty && sparse.home == nil)
 
         let names = RoutePlaceNames(file: directory.appending(path: "analysis-place-names.json"))

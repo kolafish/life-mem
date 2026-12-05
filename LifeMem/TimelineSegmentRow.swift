@@ -17,6 +17,7 @@ struct TimelineSegmentRow: View {
     let selected: Bool
     var photosReady = true
     var showMemoryActions = false
+    var showsVisitRecall = true
     var rowIdentifier = "timeline-entry"
     let select: () -> Void
     let nameTarget: (PlaceNamingTarget) -> Void
@@ -127,7 +128,7 @@ struct TimelineSegmentRow: View {
                         VStack(alignment: .leading) { candidateActions(stay) }
                     }
                     .buttonStyle(.bordered)
-                } else {
+                } else if showsVisitRecall {
                     VisitMemoryLink(stay: stay, includesFirstVisit: selected)
                 }
             }

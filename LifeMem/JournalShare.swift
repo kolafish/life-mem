@@ -270,10 +270,13 @@ struct JournalShare: View {
                     continue
                 case let .section(_, value): section = value
                 }
-                try await story.passage(section)
-                for recording in section.recordings {
+                let recordings = section.recordings.map { ($0, $0.readAudio()) }
+                let opensWithVoice = section.entry.stay != nil && section.notes.isEmpty && section.photos.isEmpty &&
+                    recordings.contains { $0.1 != nil }
+                if !opensWithVoice { try await story.passage(section) }
+                for (recording, audio) in recordings {
                     try await story.memory(section: section, picture: nil, transcript: recording.transcript,
-                                           audio: recording.readAudio(), time: nil, routeSection: section.id, voiceLabel: "停留原声",
+                                           audio: audio, time: nil, routeSection: section.id, voiceLabel: section.recordingLabel,
                                            missingMedia: "原声当前不可用")
                 }
                 for item in section.photos {
@@ -317,7 +320,7 @@ struct JournalShare: View {
             }
             try Task.checkCancellation()
             try await cards.entry(section)
-            for recording in section.recordings { try await cards.recording(duration: recording.duration, transcript: recording.transcript, entryName: section.title) }
+            for recording in section.recordings { try await cards.recording(label: section.recordingLabel, duration: recording.duration, transcript: recording.transcript, entryName: section.title) }
             for row in section.photoRows(cover: feature) {
                 try Task.checkCancellation()
                 if row.first.matches(feature) {

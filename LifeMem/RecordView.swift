@@ -100,7 +100,7 @@ struct RecordView: View {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            drawerHandle.simultaneousGesture(drawerGesture(available: available))
+                            drawerHandle(available: available)
                             recordingControl(available: available)
                         }
                         LocationPermissionHint(recorder: recorder, banner: true)
@@ -137,7 +137,10 @@ struct RecordView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: height, alignment: .top)
-                .background(RouteStyle.page, in: UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
+                .background(RouteStyle.page, in: UnevenRoundedRectangle(
+                    topLeadingRadius: height < available ? 20 : 0,
+                    topTrailingRadius: height < available ? 20 : 0
+                ))
                 .clipped()
                 .shadow(color: .black.opacity(0.12), radius: 6, y: -3)
             }
@@ -214,21 +217,24 @@ struct RecordView: View {
         }
     }
 
-    private var drawerHandle: some View {
-        Button {
-            changeDrawer(drawer == .half ? .full : drawer == .full ? .compact : .half)
-        } label: {
-            Capsule().fill(.secondary.opacity(0.5)).frame(width: 38, height: 5)
-                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("调整行程面板")
-        .accessibilityValue(drawer.title)
-        .accessibilityIdentifier("today-drawer")
-        .accessibilityAdjustableAction { direction in
-            if direction == .increment { changeDrawer(Drawer(rawValue: min(2, drawer.rawValue + 1)) ?? .full) }
-            if direction == .decrement { changeDrawer(Drawer(rawValue: max(0, drawer.rawValue - 1)) ?? .compact) }
-        }
+    private func cycleDrawer() {
+        changeDrawer(drawer == .half ? .full : drawer == .full ? .compact : .half)
+    }
+
+    private func drawerHandle(available: CGFloat) -> some View {
+        Capsule().fill(.secondary.opacity(0.5)).frame(width: 38, height: 5)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+            .gesture(drawerGesture(available: available).exclusively(before: TapGesture().onEnded { _ in cycleDrawer() }))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { cycleDrawer() }
+            .accessibilityLabel("调整行程面板")
+            .accessibilityValue(drawer.title)
+            .accessibilityIdentifier("today-drawer")
+            .accessibilityAdjustableAction { direction in
+                if direction == .increment { changeDrawer(Drawer(rawValue: min(2, drawer.rawValue + 1)) ?? .full) }
+                if direction == .decrement { changeDrawer(Drawer(rawValue: max(0, drawer.rawValue - 1)) ?? .compact) }
+            }
     }
 
     private func drawerHeight(_ state: Drawer, available: CGFloat) -> CGFloat {

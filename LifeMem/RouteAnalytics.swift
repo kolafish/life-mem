@@ -68,7 +68,8 @@ actor RouteAnalysisWorker {
                 behavior = period.behavior
             } else {
                 guard !Task.isCancelled else { return nil }
-                let value = RouteBehavior(summary: summary, range: scope.range, calendar: scope.calendar, category: places.category(for:))
+                let value = RouteBehavior(summary: summary, range: scope.range, calendar: scope.calendar,
+                                          savedCenter: { places.savedPlace(near: $0)?.center }, category: places.category(for:))
                 period = (scope, value)
                 behavior = value
             }

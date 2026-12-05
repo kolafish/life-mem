@@ -44,6 +44,7 @@ struct JournalSection: Identifiable {
     func passageTime() -> String { homeBoundary?.time ?? time }
     var passageText: String { [passageTime(), passageTitle(), detail].filter { !$0.isEmpty }.joined(separator: " · ") }
     let detail: String
+    var recordingLabel: String { entry.stay == nil ? "行程原声" : "停留原声" }
     let notes: [String]
     var photos: [JournalPhoto]
     var recordings: [JournalRecording] = []
@@ -176,7 +177,7 @@ struct JournalLayout {
         Self.groupArrivalPhotos(in: &sections, source: source)
         if sections.count > 1 {
             let last = sections.count - 1
-            for (i, neighbor, departure) in [(0, 1, true), (last, last - 1, false)] where sections[i].home {
+            for (i, neighbor, departure) in [(0, 1, true), (last, last - 1, false)] where sections[i].home && sections[i].entry.stay?.visitName == nil {
                 if let instant = source.journalHomeTransition(home: sections[i].entry, nextTo: sections[neighbor].entry,
                                                              departure: departure, calendar: calendar) {
                     sections[i].homeBoundary = (departure ? "从家出发" : "回到家",

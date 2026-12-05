@@ -62,7 +62,7 @@ struct JournalPresentation: View {
             if let opened {
                 if let day = opened.day { DailyJournal(day: day, review: opened.review) }
                 else {
-                    ContentUnavailableView("今天的日记还是空白", systemImage: "book",
+                    ContentUnavailableView(calendar.isDateInToday(date) ? "今天的日记还是空白" : "这一天的日记还是空白", systemImage: "book",
                                            description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
                 }
             } else if let retryFailedArchive {
