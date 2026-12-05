@@ -1142,6 +1142,22 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["照片语音留言"].exists)
     }
 
+    func testCanEditOriginalVoiceReclassifiedAsTrip() {
+        let app = launch(fixture: "voice-rebound")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let edit = app.buttons["编辑原声"]
+        XCTAssertTrue(revealTimelineControl(edit, in: app), app.debugDescription)
+        edit.tap()
+        let transcript = app.descendants(matching: .any).matching(identifier: "photo-voice-transcript").firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(transcript.value as? String, "在停留地点录下的原声")
+        app.buttons["移除留言"].tap()
+        app.buttons["移除原声"].tap()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: edit)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, app.debugDescription)
+    }
+
     #if targetEnvironment(simulator)
     func testDictationFallbackPreservesTypedNote() {
         XCUIApplication().resetAuthorizationStatus(for: .microphone)

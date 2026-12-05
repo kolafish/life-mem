@@ -252,8 +252,12 @@ private struct ManagedRecordList: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("这次停留的笔记、照片和语音也会删除。行程路线会保留。")
+        } message: { visit in
+            if recorder.isCurrentVisit(visit) {
+                Text("笔记、照片和语音也会删除。到离时间、地点和定位精度会加密保留到本轮监听结束，以防重复显示。行程路线会保留。")
+            } else {
+                Text("这次停留的笔记、照片和语音也会删除。行程路线会保留。")
+            }
         }
         .alert("暂时无法删除记录", isPresented: $deleteFailed) {
             Button("好", role: .cancel) {}

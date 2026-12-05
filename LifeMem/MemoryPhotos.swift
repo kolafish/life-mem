@@ -207,7 +207,7 @@ struct EntryPhotosView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !photos.isEmpty {
-                HStack(spacing: 5) {
+                HStack(alignment: .top, spacing: 5) {
                     ForEach(Array(photos.prefix(3))) { photo in
                         VStack(spacing: 2) {
                             Button {

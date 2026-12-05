@@ -364,7 +364,7 @@ struct PhotoVoiceEditor: View {
                 }
             }
             .confirmationDialog("移除原声和转写？", isPresented: $confirmRemove, titleVisibility: .visible) {
-                Button("移除留言", role: .destructive) { save(remove: true) }
+                Button("移除原声", role: .destructive) { save(remove: true) }
             }
             .alert("留言未能保存", isPresented: $failure) { Button("好") {} } message: {
                 Text("请确认这段记录仍然存在，并检查可用空间后重试。")
@@ -463,7 +463,10 @@ struct EntryVoiceMemo: View {
     var body: some View {
         if let playback, let memory = memories.notes[key.value], let duration = memory.voiceDuration {
             VStack(alignment: .leading, spacing: 4) {
-                MemoPlayButton(playback: playback, id: key.value, duration: duration) { memory.voiceAudio }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { controls(playback: playback, memory: memory, duration: duration) }
+                    VStack(alignment: .leading, spacing: 4) { controls(playback: playback, memory: memory, duration: duration) }
+                }
                 if let text = memory.voiceTranscript, !text.isEmpty {
                     Text(text).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -471,17 +474,27 @@ struct EntryVoiceMemo: View {
             .buttonStyle(.borderless)
         }
     }
+
+    @ViewBuilder
+    private func controls(playback: MemoPlayback, memory: RouteMemory, duration: Double) -> some View {
+        MemoPlayButton(playback: playback, id: key.value, duration: duration) { memory.voiceAudio }
+        EditEntryVoiceButton(key: key, editing: true)
+            .labelStyle(.iconOnly)
+    }
 }
 
 struct EditEntryVoiceButton: View {
     let key: RouteMemoryKey
+    var editing = false
     @Environment(\.dayMemories) private var memories
     @Environment(\.editEntryVoice) private var editVoice
 
     var body: some View {
-        Button { editVoice(key) } label: {
-            Label(memories.notes[key.value]?.voiceDuration == nil ? "录制原声" : "编辑原声", systemImage: "mic")
-                .frame(minWidth: 44, minHeight: 44)
+        if editing || memories.notes[key.value]?.voiceDuration == nil {
+            Button { editVoice(key) } label: {
+                Label(editing ? "编辑原声" : "录制原声", systemImage: editing ? "square.and.pencil" : "mic")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
         }
     }
 }
