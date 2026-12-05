@@ -46,6 +46,8 @@ struct RouteBehavior: Sendable {
         let start: CLLocationCoordinate2D
         let end: CLLocationCoordinate2D
         let mode: TravelMode
+        let startCategory: PlaceCategory?
+        let endCategory: PlaceCategory?
         var startName: String?
         var endName: String?
         fileprivate(set) var samples: [TravelSample]
@@ -71,15 +73,38 @@ struct RouteBehavior: Sendable {
 
     private struct PatternGroup {
         var pattern: RoutePattern
-        let start: CLLocation
-        let end: CLLocation
+        let start: GroupEndpoint
+        let end: GroupEndpoint
+    }
+
+    private struct GroupEndpoint {
+        let location: CLLocation
+        let savedCenter: StoredCoordinate?
+        let category: PlaceCategory?
+
+        init(_ coordinate: CLLocationCoordinate2D, name: String?, places: RoutePlaceSnapshot?,
+             category: (CLLocationCoordinate2D) -> PlaceCategory?) {
+            let place = places?.routePatternPlace(near: coordinate, visitName: name)
+            let center = place?.center
+            location = (center ?? coordinate).location
+            savedCenter = center.map(StoredCoordinate.init)
+            self.category = places == nil ? category(coordinate) : place?.category
+        }
+
+        func distance(to other: Self) -> CLLocationDistance? {
+            guard category == other.category, savedCenter == other.savedCenter else { return nil }
+            let meters = location.distance(from: other.location)
+            return meters <= SegmentBuilder.stayRadius ? meters : nil
+        }
     }
 
     init(review: RouteReview, range: ClosedRange<Date>, calendar: Calendar, category: (CLLocationCoordinate2D) -> PlaceCategory?) {
         self.init(summary: RouteSummary(review: review), range: range, calendar: calendar, category: category)
     }
 
-    init(summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar, category: (CLLocationCoordinate2D) -> PlaceCategory?) {
+    init(summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar,
+         places: RoutePlaceSnapshot? = nil,
+         category: (CLLocationCoordinate2D) -> PlaceCategory?) {
         var homeTimes: [RoutinePoint.ID: Date] = [:]
         for journey in summary.journeys {
             for (kind, connection) in [(RoutineKind.departure, journey.departureStay), (.arrival, journey.arrivalStay)] {
@@ -93,7 +118,7 @@ struct RouteBehavior: Sendable {
         }
         patterns = Self.routePatterns(
             in: summary.journeys.filter { range.contains(calendar.startOfDay(for: $0.departedAt)) },
-            calendar: calendar
+            calendar: calendar, places: places, category: category
         )
         routine = homeTimes.map { key, time in
             let hour = Double(calendar.component(.hour, from: time)) + Double(calendar.component(.minute, from: time)) / 60
@@ -101,22 +126,24 @@ struct RouteBehavior: Sendable {
         }.sorted { $0.time < $1.time }
     }
 
-    static func routePatterns(in journeys: [RouteJourney], calendar: Calendar) -> [RoutePattern] {
+    static func routePatterns(in journeys: [RouteJourney], calendar: Calendar,
+                              places: RoutePlaceSnapshot? = nil,
+                              category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RoutePattern] {
         var trips: [PatternGroup] = []
         for journey in journeys.sorted(by: { $0.departedAt < $1.departedAt }) {
             guard !Task.isCancelled else { return [] }
-            let startLocation = journey.endpoints.start.location
-            let endLocation = journey.endpoints.end.location
-            guard startLocation.distance(from: endLocation) > RouteReview.placeRadius else { continue }
+            let origin = journey.departureStay?.coordinate ?? journey.endpoints.start
+            let destination = journey.arrivalStay?.coordinate ?? journey.endpoints.end
+            guard origin.location.distance(from: destination.location) > RouteReview.placeRadius else { continue }
+            let start = GroupEndpoint(origin, name: journey.endpoints.startName, places: places, category: category)
+            let end = GroupEndpoint(destination, name: journey.endpoints.endName, places: places, category: category)
+            if let site = start.savedCenter, site == end.savedCenter { continue }
             let sample = TravelSample(departedAt: journey.departedAt, arrivedAt: journey.arrivalStay?.time,
                                       startingHour: calendar.component(.hour, from: journey.departedAt), duration: journey.duration)
             let nearest = trips.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
                 let group = trips[index]
-                guard group.pattern.mode == journey.mode else { return nil }
-                let a = startLocation.distance(from: group.start)
-                guard a <= RouteReview.placeRadius else { return nil }
-                let b = endLocation.distance(from: group.end)
-                guard b <= RouteReview.placeRadius else { return nil }
+                guard group.pattern.mode == journey.mode,
+                      let a = start.distance(to: group.start), let b = end.distance(to: group.end) else { return nil }
                 return (index, a + b)
             }.min { $0.distance < $1.distance }
             if let nearest {
@@ -126,10 +153,11 @@ struct RouteBehavior: Sendable {
                 if trips[index].pattern.endName != journey.endpoints.endName { trips[index].pattern.endName = nil }
             } else {
                 let pattern = RoutePattern(
-                    id: journey.id, start: journey.endpoints.start, end: journey.endpoints.end,
-                    mode: journey.mode, startName: journey.endpoints.startName, endName: journey.endpoints.endName, samples: [sample]
+                    id: journey.id, start: start.location.coordinate, end: end.location.coordinate,
+                    mode: journey.mode, startCategory: start.category, endCategory: end.category,
+                    startName: journey.endpoints.startName, endName: journey.endpoints.endName, samples: [sample]
                 )
-                trips.append(PatternGroup(pattern: pattern, start: startLocation, end: endLocation))
+                trips.append(PatternGroup(pattern: pattern, start: start, end: end))
             }
         }
         return trips.compactMap { $0.pattern.samples.count > 1 ? $0.pattern : nil }

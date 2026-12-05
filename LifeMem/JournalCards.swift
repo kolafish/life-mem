@@ -272,13 +272,14 @@ actor JournalCards {
         y += 8
     }
 
-    func recording(duration: Double, transcript: String?, entryName: String) throws {
-        try photoSpace(32, entryName: entryName)
-        try write("停留原声 · \(max(1, Int(duration.rounded()))) 秒",
-                  font: .systemFont(ofSize: 12, weight: .semibold), color: JournalPalette.accent)
-        if let transcript {
-            try write(transcript, font: JournalTypography.heading(size: 15, weight: .regular))
-        }
+    func recording(label: String, duration: Double, transcript: String?, entryName: String) throws {
+        let heading = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        let body = JournalTypography.heading(size: 15, weight: .regular)
+        let allowance = Self.paragraphGap + Self.textAllowance
+        let firstLine = transcript == nil ? 0 : body.lineHeight + allowance
+        try photoSpace(heading.lineHeight + allowance + firstLine, entryName: entryName)
+        try write("\(label) · \(max(1, Int(duration.rounded()))) 秒", font: heading, color: JournalPalette.accent)
+        if let transcript { try write(transcript, font: body) }
         y += 8
     }
 

@@ -43,7 +43,7 @@ struct RouteMapContainer: View {
                         stayMarker(group, name: name)
                             .opacity(!focused ? 0.7 : 1)
                     }
-                    .annotationTitles(focused && name != nil ? .visible : .hidden)
+                    .annotationTitles(focused && name != nil && (overview != .compact || selected != nil) ? .visible : .hidden)
                 }
                 ForEach((selected == nil ? (liveTrack ?? entries) : entries).filter { $0.stay == nil }) { entry in
                     ForEach(entry.segments) { segment in
@@ -110,9 +110,21 @@ struct RouteMapContainer: View {
                 if photo == nil, let selected, !position.positionedByUser { position = camera(for: selected) }
             }
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
-                if let id = trip(at: tap.location, proxy: proxy) { selectEntry(id) }
+                if overview == .compact, let stop = compactStop(at: tap.location, proxy: proxy) {
+                    selectEntry(.visit(stop))
+                } else if let id = trip(at: tap.location, proxy: proxy) { selectEntry(id) }
             })
         }
+    }
+
+    private func compactStop(at tap: CGPoint, proxy: MapProxy) -> StayEvent.ID? {
+        let nearest = visibleStayMarkers.compactMap { marker -> (StayMarkers, CGFloat)? in
+            guard let point = proxy.convert(RouteMapProjection.standard.coordinate(for: marker.coordinate), to: .local),
+                  abs(point.x - tap.x) <= 22, abs(point.y - tap.y) <= 22 else { return nil }
+            return (marker, hypot(point.x - tap.x, point.y - tap.y))
+        }.min { $0.1 < $1.1 }?.0
+        // Repeated visits still use the annotation's menu.
+        return nearest.flatMap { $0.stays.count == 1 ? $0.id : nil }
     }
 
     private func trip(at tap: CGPoint, proxy: MapProxy) -> RouteReviewEntry.ID? {
@@ -182,7 +194,11 @@ struct RouteMapContainer: View {
             detail = "已观测 " + routeDuration(stay.duration)
         } else { detail = routeDuration(stay.duration) }
         return Group {
-            if group.stays.count == 1 {
+            if overview == .compact && group.stays.count == 1 {
+                markerLabel(detail, category: category, selected: isSelected)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { selectEntry(.visit(group.id)) }
+            } else if group.stays.count == 1 {
                 Button {
                     selectEntry(.visit(group.id))
                 } label: {
@@ -209,7 +225,7 @@ struct RouteMapContainer: View {
 
     private func markerLabel(_ title: String, category: PlaceCategory?, selected: Bool) -> some View {
         Group {
-            if textSize.isAccessibilitySize && !selected {
+            if (overview == .compact || textSize.isAccessibilitySize) && !selected {
                 Image(systemName: category?.symbol ?? "mappin")
             } else { Label(title, systemImage: category?.symbol ?? "mappin") }
         }
@@ -232,11 +248,11 @@ struct RouteMapContainer: View {
     private func overviewCamera(padded: Bool) -> MapCameraPosition {
         if entries.isEmpty && showsUserLocation { return .userLocation(fallback: .automatic) }
         guard padded else { return .automatic }
-        // MapKit fits the coordinates but can clip wide stop labels at either edge.
+        // Large labels in day detail need more room at the edge than compact markers.
         let coordinates = entries.flatMap { entry in
             entry.visitCoordinate.map { [$0] } ?? entry.segments.flatMap(\.coordinates)
         }
-        return camera(fitting: coordinates, padding: 2.4)
+        return camera(fitting: coordinates, padding: overview == .compact ? 1.55 : 2.4)
     }
 
     private func stayCamera(at coordinate: CLLocationCoordinate2D) -> MapCameraPosition {

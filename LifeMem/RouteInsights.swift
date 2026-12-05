@@ -35,8 +35,7 @@ struct RouteInsights: Sendable {
 
     init(
         summary: RouteSummary, analytics: RouteAnalytics, range: ClosedRange<Date>, calendar: Calendar,
-        now: Date = .now, patterns: [RouteBehavior.RoutePattern], hasHome: Bool, priorHomeShare: Double?,
-        category: (CLLocationCoordinate2D) -> PlaceCategory?
+        now: Date = .now, patterns: [RouteBehavior.RoutePattern], hasHome: Bool, priorHomeShare: Double?
     ) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
@@ -72,8 +71,8 @@ struct RouteInsights: Sendable {
 
         commute = previous.flatMap { interval in
             compared.compactMap { pattern, samples -> CommuteChange? in
-                let origin = category(pattern.start)
-                let destination = category(pattern.end)
+                let origin = pattern.startCategory
+                let destination = pattern.endCategory
                 guard (origin == .home && destination == .work) || (origin == .work && destination == .home) else { return nil }
                 let earlier = Self.completedSamples(pattern.samples, departingIn: interval, asOf: now)
                 guard earlier.count >= 2, let fastest = samples.min(by: { $0.duration < $1.duration }) else { return nil }
@@ -102,9 +101,11 @@ struct RouteInsights: Sendable {
         return RouteAnalytics.homeShare(in: summary, range: priorStart...priorEnd, calendar: calendar, category: category)
     }
 
-    static func routePatterns(in journeys: [RouteJourney], calendar: Calendar) -> [RouteBehavior.RoutePattern] {
+    static func routePatterns(in journeys: [RouteJourney], calendar: Calendar,
+                              places: RoutePlaceSnapshot? = nil,
+                              category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RouteBehavior.RoutePattern] {
         let complete = journeys.filter { $0.departureStay != nil && $0.arrivalStay != nil }
-        return RouteBehavior.routePatterns(in: complete, calendar: calendar)
+        return RouteBehavior.routePatterns(in: complete, calendar: calendar, places: places, category: category)
     }
 
     private static func completedSamples(

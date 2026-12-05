@@ -52,7 +52,9 @@ final class RecordedRoute {
         let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate {
             $0.owner?.id == routeID || $0.previous?.id == routeID
         })
-        for memory in try context.fetch(descriptor) {
+        let memories = try context.fetch(descriptor)
+        let keys = memories.map(\.key)
+        for memory in memories {
             let key = memory.key
             let photos = FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.memory?.key == key })
             for photo in try context.fetch(photos) { context.delete(photo) }
@@ -61,8 +63,7 @@ final class RecordedRoute {
         let points = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.route?.id == routeID })
         for point in try context.fetch(points) { context.delete(point) }
         context.delete(route)
-        try context.save()
-        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+        try RouteMemoryChange.save(context, including: keys)
     }
 
     struct StayDecision {
@@ -156,7 +157,6 @@ enum VisitCorrection {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         try apply(stay, name: name, ignore: ignore, removeMedia: removeMedia, in: context)
-        if ignore && removeMedia { NotificationCenter.default.post(name: .routeMemoriesChanged, object: container) }
     }
 
     static func apply(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false,
@@ -175,8 +175,7 @@ enum VisitCorrection {
                              decision: ignore ? "ignored" : "confirmed", in: context)
             route?.visitRevision = UUID()
             systemVisit?.editRevision = UUID()
-            try context.save()
-            NotificationCenter.default.post(name: .routeMemoriesChanged, object: context.container)
+            try RouteMemoryChange.save(context, including: stay.attachedMemoryValues ?? [])
             return
         }
         let route: RecordedRoute
@@ -215,7 +214,7 @@ enum VisitCorrection {
         try saveDecision(for: stay, owner: route, previous: stay.sourceArrivalID, name: savedName,
                          decision: ignore ? "ignored" : "confirmed", in: context)
         route.visitRevision = UUID()
-        try context.save()
+        try RouteMemoryChange.save(context, including: stay.attachedMemoryValues ?? [])
     }
 
     static func saveDecision(for stay: StayEvent, owner: RecordedRoute?, systemVisit: RecordedVisit? = nil, previous: UUID?, name: String?,
@@ -265,6 +264,25 @@ extension Notification.Name {
     static let routeMemoriesChanged = Self("LifeMem.routeMemoriesChanged")
 }
 
+struct RouteMemoryChange: Sendable {
+    let keys: Set<String>
+    let assets: Set<String>
+
+    @MainActor static func save(_ context: ModelContext, including keys: [String]) throws {
+        let changed = context.insertedModelsArray + context.changedModelsArray + context.deletedModelsArray
+        let photos = changed.compactMap { $0 as? MemoryPhoto }
+        let memoryKeys = changed.compactMap { ($0 as? RouteMemory)?.key }
+        let scope = Self(keys: Set(keys + memoryKeys + photos.compactMap { $0.memory?.key }),
+                         assets: Set(photos.compactMap(\.assetID)))
+        try context.save()
+        NotificationCenter.default.post(name: .routeMemoriesChanged, object: context.container, userInfo: ["scope": scope])
+    }
+
+    static func scope(of notification: Notification) -> Self? {
+        notification.userInfo?["scope"] as? Self
+    }
+}
+
 /// Identifies the original observation, even when midnight splits its presentation.
 struct RouteMemoryKey: Hashable, Sendable {
     let owner: UUID
@@ -311,7 +329,7 @@ struct RouteMemoryKey: Hashable, Sendable {
         value = "\(owner.uuidString)/\(kind)/\(pauseAt.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
-    @MainActor func update(in container: ModelContainer, _ edit: (RouteMemory, ModelContext) throws -> Void) throws {
+    @MainActor func update(in container: ModelContainer, alsoAffecting: RouteMemoryKey? = nil, _ edit: (RouteMemory, ModelContext) throws -> Void) throws {
         // An unsuccessful insert must never roll back the recorder's context.
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
@@ -322,8 +340,7 @@ struct RouteMemoryKey: Hashable, Sendable {
             memory.owner?.visitRevision = UUID()
             memory.systemVisit?.editRevision = UUID()
         }
-        try writer.save()
-        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+        try RouteMemoryChange.save(writer, including: [value, alsoAffecting?.value].compactMap { $0 })
     }
 
     @MainActor func existingMemory(in context: ModelContext) throws -> RouteMemory? {
@@ -744,9 +761,17 @@ final class RecordedVisit {
         guard let visit = try writer.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first else { return false }
         let savedReceipt = monitoringSince == visit.sessionStart
         if savedReceipt { writer.insert(try RemovedVisitReceipt(visit, container: container)) }
+        let memories = try writer.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.systemVisit?.id == id }))
+        let keys = memories.map(\.key)
+        if !keys.isEmpty {
+            let photos = try writer.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
+                $0.memory.flatMap { keys.contains($0.key) } ?? false
+            }))
+            for photo in photos { writer.delete(photo) }
+            for memory in memories { writer.delete(memory) }
+        }
         writer.delete(visit)
-        try writer.save()
-        NotificationCenter.default.post(name: .routeMemoriesChanged, object: container)
+        try RouteMemoryChange.save(writer, including: keys)
         return savedReceipt
     }
 

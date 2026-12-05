@@ -480,7 +480,7 @@ private struct MemoryPhotoViewer: View {
     private func change(_ selected: GalleryPhoto, to target: RouteMemoryKey?) {
         guard let key = target ?? entry.memoryKey else { return }
         do {
-            try key.update(in: context.container) { destination, writer in
+            try key.update(in: context.container, alsoAffecting: entry.memoryKey) { destination, writer in
                 let photo: MemoryPhoto
                 if let saved = selected.saved {
                     let id = saved.id

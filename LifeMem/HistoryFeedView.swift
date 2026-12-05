@@ -317,7 +317,8 @@ private struct HistoryFeedView: View {
                 .contentShape(Rectangle())
             } else {
                 Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
-                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)

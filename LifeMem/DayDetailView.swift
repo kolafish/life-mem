@@ -35,7 +35,7 @@ struct RouteDayReviewView: View {
     @State private var showsPending = false
     @State private var photoRequest: PhotoMapRequest?
     @State private var expandedMap = false
-    @State private var mapCardHeight: CGFloat?
+    @State private var mapCardHeight: (entry: RouteReviewEntry.ID, height: CGFloat)?
     @State private var selection: Selection
     @State private var namingTarget: PlaceNamingTarget?
     @State private var mapNamingTarget: PlaceNamingTarget?
@@ -121,10 +121,11 @@ struct RouteDayReviewView: View {
             }
             .modifier(DayPhotoPicker())
             .modifier(EntryNotePresentation())
-            .modifier(EntryVoicePresentation(playback: playback))
+            .modifier(EntryVoicePresentation(playback: playback, playbackActive: !expandedMap))
             .fullScreenCover(isPresented: $expandedMap, onDismiss: {
                 scrollToSelection(using: proxy)
                 playback.stop()
+                playback.error = nil
                 photoRequest = nil
                 mapCardHeight = nil
             }) {
@@ -138,13 +139,18 @@ struct RouteDayReviewView: View {
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             if let selected {
                                 let maxHeight = area.size.height * 0.44
+                                let measuredHeight = mapCardHeight.flatMap { $0.entry == selected.id ? $0.height : nil }
+                                let cardHeight = min(measuredHeight ?? 96, maxHeight)
                                 ScrollView {
                                     mapCard(selected)
                                         .id(selected.id)
-                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapCardHeight = $0 }
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                            mapCardHeight = (selected.id, $0)
+                                        }
                                 }
                                 .accessibilityIdentifier("map-entry-card")
-                                .frame(height: min(mapCardHeight ?? maxHeight, maxHeight))
+                                .frame(height: cardHeight)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: cardHeight)
                                 .padding(.horizontal, RouteStyle.pageMargin)
                                 .padding(.bottom, 8)
                             }
@@ -170,7 +176,7 @@ struct RouteDayReviewView: View {
                 if initialFocus != nil { scrollToSelection(using: proxy) }
             }
         }
-        .task(id: day.date) {
+        .task {
             if currentReview != nil { await health.refresh() }
         }
         .toolbar {
@@ -202,7 +208,10 @@ struct RouteDayReviewView: View {
         .background(RouteStyle.page)
         .toolbar {
             if currentReview != nil {
-                ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    let containsRecords = !day.entries.isEmpty || day.gaps.contains(where: \.isSaved)
+                    JournalLink(day: containsRecords ? day : nil, date: date)
+                }
             }
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
@@ -261,7 +270,7 @@ struct RouteDayReviewView: View {
     }
 
     private func mapCard(_ entry: RouteReviewEntry) -> some View {
-        TimelineSegmentRow(day: day, entry: entry, selected: true, showMemoryActions: true) {
+        TimelineSegmentRow(day: day, entry: entry, selected: true, showMemoryActions: true, showsVisitRecall: false) {
             photoRequest = nil
             selection.focus(entry.id)
         } nameTarget: { mapNamingTarget = $0 }
