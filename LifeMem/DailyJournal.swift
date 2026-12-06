@@ -86,7 +86,8 @@ struct JournalPresentation: View {
     private func capture() {
         guard opened == nil, case let .ready(full) = archive else { return }
         let workout = !DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar).isEmpty
-        let page = day ?? (workout ? RouteReviewDay(date: calendar.startOfDay(for: date), entries: []) : nil)
+        let hasRecords = day.map { !$0.entries.isEmpty || $0.gaps.contains(where: \.isSaved) } == true
+        let page = hasRecords || workout ? (day ?? RouteReviewDay(date: calendar.startOfDay(for: date), entries: [])) : nil
         opened = Snapshot(day: page, review: full ?? localReview)
     }
 }

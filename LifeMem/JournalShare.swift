@@ -271,7 +271,7 @@ struct JournalShare: View {
                 case let .section(_, value): section = value
                 }
                 let recordings = section.recordings.map { (recording: $0, audio: $0.readAudio()) }
-                let opensWithVoice = section.entry.stay != nil && section.notes.isEmpty && section.photos.isEmpty &&
+                let opensWithVoice = section.entry.stay != nil && section.notes.isEmpty &&
                     section.detail.isEmpty && JournalCaptions.titles(for: section.title).count == 1 && recordings.first?.audio != nil
                 if !opensWithVoice { try await story.passage(section) }
                 for (recording, audio) in recordings {

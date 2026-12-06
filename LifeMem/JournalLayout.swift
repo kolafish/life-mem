@@ -135,7 +135,7 @@ struct JournalLayout {
         var sections = picked.entries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
-            let home = stay.map { savedPlaces.isJournalHome(near: $0.coordinate) } == true
+            let home = stay.map { savedPlaces.isJournalHome(near: $0.coordinate, visitName: $0.visitName) } == true
             if let stay, !home {
                 awayStops.append(stay)
                 if stay.isCandidate != true, let name, stops.last != name { stops.append(name) }
@@ -177,7 +177,7 @@ struct JournalLayout {
         Self.groupArrivalPhotos(in: &sections, source: source)
         if sections.count > 1 {
             let last = sections.count - 1
-            for (i, neighbor, departure) in [(0, 1, true), (last, last - 1, false)] where sections[i].home && sections[i].entry.stay?.visitName == nil {
+            for (i, neighbor, departure) in [(0, 1, true), (last, last - 1, false)] where sections[i].home {
                 if let instant = source.journalHomeTransition(home: sections[i].entry, nextTo: sections[neighbor].entry,
                                                              departure: departure, calendar: calendar) {
                     sections[i].homeBoundary = (departure ? "从家出发" : "回到家",

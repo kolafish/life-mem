@@ -18,6 +18,7 @@ struct RouteMapContainer: View {
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var position: MapCameraPosition = .automatic
+    @State private var compactVisits: StayMarkers?
 
     private struct Viewport: Equatable {
         let selection: RouteReviewEntry.ID?
@@ -111,20 +112,32 @@ struct RouteMapContainer: View {
             }
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                 if overview == .compact, let stop = compactStop(at: tap.location, proxy: proxy) {
-                    selectEntry(.visit(stop))
+                    selectCompactStop(stop)
                 } else if let id = trip(at: tap.location, proxy: proxy) { selectEntry(id) }
             })
         }
+        .confirmationDialog("选择停留", isPresented: Binding(
+            get: { compactVisits != nil }, set: { if !$0 { compactVisits = nil } }
+        ), presenting: compactVisits) { group in
+            ForEach(group.stays) { stay in
+                Button(clockRange(stay.startedAt, stay.endedAt)) { selectEntry(.visit(stay.id)) }
+                    .accessibilityIdentifier("map-visit-option")
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
-    private func compactStop(at tap: CGPoint, proxy: MapProxy) -> StayEvent.ID? {
-        let nearest = visibleStayMarkers.compactMap { marker -> (StayMarkers, CGFloat)? in
+    private func compactStop(at tap: CGPoint, proxy: MapProxy) -> StayMarkers? {
+        visibleStayMarkers.compactMap { marker -> (StayMarkers, CGFloat)? in
             guard let point = proxy.convert(RouteMapProjection.standard.coordinate(for: marker.coordinate), to: .local),
                   abs(point.x - tap.x) <= 22, abs(point.y - tap.y) <= 22 else { return nil }
             return (marker, hypot(point.x - tap.x, point.y - tap.y))
         }.min { $0.1 < $1.1 }?.0
-        // Repeated visits still use the annotation's menu.
-        return nearest.flatMap { $0.stays.count == 1 ? $0.id : nil }
+    }
+
+    private func selectCompactStop(_ group: StayMarkers) {
+        if group.stays.count == 1 { selectEntry(.visit(group.id)) }
+        else { compactVisits = group }
     }
 
     private func trip(at tap: CGPoint, proxy: MapProxy) -> RouteReviewEntry.ID? {
@@ -194,10 +207,10 @@ struct RouteMapContainer: View {
             detail = "已观测 " + routeDuration(stay.duration)
         } else { detail = routeDuration(stay.duration) }
         return Group {
-            if overview == .compact && group.stays.count == 1 {
+            if overview == .compact {
                 markerLabel(detail, category: category, selected: isSelected)
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { selectEntry(.visit(group.id)) }
+                    .accessibilityAction { selectCompactStop(group) }
             } else if group.stays.count == 1 {
                 Button {
                     selectEntry(.visit(group.id))

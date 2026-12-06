@@ -166,9 +166,11 @@ struct RoutePlaceReviewView: View {
     @Environment(PlaceResolver.self) private var placeResolver
     @State private var namingTarget: PlaceNamingTarget?
     @Environment(\.modelContext) private var context
+    @Environment(\.currentRouteReview) private var currentReview
     @State private var memoryRevision = UUID()
     @State private var expandedMap = false
     @AppStorage("matchDayPhotos") private var matchesPhotos = false
+    @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
     @State private var changes = PhotoLibraryChanges()
     @State private var librarySession = UUID()
@@ -188,11 +190,10 @@ struct RoutePlaceReviewView: View {
     var body: some View {
         let canLookUp = place.visitName == nil && suggestedCategory == nil && namingTarget == nil
         let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
-        let daysByDate = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0) })
-        let visitEntries = Dictionary(uniqueKeysWithValues: place.visits.compactMap { visit in
-            daysByDate[visit.date]?.entries.first { $0.stay?.visitID == visit.id }.map { (visit.id, $0) }
-        })
-        let keys = Set(visitEntries.values.flatMap { $0.memoryKeys.map(\.value) })
+        let visibleDays = currentReview?.days ?? days
+        let daysByDate = Dictionary(uniqueKeysWithValues: visibleDays.map { ($0.date, $0) })
+        let slices = visitSlices(in: daysByDate)
+        let keys = Set(slices.values.flatMap { $0.flatMap { $0.entry.memoryKeys.map(\.value) } })
         let library = PlacePhotoLibraryVersion(session: librarySession, revision: changes.revision,
                                                authorization: PHPhotoLibrary.authorizationStatus(for: .readWrite))
         List {
@@ -228,10 +229,12 @@ struct RoutePlaceReviewView: View {
                 }
                 ForEach(place.visits.reversed()) { visit in
                     if let day = daysByDate[visit.date] {
+                        let parts = slices[visit.id] ?? []
                         NavigationLink {
-                            RouteDayReviewView(day: day, focus: visitEntries[visit.id]?.id, allowsAutomaticLookup: suggestedCategory == nil)
+                            RouteDayReviewView(day: day, focus: parts.first { $0.day.date == day.date }?.entry.id,
+                                               allowsAutomaticLookup: suggestedCategory == nil)
                         } label: {
-                            PlaceVisitRow(visit: visit, day: day, keys: visitEntries[visit.id]?.memoryKeys ?? [],
+                            PlaceVisitRow(visit: visit, slices: parts,
                                           previews: previews, matchesPhotos: matchesPhotos,
                                           decisionRevision: photoDecisionRevision, decisionVersions: photoDecisionVersions,
                                           libraryVersion: library, active: scenePhase == .active,
@@ -314,6 +317,23 @@ struct RoutePlaceReviewView: View {
         memoryRevision = UUID()
     }
 
+    private func visitSlices(in days: [Date: RouteReviewDay]) -> [RouteVisit.ID: [PlaceVisitSlice]] {
+        guard let latest = days.keys.max() else { return [:] }
+        return Dictionary(uniqueKeysWithValues: place.visits.map { visit in
+            var parts: [PlaceVisitSlice] = []
+            var date = visit.date
+            let end = min(visit.endedAt, latest)
+            while date <= end {
+                if let day = days[date] {
+                    parts += day.entries.filter { $0.stay?.visitID == visit.id }.map { PlaceVisitSlice(day: day, entry: $0) }
+                }
+                guard let next = calendar.dateInterval(of: .day, for: date)?.end, next > date else { break }
+                date = next
+            }
+            return (visit.id, parts)
+        })
+    }
+
     private func placeMap(_ name: String?, interactive: Bool) -> some View {
         let coordinate = RouteMapProjection.standard.coordinate(for: place.coordinate)
         let category = placeNames.category(for: place.coordinate)
@@ -326,12 +346,23 @@ struct RoutePlaceReviewView: View {
     }
 }
 
+private struct PlaceVisitSlice {
+    let day: RouteReviewDay
+    let entry: RouteReviewEntry
+}
+
 private struct PlacePhotoLibraryVersion: Equatable {
     let session: UUID
     let revision: Int
     let authorization: PHAuthorizationStatus
 
     var canRead: Bool { authorization == .authorized || authorization == .limited }
+
+    func matchingRevision(for day: RouteReviewDay) -> DayLibraryRevision {
+        DayLibraryRevision(date: day.date, entries: day.entries.map(DayLibraryRevision.Entry.init),
+                           enabled: true, adjacentEdges: day.photoContext.adjacentEdges, detail: nil,
+                           assignedIDs: [], active: true, revision: revision)
+    }
 }
 
 private struct PlaceVisitMedia: Sendable {
@@ -349,27 +380,28 @@ private struct PlaceVisitMedia: Sendable {
 private actor PlaceVisitMediaReader {
     private var decisionRevision: UUID?
     private var decisions: [String: (version: UUID?, excluded: Bool)] = [:]
-    private var libraryVersion: PlacePhotoLibraryVersion?
-    private var matchedDays: [(request: DayLibraryRevision, task: Task<DayPhotoAssets, Error>)] = []
+    private var matchedDays: [(version: PlacePhotoLibraryVersion, calendar: Calendar, request: DayLibraryRevision,
+                               task: Task<DayPhotoAssets, Error>)] = []
 
-    func matchingPhotos(on day: RouteReviewDay, calendar: Calendar, version: PlacePhotoLibraryVersion) async throws -> DayPhotoAssets {
-        if libraryVersion != version {
-            libraryVersion = version
-            matchedDays.forEach { $0.task.cancel() }
-            matchedDays.removeAll()
-        }
-        let request = DayLibraryRevision(date: day.date, entries: day.entries.map(DayLibraryRevision.Entry.init),
-                                         enabled: true, adjacentEdges: day.photoContext.adjacentEdges, detail: nil,
-                                         assignedIDs: [], active: true, revision: version.revision)
-        if let cached = matchedDays.first(where: { $0.request == request }) { return try await cached.task.value }
+    func matchingPhotos(on day: RouteReviewDay, request: DayLibraryRevision, calendar: Calendar,
+                        version: PlacePhotoLibraryVersion) async throws -> DayPhotoAssets {
+        try Task.checkCancellation()
         guard let interval = calendar.dateInterval(of: .day, for: day.date) else { return .init() }
-        let task = Task {
-            let assets = await DayPhotoAssets.fetchAssets(in: interval)
-            return try await DayPhotoAssets.match(assets, day: day, detail: nil, assignedIDs: [])
+        // A caller from an earlier library version must not replace newer in-flight work.
+        let task: Task<DayPhotoAssets, Error>
+        if let cached = matchedDays.first(where: { $0.version == version && $0.calendar == calendar && $0.request == request }) {
+            task = cached.task
+        } else {
+            task = Task {
+                let assets = await DayPhotoAssets.fetchAssets(in: interval)
+                return try await DayPhotoAssets.match(assets, day: day, detail: nil, assignedIDs: [])
+            }
+            matchedDays.append((version, calendar, request, task))
+            if matchedDays.count > 12 { matchedDays.removeFirst() }
         }
-        matchedDays.append((request, task))
-        if matchedDays.count > 12 { matchedDays.removeFirst() }
-        return try await task.value
+        let assets = try await task.value
+        try Task.checkCancellation()
+        return assets
     }
 
     func read(keys: [String], in container: ModelContainer) throws -> PlaceVisitMedia {
@@ -416,8 +448,7 @@ private actor PlaceVisitMediaReader {
 
 private struct PlaceVisitRow: View {
     let visit: RouteVisit
-    let day: RouteReviewDay
-    let keys: [RouteMemoryKey]
+    let slices: [PlaceVisitSlice]
     let previews: PlaceVisitMedia?
     let matchesPhotos: Bool
     let decisionRevision: UUID
@@ -427,32 +458,43 @@ private struct PlaceVisitRow: View {
     let reader: PlaceVisitMediaReader
     let container: ModelContainer
     @Environment(\.calendar) private var calendar
+    @State private var matched: (request: MatchRequest, assets: [PHAsset])?
     @State private var loaded: (request: PreviewRequest, preview: Preview?)?
-    @State private var candidateAssets: Set<String> = []
 
     private enum Preview {
         case thumbnail(UIImage)
         case library(PHAsset)
     }
 
+    private struct MatchRequest: Equatable {
+        let calendar: Calendar
+        let library: PlacePhotoLibraryVersion
+        let days: [DayLibraryRevision]
+        let keysByDay: [[RouteMemoryKey]]
+    }
+
     private struct PreviewRequest: Equatable {
-        let keys: [RouteMemoryKey]
-        let photos: [PlaceVisitMedia.Photo]?
+        let calendar: Calendar
+        let photos: [RouteMemoryKey: [PlaceVisitMedia.Photo]]
+        let dates: [RouteMemoryKey: [Date]]
+        let visitDates: [RouteMemoryKey: Set<Date>]
         let decisionRevision: UUID
         let candidateVersions: [String: UUID]
+        let match: MatchRequest?
         let libraryVersion: PlacePhotoLibraryVersion
-        let enabled: Bool
-        let active: Bool
     }
 
     var body: some View {
         let duration = visit.observedSpans?.reduce(0) { $0 + $1.duration } ?? visit.endedAt.timeIntervalSince(visit.startedAt)
         let time = visit.startedAt.formatted(.dateTime.hour().minute())
-        let note = keys.lazy.compactMap { previews?.notes[$0.value] }.first
-        let savedPhotos = previews.map { media in keys.flatMap { media.photos[$0.value] ?? [] } }
-        let request = PreviewRequest(keys: keys, photos: savedPhotos, decisionRevision: decisionRevision,
-                                     candidateVersions: decisionVersions.filter { candidateAssets.contains($0.key) }, libraryVersion: libraryVersion,
-                                     enabled: matchesPhotos, active: active)
+        let note = slices.lazy.flatMap { $0.entry.memoryKeys }.compactMap { previews?.notes[$0.value] }.first
+        let matchRequest = active && matchesPhotos && libraryVersion.canRead
+            ? MatchRequest(calendar: calendar, library: libraryVersion,
+                           days: slices.map { libraryVersion.matchingRevision(for: $0.day) },
+                           keysByDay: slices.map { $0.entry.memoryKeys }) : nil
+        let automatic = matched.flatMap { $0.request == matchRequest ? $0.assets : nil }
+        let request = active && (matchRequest == nil || automatic != nil)
+            ? previewRequest(match: matchRequest, automatic: automatic ?? []) : nil
         let shown = loaded.flatMap { $0.request == request ? $0.preview : nil }
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -470,48 +512,90 @@ private struct PlaceVisitRow: View {
                     .frame(width: 54, height: 54).photoFrame(radius: 6).accessibilityLabel("到访照片")
             }
         }
+        .task(id: matchRequest) {
+            guard let matchRequest, matched?.request != matchRequest else { return }
+            do {
+                let assets = try await matchingAssets(for: matchRequest)
+                try Task.checkCancellation()
+                matched = (matchRequest, assets)
+            } catch { return }
+        }
         .task(id: request) {
-            guard loaded?.request != request else { return }
-            guard active, let previews else { loaded = nil; return }
-            let preview = await loadPhoto(previews: previews)
-            guard !Task.isCancelled else { return }
-            loaded = (request, preview)
+            guard let request, loaded?.request != request else { return }
+            do {
+                let preview = try await loadPhoto(for: request, automatic: automatic ?? [])
+                try Task.checkCancellation()
+                loaded = (request, preview)
+            } catch { return }
         }
     }
 
-    private func loadPhoto(previews: PlaceVisitMedia) async -> Preview? {
-        var library = DayPhotoAssets()
-        if libraryVersion.canRead {
-            if matchesPhotos {
-                library = (try? await reader.matchingPhotos(on: day, calendar: calendar, version: libraryVersion)) ?? .init()
+    private func matchingAssets(for request: MatchRequest) async throws -> [PHAsset] {
+        var assets: [String: PHAsset] = [:]
+        for (slice, revision) in zip(slices, request.days) {
+            let library = try await reader.matchingPhotos(on: slice.day, request: revision, calendar: request.calendar,
+                                                         version: request.library)
+            for key in slice.entry.memoryKeys {
+                for asset in library.matches[key] ?? [] { assets[asset.localIdentifier] = asset }
             }
-            let assigned = Set(keys.flatMap { previews.photos[$0.value] ?? [] }.compactMap(\.assetID))
-            library.available.merge(await DayPhotoAssets.referencedAssets(assigned.subtracting(library.available.keys))) { current, _ in current }
         }
+        return Array(assets.values)
+    }
 
-        guard !Task.isCancelled else { return nil }
-        let assetIDs = Set(keys.flatMap { library.matches[$0] ?? [] }.map(\.localIdentifier))
-        candidateAssets = assetIDs
-        let excluded = assetIDs.isEmpty ? [] : (try? await reader.exclusions(for: assetIDs, revision: decisionRevision,
-                                                                            versions: decisionVersions, in: container)) ?? assetIDs
+    private func previewRequest(match: MatchRequest?, automatic: [PHAsset]) -> PreviewRequest? {
+        guard let previews else { return nil }
+        var photos: [RouteMemoryKey: [PlaceVisitMedia.Photo]] = [:]
+        var dates: [RouteMemoryKey: [Date]] = [:]
+        var visitDates: [RouteMemoryKey: Set<Date>] = [:]
+        for slice in slices {
+            for key in slice.entry.memoryKeys {
+                photos[key] = previews.photos[key.value]
+                dates[key] = slice.day.photoContext.dates[key] ?? [slice.day.date]
+                visitDates[key, default: []].insert(slice.day.date)
+            }
+        }
+        let versions = automatic.reduce(into: [String: UUID]()) { result, asset in
+            result[asset.localIdentifier] = decisionVersions[asset.localIdentifier]
+        }
+        return PreviewRequest(calendar: calendar, photos: photos, dates: dates, visitDates: visitDates, decisionRevision: decisionRevision,
+                              candidateVersions: versions, match: match, libraryVersion: libraryVersion)
+    }
+
+    private func loadPhoto(for request: PreviewRequest, automatic: [PHAsset]) async throws -> Preview? {
+        var available = Dictionary(uniqueKeysWithValues: automatic.map { ($0.localIdentifier, $0) })
+        if request.libraryVersion.canRead {
+            let assigned = Set(request.photos.values.flatMap { $0.compactMap(\.assetID) })
+            available.merge(await DayPhotoAssets.referencedAssets(assigned.subtracting(available.keys))) { current, _ in current }
+        }
+        try Task.checkCancellation()
+        let assetIDs = Set(automatic.map(\.localIdentifier))
+        let excluded: Set<String>
+        do {
+            excluded = assetIDs.isEmpty ? [] : try await reader.exclusions(for: assetIDs, revision: request.decisionRevision,
+                                                                           versions: request.candidateVersions, in: container)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            excluded = assetIDs
+        }
         var candidates: [(Date, Data?, PHAsset?)] = []
-        for key in keys {
-            let dates = day.photoContext.dates[key] ?? [day.date]
-            for photo in previews.photos[key.value] ?? [] {
-                let asset = photo.assetID.flatMap { library.available[$0] }
+        for (key, photos) in request.photos {
+            for photo in photos {
+                let asset = photo.assetID.flatMap { available[$0] }
                 let taken = photo.taken ?? asset?.creationDate
-                if RouteReviewDay.journalDay(for: taken, on: dates, calendar: calendar) == day.date,
+                if let day = RouteReviewDay.journalDay(for: taken, on: request.dates[key] ?? [], calendar: request.calendar),
+                   request.visitDates[key]?.contains(day) == true,
                    photo.thumbnail != nil || asset != nil {
                     candidates.append((taken ?? photo.added, photo.thumbnail, asset))
                 }
             }
-            for photo in library.matches[key] ?? [] where !excluded.contains(photo.localIdentifier) {
-                if let taken = photo.creationDate { candidates.append((taken, nil, photo)) }
-            }
+        }
+        for photo in automatic where !excluded.contains(photo.localIdentifier) {
+            if let taken = photo.creationDate { candidates.append((taken, nil, photo)) }
         }
         for (_, thumbnail, candidate) in candidates.sorted(by: { $0.0 < $1.0 }) {
             let decoded = await Task.detached { GalleryPhoto.preview(thumbnail, maxPixels: 180) }.value
-            guard !Task.isCancelled else { return nil }
+            try Task.checkCancellation()
             if let decoded { return .thumbnail(decoded) }
             if let candidate { return .library(candidate) }
         }

@@ -74,24 +74,27 @@ struct CaptureStatus: View {
 }
 
 struct MapOverlayButton: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let title: String
     let symbol: String
     var iconOnly = false
     let action: () -> Void
 
     var body: some View {
+        let compact = iconOnly || textSize.isAccessibilitySize
         Button(action: action) {
             Group {
-                if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
+                if compact { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
                 else { Label(title, systemImage: symbol).lineLimit(1) }
             }
             .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, iconOnly ? 0 : 12)
+            .padding(.horizontal, compact ? 0 : 12)
             .frame(minWidth: 44, minHeight: 44)
             .background(.regularMaterial, in: .capsule)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .padding(8)
     }
 }

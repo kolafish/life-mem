@@ -60,10 +60,11 @@ struct RoutePlaceSnapshot: Sendable {
         matchingIndex(for: coordinate).flatMap { places[$0].category }
     }
 
-    func isJournalHome(near coordinate: CLLocationCoordinate2D) -> Bool {
+    func isJournalHome(near coordinate: CLLocationCoordinate2D, visitName: String? = nil) -> Bool {
         guard let index = matchingIndex(for: coordinate) else { return false }
         let place = places[index]
-        return place.category.map { $0 == .home } ?? (place.name == "家")
+        let home = place.category.map { $0 == .home } ?? (place.name == "家")
+        return home && (visitName == nil || visitName == "家" || visitName == place.name)
     }
 
     func savedPlace(near coordinate: CLLocationCoordinate2D) -> (name: String, center: CLLocationCoordinate2D)? {
@@ -72,14 +73,19 @@ struct RoutePlaceSnapshot: Sendable {
         return (place.name, place.location.coordinate)
     }
 
-    func routePatternPlace(near coordinate: CLLocationCoordinate2D, visitName: String?)
-        -> (center: CLLocationCoordinate2D, category: PlaceCategory?)? {
+    enum RoutePatternPlace {
+        case unsaved, ambiguous
+        case saved(center: CLLocationCoordinate2D, category: PlaceCategory?)
+    }
+
+    func routePatternPlace(near coordinate: CLLocationCoordinate2D, visitName: String?) -> RoutePatternPlace {
         let location = coordinate.location
         let candidates = places.filter { $0.location.distance(from: location) <= SegmentBuilder.stayRadius }
+        guard !candidates.isEmpty else { return .unsaved }
         // Where saved places overlap, an observation needs a name to distinguish them.
         let matches = candidates.count > 1 ? candidates.filter { $0.name == visitName } : candidates
-        guard matches.count == 1, let match = matches.first else { return nil }
-        return (match.location.coordinate, match.category)
+        guard matches.count == 1, let match = matches.first else { return .ambiguous }
+        return .saved(center: match.location.coordinate, category: match.category)
     }
 
     var uncategorizedPlaces: [StoredCoordinate] {

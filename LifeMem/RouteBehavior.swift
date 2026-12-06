@@ -82,13 +82,19 @@ struct RouteBehavior: Sendable {
         let savedCenter: StoredCoordinate?
         let category: PlaceCategory?
 
-        init(_ coordinate: CLLocationCoordinate2D, name: String?, places: RoutePlaceSnapshot?,
-             category: (CLLocationCoordinate2D) -> PlaceCategory?) {
-            let place = places?.routePatternPlace(near: coordinate, visitName: name)
-            let center = place?.center
-            location = (center ?? coordinate).location
-            savedCenter = center.map(StoredCoordinate.init)
-            self.category = places == nil ? category(coordinate) : place?.category
+        init?(_ coordinate: CLLocationCoordinate2D, name: String?, places: RoutePlaceSnapshot?,
+              category: (CLLocationCoordinate2D) -> PlaceCategory?) {
+            switch places?.routePatternPlace(near: coordinate, visitName: name) {
+            case .ambiguous: return nil
+            case let .saved(center, category):
+                location = center.location
+                savedCenter = StoredCoordinate(center)
+                self.category = category
+            case .unsaved, nil:
+                location = coordinate.location
+                savedCenter = nil
+                self.category = places == nil ? category(coordinate) : nil
+            }
         }
 
         func distance(to other: Self) -> CLLocationDistance? {
@@ -135,8 +141,9 @@ struct RouteBehavior: Sendable {
             let origin = journey.departureStay?.coordinate ?? journey.endpoints.start
             let destination = journey.arrivalStay?.coordinate ?? journey.endpoints.end
             guard origin.location.distance(from: destination.location) > RouteReview.placeRadius else { continue }
-            let start = GroupEndpoint(origin, name: journey.endpoints.startName, places: places, category: category)
-            let end = GroupEndpoint(destination, name: journey.endpoints.endName, places: places, category: category)
+            guard let start = GroupEndpoint(origin, name: journey.endpoints.startName, places: places, category: category),
+                  let end = GroupEndpoint(destination, name: journey.endpoints.endName, places: places, category: category)
+            else { continue }
             if let site = start.savedCenter, site == end.savedCenter { continue }
             let sample = TravelSample(departedAt: journey.departedAt, arrivedAt: journey.arrivalStay?.time,
                                       startingHour: calendar.component(.hour, from: journey.departedAt), duration: journey.duration)
