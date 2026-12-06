@@ -173,7 +173,7 @@ struct RoutePlaceReviewView: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
     @State private var changes = PhotoLibraryChanges()
-    @State private var librarySession = UUID()
+    @State private var librarySession = 0
     @State private var reader = PlaceVisitMediaReader()
     @State private var previews: PlaceVisitMedia?
     @State private var loadedMemoryKeys: Set<String> = []
@@ -282,9 +282,8 @@ struct RoutePlaceReviewView: View {
                 if !Task.isCancelled { readFailed = true }
             }
         }
-        .onChange(of: scenePhase) {
-            if scenePhase == .active { librarySession = UUID() }
-        }
+        .onChange(of: scenePhase) { librarySession &+= 1 }
+        .task(id: library) { await reader.advanceLibrary(to: library) }
         .task(id: scenePhase) {
             let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             changes.observe(scenePhase == .active && (authorization == .authorized || authorization == .limited))
@@ -352,11 +351,12 @@ private struct PlaceVisitSlice {
 }
 
 private struct PlacePhotoLibraryVersion: Equatable {
-    let session: UUID
+    let session: Int
     let revision: Int
     let authorization: PHAuthorizationStatus
 
     var canRead: Bool { authorization == .authorized || authorization == .limited }
+    var generation: (Int, Int) { (session, revision) }
 
     func matchingRevision(for day: RouteReviewDay) -> DayLibraryRevision {
         DayLibraryRevision(date: day.date, entries: day.entries.map(DayLibraryRevision.Entry.init),
@@ -378,29 +378,58 @@ private struct PlaceVisitMedia: Sendable {
 }
 
 private actor PlaceVisitMediaReader {
+    private struct Match {
+        let id = UUID()
+        let version: PlacePhotoLibraryVersion
+        let calendar: Calendar
+        let request: DayLibraryRevision
+        let task: Task<DayPhotoAssets, Error>
+        var finished = false
+    }
+
     private var decisionRevision: UUID?
     private var decisions: [String: (version: UUID?, excluded: Bool)] = [:]
-    private var matchedDays: [(version: PlacePhotoLibraryVersion, calendar: Calendar, request: DayLibraryRevision,
-                               task: Task<DayPhotoAssets, Error>)] = []
+    private var generation: (Int, Int)?
+    private var matchedDays: [Match] = []
+
+    func advanceLibrary(to version: PlacePhotoLibraryVersion) {
+        guard !Task.isCancelled, generation.map({ $0 < version.generation }) ?? true else { return }
+        generation = version.generation
+        for match in matchedDays where !match.finished { match.task.cancel() }
+        matchedDays.removeAll()
+    }
 
     func matchingPhotos(on day: RouteReviewDay, request: DayLibraryRevision, calendar: Calendar,
                         version: PlacePhotoLibraryVersion) async throws -> DayPhotoAssets {
         try Task.checkCancellation()
+        advanceLibrary(to: version)
+        guard generation.map({ $0 == version.generation }) == true else { throw CancellationError() }
         guard let interval = calendar.dateInterval(of: .day, for: day.date) else { return .init() }
-        // A caller from an earlier library version must not replace newer in-flight work.
-        let task: Task<DayPhotoAssets, Error>
+        let match: Match
         if let cached = matchedDays.first(where: { $0.version == version && $0.calendar == calendar && $0.request == request }) {
-            task = cached.task
+            match = cached
         } else {
-            task = Task {
+            let task = Task {
                 let assets = await DayPhotoAssets.fetchAssets(in: interval)
                 return try await DayPhotoAssets.match(assets, day: day, detail: nil, assignedIDs: [])
             }
-            matchedDays.append((version, calendar, request, task))
-            if matchedDays.count > 12 { matchedDays.removeFirst() }
+            match = Match(version: version, calendar: calendar, request: request, task: task)
+            matchedDays.append(match)
         }
-        let assets = try await task.value
+        let assets: DayPhotoAssets
+        do { assets = try await match.task.value }
+        catch {
+            matchedDays.removeAll { $0.id == match.id }
+            throw error
+        }
+        if let index = matchedDays.firstIndex(where: { $0.id == match.id }) {
+            matchedDays[index].finished = true
+            if matchedDays.lazy.filter(\.finished).count > 12, let oldest = matchedDays.firstIndex(where: \.finished) {
+                matchedDays.remove(at: oldest)
+            }
+        }
         try Task.checkCancellation()
+        guard generation.map({ $0 == version.generation }) == true else { throw CancellationError() }
         return assets
     }
 

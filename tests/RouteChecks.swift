@@ -823,6 +823,17 @@ struct RouteChecks {
                                                  receivedAt: end, sessionStart: session, in: context)!
         let formerlyMerged = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
             .first { $0.stay != nil }!
+        let beforeCoverage = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.first!
+        let bridgeEnd = start.addingTimeInterval(800)
+        let bridge = try RecordedVisit.receive(arrival: start.addingTimeInterval(660), departure: bridgeEnd, coordinate: site,
+                                               accuracy: 5, receivedAt: bridgeEnd, sessionStart: session, in: context)!
+        let afterCoverage = RouteReview(archive: [], visits: [early, separated, bridge], calendar: .current).days.first!
+        let photoTime = start.addingTimeInterval(730)
+        precondition(beforeCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .pending)
+        precondition(afterCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .record(formerlyMerged.memoryKey!))
+        precondition(beforeCoverage.photoContext.adjacentEdges == afterCoverage.photoContext.adjacentEdges)
+        precondition(beforeCoverage.entries.map(RouteReviewEntry.PhotoMatchingRevision.init) !=
+                     afterCoverage.entries.map(RouteReviewEntry.PhotoMatchingRevision.init))
         let afterCorrection = RouteReview(archive: [route], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
             .first { $0.stay != nil }!
         precondition(formerlyMerged.startedAt == start && formerlyMerged.endedAt == end && afterCorrection.startedAt == currentStart)

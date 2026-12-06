@@ -85,13 +85,25 @@ struct RouteReviewEntry: Identifiable, Sendable {
     }
 
     struct PhotoMatchingRevision: Equatable {
+        private struct Observation: Equatable {
+            let coverage: [DateInterval]
+            let coordinate: StoredCoordinate
+
+            init(_ visit: RouteVisit) {
+                coverage = visit.observedSpans ?? [DateInterval(start: visit.startedAt, end: visit.endedAt)]
+                coordinate = StoredCoordinate(visit.coordinate)
+            }
+        }
+
         let key: RouteMemoryKey?
         let start: Date
         let end: Date
         let segments: Int
-        let observations: [DateInterval]
-        let confirmedDestination: StoredCoordinate?
-        let isStay: Bool
+        private let observations: [Observation]
+        let staySpans: [DateInterval]?
+        let stayCoordinate: StoredCoordinate?
+        let isCandidateStay: Bool
+        let isInferredStay: Bool
         let startPosition: StoredCoordinate?
         let endPosition: StoredCoordinate?
 
@@ -100,9 +112,11 @@ struct RouteReviewEntry: Identifiable, Sendable {
             start = entry.startedAt
             end = entry.endedAt
             segments = entry.segments.count
-            observations = entry.observedVisits.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
-            confirmedDestination = entry.stay.flatMap { $0.isCandidate == true ? nil : StoredCoordinate($0.coordinate) }
-            isStay = entry.stay != nil
+            observations = entry.observedVisits.map(Observation.init)
+            staySpans = entry.stay?.observedSpans
+            stayCoordinate = entry.stay.map { StoredCoordinate($0.coordinate) }
+            isCandidateStay = entry.stay?.isCandidate == true
+            isInferredStay = entry.stay?.isInferred == true
             startPosition = entry.observedPhotoBoundary(atStart: true).map(StoredCoordinate.init)
             endPosition = entry.observedPhotoBoundary(atStart: false).map(StoredCoordinate.init)
         }
