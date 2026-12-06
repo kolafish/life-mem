@@ -340,6 +340,7 @@ actor JournalCards {
         let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color ?? JournalPalette.ink])
         let setter = CTFramesetterCreateWithAttributedString(text)
         var offset = 0
+        var retriedOnNewPage = false
         while offset < text.length {
             try Task.checkCancellation()
             try ensure(font.lineHeight + Self.paragraphGap)
@@ -352,10 +353,13 @@ actor JournalCards {
             let frame = CTFramesetterCreateFrame(setter, remaining, path, nil)
             let count = CTFrameGetVisibleStringRange(frame).length
             if count == 0 {
-                guard !drawings.isEmpty else { throw CocoaError(.formatting) }
+                guard !drawings.isEmpty, !retriedOnNewPage else { throw CocoaError(.formatting) }
+                retriedOnNewPage = true
                 try finishPage()
+                if !continuous, let sectionTitle { continuation(sectionTitle) }
                 continue
             }
+            retriedOnNewPage = false
             let top = y
             drawings.append { ctx in
                 ctx.saveGState()

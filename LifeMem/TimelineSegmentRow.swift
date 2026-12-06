@@ -17,7 +17,7 @@ struct TimelineSegmentRow: View {
     let selected: Bool
     var photosReady = true
     var showMemoryActions = false
-    var showsVisitRecall = true
+    var openVisitRecall: ((RouteVisit) -> Void)?
     var rowIdentifier = "timeline-entry"
     let select: () -> Void
     let nameTarget: (PlaceNamingTarget) -> Void
@@ -85,31 +85,14 @@ struct TimelineSegmentRow: View {
                 EntryVoiceMemo(key: key)
             }
             if selected || showMemoryActions {
-                HStack(spacing: 4) {
-                    if let key = entry.editableNoteKey { noteButton(key, compact: true) }
-                    if let key = entry.memoryKey {
-                        if entry.stay != nil { EditEntryVoiceButton(key: key) }
-                        Button { photoActions.pick(key) } label: { Label("照片", systemImage: "photo.badge.plus").frame(minWidth: 44, minHeight: 44) }
-                            .disabled(photoActions.importing)
-                            .accessibilityLabel("添加照片")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        memoryButtons
+                        detailButtons
                     }
-                    if selected {
-                        namingAction(for: entry)
-                        Menu {
-                            if let stay = entry.stay {
-                                Button("只改这次地点") {
-                                    draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
-                                    editVisit = true
-                                }
-                                if !libraryContext.pending(during: entry).isEmpty {
-                                    Button("待选照片") { choosingPending = true }
-                                }
-                            }
-                            if !moves.isEmpty {
-                                Button(showsMoves ? "收起移动片段" : "移动片段") { showsMoves.toggle() }
-                            }
-                        } label: { Label("更多", systemImage: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
-                        .disabled(entry.stay == nil && moves.isEmpty)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) { memoryButtons }
+                        if selected { HStack(spacing: 4) { detailButtons } }
                     }
                 }
                 .font(.subheadline)
@@ -128,8 +111,8 @@ struct TimelineSegmentRow: View {
                         VStack(alignment: .leading) { candidateActions(stay) }
                     }
                     .buttonStyle(.bordered)
-                } else if showsVisitRecall {
-                    VisitMemoryLink(stay: stay, includesFirstVisit: selected)
+                } else {
+                    VisitMemoryLink(stay: stay, includesFirstVisit: selected && openVisitRecall == nil, open: openVisitRecall)
                 }
             }
             if selected && showsMoves {
@@ -166,8 +149,41 @@ struct TimelineSegmentRow: View {
         }
     }
 
-    @ViewBuilder
-    private func candidateActions(_ stay: StayEvent) -> some View {
+    @ViewBuilder private var memoryButtons: some View {
+        if let key = entry.editableNoteKey { noteButton(key, compact: true) }
+        if let key = entry.memoryKey {
+            if entry.stay != nil { EditEntryVoiceButton(key: key) }
+            Button { photoActions.pick(key) } label: {
+                Label("照片", systemImage: "photo.badge.plus").frame(minWidth: 44, minHeight: 44)
+            }
+            .disabled(photoActions.importing)
+            .accessibilityLabel("添加照片")
+        }
+    }
+
+    @ViewBuilder private var detailButtons: some View {
+        if selected {
+            namingAction(for: entry)
+            Menu {
+                if let stay = entry.stay {
+                    Button("只改这次地点") {
+                        draftName = stay.visitName ?? placeResolver.label(near: stay.coordinate, names: placeNames) ?? ""
+                        editVisit = true
+                    }
+                    if !libraryContext.pending(during: entry).isEmpty {
+                        Button("待选照片") { choosingPending = true }
+                    }
+                }
+                if !entry.moves.isEmpty {
+                    Button(showsMoves ? "收起移动片段" : "移动片段") { showsMoves.toggle() }
+                }
+            } label: { Label("更多", systemImage: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
+            .disabled(entry.stay == nil && entry.moves.isEmpty)
+            .accessibilityIdentifier("entry-more-actions")
+        }
+    }
+
+    @ViewBuilder private func candidateActions(_ stay: StayEvent) -> some View {
         Button { save(stay, name: nil) } label: { Text("确认到访").frame(minWidth: 44, minHeight: 44) }
         Button { save(stay, name: nil, ignore: true) } label: { Text("忽略").frame(minWidth: 44, minHeight: 44) }
             .disabled(photoActions.importing)

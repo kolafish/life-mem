@@ -323,7 +323,19 @@ struct RouteChecks {
         precondition(completion?.id == arrivalOnly.id && completion?.departureDate == finish)
         let key = RouteMemoryKey(owner: arrivalOnly.id, start: lateStart)
         try key.update(in: context.container) { memory, writer in
+            _ = try memory.attachment(for: "moving-system-asset", in: writer)
+        }
+        let beforeMove = try ModelContext(context.container).fetch(FetchDescriptor<RecordedVisit>()).first { $0.id == arrivalOnly.id }?.editRevision
+        let destination = RouteMemoryKey(owner: closed!.id, start: start)
+        try destination.update(in: context.container, alsoAffecting: key) { memory, writer in
+            let source = try key.memory(in: writer)
+            try source.attachment(for: "moving-system-asset", in: writer).move(to: memory, in: writer)
+        }
+        let afterMove = try ModelContext(context.container).fetch(FetchDescriptor<RecordedVisit>()).first { $0.id == arrivalOnly.id }?.editRevision
+        precondition(afterMove != nil && beforeMove != afterMove)
+        try key.update(in: context.container) { memory, writer in
             memory.text = "停留笔记"
+            memory.setVoice(audio: Data([1, 2, 3]), duration: 2, transcript: "停留语音")
             _ = try memory.attachment(for: "synthetic-asset", in: writer)
         }
         try RecordedVisit.remove(id: arrivalOnly.id, monitoringSince: start, from: context.container)
@@ -331,9 +343,13 @@ struct RouteChecks {
         let value = key.value
         let notes = try reader.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == value }))
         let photos = try reader.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate { $0.assetID == "synthetic-asset" }))
+        let moved = try destination.existingMemory(in: reader)?.photos?.map(\.assetID)
         let replayed = try callback(3, finish)
         let distinct = try callback(30, .distantFuture)
-        precondition(notes.isEmpty && photos.isEmpty && replayed == nil && distinct != nil)
+        precondition(notes.isEmpty && photos.isEmpty && moved == ["moving-system-asset"] && replayed == nil && distinct != nil)
+        try destination.update(in: context.container) { memory, writer in
+            if let photo = memory.photos?.first(where: { $0.assetID == "moving-system-asset" }) { writer.delete(photo) }
+        }
         let open = try callback(90, .distantFuture)!
         try RecordedVisit.remove(id: open.id, monitoringSince: start, from: context.container)
         let secondEnd = finish.addingTimeInterval(-10)
@@ -807,6 +823,17 @@ struct RouteChecks {
                                                  receivedAt: end, sessionStart: session, in: context)!
         let formerlyMerged = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
             .first { $0.stay != nil }!
+        let beforeCoverage = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.first!
+        let bridgeEnd = start.addingTimeInterval(800)
+        let bridge = try RecordedVisit.receive(arrival: start.addingTimeInterval(660), departure: bridgeEnd, coordinate: site,
+                                               accuracy: 5, receivedAt: bridgeEnd, sessionStart: session, in: context)!
+        let afterCoverage = RouteReview(archive: [], visits: [early, separated, bridge], calendar: .current).days.first!
+        let photoTime = start.addingTimeInterval(730)
+        precondition(beforeCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .pending)
+        precondition(afterCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .record(formerlyMerged.memoryKey!))
+        precondition(beforeCoverage.photoContext.adjacentEdges == afterCoverage.photoContext.adjacentEdges)
+        precondition(beforeCoverage.entries.map(RouteReviewEntry.PhotoMatchingRevision.init) !=
+                     afterCoverage.entries.map(RouteReviewEntry.PhotoMatchingRevision.init))
         let afterCorrection = RouteReview(archive: [route], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
             .first { $0.stay != nil }!
         precondition(formerlyMerged.startedAt == start && formerlyMerged.endedAt == end && afterCorrection.startedAt == currentStart)
@@ -3406,7 +3433,9 @@ struct RouteChecks {
         }
         let workSamples = [changedDestination(journeys[3], .init(latitude: 0, longitude: 0.01957)),
                            changedDestination(journeys[4], .init(latitude: 0, longitude: 0.02043), name: "公司")]
-        let ambiguous = changedDestination(journeys[9], .init(latitude: 0, longitude: 0.02044), name: "今日工位")
+        let ambiguous = [changedDestination(journeys[8], .init(latitude: 0, longitude: 0.02040)),
+                         changedDestination(journeys[9], .init(latitude: 0, longitude: 0.02044), name: "今日工位")]
+        let uncatalogued = [journeys[1], journeys[2]].map { changedDestination($0, newPlace) }
         let neighboringPlaces = RoutePlaceNames(file: directory.appending(path: "neighboring-places.json"))
         try neighboringPlaces.save("家", category: .home, for: home)
         try neighboringPlaces.save("公司", category: .work, for: work)
@@ -3415,13 +3444,16 @@ struct RouteChecks {
         // Both orders keep the real commute together, including fixes on opposite edges of its saved place.
         for restaurants in [[journeys[0], journeys[1]], [journeys[5], journeys[7]]] {
             let nearby = restaurants.map { changedDestination($0, restaurant, name: "隔壁餐厅") }
-            let separated = RouteInsights.routePatterns(in: workSamples + nearby + [ambiguous], calendar: calendar,
+            let separated = RouteInsights.routePatterns(in: workSamples + nearby + ambiguous, calendar: calendar,
                                                         places: placeSnapshot, category: placeSnapshot.category(for:))
             let commute = separated.first { $0.endCategory == .work }
             precondition(separated.count == 2 && commute?.samples.map(\.duration) == workSamples.map(\.duration))
             precondition(commute?.end.longitude == work.longitude)
             precondition(separated.first { $0.endCategory == .dining }?.samples.map(\.duration) == nearby.map(\.duration))
         }
+        let other = RouteInsights.routePatterns(in: uncatalogued, calendar: calendar, places: placeSnapshot,
+                                               category: placeSnapshot.category(for:))
+        precondition(other.count == 1 && other.first?.samples.count == 2 && other.first?.endCategory == nil)
 
         let singleDay = week...week
         let singleDayAnalytics = RouteAnalytics(summary: summary, range: singleDay, calendar: calendar, now: now, category: category)
@@ -3540,6 +3572,10 @@ struct RouteChecks {
         precondition(!journalNames.snapshot.isJournalHome(near: end))
         try journalNames.save("住处", category: .home, for: start)
         precondition(journalNames.snapshot.isJournalHome(near: nearby))
+        precondition(journalNames.snapshot.isJournalHome(near: nearby, visitName: "家"))
+        precondition(journalNames.snapshot.isJournalHome(near: nearby, visitName: "住处"))
+        precondition(!journalNames.snapshot.isJournalHome(near: nearby, visitName: "楼下咖啡馆"))
+        precondition(!journalNames.snapshot.isJournalHome(near: end, visitName: "家"))
 
         let invalidFile = directory.appending(path: "invalid-place-names.json")
         let invalid = Data("incomplete".utf8)
@@ -4931,7 +4967,7 @@ struct RouteChecks {
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
         let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
         let route = insertRoute(context: context, start: start, samples: [
-            (0, 0, .stationary, true), (1200, 0, .stationary, false)
+            (0, 0, .stationary, true), (1200, 0, .stationary, false), (2400, 0, .stationary, false)
         ])
         try context.save()
         let points = route.points.sorted { $0.timestamp < $1.timestamp }
@@ -4971,6 +5007,25 @@ struct RouteChecks {
         try VisitCorrection.save(ownsMedia.stay!, name: nil, ignore: true, removeMedia: true, in: store)
         let updated = try archived.existingMemory(in: ModelContext(store))
         precondition(updated?.voiceDuration == nil && updated?.voiceAudio == nil && updated?.photos?.isEmpty == true)
+
+        let fallback = entries[2]
+        let fallbackKey = fallback.memoryKey!
+        var fallbackStay = fallback.stay!
+        fallbackStay.fullAnchor = MemoryAnchor(start: fallbackStay.startedAt, end: fallbackStay.endedAt,
+                                               kind: .stay, coordinate: StoredCoordinate(coordinate))
+        try fallbackKey.update(in: store) { memory, writer in
+            _ = try memory.attachment(for: nil, in: writer)
+        }
+        var notifiedKeys: Set<String>?
+        let observer = NotificationCenter.default.addObserver(forName: .routeMemoriesChanged, object: nil, queue: nil) { note in
+            let keys = RouteMemoryChange.scope(of: note)?.keys
+            MainActor.assumeIsolated { notifiedKeys = keys }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        precondition(fallbackStay.attachedMemoryValues == nil)
+        try VisitCorrection.save(fallbackStay, name: nil, ignore: true, removeMedia: true, in: store)
+        let afterFallback = try fallbackKey.existingMemory(in: ModelContext(store))
+        precondition(notifiedKeys?.contains(fallbackKey.value) == true && afterFallback?.photos?.isEmpty == true)
     }
 
     @MainActor

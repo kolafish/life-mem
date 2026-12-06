@@ -83,18 +83,21 @@ struct RecordedVisitDestination: View {
 struct VisitMemoryLink: View {
     let stay: StayEvent
     var includesFirstVisit = false
+    var open: ((RouteVisit) -> Void)?
     @Environment(\.visitRecall) private var recall
     @Environment(\.calendar) private var calendar
 
     var body: some View {
         if stay.isCandidate != true, let memory = recall[stay.visitID], memory.previous != nil || includesFirstVisit {
             if let previous = memory.previous {
-                NavigationLink {
-                    RecordedVisitDestination(visit: previous)
-                } label: {
-                    Label(title(for: memory), systemImage: "clock.arrow.circlepath")
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                Group {
+                    if let open {
+                        Button { open(previous) } label: { recallLabel(memory) }
+                    } else {
+                        NavigationLink {
+                            RecordedVisitDestination(visit: previous)
+                        } label: { recallLabel(memory) }
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.footnote)
@@ -106,6 +109,12 @@ struct VisitMemoryLink: View {
                     .accessibilityIdentifier("first-visit-memory")
             }
         }
+    }
+
+    private func recallLabel(_ memory: VisitRecallIndex.Memory) -> some View {
+        Label(title(for: memory), systemImage: "clock.arrow.circlepath")
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
     }
 
     private func title(for memory: VisitRecallIndex.Memory) -> String {

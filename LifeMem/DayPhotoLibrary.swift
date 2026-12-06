@@ -104,6 +104,7 @@ struct DayPhotoAssets {
         var grouped: [RouteMemoryKey: [PHAsset]] = [:]
         var others: [PHAsset] = []
         for asset in assets {
+            try Task.checkCancellation()
             guard let time = asset.creationDate else { continue }
             switch day.placement(forPhotoAt: time, coordinate: asset.location?.coordinate, in: detail) {
             case .record(let key): grouped[key, default: []].append(asset)

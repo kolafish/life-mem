@@ -163,19 +163,20 @@ enum VisitCorrection {
                       in context: ModelContext) throws {
         let label = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = label?.isEmpty == false ? label : nil
+        var affectedKeys = stay.attachedMemoryValues ?? []
         if let id = stay.semanticOwner, let anchor = stay.fullAnchor {
             let route = try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })).first
             let systemVisit = route == nil ? try context.fetch(FetchDescriptor<RecordedVisit>(predicate: #Predicate { $0.id == id })).first : nil
             guard route != nil || systemVisit != nil else { throw Failure.sourceUnavailable }
             if ignore {
-                try releaseMedia(for: RouteMemoryKey(owner: id, start: anchor.start), also: stay.attachedMemoryValues,
-                                  remove: removeMedia, in: context)
+                affectedKeys = try releaseMedia(for: RouteMemoryKey(owner: id, start: anchor.start), linked: stay.attachedMemoryValues,
+                                                remove: removeMedia, in: context)
             }
             try saveDecision(for: stay, owner: route, systemVisit: systemVisit, previous: nil, name: savedName,
                              decision: ignore ? "ignored" : "confirmed", in: context)
             route?.visitRevision = UUID()
             systemVisit?.editRevision = UUID()
-            try RouteMemoryChange.save(context, including: stay.attachedMemoryValues ?? [])
+            try RouteMemoryChange.save(context, including: affectedKeys)
             return
         }
         let route: RecordedRoute
@@ -188,7 +189,8 @@ enum VisitCorrection {
                   try context.fetchCount(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == previous })) == 1
             else { throw Failure.sourceUnavailable }
             if ignore {
-                try releaseMedia(for: RouteMemoryKey(arrival: previous, departure: owner.id), also: stay.attachedMemoryValues, remove: removeMedia, in: context)
+                affectedKeys = try releaseMedia(for: RouteMemoryKey(arrival: previous, departure: owner.id),
+                                                linked: stay.attachedMemoryValues, remove: removeMedia, in: context)
             }
             owner.arrivalDecision = ignore ? "ignored" : "confirmed"
             owner.arrivalName = ignore ? nil : savedName
@@ -200,7 +202,9 @@ enum VisitCorrection {
             else { throw Failure.sourceUnavailable }
             if stay.isInferred == true {
                 if ignore {
-                    try releaseMedia(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: stay.isIntermediatePause ?? (point.choseIntermediatePause == true)), also: stay.attachedMemoryValues, remove: removeMedia, in: context)
+                    let intermediate = stay.isIntermediatePause ?? (point.choseIntermediatePause == true)
+                    affectedKeys = try releaseMedia(for: RouteMemoryKey(owner: owner.id, pauseAt: point.timestamp, intermediate: intermediate),
+                                                    linked: stay.attachedMemoryValues, remove: removeMedia, in: context)
                 }
                 if let intermediate = stay.isIntermediatePause { point.choseIntermediatePause = intermediate }
                 point.pauseVisitDecision = ignore ? "ignored" : "confirmed"
@@ -214,7 +218,7 @@ enum VisitCorrection {
         try saveDecision(for: stay, owner: route, previous: stay.sourceArrivalID, name: savedName,
                          decision: ignore ? "ignored" : "confirmed", in: context)
         route.visitRevision = UUID()
-        try RouteMemoryChange.save(context, including: stay.attachedMemoryValues ?? [])
+        try RouteMemoryChange.save(context, including: affectedKeys)
     }
 
     static func saveDecision(for stay: StayEvent, owner: RecordedRoute?, systemVisit: RecordedVisit? = nil, previous: UUID?, name: String?,
@@ -245,7 +249,7 @@ enum VisitCorrection {
         record.customName = name
     }
 
-    private static func releaseMedia(for key: RouteMemoryKey, also linked: [String]?, remove: Bool, in context: ModelContext) throws {
+    private static func releaseMedia(for key: RouteMemoryKey, linked: [String]?, remove: Bool, in context: ModelContext) throws -> [String] {
         // A fallback key can be rebound to another visit when the timeline is refined.
         let values = linked ?? [key.value]
         let photos = try context.fetch(FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
@@ -257,6 +261,7 @@ enum VisitCorrection {
         guard remove || (photos.isEmpty && recordings.isEmpty) else { throw Failure.hasAttachedMedia }
         for photo in photos { context.delete(photo) }
         for recording in recordings { recording.setVoice(audio: nil, duration: nil, transcript: nil) }
+        return values
     }
 }
 
@@ -511,7 +516,10 @@ final class MemoryPhoto {
         replacement.hidden = false
         hidden = true
         writer.delete(self)
-        if !origin.isAnnotated { origin.owner?.visitRevision = UUID() }
+        if !origin.isAnnotated {
+            origin.owner?.visitRevision = UUID()
+            origin.systemVisit?.editRevision = UUID()
+        }
     }
 
     func retainLocation(_ coordinate: CLLocationCoordinate2D?) {

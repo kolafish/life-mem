@@ -35,7 +35,9 @@ struct RouteDayReviewView: View {
     @State private var showsPending = false
     @State private var photoRequest: PhotoMapRequest?
     @State private var expandedMap = false
-    @State private var mapCardHeight: (entry: RouteReviewEntry.ID, height: CGFloat)?
+    @State private var mapCardHeight: CGFloat?
+    @State private var recallAfterMap: RouteVisit?
+    @State private var recalledVisit: RouteVisit?
     @State private var selection: Selection
     @State private var namingTarget: PlaceNamingTarget?
     @State private var mapNamingTarget: PlaceNamingTarget?
@@ -128,6 +130,8 @@ struct RouteDayReviewView: View {
                 playback.error = nil
                 photoRequest = nil
                 mapCardHeight = nil
+                recalledVisit = recallAfterMap
+                recallAfterMap = nil
             }) {
                 NavigationStack {
                     GeometryReader { area in
@@ -139,13 +143,12 @@ struct RouteDayReviewView: View {
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             if let selected {
                                 let maxHeight = area.size.height * 0.44
-                                let measuredHeight = mapCardHeight.flatMap { $0.entry == selected.id ? $0.height : nil }
-                                let cardHeight = min(measuredHeight ?? 96, maxHeight)
+                                let cardHeight = min(mapCardHeight ?? 96, maxHeight)
                                 ScrollView {
                                     mapCard(selected)
                                         .id(selected.id)
                                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                                            mapCardHeight = (selected.id, $0)
+                                            if selection.id == selected.id { mapCardHeight = $0 }
                                         }
                                 }
                                 .accessibilityIdentifier("map-entry-card")
@@ -160,7 +163,7 @@ struct RouteDayReviewView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("返回时间线") { expandedMap = false }
+                            Button("返回时间线") { dismissMap() }
                         }
                         ToolbarItem(placement: .primaryAction) {
                             Button("显示全天") { photoRequest = nil; selection.focus(nil) }
@@ -208,14 +211,22 @@ struct RouteDayReviewView: View {
         .background(RouteStyle.page)
         .toolbar {
             if currentReview != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    let containsRecords = !day.entries.isEmpty || day.gaps.contains(where: \.isSaved)
-                    JournalLink(day: containsRecords ? day : nil, date: date)
-                }
+                ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date) }
             }
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(
+            get: { recalledVisit != nil }, set: { if !$0 { recalledVisit = nil } }
+        )) {
+            if let recalledVisit { RecordedVisitDestination(visit: recalledVisit) }
+        }
+        .onChange(of: day.entries.map(\.id)) {
+            if selection.id != nil && !day.entries.contains(where: { $0.id == selection.id }) {
+                photoRequest = nil
+                selection.focus(nil)
+            }
+        }
         .modifier(ItineraryPlaceNames(day: day, enabled: allowsAutomaticLookup && namingTarget == nil && mapNamingTarget == nil))
         .sheet(item: $namingTarget) { namingEditor($0) }
     }
@@ -270,7 +281,10 @@ struct RouteDayReviewView: View {
     }
 
     private func mapCard(_ entry: RouteReviewEntry) -> some View {
-        TimelineSegmentRow(day: day, entry: entry, selected: true, showMemoryActions: true, showsVisitRecall: false) {
+        TimelineSegmentRow(day: day, entry: entry, selected: true, showMemoryActions: true, openVisitRecall: { visit in
+            recallAfterMap = visit
+            dismissMap()
+        }) {
             photoRequest = nil
             selection.focus(entry.id)
         } nameTarget: { mapNamingTarget = $0 }
@@ -278,4 +292,9 @@ struct RouteDayReviewView: View {
         .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
     }
 
+    private func dismissMap() {
+        playback.stop()
+        playback.error = nil
+        expandedMap = false
+    }
 }

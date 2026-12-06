@@ -124,7 +124,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     private var recognition: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
     private var timeout: Task<Void, Never>?
-    private var url: URL?
+    private var transcriptionFile: URL?
 
     // Clear abandoned drafts from a previous process before creating a new recording.
     private static let directory: URL = {
@@ -147,12 +147,9 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     }
 
     private func temporaryFile() throws -> URL {
-        if let url { return url }
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
-        let file = Self.directory.appending(path: UUID().uuidString + ".m4a")
-        url = file
-        return file
+        return Self.directory.appending(path: UUID().uuidString + ".m4a")
     }
 
     func start() async {
@@ -163,11 +160,14 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         message = nil
         requestingMic = true
         let allowed = await AVAudioApplication.requestRecordPermission()
-        guard !Task.isCancelled, token == generation else { return }
+        guard token == generation else { return }
         requestingMic = false
+        guard !Task.isCancelled else { return }
         guard allowed else { message = "请在系统设置中允许 Life Mem 使用麦克风，然后重试。"; return }
+        var draftFile: URL?
         do {
             let file = try temporaryFile()
+            draftFile = file
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .default)
             try session.setActive(true)
@@ -182,6 +182,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
             recording = true
         } catch {
             self.recorder = nil
+            if let draftFile { try? FileManager.default.removeItem(at: draftFile) }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             message = "录音未能开始，请检查麦克风和可用空间后重试。"
         }
@@ -191,14 +192,15 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         guard let recorder else { return }
         self.recorder = nil
         recorder.stop()
+        let file = recorder.url
+        defer { try? FileManager.default.removeItem(at: file) }
         recording = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if interrupted, audio != nil {
-            message = "录音已中断，已保留此前的原声和文字。"
+        if interrupted {
+            message = audio == nil ? "录音已中断，请重新录制。" : "录音已中断，已保留此前的原声和文字。"
             return
         }
         do {
-            let file = recorder.url
             let data = try Data(contentsOf: file)
             let seconds = try AVAudioPlayer(data: data).duration
             guard seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
@@ -241,6 +243,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
                 }
                 do {
                     let file = try self.temporaryFile()
+                    self.transcriptionFile = file
                     try audio.write(to: file, options: [.atomic, .completeFileProtection])
                     let request = SFSpeechURLRecognitionRequest(url: file)
                     request.requiresOnDeviceRecognition = true
@@ -278,6 +281,10 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         recognition?.cancel()
         recognition = nil
         recognizer = nil
+        if let transcriptionFile {
+            try? FileManager.default.removeItem(at: transcriptionFile)
+            self.transcriptionFile = nil
+        }
         transcribing = false
     }
 
@@ -289,7 +296,6 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
 
     func close() {
         interrupt()
-        if let url { try? FileManager.default.removeItem(at: url); self.url = nil }
     }
 }
 

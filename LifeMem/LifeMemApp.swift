@@ -496,6 +496,28 @@ enum ReviewTestFixture {
             }
             return
         }
+        if scenario == "overnight-place-photo" {
+            let calendar = Calendar.current
+            let midnight = calendar.startOfDay(for: .now)
+            let start = midnight.addingTimeInterval(-900)
+            let end = midnight.addingTimeInterval(2_700)
+            let site = CLLocationCoordinate2D(latitude: 0, longitude: 0.1)
+            try names.save("测试过夜地点", category: .leisure, for: site)
+            let visit = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site, accuracy: 8,
+                                                  receivedAt: end, sessionStart: start, recordingSessionStart: start, in: context)
+            let review = RouteReview(archive: [], visits: [visit].compactMap { $0 }, calendar: calendar)
+            if let key = review.days.first(where: { $0.date < midnight })?.entries.first?.memoryKey {
+                try key.update(in: context.container) { memory, writer in
+                    let photo = try memory.attachment(for: nil, in: writer)
+                    photo.taken = midnight.addingTimeInterval(600)
+                    photo.thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 54, height: 54)).jpegData(withCompressionQuality: 0.8) { frame in
+                        UIColor.systemTeal.setFill()
+                        frame.fill(CGRect(x: 0, y: 0, width: 54, height: 54))
+                    }
+                }
+            }
+            return
+        }
         if scenario == "open-system-visit" {
             let arrival = Date.now.addingTimeInterval(-1800)
             let site = CLLocationCoordinate2D(latitude: 0, longitude: 0.01)
@@ -585,9 +607,9 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "auto-history-gap" || scenario == "auto-history-gap-only" {
+        if ["auto-history-gap", "auto-history-gap-only", "auto-history-unsaved-gap-only"].contains(scenario) {
             let calendar = Calendar.current
-            let gapOnly = scenario == "auto-history-gap-only"
+            let gapOnly = scenario != "auto-history-gap"
             let today = calendar.startOfDay(for: .now)
             let day = calendar.date(byAdding: .day, value: gapOnly ? -3 : -1, to: today)!
             let lastDay = gapOnly ? calendar.date(byAdding: .day, value: -1, to: today)! : day
@@ -612,7 +634,7 @@ enum ReviewTestFixture {
                 previous = route
             }
             try context.save()
-            if gapOnly {
+            if scenario == "auto-history-gap-only" {
                 let middle = calendar.date(byAdding: .day, value: -2, to: today)!
                 let review = RouteReview(archive: shards, visits: [], calendar: calendar)
                 if let gap = review.days.first(where: { $0.date == middle })?.gaps.first {
@@ -744,7 +766,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "journal-home-alias", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -761,7 +783,9 @@ enum ReviewTestFixture {
         }
         for daysAgo in 0...1 {
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
-            let start = day.addingTimeInterval(Double(8 * 3_600 + daysAgo * 3_600))
+            let start = scenario == "journal-home-alias" && daysAgo == 0
+                ? calendar.dateInterval(of: .day, for: day)!.end.addingTimeInterval(-2_400)
+                : day.addingTimeInterval(Double(8 * 3_600 + daysAgo * 3_600))
             let route = RecordedRoute(startedAt: start)
             route.isFinished = true
             context.insert(route)
@@ -808,6 +832,15 @@ enum ReviewTestFixture {
                            for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
         }
         try context.save()
+        if scenario == "journal-home-alias" {
+            let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
+            let stays = RouteReview(routes: routes, calendar: calendar).days.first { $0.date == today }?.entries.compactMap(\.stay) ?? []
+            if let first = stays.first, let last = stays.last {
+                (context.model(for: first.visitID) as? RoutePoint)?.visitName = "楼下咖啡馆"
+                (context.model(for: last.visitID) as? RoutePoint)?.visitName = "家"
+                try context.save()
+            }
+        }
         if scenario == "place-visit-previews" {
             let routes = try context.fetch(FetchDescriptor<RecordedRoute>())
             let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 54, height: 54)).jpegData(withCompressionQuality: 0.8) { frame in

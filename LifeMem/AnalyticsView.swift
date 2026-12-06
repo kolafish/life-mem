@@ -172,7 +172,7 @@ struct AnalyticsView: View {
                     RecordedVisitDestination(visit: visit)
                 } label: {
                     Text(visit.startedAt.formatted(.dateTime.month().day().weekday(.wide)))
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
             }
