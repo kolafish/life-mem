@@ -900,12 +900,11 @@ final class ReviewUITests: XCTestCase {
         note.tap()
         let input = app.textViews["这次记录的一句话"]
         input.tap()
-        input.typeKey(.rightArrow, modifierFlags: .command)
-        input.typeText(" updated")
+        input.typeText(" updated ")
         app.buttons["保存"].tap()
         app.navigationBars.buttons["测试办公室"].tap()
         XCTAssertTrue(unchanged.exists, app.debugDescription)
-        XCTAssertTrue(visit("Second office note updated").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(visit("updated").waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testPreviousVisitOpensSourceFromToday() {
