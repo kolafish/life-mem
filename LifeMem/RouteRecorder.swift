@@ -41,6 +41,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private let motionManager: CMMotionActivityManager
     private let liveLocations: LiveLocations
     private var recordingStartedAt: Date?
+    private var manualClock = ManualRecordingClock()
     private var lastPoint: (location: CLLocation, mode: TravelMode)?
     private var relocation = RelocationCheck()
     private var lastTrustedFix: CLLocation?
@@ -229,6 +230,37 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         } catch { automaticFailure() }
     }
 
+    private enum ClockStorageKey {
+        static let routeID = "manualRecordingClockRouteID"
+        static let accumulated = "manualRecordingClockAccumulated"
+        static let runStart = "manualRecordingClockRunStart"
+    }
+
+    func elapsedRecordingDuration(at now: Date) -> TimeInterval {
+        guard activeRoute != nil else { return 0 }
+        return manualClock.elapsed(at: now)
+    }
+
+    private func persistManualClock() {
+        guard let route = activeRoute else {
+            clearManualClockStorage()
+            return
+        }
+        preferences.set(route.id.uuidString, forKey: ClockStorageKey.routeID)
+        preferences.set(manualClock.accumulated, forKey: ClockStorageKey.accumulated)
+        if let start = manualClock.activeRunStart {
+            preferences.set(start, forKey: ClockStorageKey.runStart)
+        } else {
+            preferences.removeObject(forKey: ClockStorageKey.runStart)
+        }
+    }
+
+    private func clearManualClockStorage() {
+        preferences.removeObject(forKey: ClockStorageKey.routeID)
+        preferences.removeObject(forKey: ClockStorageKey.accumulated)
+        preferences.removeObject(forKey: ClockStorageKey.runStart)
+    }
+
     func start() {
         guard !automaticEnabled, !isDeletingRoute, state == .idle || state == .paused else { return }
         switch locationManager.authorizationStatus {
@@ -260,6 +292,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         do {
             try context.save()
             activeRoute = nil
+            manualClock.reset()
+            clearManualClockStorage()
             recoveredUnfinishedRoute = false
             state = .idle
         } catch {
@@ -299,6 +333,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
         if wasActive {
             activeRoute = nil
+            manualClock.reset()
+            clearManualClockStorage()
             recoveredUnfinishedRoute = false
             state = .idle
             recoverUnfinishedRoute()
@@ -407,9 +443,23 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             if automaticEnabled && saved?.isAutomatic == true { return }
             if saved != nil && automaticEnabled { cancelAutomaticStream() }
             activeRoute = saved
-            if activeRoute != nil {
+            if let saved {
+                let storedID = preferences.string(forKey: ClockStorageKey.routeID).flatMap(UUID.init(uuidString:))
+                let storedAccumulated = preferences.double(forKey: ClockStorageKey.accumulated)
+                let storedRunStart = preferences.object(forKey: ClockStorageKey.runStart) as? Date
+                manualClock = ManualRecordingClock.recover(
+                    routeID: saved.id,
+                    storedRouteID: storedID,
+                    storedAccumulated: storedAccumulated,
+                    storedRunStart: storedRunStart,
+                    points: saved.points.map(\.locationPoint)
+                )
+                persistManualClock()
                 state = .paused
                 recoveredUnfinishedRoute = true
+            } else {
+                manualClock.reset()
+                clearManualClockStorage()
             }
         } catch {
             notice = "暂时无法读取未完成的路线。"
@@ -423,6 +473,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             do {
                 try context.save()
                 activeRoute = route
+                manualClock.reset()
             } catch {
                 context.rollback()
                 state = .idle
@@ -440,9 +491,12 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 return
             }
         }
+        let now = Date.now
         recoveredUnfinishedRoute = false
         state = .recording
-        recordingStartedAt = .now
+        recordingStartedAt = now
+        manualClock.begin(at: now)
+        persistManualClock()
         recordingID = UUID()
         lastPoint = nil
         relocation = RelocationCheck()
@@ -469,6 +523,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func stopUpdates() {
+        manualClock.pause(at: .now)
+        persistManualClock()
         recordingStartedAt = nil
         recordingID = UUID()
         locationManager.stopUpdatingLocation()

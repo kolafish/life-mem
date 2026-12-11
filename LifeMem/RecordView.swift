@@ -266,8 +266,7 @@ struct RecordView: View {
     private func liveStatusPill(visibleDay: RouteReviewDay) -> some View {
         if recorder.state == .recording {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
-                let start = recorder.activeRoute?.startedAt ?? tick.date
-                let elapsed = max(0, Int(tick.date.timeIntervalSince(start)))
+                let elapsed = max(0, Int(recorder.elapsedRecordingDuration(at: tick.date)))
                 let clock = String(format: "%02d:%02d:%02d", elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60)
                 HStack(spacing: 7) {
                     Circle()
