@@ -36,8 +36,23 @@ struct PlacesView: View {
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
+    private struct PlaceDestination: Hashable {
+        let place: RoutePlace
+        let suggestedCategory: PlaceCategory?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.place.id == rhs.place.id && lhs.suggestedCategory == rhs.suggestedCategory
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(place.id)
+            hasher.combine(suggestedCategory)
+        }
+    }
+
     @State private var placeSearch = ""
     @State private var selectedCategory: PlaceCategory?
+    @State private var selectedDestination: PlaceDestination?
     @State private var namingTarget: PlaceNamingTarget?
     @State private var ranking = RouteAnalytics.PlaceRanking.visits
     @State private var showsOverview = false
@@ -52,6 +67,10 @@ struct PlacesView: View {
         } else {
             let suggestions = PlaceSuggestions.candidates(in: review.places, calendar: calendar, category: placeNames.category(for:))
             let query = placeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let activeCategories = PlaceCategory.allCases.filter { category in
+                review.places.contains { (placeNames.category(for: $0.coordinate) ?? .other) == category }
+            }
+            let effectiveCategory = selectedCategory.flatMap { activeCategories.contains($0) ? $0 : nil }
             let totals = Dictionary(uniqueKeysWithValues: review.places.map { place in
                 (place.id, place.visits.reduce(0) { $0 + ($1.observedSpans?.reduce(0) { $0 + $1.duration } ?? $1.endedAt.timeIntervalSince($1.startedAt)) })
             })
@@ -60,9 +79,9 @@ struct PlacesView: View {
                 let lhs = totals[$0.id, default: 0], rhs = totals[$1.id, default: 0]
                 return lhs != rhs ? lhs > rhs : $0.mostRecentVisit.startedAt > $1.mostRecentVisit.startedAt
             }.filter { place in
-                if let selectedCategory {
+                if let effectiveCategory {
                     let placeCategory = placeNames.category(for: place.coordinate) ?? .other
-                    if placeCategory != selectedCategory { return false }
+                    if placeCategory != effectiveCategory { return false }
                 }
                 if query.isEmpty { return true }
                 let labels: [String?] = place.visitName.map { [$0] } ?? [
@@ -73,145 +92,170 @@ struct PlacesView: View {
                 return labels.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
             }
             let aliases = placeNames.snapshot.uncategorizedPlaces.filter { point in
-                selectedCategory == nil && (query.isEmpty || placeNames.name(for: point.coordinate)?.localizedStandardContains(query) == true)
+                effectiveCategory == nil && (query.isEmpty || placeNames.name(for: point.coordinate)?.localizedStandardContains(query) == true)
             }
             let maxVisits = max(1, matches.map(\.visits.count).max() ?? 1)
             let maxDuration = max(1.0, matches.map { totals[$0.id, default: 0] }.max() ?? 1.0)
-            let activeCategories = PlaceCategory.allCases.filter { category in
-                review.places.contains { (placeNames.category(for: $0.coordinate) ?? .other) == category }
-            }
+            let rowInsets = EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin)
 
             List {
-                Group {
-                    overview(matches, suggestions: suggestions, interactive: false)
-                        .frame(height: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: RouteStyle.cardRadius, style: .continuous))
-                        .overlay(alignment: .topLeading) {
-                            Text("\(review.places.count) 个地点")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(DesignSystem.Colors.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .floatingShadow()
-                                .padding(10)
-                                .allowsHitTesting(false)
-                        }
-                        .overlay(alignment: .topTrailing) {
-                            MapOverlayButton(title: "展开地点地图", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
-                                showsOverview = true
-                            }
-                        }
-                        .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
-
-                    if !activeCategories.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                PillButton(title: "全部", style: .selectable(isSelected: selectedCategory == nil)) {
-                                    selectedCategory = nil
-                                }
-                                ForEach(activeCategories) { category in
-                                    PillButton(
-                                        title: category.title,
-                                        symbol: category.symbol,
-                                        symbolColor: category.mapColor,
-                                        style: .selectable(isSelected: selectedCategory == category)
-                                    ) {
-                                        selectedCategory = selectedCategory == category ? nil : category
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, RouteStyle.pageMargin)
-                        }
-                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                overview(matches, suggestions: suggestions, interactive: false)
+                    .frame(height: 240)
+                    .clipShape(RoundedRectangle(cornerRadius: RouteStyle.cardRadius, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        let countLabel = matches.count == review.places.count
+                            ? "\(review.places.count) 个地点"
+                            : "\(matches.count) / \(review.places.count) 个地点"
+                        Text(countLabel)
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .floatingShadow()
+                            .padding(10)
+                            .allowsHitTesting(false)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        MapOverlayButton(title: "展开地点地图", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
+                            showsOverview = true
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
 
-                    if matches.isEmpty && aliases.isEmpty && (!query.isEmpty || selectedCategory != nil) {
+                if !activeCategories.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            PillButton(title: "全部", style: .selectable(isSelected: effectiveCategory == nil)) {
+                                selectedCategory = nil
+                            }
+                            ForEach(activeCategories) { category in
+                                PillButton(
+                                    title: category.title,
+                                    symbol: category.symbol,
+                                    symbolColor: category.mapColor,
+                                    style: .selectable(isSelected: effectiveCategory == category)
+                                ) {
+                                    selectedCategory = effectiveCategory == category ? nil : category
+                                }
+                            }
+                        }
+                        .padding(.horizontal, RouteStyle.pageMargin)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                }
+
+                if matches.isEmpty && aliases.isEmpty && (!query.isEmpty || effectiveCategory != nil) {
+                    Group {
                         if !query.isEmpty {
                             ContentUnavailableView.search(text: query)
                         } else {
                             ContentUnavailableView("该分类下暂无地点", systemImage: "mappin.slash")
                         }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(rowInsets)
+                }
 
-                    if !aliases.isEmpty {
-                        Section {
-                            ForEach(aliases, id: \.self) { point in
-                                if let name = placeNames.name(for: point.coordinate) {
-                                    let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
-                                    let hint = placeResolver.cached(near: point.coordinate)?.displayName
-                                    Button {
-                                        namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate,
-                                                                       suggestedCategory: PlaceCategory.suggestion(for: name))
-                                    } label: {
-                                        ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
-                                            .surfaceCard(padding: 14)
-                                    }
-                                    .buttonStyle(TactilePressButtonStyle())
-                                    .accessibilityElement(children: .combine)
-                                }
-                            }
-                        } header: {
-                            sectionHeader("已命名地点待分类")
-                        }
-                    }
-
-                    if query.isEmpty, selectedCategory == nil, !suggestions.isEmpty {
-                        Section {
-                            ForEach(suggestions) { item in
-                                NavigationLink {
-                                    RoutePlaceReviewView(place: item.place, days: review.days, suggestedCategory: item.category)
+                if !aliases.isEmpty {
+                    Section {
+                        ForEach(aliases, id: \.self) { point in
+                            if let name = placeNames.name(for: point.coordinate) {
+                                let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
+                                let hint = placeResolver.cached(near: point.coordinate)?.displayName
+                                Button {
+                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate,
+                                                                   suggestedCategory: PlaceCategory.suggestion(for: name))
                                 } label: {
-                                    suggestionBanner(item)
+                                    ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
+                                        .surfaceCard(padding: 14)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
+                                .buttonStyle(TactilePressButtonStyle())
+                                .accessibilityElement(children: .combine)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(rowInsets)
                             }
-                        } header: {
-                            sectionHeader("常用地点建议")
                         }
-                    }
-
-                    if !matches.isEmpty {
-                        Section {
-                            if matches.count > 1 {
-                                Picker("地点排序", selection: $ranking) {
-                                    ForEach(RouteAnalytics.PlaceRanking.allCases) { Text($0.rawValue).tag($0) }
-                                }
-                                .pickerStyle(.segmented)
-                                .padding(.bottom, 4)
-                            }
-                            ForEach(matches) { place in
-                                let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
-                                let category = placeNames.category(for: place.coordinate)
-                                let total = totals[place.id, default: 0]
-                                let ratio = ranking == .visits
-                                    ? Double(place.visits.count) / Double(maxVisits)
-                                    : total / maxDuration
-                                NavigationLink {
-                                    RoutePlaceReviewView(place: place, days: review.days)
-                                } label: {
-                                    placeRankRow(place: place, name: name, category: category, total: total, ratio: ratio)
-                                }
-                                .buttonStyle(.plain)
-                                .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
-                            }
-                        } header: {
-                            sectionHeader("常去地点")
-                        }
+                    } header: {
+                        sectionHeader("已命名地点待分类")
                     }
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
+
+                if query.isEmpty, effectiveCategory == nil, !suggestions.isEmpty {
+                    Section {
+                        ForEach(suggestions) { item in
+                            Button {
+                                selectedDestination = PlaceDestination(place: item.place, suggestedCategory: item.category)
+                            } label: {
+                                suggestionBanner(item)
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(rowInsets)
+                        }
+                    } header: {
+                        sectionHeader("常用地点建议")
+                    }
+                }
+
+                if !matches.isEmpty {
+                    Section {
+                        if matches.count > 1 {
+                            Picker("地点排序", selection: $ranking) {
+                                ForEach(RouteAnalytics.PlaceRanking.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.bottom, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(rowInsets)
+                        }
+                        ForEach(matches) { place in
+                            let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
+                            let category = placeNames.category(for: place.coordinate)
+                            let total = totals[place.id, default: 0]
+                            let ratio = ranking == .visits
+                                ? Double(place.visits.count) / Double(maxVisits)
+                                : total / maxDuration
+                            Button {
+                                selectedDestination = PlaceDestination(place: place, suggestedCategory: nil)
+                            } label: {
+                                placeRankRow(place: place, name: name, category: category, total: total, ratio: ratio)
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(rowInsets)
+                        }
+                    } header: {
+                        sectionHeader("常去地点")
+                    }
+                }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RouteStyle.page)
+            .onChange(of: activeCategories) { _, categories in
+                if let selectedCategory, !categories.contains(selectedCategory) {
+                    self.selectedCategory = nil
+                }
+            }
             .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
             .sheet(item: $namingTarget) { target in
                 PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
                                 category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory)
+            }
+            .navigationDestination(item: $selectedDestination) { destination in
+                RoutePlaceReviewView(place: destination.place, days: review.days, suggestedCategory: destination.suggestedCategory)
             }
             .navigationDestination(isPresented: $showsOverview) {
                 overview(matches, suggestions: suggestions, interactive: true)
@@ -257,9 +301,7 @@ struct PlacesView: View {
         .padding(14)
         .background(
             LinearGradient(
-                colors: colorScheme == .dark
-                    ? [DesignSystem.Colors.brandSoft, DesignSystem.Colors.surface]
-                    : [DesignSystem.Colors.brandSoft, DesignSystem.Colors.surface],
+                colors: [DesignSystem.Colors.brandSoft, DesignSystem.Colors.surface],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
@@ -311,7 +353,7 @@ struct PlacesView: View {
                 .frame(height: 6)
                 .accessibilityHidden(true)
 
-                Text("共 \(duration) · 上次 \(lastLabel)")
+                Text(ranking == .visits ? "共 \(duration) · 上次 \(lastLabel)" : "\(place.visits.count) 次到访 · 上次 \(lastLabel)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
             }
@@ -323,7 +365,10 @@ struct PlacesView: View {
     private func relativeVisitLabel(_ date: Date) -> String {
         if calendar.isDateInToday(date) { return "今天" }
         if calendar.isDateInYesterday(date) { return "昨天" }
-        return date.formatted(.dateTime.month().day())
+        if calendar.isDate(date, equalTo: .now, toGranularity: .year) {
+            return date.formatted(.dateTime.month().day())
+        }
+        return date.formatted(.dateTime.year().month().day())
     }
 
     private func overview(_ matches: [RoutePlace], suggestions: [PlaceSuggestion], interactive: Bool) -> some View {
@@ -360,7 +405,7 @@ struct PlacesView: View {
                                 .contentShape(Circle())
                         }
                     }
-                    .accessibilityLabel(title)
+                    .accessibilityLabel(suggestion.map { "\(title)，建议设为\($0.category.title)" } ?? title)
                     .accessibilityIdentifier("overview-place")
                 }
             }

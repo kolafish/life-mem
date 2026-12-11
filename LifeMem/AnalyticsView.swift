@@ -282,7 +282,12 @@ struct AnalyticsView: View {
         let showChange = !previous.isEmpty && !comparable.isEmpty
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                                                    : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-        let stackedBars = dailyStackedBars(days: days, range: range)
+        let spanDays = max(1, (calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day ?? 0) + 1)
+        let stackedBars = spanDays <= 62 ? dailyStackedBars(days: days, range: range) : []
+        let crossMonth = !calendar.isDate(range.lowerBound, equalTo: range.upperBound, toGranularity: .month)
+        let maxDayKm = Dictionary(grouping: stackedBars, by: \.date).values
+            .map { $0.reduce(0.0) { $0 + $1.kilometers } }
+            .max() ?? 0
         return analyticsCard("里程与移动时长") {
             layout {
                 periodMetric("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }),
@@ -293,6 +298,10 @@ struct AnalyticsView: View {
                              previous: previous.reduce(0) { $0 + $1.movingDuration }, showChange: showChange)
             }
             if !stackedBars.isEmpty {
+                let strideDays = period == .week ? 1 : max(1, (spanDays + 5) / 6)
+                let xFormat: Date.FormatStyle = period == .week
+                    ? .dateTime.weekday(.narrow)
+                    : (crossMonth ? .dateTime.month().day() : .dateTime.day())
                 Chart(stackedBars) { item in
                     BarMark(
                         x: .value("日期", item.date, unit: .day),
@@ -308,9 +317,8 @@ struct AnalyticsView: View {
                     TravelMode.unknown.recordedTitle: DesignSystem.Colors.unknown
                 ])
                 .chartXAxis {
-                    let uniqueDays = Set(stackedBars.map(\.date)).count
-                    AxisMarks(values: .stride(by: .day, count: period == .week ? 1 : max(1, uniqueDays / 6))) { _ in
-                        AxisValueLabel(format: period == .week ? .dateTime.weekday(.narrow) : .dateTime.day())
+                    AxisMarks(values: .stride(by: .day, count: strideDays)) { _ in
+                        AxisValueLabel(format: xFormat)
                     }
                 }
                 .chartYAxis {
@@ -318,7 +326,8 @@ struct AnalyticsView: View {
                         AxisGridLine()
                         AxisValueLabel {
                             if let km = value.as(Double.self) {
-                                Text("\(km.formatted(.number.precision(.fractionLength(0)))) km")
+                                let formatted = km.formatted(.number.precision(.fractionLength(maxDayKm < 2 ? 1 : 0)))
+                                Text("\(formatted) km")
                                     .font(.caption2.monospacedDigit())
                             }
                         }
@@ -389,8 +398,10 @@ struct AnalyticsView: View {
 
             layout {
                 if total > 0 {
+                    let hasHome = names.snapshot.hasCategory(.home)
                     let homeSeconds = slices.first { $0.id == "home" }?.seconds ?? 0
                     let awayShare = max(0, (total - homeSeconds) / total)
+                    let totalParts = routeDurationParts(total)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("时间都去哪了")
                             .font(.subheadline.weight(.semibold))
@@ -410,13 +421,16 @@ struct AnalyticsView: View {
                             .accessibilityHidden(true)
 
                             VStack(spacing: 1) {
-                                Text(awayShare.formatted(.percent.precision(.fractionLength(0))))
+                                Text(hasHome ? awayShare.formatted(.percent.precision(.fractionLength(0))) : "\(totalParts.value)\(totalParts.unit)")
                                     .font(DesignSystem.Typography.numeric(.headline, weight: .bold))
                                     .foregroundStyle(DesignSystem.Colors.ink)
-                                Text("不在家")
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                Text(hasHome ? "不在家" : "已记录")
                                     .font(.caption2)
                                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
                             }
+                            .accessibilityElement(children: .combine)
                         }
 
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
@@ -425,16 +439,18 @@ struct AnalyticsView: View {
                                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                                         .fill(slice.color)
                                         .frame(width: 8, height: 8)
+                                        .accessibilityHidden(true)
                                     Text("\(slice.title) \((slice.seconds / total).formatted(.percent.precision(.fractionLength(0))))")
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(DesignSystem.Colors.inkSecondary)
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
                                 }
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .surfaceCard(padding: 14)
-                    .frame(maxWidth: .infinity)
                 }
 
                 if hasRoutine {
@@ -442,8 +458,7 @@ struct AnalyticsView: View {
                         Text("离家与回家")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                        if !departures.isEmpty {
-                            let avg = departures.reduce(0, +) / Double(departures.count)
+                        if let avg = circularMeanHour(departures) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("平均出门")
                                     .font(.caption2)
@@ -452,9 +467,9 @@ struct AnalyticsView: View {
                                     .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
                                     .foregroundStyle(DesignSystem.Colors.ink)
                             }
+                            .accessibilityElement(children: .combine)
                         }
-                        if !returns.isEmpty {
-                            let avg = returns.reduce(0, +) / Double(returns.count)
+                        if let avg = circularMeanHour(returns) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("平均到家")
                                     .font(.caption2)
@@ -463,12 +478,14 @@ struct AnalyticsView: View {
                                     .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
                                     .foregroundStyle(DesignSystem.Colors.ink)
                             }
+                            .accessibilityElement(children: .combine)
                         }
                     }
-                    .surfaceCard(padding: 14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .surfaceCard(padding: 14)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -496,10 +513,27 @@ struct AnalyticsView: View {
         ].filter { $0.seconds > 0 }
     }
 
+    private func circularMeanHour(_ hours: [Double]) -> Double? {
+        guard !hours.isEmpty else { return nil }
+        var sumCos = 0.0
+        var sumSin = 0.0
+        for hour in hours {
+            let radians = (hour / 24.0) * 2.0 * .pi
+            sumCos += cos(radians)
+            sumSin += sin(radians)
+        }
+        guard hypot(sumCos, sumSin) > 1e-6 else {
+            return hours.reduce(0, +) / Double(hours.count)
+        }
+        let angle = atan2(sumSin, sumCos)
+        let normalized = (angle >= 0 ? angle : angle + 2.0 * .pi) / (2.0 * .pi) * 24.0
+        return normalized
+    }
+
     private func formattedClockHour(_ hours: Double) -> String {
-        let clamped = max(0, min(23.99, hours))
-        let totalMinutes = Int((clamped * 60).rounded())
-        return String(format: "%02d:%02d", (totalMinutes / 60) % 24, totalMinutes % 60)
+        let normalized = ((hours.truncatingRemainder(dividingBy: 24)) + 24).truncatingRemainder(dividingBy: 24)
+        let totalMinutes = Int((normalized * 60).rounded()) % (24 * 60)
+        return String(format: "%02d:%02d", totalMinutes / 60, totalMinutes % 60)
     }
 
     private func departureHourCounts(in days: [RouteReviewDay]) -> [Int] {
@@ -549,8 +583,10 @@ struct AnalyticsView: View {
                         if label != "23" { Spacer(minLength: 0) }
                     }
                 }
+                .accessibilityHidden(true)
             }
             .surfaceCard(padding: 14)
+            .accessibilityElement(children: .combine)
         }
     }
 
