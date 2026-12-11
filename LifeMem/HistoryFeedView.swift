@@ -39,12 +39,15 @@ struct RouteHistoryView: View {
                 HistoryFeedView(review: index.review, summary: summary, query: query, index: index) { day, date in
                     journal = PresentedJournal(id: date, day: day, review: index.review)
                 }
-            }
-            else if archiveFailed {
+            } else if archiveFailed {
                 ContentUnavailableView {
                     Label("暂时无法读取回顾", systemImage: "exclamationmark.circle")
                 } actions: { Button("重试", action: retry) }
-            } else { ProgressView() }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RouteStyle.page)
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if archiveFailed && review != nil { ArchiveRetryBanner(retry: retry) }
@@ -59,7 +62,7 @@ struct RouteHistoryView: View {
             }.tint(Color(uiColor: JournalPalette.readingAccent))
         }
         .navigationTitle("回顾")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、留言、语音或日期")
         .navigationDestination(for: MemorySearchResult.self) { result in
             if let gap = result.gap {
                 GapAccountEditor(gap: gap)
@@ -101,7 +104,7 @@ private struct HistoryFeedView: View {
     @State private var photoCache = HistoryPhotoCache()
     @State private var photoVersion = 0
     @State private var photoReadFailed = false
-    @State private var week = Date.now
+    @State private var displayedMonth = Date.now
     @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
@@ -121,7 +124,14 @@ private struct HistoryFeedView: View {
             (date, [starts[date].map { "\($0) 次训练" }, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
         let dates = Set(days.keys).union(workoutDates).sorted(by: >)
+        let dateSet = Set(dates)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let onThisDayDates = dates.filter { date in
+            !calendar.isDateInToday(date)
+                && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
+                && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
+        }
+
         return ScrollViewReader { proxy in
             List {
                 Group {
@@ -147,7 +157,8 @@ private struct HistoryFeedView: View {
                         }
                         let matchingDates = dates.filter { date in
                             if term.isEmpty {
-                                return !calendar.isDateInToday(date) && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
+                                return !calendar.isDateInToday(date)
+                                    && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
                                     && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
                             }
                             let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
@@ -157,7 +168,9 @@ private struct HistoryFeedView: View {
                         }
                         if !matchingDates.isEmpty {
                             Section(term.isEmpty ? "那年今日" : "日期") {
-                                ForEach(matchingDates, id: \.self) { date in dayLink(date, day: days[date], workouts: workoutLabels[date]) }
+                                ForEach(matchingDates, id: \.self) { date in
+                                    searchDayRow(date, day: days[date], workouts: workoutLabels[date])
+                                }
                             }
                         }
                         Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
@@ -168,46 +181,41 @@ private struct HistoryFeedView: View {
                             ContentUnavailableView("还没有记录", systemImage: "calendar")
                                 .listRowBackground(Color.clear)
                         } else {
-                            weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
+                            MonthHeatmapCard(
+                                month: $displayedMonth,
+                                emptyDate: $emptyDate,
+                                days: days,
+                                recordedDates: dateSet
+                            ) { target in
+                                proxy.scrollTo(target, anchor: .top)
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
+
+                            if let pastDate = onThisDayDates.first {
+                                OnThisDayCard(date: pastDate, day: days[pastDate], workouts: workoutLabels[pastDate]) {
+                                    shortcut = .day(pastDate)
+                                }
                                 .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 2, leading: RouteStyle.pageMargin, bottom: 10, trailing: RouteStyle.pageMargin))
+                            }
+
                             let weeks = Dictionary(grouping: dates) { calendar.dateInterval(of: .weekOfYear, for: $0)?.start ?? $0 }
                             ForEach(weeks.keys.sorted(by: >), id: \.self) { start in
-                                let dates = weeks[start] ?? []
-                                Button { shortcut = .week(dates.first ?? start) } label: {
-                                    HistoryWeekCard(reviewID: review.id, start: start, days: dates.compactMap { days[$0] }, summary: summary)
+                                let weekDates = weeks[start] ?? []
+                                Button { shortcut = .week(weekDates.first ?? start) } label: {
+                                    HistoryWeekHeader(start: start, days: weekDates.compactMap { days[$0] }, summary: summary)
                                 }
                                 .buttonStyle(.plain)
                                 .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 14, leading: RouteStyle.pageMargin, bottom: 6, trailing: RouteStyle.pageMargin))
                                 .accessibilityIdentifier("history-week-report")
-                                ForEach(dates, id: \.self) { date in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        let day = days[date]
-                                        let preview = dayPreview(dayLink(date, day: day, workouts: workoutLabels[date]), day: day, date: date)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        // Choose a stable layout as previews and place names arrive.
-                                        if textSize.isAccessibilitySize {
-                                            VStack(alignment: .trailing, spacing: 4) {
-                                                journalButton(for: date, days: days)
-                                                preview
-                                            }
-                                        } else {
-                                            HStack(alignment: .top, spacing: 4) {
-                                                preview
-                                                journalButton(for: date, days: days, compact: true)
-                                            }
-                                        }
-                                        if let day, !day.candidateEntries.isEmpty {
-                                            Button { shortcut = .candidate(date) } label: {
-                                                Label("查看待确认", systemImage: "mappin.and.ellipse").frame(minHeight: 44)
-                                            }
-                                            .font(.subheadline).buttonStyle(.borderless)
-                                        }
-                                    }
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
-                                    .listRowBackground(Color.clear)
-                                    .id(date)
+
+                                ForEach(weekDates, id: \.self) { date in
+                                    dayFeedRow(date, day: days[date], workouts: workoutLabels[date])
+                                        .listRowBackground(Color.clear)
+                                        .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 6, trailing: RouteStyle.pageMargin))
+                                        .id(date)
                                 }
                             }
                         }
@@ -236,7 +244,11 @@ private struct HistoryFeedView: View {
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
             case .day(let date):
-                RouteDayReviewView(day: days[date] ?? RouteReviewDay(date: date, entries: []))
+                if let day = days[date] {
+                    RouteDayReviewView(day: day)
+                } else {
+                    WorkoutOnlyDay(date: date)
+                }
             case .candidate(let date):
                 if let day = days[date] {
                     RouteDayReviewView(day: day, focus: day.candidateEntries.first?.id)
@@ -248,41 +260,98 @@ private struct HistoryFeedView: View {
         }
     }
 
-    private func journalButton(for date: Date, days: [Date: RouteReviewDay], compact: Bool = false) -> some View {
-        Button { openJournal(days[date], date) } label: {
-            Group {
-                if compact { Label("日记", systemImage: "book").labelStyle(.iconOnly) }
-                else { Label("日记", systemImage: "book") }
-            }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, compact ? 0 : 10)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(RouteStyle.accent.opacity(0.08), in: .capsule)
-                .foregroundStyle(RouteStyle.accent)
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(date.formatted(.dateTime.year().month().day()))
-        .accessibilityIdentifier("open-journal")
-    }
-
     @ViewBuilder
-    private func dayPreview(_ link: some View, day: RouteReviewDay?, date: Date) -> some View {
+    private func dayFeedRow(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
         if let day {
-            link.modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
-        } else { link }
+            VStack(alignment: .leading, spacing: 6) {
+                Button { shortcut = .day(date) } label: {
+                    HistoryStoryCard(
+                        day: day,
+                        workouts: workouts,
+                        cache: photoCache,
+                        request: .init(
+                            review: review.id,
+                            date: date,
+                            calendar: calendar,
+                            enabled: matchPhotos,
+                            version: photoVersion,
+                            libraryVersion: photoChanges.revision
+                        ),
+                        active: scenePhase == .active,
+                        readFailed: $photoReadFailed
+                    )
+                }
+                .buttonStyle(TactilePressButtonStyle())
+                .accessibilityIdentifier("review-day")
+                .modifier(JournalPreviewMenu(day: day) { openJournal(day, date) })
+                .overlay(alignment: .topTrailing) {
+                    FloatingButton(title: "日记", symbol: "book.closed") {
+                        openJournal(day, date)
+                    }
+                    .accessibilityValue(date.formatted(.dateTime.year().month().day()))
+                    .accessibilityIdentifier("open-journal")
+                    .padding(10)
+                }
+
+                if !day.candidateEntries.isEmpty {
+                    PillButton(title: "查看待确认", symbol: "mappin.and.ellipse", style: .tinted) {
+                        shortcut = .candidate(date)
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                Button { shortcut = .day(date) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "figure.run")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.exercise)
+                            .frame(width: 40, height: 40)
+                            .background(DesignSystem.Colors.exercise.opacity(0.14), in: Circle())
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)) + " · 仅训练")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DesignSystem.Colors.ink)
+                            Text(workouts ?? "体能训练")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("review-day")
+
+                Button { openJournal(nil, date) } label: {
+                    Image(systemName: "book.closed")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.brand)
+                        .frame(width: 44, height: 44)
+                        .background(DesignSystem.Colors.brandSoft, in: Circle())
+                }
+                .buttonStyle(TactilePressButtonStyle())
+                .accessibilityLabel("日记")
+                .accessibilityValue(date.formatted(.dateTime.year().month().day()))
+                .accessibilityIdentifier("open-journal")
+            }
+            .surfaceCard(padding: 12)
+        }
     }
 
-    private func dayLink(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
+    private func searchDayRow(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
         Button { shortcut = .day(date) } label: {
             if let day {
-                VStack(alignment: .leading, spacing: 4) {
-                    HistoryDayCard(day: day, cache: photoCache,
-                                   request: .init(review: review.id, date: date, calendar: calendar, enabled: matchPhotos,
-                                                  version: photoVersion, libraryVersion: photoChanges.revision),
-                                   active: scenePhase == .active, readFailed: $photoReadFailed)
-                    if let workouts { Label(workouts, systemImage: "figure.run").font(.caption) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(day.date, format: .dateTime.year().month().day().weekday(.abbreviated))
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (workouts.map { " · \($0)" } ?? ""))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             } else {
                 Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
@@ -293,56 +362,286 @@ private struct HistoryFeedView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("review-day")
     }
+}
 
-    private func weekBar(days: [Date: RouteReviewDay], dates: Set<Date>, select: @escaping (Date) -> Void) -> some View {
-        let start = calendar.dateInterval(of: .weekOfYear, for: week)?.start ?? week
-        return VStack {
-            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
-            layout {
-                Button { moveWeek(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    .accessibilityLabel("上一周")
-                Spacer()
-                DatePicker("跳到日期", selection: Binding(get: { week }, set: { chosen in
-                    week = chosen
-                    let date = calendar.startOfDay(for: chosen)
-                    emptyDate = dates.contains(date) ? nil : date
-                    if emptyDate == nil { select(date) }
-                }), displayedComponents: .date).labelsHidden()
-                Spacer()
-                Button { moveWeek(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                    .accessibilityLabel("下一周")
+private struct MonthHeatmapCard: View {
+    @Binding var month: Date
+    @Binding var emptyDate: Date?
+    let days: [Date: RouteReviewDay]
+    let recordedDates: Set<Date>
+    let select: (Date) -> Void
+
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let weekdaySymbols = ["一", "二", "三", "四", "五", "六", "日"]
+
+    var body: some View {
+        let interval = calendar.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 86_400)
+        let monthStart = calendar.startOfDay(for: interval.start)
+        let dayCount = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 30
+        let monthDates = (0..<dayCount).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: monthStart).map { calendar.startOfDay(for: $0) }
+        }
+        let recordedInMonth = monthDates.filter { recordedDates.contains($0) }
+        let totalMeters = recordedInMonth.reduce(0.0) { $0 + (days[$1]?.movingDistanceMeters ?? 0) }
+        let distanceParts = routeDistanceParts(totalMeters)
+        let firstWeekday = (calendar.component(.weekday, from: monthStart) + 5) % 7 // Monday = 0
+        let sameYear = calendar.component(.year, from: monthStart) == calendar.component(.year, from: .now)
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                Text(monthStart, format: sameYear ? .dateTime.month(.wide) : .dateTime.year().month())
+                    .font(DesignSystem.Typography.serif(.title3, weight: .semibold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button { moveMonth(-1) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("上一月")
+
+                Button { moveMonth(1) } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下一月")
             }
-            HStack(spacing: 0) {
-                ForEach(0..<7, id: \.self) { offset in
-                    if let date = calendar.date(byAdding: .day, value: offset, to: start) {
-                        Button {
-                            emptyDate = dates.contains(date) ? nil : date
-                            if emptyDate == nil { select(date) }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(date, format: .dateTime.weekday(.narrow)).font(.caption)
-                                Text(date, format: .dateTime.day()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-                                Circle().fill(dates.contains(date) ? RouteStyle.accent.opacity(0.45 + min((days[date]?.movingDistanceMeters ?? 0) / 10000, 0.55)) : .clear)
-                                    .frame(width: 6, height: 6)
-                            }.frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
-                        .foregroundStyle(dates.contains(date) ? Color.primary : Color.secondary)
-                        .accessibilityValue(dates.contains(date) ? "有记录" : "没有记录")
+
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("已记录 \(recordedInMonth.count) 天")
+                        .font(.caption)
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+
+                    Spacer(minLength: textSize.isAccessibilitySize ? 4 : 12)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(distanceParts.value)
+                            .font(DesignSystem.Typography.numeric(.title, weight: .bold))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(distanceParts.unit)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     }
                 }
+                .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 112, alignment: .leading)
+
+                VStack(spacing: 4) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
+                        ForEach(weekdaySymbols, id: \.self) { symbol in
+                            Text(symbol)
+                                .font(.caption2)
+                                .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        ForEach(0..<firstWeekday, id: \.self) { _ in
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                        }
+                        ForEach(monthDates, id: \.self) { date in
+                            calendarCell(for: date)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
+
             if let emptyDate {
                 Text("\(emptyDate.formatted(.dateTime.month().day()))没有记录")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     .accessibilityAddTraits(.updatesFrequently)
             }
-        }.buttonStyle(.borderless)
+        }
+        .surfaceCard()
     }
 
-    private func moveWeek(_ count: Int) {
+    private func calendarCell(for date: Date) -> some View {
+        let recorded = recordedDates.contains(date)
+        let meters = days[date]?.movingDistanceMeters ?? 0
+        let intensity = recorded ? min(1.0, 0.22 + meters / 25_000) : 0
+        let isToday = calendar.isDateInToday(date)
+        let isFuture = date > calendar.startOfDay(for: .now)
+        let dayNumber = calendar.component(.day, from: date)
+
+        return Button {
+            emptyDate = recorded ? nil : date
+            if recorded { select(date) }
+        } label: {
+            Text("\(dayNumber)")
+                .font(.caption2.monospacedDigit().weight(recorded ? .semibold : .regular))
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .foregroundStyle(
+                    recorded
+                        ? ((colorScheme == .dark || intensity > 0.78) ? Color.white : DesignSystem.Colors.ink)
+                        : (isFuture ? DesignSystem.Colors.inkTertiary : DesignSystem.Colors.inkSecondary)
+                )
+                .frame(maxWidth: .infinity)
+                .aspectRatio(1, contentMode: .fit)
+                .background(
+                    recorded
+                        ? DesignSystem.Colors.brandFill.opacity(intensity)
+                        : DesignSystem.Colors.hairline.opacity(isFuture ? 0.5 : 1),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay {
+                    if isToday {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(DesignSystem.Colors.brand, lineWidth: 1.5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
+        .accessibilityValue(recorded ? "有记录" : "没有记录")
+    }
+
+    private func moveMonth(_ offset: Int) {
         emptyDate = nil
-        if let next = calendar.date(byAdding: .weekOfYear, value: count, to: week) { week = next }
+        if let next = calendar.date(byAdding: .month, value: offset, to: month) {
+            month = next
+        }
+    }
+}
+
+private struct OnThisDayCard: View {
+    let date: Date
+    let day: RouteReviewDay?
+    let workouts: String?
+    let open: () -> Void
+
+    @Environment(\.calendar) private var calendar
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
+    var body: some View {
+        let year = calendar.component(.year, from: date)
+        let shape = RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
+        let summaryText: String = {
+            if let day {
+                if let sequence = day.placeSequence(limit: 2, named: { resolver.label(near: $0, names: names) }) {
+                    return "\(sequence) · \(routeDistance(day.movingDistanceMeters))"
+                }
+                return "走过 \(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)"
+            }
+            return workouts ?? "体能训练"
+        }()
+
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.home)
+                    .frame(width: 44, height: 44)
+                    .background(DesignSystem.Colors.home.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("那年今日 · \(String(year))")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(DesignSystem.Colors.home)
+                    Text(summaryText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .background(
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [DesignSystem.Colors.surface, DesignSystem.Colors.surfaceElevated]
+                        : [Color(red: 1.0, green: 0.965, blue: 0.925), Color(red: 0.992, green: 0.925, blue: 0.894)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: shape
+            )
+            .overlay {
+                if colorScheme == .dark {
+                    shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1 / displayScale)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.05), radius: 6, y: 3)
+        }
+        .buttonStyle(TactilePressButtonStyle())
+    }
+}
+
+private struct HistoryWeekHeader: View {
+    let start: Date
+    let days: [RouteReviewDay]
+    let summary: RouteSummary?
+
+    @Environment(\.calendar) private var calendar
+    @State private var newCount: Int?
+
+    var body: some View {
+        let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
+        let lastDay = calendar.date(byAdding: .day, value: -1, to: end) ?? start
+        let isCurrentWeek = calendar.isDate(start, equalTo: .now, toGranularity: .weekOfYear)
+        let totalMeters = days.reduce(0.0) { $0 + $1.movingDistanceMeters }
+        let title = isCurrentWeek ? "本周" : "\(start.formatted(.dateTime.month().day())) – \(lastDay.formatted(.dateTime.month().day()))"
+        let subtitle = routeDistance(totalMeters) + (newCount.flatMap { $0 > 0 ? " · \($0) 个新地点" : nil } ?? "")
+
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                Text(subtitle)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                Text("周报")
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(DesignSystem.Colors.brand)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .task(id: summary?.id) {
+            newCount = nil
+            guard let summary else { return }
+            let result = await Task.detached(priority: .utility) {
+                summary.places.filter { place in
+                    guard let time = place.visits.first?.startedAt else { return false }
+                    return start <= time && time < min(end, .now)
+                }.count
+            }.value
+            guard !Task.isCancelled else { return }
+            newCount = result
+        }
     }
 }
 
@@ -399,8 +698,13 @@ private struct HistoryPhotoSummary {
         var seen: Set<String> = []
         var previews: [HistoryPhotoPreview] = []
         for key in keys {
-            let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key, libraryContext: library,
-                                              on: day, calendar: request.calendar)
+            let photos = GalleryPhoto.visible(
+                attachments: memories.photos[key.value] ?? [],
+                key: key,
+                libraryContext: library,
+                on: day,
+                calendar: request.calendar
+            )
             for photo in photos {
                 if seen.insert(photo.id).inserted && previews.count < 3 {
                     previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail ?? photo.saved?.image))
@@ -426,12 +730,14 @@ private struct HistoryPhotoSummary {
     }
 }
 
-private struct HistoryDayCard: View {
+private struct HistoryStoryCard: View {
     let day: RouteReviewDay
+    let workouts: String?
     let cache: HistoryPhotoCache
     let request: HistoryPhotoRequest
     let active: Bool
     @Binding var readFailed: Bool
+
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.modelContext) private var context
     @Environment(RoutePlaceNames.self) private var names
@@ -440,31 +746,106 @@ private struct HistoryDayCard: View {
 
     var body: some View {
         let summary = loaded.flatMap { active && $0.0 == request ? $0.1 : nil }
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        return layout {
-            FootprintSnapshot(days: [day], reviewID: request.review)
-                .frame(width: 76, height: 76).photoFrame(radius: 6)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
-                Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if let sequence = day.placeSequence(limit: 3, named: { resolver.label(near: $0, names: names) }) {
-                    Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → "))
-                        .font(.subheadline).lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                }
-                if let summary, !summary.previews.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(summary.previews) { photo in
-                            photo.image.frame(width: 32, height: 32).photoFrame(radius: 5)
+        let distance = routeDistanceParts(day.movingDistanceMeters)
+        let sequence = day.placeSequence(limit: 3, named: { resolver.label(near: $0, names: names) })
+        let placeSteps = sequence?.components(separatedBy: " → ").prefix(3).map { String($0) } ?? []
+
+        MapCard(heroHeight: textSize.isAccessibilitySize ? 140 : 168) {
+            FootprintSnapshot(days: [day], reviewID: request.review, wide: true)
+        } heroOverlay: {
+            VStack {
+                Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(day.date, format: .dateTime.month().day())
+                            .font(DesignSystem.Typography.serif(.title2, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(day.date, format: .dateTime.weekday(.abbreviated))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if !textSize.isAccessibilitySize {
+                        HStack(spacing: 5) {
+                            statBadge("\(distance.value) \(distance.unit)")
+                            statBadge(day.stopCountLabel)
                         }
                     }
                 }
-                if let note = summary?.note { Text(note).font(.caption).lineLimit(2) }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 10) {
+                if textSize.isAccessibilitySize || (summary?.count ?? 0) > 0 {
+                    Text(footerMetricsText(summary: summary))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+
+                if !placeSteps.isEmpty {
+                    Text(placeSteps.joined(separator: " › "))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                }
+
+                if let summary, !summary.previews.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(summary.previews.enumerated()), id: \.element.id) { index, photo in
+                            Color.clear
+                                .frame(height: 70)
+                                .overlay {
+                                    photo.image
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                                .overlay {
+                                    if index == 2 && summary.count > 3 {
+                                        ZStack {
+                                            Color.black.opacity(0.45)
+                                            Text("+\(summary.count - 3)")
+                                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(.white)
+                                        }
+                                        .accessibilityHidden(true)
+                                    }
+                                }
+                                .clipped()
+                                .photoFrame(radius: 10)
+                        }
+                    }
+                }
+
+                if let note = summary?.note {
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(DesignSystem.Colors.brand)
+                            .frame(width: 2.5)
+                        Text(note)
+                            .font(DesignSystem.Typography.serif(.subheadline, weight: .regular))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                            .lineLimit(2)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if let recording = summary?.recording {
-                    Label(recording, systemImage: "waveform").font(.caption).lineLimit(2)
+                    Label(recording, systemImage: "waveform")
+                        .font(.caption)
+                        .foregroundStyle(DesignSystem.Colors.brand)
+                        .lineLimit(2)
+                }
+
+                if let workouts {
+                    Label(workouts, systemImage: "figure.run")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.exercise)
                 }
             }
         }
+        .accessibilityElement(children: .combine)
         .task(id: active ? request : nil) {
             guard active else { return }
             do {
@@ -477,57 +858,26 @@ private struct HistoryDayCard: View {
         .onDisappear { loaded = nil }
         .modifier(ItineraryPlaceNames(day: day))
     }
-}
 
-private struct HistoryWeekCard: View {
-    let reviewID: UUID
-    let start: Date
-    let days: [RouteReviewDay]
-    let summary: RouteSummary?
-    @Environment(\.calendar) private var calendar
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(RoutePlaceNames.self) private var names
-    @Environment(PlaceResolver.self) private var resolver
-    @State private var top: [RoutePlace] = []
-    @State private var newCount: Int?
+    private func footerMetricsText(summary: HistoryPhotoSummary?) -> String {
+        var parts: [String] = []
+        if textSize.isAccessibilitySize {
+            parts.append(routeDistance(day.movingDistanceMeters))
+            parts.append(day.stopCountLabel)
+        }
+        if let summary, summary.count > 0 {
+            parts.append("\(summary.count) 张照片")
+        }
+        return parts.joined(separator: " · ")
+    }
 
-    var body: some View {
-        let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? start
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
-            AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            FootprintSnapshot(days: days, reviewID: reviewID)
-                .frame(width: 90, height: 72).photoFrame(radius: 6)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(start.formatted(.dateTime.month().day()) + " 当周小结").font(.headline)
-                Text(routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }) + (newCount.map { " · \($0) 个新地点" } ?? ""))
-                    .font(.subheadline.monospacedDigit())
-                if !top.isEmpty {
-                    Text(top.map { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) ?? "停留地点" }.joined(separator: "、"))
-                        .font(.caption).lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                }
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
-        .task(id: summary?.id) {
-            top = []
-            newCount = nil
-            guard let summary else { return }
-            let upper = calendar.startOfDay(for: end.addingTimeInterval(-1))
-            let calendar = calendar
-            let snapshot = names.snapshot
-            let result = await Task.detached(priority: .utility) {
-                let data = RouteAnalytics(summary: summary, range: start...upper, calendar: calendar, now: .now, category: snapshot.category(for:))
-                let new = summary.places.filter { place in
-                    guard let time = place.visits.first?.startedAt else { return false }
-                    return start <= time && time < min(end, .now)
-                }
-                return (data.topPlaces(by: .visits).prefix(3).map(\.place), new.count)
-            }.value
-            guard !Task.isCancelled else { return }
-            (top, newCount) = result
-        }
+    private func statBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.monospacedDigit().weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

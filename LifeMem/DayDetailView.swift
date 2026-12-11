@@ -38,6 +38,15 @@ struct RouteDayReviewView: View {
     @State private var mapCardHeight: CGFloat?
     @State private var recallAfterMap: RouteVisit?
     @State private var recalledVisit: RouteVisit?
+    private enum DetailTab: String, CaseIterable, Identifiable {
+        case timeline = "时间线"
+        case journal = "日记"
+        case stats = "数据"
+
+        var id: Self { self }
+    }
+
+    @State private var detailTab = DetailTab.timeline
     @State private var selection: Selection
     @State private var namingTarget: PlaceNamingTarget?
     @State private var mapNamingTarget: PlaceNamingTarget?
@@ -76,14 +85,15 @@ struct RouteDayReviewView: View {
         ScrollViewReader { proxy in
             GeometryReader { area in
                 VStack(spacing: 0) {
-                    if !day.entries.isEmpty {
+                    if !day.entries.isEmpty && detailTab != .journal {
                         RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request, overview: .dayDetail,
                                           preview: true) { id in
                             selection.focus(id)
+                            detailTab = .timeline
                             scrollToSelection(using: proxy)
                         }
-                        .frame(height: min(area.size.height * 0.36, 320))
-                        .clipShape(.rect(cornerRadius: RouteStyle.cardRadius))
+                        .frame(height: min(area.size.height * 0.34, 300))
+                        .clipShape(RoundedRectangle(cornerRadius: RouteStyle.cardRadius, style: .continuous))
                         .overlay(alignment: .topTrailing) {
                             MapOverlayButton(title: "展开地图", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
                                 playback.stop()
@@ -96,33 +106,58 @@ struct RouteDayReviewView: View {
                             }
                         }
                         .padding(.horizontal, RouteStyle.pageMargin)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, 6)
                     }
-                    List {
-                        Group {
-                            if currentReview != nil { dateNavigation.id("day-start") }
-                            if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
-                            PendingDayPhotosButton()
-                        }
-                        .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
 
-                        DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
-                                        includeWorkouts: currentReview != nil, focusedEntry: selection.id) { entry in
-                            TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
-                            } nameTarget: { namingTarget = $0 }
+                    if detailTab == .journal && currentReview != nil {
+                        detailTabPicker
+                            .padding(.horizontal, RouteStyle.pageMargin)
+                            .padding(.vertical, 8)
+
+                        JournalPresentation(day: day, date: date, embedded: true)
+                            .id(date)
+                            .tint(Color(uiColor: JournalPalette.readingAccent))
+                    } else if detailTab == .stats {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if currentReview != nil { dateNavigation }
+                                editorialHeader
+                                if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
+                                detailTabPicker
+                                dayStatsView
+                            }
+                            .padding(.horizontal, RouteStyle.pageMargin)
+                            .padding(.vertical, 8)
                         }
-                        .listRowInsets(EdgeInsets(top: 0, leading: RouteStyle.pageMargin, bottom: 0, trailing: RouteStyle.pageMargin))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    } else {
+                        List {
+                            Group {
+                                if currentReview != nil { dateNavigation.id("day-start") }
+                                editorialHeader
+                                if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
+                                detailTabPicker
+                                PendingDayPhotosButton()
+                            }
+                            .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+
+                            DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
+                                            includeWorkouts: currentReview != nil, focusedEntry: selection.id) { entry in
+                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
+                                    withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) { selection.focus(entry.id) }
+                                } nameTarget: { namingTarget = $0 }
+                            }
+                            .listRowInsets(EdgeInsets(top: 0, leading: RouteStyle.pageMargin, bottom: 0, trailing: RouteStyle.pageMargin))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                        .id(day.date)
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .buttonStyle(.borderless)
+                        .environment(\.defaultMinListRowHeight, 0)
                     }
-                    .id(day.date)
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .buttonStyle(.borderless)
-                    .environment(\.defaultMinListRowHeight, 0)
                 }
             }
             .modifier(DayPhotoPicker())
@@ -214,9 +249,13 @@ struct RouteDayReviewView: View {
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
         .background(RouteStyle.page)
         .toolbar {
-            if currentReview != nil {
+            if currentReview != nil && detailTab != .journal {
                 ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date) }
             }
+        }
+        .onChange(of: detailTab) {
+            playback.stop()
+            MemoPlayback.stopActive()
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
         .navigationBarTitleDisplayMode(.inline)
@@ -233,6 +272,102 @@ struct RouteDayReviewView: View {
         }
         .modifier(ItineraryPlaceNames(day: day, enabled: allowsAutomaticLookup && namingTarget == nil && mapNamingTarget == nil))
         .sheet(item: $namingTarget) { namingEditor($0) }
+    }
+
+    private var availableTabs: [DetailTab] {
+        currentReview == nil ? [.timeline, .stats] : DetailTab.allCases
+    }
+
+    private var detailTabPicker: some View {
+        Picker("查看方式", selection: $detailTab) {
+            ForEach(availableTabs) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var editorialHeader: some View {
+        let distance = routeDistanceParts(day.movingDistanceMeters)
+        let duration = routeDurationParts(day.movingDuration)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(day.date.formatted(.dateTime.year()) + " · " + day.date.formatted(.dateTime.weekday(.abbreviated)))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignSystem.Colors.brand)
+            Text(day.date, format: .dateTime.month().day())
+                .font(DesignSystem.Typography.serif(.title, weight: .semibold))
+                .foregroundStyle(DesignSystem.Colors.ink)
+            if !day.entries.isEmpty {
+                HStack(spacing: 16) {
+                    MetricView(value: distance.value, unit: distance.unit, label: "里程", layout: .compact, alignment: .leading)
+                    MetricView(value: duration.value, unit: duration.unit, label: "移动", layout: .compact, alignment: .leading)
+                    MetricView(value: "\(day.stays.count)", unit: "站", label: "停留", layout: .compact, alignment: .leading)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var dayStatsView: some View {
+        let moves = day.entries.flatMap(\.moves)
+        let byMode: [(TravelMode, Double, TimeInterval)] = [TravelMode.walking, .cycling, .automotive, .unknown].compactMap { mode in
+            let group = moves.filter { $0.mode == mode }
+            guard !group.isEmpty else { return nil }
+            return (mode, group.reduce(0) { $0 + $1.distanceMeters }, group.reduce(0) { $0 + $1.duration })
+        }
+        let maxMeters = max(1, byMode.map(\.1).max() ?? 1)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("出行方式")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                if byMode.isEmpty {
+                    Text("当天没有移动分段。")
+                        .font(.footnote)
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                } else {
+                    ForEach(byMode, id: \.0) { mode, meters, seconds in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Label(mode.recordedTitle, systemImage: mode.symbol)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(mode.mapColor)
+                                Spacer()
+                                Text("\(routeDistance(meters)) · \(routeDuration(seconds))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                            }
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(DesignSystem.Colors.hairline)
+                                    Capsule()
+                                        .fill(mode.mapColor)
+                                        .frame(width: max(8, proxy.size.width * (meters / maxMeters)))
+                                }
+                            }
+                            .frame(height: 6)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+            .surfaceCard()
+
+            if let first = day.entries.first?.startedAt, let last = day.entries.map(\.endedAt).max() {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("活动时段")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                    Text(clockRange(first, last))
+                        .font(DesignSystem.Typography.numeric(.title3, weight: .bold))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                    Text("共 \(day.entries.count) 条记录，其中 \(day.stopCountLabel)。")
+                        .font(.caption)
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+                .surfaceCard()
+            }
+        }
     }
 
     private var dateNavigation: some View {
