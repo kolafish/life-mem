@@ -2,6 +2,36 @@ import Charts
 import SwiftData
 import SwiftUI
 
+struct InsightsTabView: View {
+    let review: RouteReview?
+    let summary: RouteSummary?
+    let archiveFailed: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        Group {
+            if let review {
+                AnalyticsView(summary: summary, review: review)
+            } else if archiveFailed {
+                ContentUnavailableView {
+                    Label("暂时无法读取洞察", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重试", action: retry)
+                }
+                .navigationTitle("洞察")
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RouteStyle.page)
+                    .navigationTitle("洞察")
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if archiveFailed && review != nil { ArchiveRetryBanner(retry: retry) }
+        }
+    }
+}
+
 struct AnalyticsView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let summary: RouteSummary?
@@ -88,8 +118,8 @@ struct AnalyticsView: View {
             .padding(RouteStyle.pageMargin)
         }
         .background(RouteStyle.page)
-        .navigationTitle(period == .week ? "周报" : period == .month ? "月报" : "行程报告")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(anchor == nil ? "洞察" : period == .week ? "周报" : period == .month ? "月报" : "行程报告")
+        .navigationBarTitleDisplayMode(anchor == nil ? .large : .inline)
         .onChange(of: range) { advanced = false }
         .task(id: request) {
             guard let request, let summary,

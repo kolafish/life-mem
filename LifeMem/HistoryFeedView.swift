@@ -22,7 +22,6 @@ struct ArchiveRetryBanner: View {
 struct RouteHistoryView: View {
     let review: RouteReview?
     let summary: RouteSummary?
-    let recorder: RouteRecorder
     let archiveFailed: Bool
     let retry: () -> Void
     @State private var query = ""
@@ -61,11 +60,6 @@ struct RouteHistoryView: View {
         }
         .navigationTitle("回顾")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、记忆或日期")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "gearshape") }
-            }
-        }
         .navigationDestination(for: MemorySearchResult.self) { result in
             if let gap = result.gap {
                 GapAccountEditor(gap: gap)
@@ -112,7 +106,7 @@ private struct HistoryFeedView: View {
     @State private var filter = MemorySearchFilter.all
     @State private var shortcut: Shortcut?
 
-    private enum Shortcut: Hashable { case places, report, week(Date), day(Date), candidate(Date) }
+    private enum Shortcut: Hashable { case week(Date), day(Date), candidate(Date) }
 
     var body: some View {
         let days = index.days
@@ -170,15 +164,9 @@ private struct HistoryFeedView: View {
                             MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
                         }
                     } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { shortcuts(date: dates.first ?? .now, days: days) }
-                            VStack(spacing: 8) { shortcuts(date: dates.first ?? .now, days: days) }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.subheadline.weight(.medium))
-                        .listRowBackground(Color.clear)
                         if dates.isEmpty {
                             ContentUnavailableView("还没有记录", systemImage: "calendar")
+                                .listRowBackground(Color.clear)
                         } else {
                             weekBar(days: days, dates: Set(dates)) { proxy.scrollTo($0, anchor: .top) }
                                 .listRowBackground(Color.clear)
@@ -255,30 +243,9 @@ private struct HistoryFeedView: View {
                 } else {
                     WorkoutOnlyDay(date: date)
                 }
-            case .places: PlacesView(review: review).navigationTitle("地点")
-            case .report: AnalyticsView(summary: summary, review: review)
             case .week(let anchor): AnalyticsView(summary: summary, review: review, anchor: anchor)
             }
         }
-    }
-
-    @ViewBuilder
-    private func shortcuts(date: Date, days: [Date: RouteReviewDay]) -> some View {
-        Button { shortcut = .places } label: { shortcutLabel("地点", symbol: "mappin") }
-        Button { shortcut = .report } label: { shortcutLabel("本周报告", symbol: "chart.bar") }
-        Button { openJournal(days[date], date) } label: { shortcutLabel("日记", symbol: "book") }
-            .accessibilityValue(date.formatted(.dateTime.year().month().day()))
-            .accessibilityIdentifier("open-journal")
-    }
-
-    private func shortcutLabel(_ title: String, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, 8)
-            .background(RouteStyle.accent.opacity(0.08), in: .capsule)
-            .contentShape(Capsule())
-            .foregroundStyle(RouteStyle.accent)
     }
 
     private func journalButton(for date: Date, days: [Date: RouteReviewDay], compact: Bool = false) -> some View {

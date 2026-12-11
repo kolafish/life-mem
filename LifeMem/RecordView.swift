@@ -173,7 +173,7 @@ struct RecordView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "gearshape").labelStyle(.iconOnly) }
+                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "person.circle").labelStyle(.iconOnly) }
             }
             ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date, title: "今日日记").disabled(loading) }
         }

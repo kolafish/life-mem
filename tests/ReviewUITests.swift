@@ -7,9 +7,13 @@ final class ReviewUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    private func openSettings(_ app: XCUIApplication) {
+        app.tabBars.buttons["今天"].tap()
+        if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
+    }
+
     private func openHealth(_ app: XCUIApplication) {
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["健康与运动"], in: app)
         app.buttons["健康与运动"].tap()
     }
@@ -66,10 +70,9 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.buttons["地点"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["地点"].tap()
+        openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
         app.cells.firstMatch.swipeLeft()
@@ -77,7 +80,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["删除路线"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         day.tap()
@@ -90,8 +94,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         let card = app.buttons["workout-card"].firstMatch
         scrollTo(card, in: app)
         card.tap()
@@ -117,8 +120,7 @@ final class ReviewUITests: XCTestCase {
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         app.buttons["today-drawer"].tap()
         let card = app.buttons["workout-card"].firstMatch
         scrollTo(card, in: app)
@@ -142,7 +144,8 @@ final class ReviewUITests: XCTestCase {
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let card = app.buttons["workout-card"].firstMatch
         card.tap()
@@ -168,7 +171,8 @@ final class ReviewUITests: XCTestCase {
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         day.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
@@ -189,8 +193,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         let card = app.buttons["workout-card"].firstMatch
         scrollTo(card, in: app)
         card.tap()
@@ -227,7 +230,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["刷新训练"].tap()
         XCTAssertTrue(app.buttons["在时间线显示"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
     }
 
@@ -237,9 +241,10 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["从时间线隐藏"].tap()
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         XCTAssertFalse(app.buttons.matching(identifier: "review-day").firstMatch.exists)
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["健康与运动"], in: app)
         app.buttons["健康与运动"].tap()
         XCTAssertTrue(app.buttons["在时间线显示"].exists)
@@ -247,7 +252,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["断开并清除"].tap()
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.exists)
     }
 
@@ -257,7 +263,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
         let days = app.buttons.matching(identifier: "review-day")
         XCTAssertEqual(days.count, 2)
         for index in 0..<2 {
@@ -301,13 +308,11 @@ final class ReviewUITests: XCTestCase {
         let toggle = app.switches["自动记录（试用）"]
         // Core Location may deliver the first raw fix immediately after the switch or relaunch.
         let automatic = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["等待出发", "正在自动记录"])).firstMatch
-        app.tabBars.buttons["回顾"].tap()
-        if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
+        openSettings(app)
         scrollTo(toggle, in: app)
         XCTAssertTrue(toggle.isEnabled)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         XCTAssertTrue(automatic.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["开始记录"].exists)
         app.terminate()
@@ -334,12 +339,10 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(recording.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertGreaterThan(pointCount(recording), beforeBackground + 1)
         #endif
-        app.tabBars.buttons["回顾"].tap()
-        if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
+        openSettings(app)
         scrollTo(toggle, in: app)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
         #if targetEnvironment(simulator)
         app.tabBars.buttons["回顾"].tap()
@@ -557,8 +560,7 @@ final class ReviewUITests: XCTestCase {
 
     func testManagedRouteLoadsScopedHistory() {
         let app = launch(fixture: "auto-history-gap")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
         let route = app.buttons.matching(identifier: "managed-route").firstMatch
@@ -570,8 +572,7 @@ final class ReviewUITests: XCTestCase {
 
     func testDeleteSystemVisitFromManagement() {
         let app = launch(fixture: "system-only-visit")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
         let visit = app.descendants(matching: .any).matching(identifier: "managed-system-visit").firstMatch
@@ -581,8 +582,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["删除系统停留"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.buttons["本周报告"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["洞察"].tap()
         XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
         app.terminate()
         app.launch()
@@ -669,10 +670,7 @@ final class ReviewUITests: XCTestCase {
 
     func testChangingSuggestedCategoryPreservesSavedAlias() {
         let app = launch(fixture: "legacy-alias")
-        app.tabBars.buttons["回顾"].tap()
-        let places = app.buttons["地点"]
-        XCTAssertTrue(places.waitForExistence(timeout: 8))
-        places.tap()
+        app.tabBars.buttons["地点"].tap()
         let home = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "家")).firstMatch
         scrollTo(home, in: app)
         home.tap()
@@ -764,12 +762,10 @@ final class ReviewUITests: XCTestCase {
         scrollTo(stay, in: app)
         XCTAssertTrue(stay.isHittable)
         let toggle = app.switches["自动记录（试用）"]
-        app.tabBars.buttons["回顾"].tap()
-        if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
+        openSettings(app)
         scrollTo(toggle, in: app)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         XCTAssertFalse(stay.exists)
         XCTAssertTrue(app.buttons.matching(identifier: "today-stop").matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch.exists)
     }
@@ -830,8 +826,7 @@ final class ReviewUITests: XCTestCase {
 
     func testSearchPlaceAndRecallVisit() {
         let app = launch(fixture: "day")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["地点"].tap()
+        app.tabBars.buttons["地点"].tap()
         let overview = app.buttons["展开地点地图"]
         XCTAssertTrue(overview.waitForExistence(timeout: 5))
         overview.tap()
@@ -860,8 +855,7 @@ final class ReviewUITests: XCTestCase {
 
     func testPlaceVisitShowsOriginalVoiceWithoutTranscript() {
         let app = launch(fixture: "unreadable-stop-voice")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["地点"].tap()
+        app.tabBars.buttons["地点"].tap()
         let home = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
         home.tap()
@@ -870,8 +864,7 @@ final class ReviewUITests: XCTestCase {
 
     func testPlaceVisitShowsPhotoTakenAfterMidnight() {
         let app = launch(fixture: "overnight-place-photo")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["地点"].tap()
+        app.tabBars.buttons["地点"].tap()
         let place = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试过夜地点")).firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 5), app.debugDescription)
         place.tap()
@@ -883,8 +876,7 @@ final class ReviewUITests: XCTestCase {
 
     func testEditingPlaceVisitKeepsOtherDaysPhotoPreview() {
         let app = launch(fixture: "place-visit-previews")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["地点"].tap()
+        app.tabBars.buttons["地点"].tap()
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch.tap()
         let rows = app.buttons.matching(identifier: "place-visit")
         func visit(_ note: String) -> XCUIElement {
@@ -1211,9 +1203,9 @@ final class ReviewUITests: XCTestCase {
 
     func testHistoryShortcutsAndDayCardAtAccessibilitySize() {
         let app = launch(fixture: "day", largeType: true)
+        XCTAssertEqual(app.tabBars.buttons.count, 4)
         app.tabBars.buttons["回顾"].tap()
-        XCTAssertTrue(app.buttons["地点"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["本周报告"].exists)
+        XCTAssertTrue(app.buttons["上一周"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         scrollTo(day, in: app)
         XCTAssertTrue(day.isHittable, app.debugDescription)
@@ -1294,7 +1286,7 @@ final class ReviewUITests: XCTestCase {
     func testSelectedStopActionsFitAtLargestAccessibilitySize() {
         let app = launch(fixture: "day", largeType: true)
         app.tabBars.buttons["回顾"].tap()
-        XCTAssertTrue(app.buttons["地点"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["上一周"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         scrollTo(day, in: app)
         XCTAssertTrue(day.isHittable, app.debugDescription)
@@ -1810,8 +1802,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         let journal = app.buttons["open-journal"]
         scrollTo(journal, in: app)
         journal.tap()
@@ -1964,8 +1955,7 @@ final class ReviewUITests: XCTestCase {
 
     func testPhotoConsentAndReturn() {
         let app = launch(fixture: "day")
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         let enable = app.switches["自动关联当天照片"]
         scrollTo(enable, in: app)
         XCTAssertTrue(enable.waitForExistence(timeout: 5))
@@ -1980,14 +1970,14 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["today-metrics"].exists)
         app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.staticTexts["还没有记录"].waitForExistence(timeout: 5))
-        app.buttons["设置"].tap()
+        openSettings(app)
         XCTAssertTrue(app.switches["自动地名"].waitForExistence(timeout: 5))
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertTrue(app.alerts["开启自动地名？"].waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.buttons["本周报告"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["洞察"].tap()
         XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
     }
@@ -2023,14 +2013,13 @@ final class ReviewUITests: XCTestCase {
         let days = app.buttons.matching(identifier: "review-day")
         let labeledDay = days.matching(NSPredicate(format: "label CONTAINS %@", "测试街道附近")).firstMatch
         XCTAssertTrue(labeledDay.waitForExistence(timeout: 8))
-        app.buttons["设置"].tap()
+        openSettings(app)
         app.switches["提前准备地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.alerts.buttons["开启"].tap()
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.terminate()
         app.launch()
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         XCTAssertTrue(app.switches["自动地名"].waitForExistence(timeout: 5))
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.alerts["开启自动地名？"].buttons["开启"].tap()
@@ -2067,9 +2056,8 @@ final class ReviewUITests: XCTestCase {
 
     func testEmptyReportOmitsUnavailableCharts() {
         let app = launch(fixture: "empty")
-        XCTAssertEqual(app.tabBars.buttons.count, 2)
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["本周报告"].tap()
+        XCTAssertEqual(app.tabBars.buttons.count, 4)
+        app.tabBars.buttons["洞察"].tap()
         XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
@@ -2106,14 +2094,12 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(paused.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "这条记录尚未结束")).firstMatch.exists)
 
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
         XCTAssertTrue(app.staticTexts["未结束 · 还没有定位点"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
 
         let discard = app.buttons["丢弃这次记录"]
         app.buttons["记录选项"].tap()
@@ -2138,8 +2124,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["回看当前路线"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.15)).tap()
 
-        app.tabBars.buttons["回顾"].tap()
-        app.buttons["设置"].tap()
+        openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
         XCTAssertFalse(app.staticTexts["未结束 · 还没有定位点"].exists)
@@ -2150,8 +2135,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["删除路线"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
@@ -2160,10 +2144,7 @@ final class ReviewUITests: XCTestCase {
 
     func testPlaceSuggestionRequiresConfirmation() {
         let app = launch(fixture: "suggestions")
-        app.tabBars.buttons["回顾"].tap()
-        let places = app.buttons["地点"]
-        XCTAssertTrue(places.waitForExistence(timeout: 8))
-        places.tap()
+        app.tabBars.buttons["地点"].tap()
         let suggestionLink = app.descendants(matching: .any).matching(identifier: "place-suggestion-home").firstMatch
         XCTAssertTrue(suggestionLink.waitForExistence(timeout: 8), app.debugDescription)
         suggestionLink.tap()
