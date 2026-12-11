@@ -773,8 +773,8 @@ final class ReviewUITests: XCTestCase {
     func testPagingHistoryWeekKeepsCalendarVisible() {
         let app = launch(fixture: "history-many")
         app.tabBars.buttons["回顾"].tap()
-        let previous = app.buttons["上一周"]
-        let next = app.buttons["下一周"]
+        let previous = app.buttons["上一月"]
+        let next = app.buttons["下一月"]
         XCTAssertTrue(previous.waitForExistence(timeout: 8))
         previous.tap()
         XCTAssertTrue(previous.isHittable)
@@ -1205,7 +1205,7 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "day", largeType: true)
         XCTAssertEqual(app.tabBars.buttons.count, 4)
         app.tabBars.buttons["回顾"].tap()
-        XCTAssertTrue(app.buttons["上一周"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["上一月"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         scrollTo(day, in: app)
         XCTAssertTrue(day.isHittable, app.debugDescription)
@@ -1286,7 +1286,7 @@ final class ReviewUITests: XCTestCase {
     func testSelectedStopActionsFitAtLargestAccessibilitySize() {
         let app = launch(fixture: "day", largeType: true)
         app.tabBars.buttons["回顾"].tap()
-        XCTAssertTrue(app.buttons["上一周"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["上一月"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         scrollTo(day, in: app)
         XCTAssertTrue(day.isHittable, app.debugDescription)

@@ -3,34 +3,178 @@ import SwiftUI
 struct DailySummaryCard: View {
     let day: RouteReviewDay
 
+    @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var placeNames
 
+    private struct DayBand: Identifiable {
+        let id: String
+        let startFraction: Double
+        let widthFraction: Double
+        let color: Color
+        let isMovement: Bool
+    }
+
     var body: some View {
-        DisclosureGroup {
-            stayDistribution
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
-                    Text(clockRange(start, end)).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("\(routeDistance(day.movingDistanceMeters)) · 移动 \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
-            }
-            .frame(minHeight: 44)
+        let durations = stayDurations
+        let categories = PlaceCategory.allCases.filter { (durations[$0] ?? 0) > 0 }
+        let bands = dayBands
+        let awayDuration = day.entries.reduce(0.0) { total, entry in
+            if let stay = entry.stay, placeNames.category(for: stay.coordinate) == .home { return total }
+            return total + entry.endedAt.timeIntervalSince(entry.startedAt)
         }
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("一天的形状")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                Spacer(minLength: 8)
+                if awayDuration > 0 {
+                    Text("外出 \(routeDuration(awayDuration))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                } else if let start = day.entries.first?.startedAt, let end = day.entries.map(\.endedAt).max() {
+                    Text(clockRange(start, end))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+            }
+
+            dayShapeBar(bands: bands)
+                .accessibilityHidden(true)
+
+            legend(categories: categories, durations: durations)
+
+            DisclosureGroup {
+                stayDistribution(categories: categories, durations: durations)
+            } label: {
+                Text("\(routeDistance(day.movingDistanceMeters)) · 移动 \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
+                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    .frame(minHeight: 36, alignment: .leading)
+            }
+            .tint(DesignSystem.Colors.brand)
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("day-metrics")
     }
 
-    private var stayDistribution: some View {
-        let durations = day.stays.reduce(into: [PlaceCategory: TimeInterval]()) { result, stay in
+    private var stayDurations: [PlaceCategory: TimeInterval] {
+        day.stays.reduce(into: [PlaceCategory: TimeInterval]()) { result, stay in
             result[placeNames.category(for: stay.coordinate) ?? .other, default: 0] += stay.duration
         }
-        let categories = PlaceCategory.allCases.filter { (durations[$0] ?? 0) > 0 }
+    }
+
+    private var dayBands: [DayBand] {
+        guard let interval = calendar.dateInterval(of: .day, for: day.date) else { return [] }
+        let dayStart = interval.start
+        let totalSeconds = max(1, interval.duration)
+        var result: [DayBand] = []
+
+        for entry in day.entries {
+            let clampedStart = max(entry.startedAt, dayStart)
+            let clampedEnd = min(entry.endedAt, interval.end)
+            guard clampedEnd > clampedStart else { continue }
+            let startFraction = clampedStart.timeIntervalSince(dayStart) / totalSeconds
+            let widthFraction = max(0.008, clampedEnd.timeIntervalSince(clampedStart) / totalSeconds)
+
+            if let stay = entry.stay {
+                let color = placeNames.category(for: stay.coordinate)?.mapColor ?? RouteStyle.stay
+                result.append(DayBand(
+                    id: "stay-\(entry.id)",
+                    startFraction: startFraction,
+                    widthFraction: min(1 - startFraction, widthFraction),
+                    color: color,
+                    isMovement: false
+                ))
+            } else {
+                let color = entry.moves.first?.mode.mapColor ?? DesignSystem.Colors.drive
+                result.append(DayBand(
+                    id: "move-\(entry.id)",
+                    startFraction: startFraction,
+                    widthFraction: min(1 - startFraction, widthFraction),
+                    color: color,
+                    isMovement: true
+                ))
+            }
+        }
+        return result
+    }
+
+    private func dayShapeBar(bands: [DayBand]) -> some View {
+        VStack(spacing: 4) {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let height = proxy.size.height
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(DesignSystem.Colors.hairline)
+                    ForEach(bands) { band in
+                        let barWidth = max(2.5, width * band.widthFraction)
+                        let barHeight = band.isMovement ? height * 0.42 : height
+                        Rectangle()
+                            .fill(band.color)
+                            .frame(width: barWidth, height: barHeight)
+                            .offset(x: width * band.startFraction)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .frame(height: 24)
+
+            HStack {
+                ForEach(["0", "6", "12", "18", "24"], id: \.self) { hour in
+                    Text(hour)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                    if hour != "24" { Spacer(minLength: 0) }
+                }
+            }
+        }
+    }
+
+    private func legend(categories: [PlaceCategory], durations: [PlaceCategory: TimeInterval]) -> some View {
+        let topCategories = categories.sorted { durations[$0, default: 0] > durations[$1, default: 0] }.prefix(3)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { legendItems(topCategories: Array(topCategories), durations: durations) }
+            VStack(alignment: .leading, spacing: 4) { legendItems(topCategories: Array(topCategories), durations: durations) }
+        }
+    }
+
+    @ViewBuilder
+    private func legendItems(topCategories: [PlaceCategory], durations: [PlaceCategory: TimeInterval]) -> some View {
+        ForEach(topCategories) { category in
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(category.mapColor)
+                    .frame(width: 8, height: 8)
+                Text("\(category == .other ? "其他" : category.title) \(routeDuration(durations[category, default: 0]))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            }
+        }
+        if day.movingDuration > 0 {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(DesignSystem.Colors.drive)
+                    .frame(width: 8, height: 8)
+                Text("移动 \(routeDuration(day.movingDuration))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            }
+        }
+    }
+
+    private func stayDistribution(categories: [PlaceCategory], durations: [PlaceCategory: TimeInterval]) -> some View {
         let total = durations.values.reduce(0, +)
         return VStack(alignment: .leading, spacing: 8) {
-            Text("停留分布").font(.subheadline).foregroundStyle(.secondary)
+            Text("停留分布")
+                .font(.subheadline)
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
             if categories.isEmpty {
-                Text(day.stays.isEmpty ? "当天没有观测到持续停留" : "已有停留记录，当天缺少可累计的观测时长").font(.footnote).foregroundStyle(.secondary)
+                Text(day.stays.isEmpty ? "当天没有观测到持续停留" : "已有停留记录，当天缺少可累计的观测时长")
+                    .font(.footnote)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
             } else {
                 GeometryReader { geometry in
                     let available = max(0, geometry.size.width - CGFloat(categories.count - 1) * 2)
@@ -44,6 +188,7 @@ struct DailySummaryCard: View {
                 }
                 .frame(height: 7)
                 .accessibilityHidden(true)
+
                 ForEach(categories) { category in
                     HStack(alignment: .firstTextBaseline) {
                         Label {
