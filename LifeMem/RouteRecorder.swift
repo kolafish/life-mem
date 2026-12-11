@@ -25,7 +25,9 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     let automaticTrips: AutomaticTrips
     private let preferences: UserDefaults
     private(set) var automaticEnabled: Bool
+    private(set) var automaticNeedsPermission = false
     private(set) var automaticNeedsSettings = false
+    var automaticNeedsAuthorization: Bool { automaticNeedsPermission || automaticNeedsSettings }
     private(set) var canUpgradeVisitPermission = false
     private(set) var requestedVisitPermission: Bool
     private var visits = VisitMonitoringPeriod()
@@ -58,11 +60,14 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         self.liveLocations = liveLocations ?? Self.systemLocations
         self.preferences = preferences
         requestedVisitPermission = preferences.bool(forKey: "requestedVisitPermission")
-        automaticEnabled = preferences.bool(forKey: "automaticRecordingEnabled")
+        automaticEnabled = preferences.object(forKey: "automaticRecordingEnabled") as? Bool ?? true
         automaticTrips = AutomaticTrips(context: context)
         self.context = context
         self.summaryIndex = summaryIndex
         super.init()
+        let status = locationManager.authorizationStatus
+        hasLocationAccess = status == .authorizedWhenInUse || status == .authorizedAlways
+        locationAccessDenied = status == .denied || status == .restricted
         locationManager.delegate = self
         locationManager.showsBackgroundLocationIndicator = true
         locationManager.pausesLocationUpdatesAutomatically = false
@@ -86,6 +91,12 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         } else {
             stopAutomatic()
         }
+    }
+
+    func requestAutomaticAuthorization() {
+        guard automaticEnabled, !isDeletingRoute, state == .idle,
+              locationManager.authorizationStatus == .notDetermined else { return }
+        locationManager.requestWhenInUseAuthorization()
     }
 
     func requestVisitPermission() {
@@ -132,11 +143,20 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         switch locationManager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             startAutomaticStream()
-        case .notDetermined, .restricted, .denied:
+        case .notDetermined:
             if automaticTask != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
             } else {
+                automaticNeedsPermission = true
+                automaticNeedsSettings = false
+            }
+        case .restricted, .denied:
+            if automaticTask != nil {
+                stopAutomatic()
+                notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
+            } else {
+                automaticNeedsPermission = false
                 automaticNeedsSettings = true
             }
         @unknown default:
@@ -147,10 +167,17 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     private func startAutomaticStream() {
         guard automaticTask == nil, state == .idle, automaticEnabled else { return }
+        automaticNeedsPermission = false
         automaticNeedsSettings = false
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
         locationUnavailable = false
-        let enabledAt = preferences.object(forKey: "automaticRecordingSince") as? Date ?? .now
+        let enabledAt: Date
+        if let saved = preferences.object(forKey: "automaticRecordingSince") as? Date {
+            enabledAt = saved
+        } else {
+            enabledAt = .now
+            preferences.set(enabledAt, forKey: "automaticRecordingSince")
+        }
         automaticTrips.sessionStart = enabledAt
         do { try automaticTrips.restore(now: .now) }
         catch {
@@ -211,6 +238,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         backgroundSession?.invalidate()
         backgroundSession = nil
         automaticEnabled = false
+        automaticNeedsPermission = false
         automaticNeedsSettings = false
         preferences.set(false, forKey: "automaticRecordingEnabled")
     }

@@ -77,6 +77,9 @@ struct LifeMemApp: App {
                     if ReviewTestFixture.scenario == "open-system-visit" {
                         preferences.set(ReviewTestFixture.staySession, forKey: "visitMonitoringSince")
                     }
+                } else if !ReviewTestFixture.keepsDefaultAutomaticRecording {
+                    // Keep seeded static fixtures isolated from live simulator GPS updates.
+                    preferences.set(false, forKey: "automaticRecordingEnabled")
                 }
             }
             #endif
@@ -86,6 +89,19 @@ struct LifeMemApp: App {
                 // Keep the stored pause until the test resumes sampling or disables recording.
                 let manager = ReviewTestFixture.ReplayLocationManager()
                 if ReviewTestFixture.scenario == "open-system-visit" { manager.access = .authorizedAlways }
+                let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
+                                             locationManager: manager) { _ in
+                    while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
+                }
+                return AppStorage(container: container, recorder: recorder, index: index)
+            }
+            if ReviewTestFixture.scenario == "automatic-permission-needed" {
+                let manager = ReviewTestFixture.ReplayLocationManager()
+                manager.access = .notDetermined
+                manager.onRequestWhenInUse = { manager in
+                    manager.access = .authorizedWhenInUse
+                    manager.delegate?.locationManagerDidChangeAuthorization?(manager)
+                }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
                                              locationManager: manager) { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
@@ -169,7 +185,7 @@ private struct RootView: View {
         let midnight = calendar.startOfDay(for: today)
         let request = Request(tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
                               placesRevision: placeNames.snapshot.revision,
-                              activeSession: recorder.automaticEnabled && !recorder.automaticNeedsSettings ? recorder.automaticTrips.sessionStart : nil,
+                              activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
                               monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
         let archiveRequest = ArchiveRequest(routes: request.revision, visits: request.visitVersions)
         let liveVisits = TodayPlaceStay.SystemVisits(request.visitVersions, session: request.activeSession, monitoring: request.monitoringSince)
@@ -327,10 +343,17 @@ enum ReviewTestFixture {
         : Date.now.addingTimeInterval(-12 * 3600)
 
     static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
+    static var keepsDefaultAutomaticRecording: Bool {
+        ["automatic-default", "automatic-permission-needed", "automatic-revocation", "damaged-visit-key", "unfinished"].contains(scenario)
+    }
 
     fileprivate final class ReplayLocationManager: CLLocationManager {
         var access = CLAuthorizationStatus.authorizedWhenInUse
+        var onRequestWhenInUse: ((ReplayLocationManager) -> Void)?
         override var authorizationStatus: CLAuthorizationStatus { access }
+        override func requestWhenInUseAuthorization() {
+            onRequestWhenInUse?(self)
+        }
     }
 
     private final class SyntheticVisit: CLVisit {

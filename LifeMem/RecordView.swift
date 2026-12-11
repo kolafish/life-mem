@@ -34,7 +34,7 @@ struct RecordView: View {
 
     private var status: String {
         if recorder.automaticEnabled {
-            if recorder.automaticNeedsSettings { return "等待定位授权" }
+            if recorder.automaticNeedsAuthorization { return "等待定位授权" }
             if recorder.automaticTrips.showsMovement { return "正在自动记录" }
             return "等待出发"
         }
@@ -48,6 +48,7 @@ struct RecordView: View {
 
     private var statusSymbol: String {
         if recorder.automaticEnabled {
+            if recorder.automaticNeedsPermission { return "location.circle" }
             if recorder.automaticNeedsSettings { return "location.slash" }
             return recorder.automaticTrips.showsMovement ? "location.fill" : "clock"
         }
@@ -248,6 +249,8 @@ struct RecordView: View {
                     Spacer(minLength: 0)
                 }
                 .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityHidden(true)
             }
             if selected != nil {
                 MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
@@ -286,13 +289,15 @@ struct RecordView: View {
                 .accessibilityHidden(true)
             }
         } else if recorder.automaticEnabled {
-            let moving = !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement
+            let moving = !recorder.automaticNeedsAuthorization && recorder.automaticTrips.showsMovement
             HStack(spacing: 7) {
                 Circle()
                     .fill(moving ? DesignSystem.Colors.record : DesignSystem.Colors.brand)
                     .frame(width: 8, height: 8)
                 Text(status)
                     .font(.caption.weight(.semibold))
+                    .accessibilityLabel("")
+                    .accessibilityHidden(true)
             }
             .foregroundStyle(moving ? DesignSystem.Colors.surface : DesignSystem.Colors.ink)
             .padding(.horizontal, 14)
@@ -516,7 +521,7 @@ struct RecordView: View {
     private func recordingControl(available: CGFloat, fullHeight: CGFloat) -> some View {
         HStack(spacing: 14) {
             if recorder.automaticEnabled {
-                let moving = !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement
+                let moving = !recorder.automaticNeedsAuthorization && recorder.automaticTrips.showsMovement
                 ZStack {
                     if moving && !reduceMotion {
                         PulseRing(color: DesignSystem.Colors.record, lineWidth: 2, maxScale: 1.32)
@@ -602,6 +607,7 @@ struct RecordView: View {
 
     private var statusDetail: String {
         if recorder.automaticEnabled {
+            if recorder.automaticNeedsPermission { return "允许使用定位后将自动开始记录。" }
             if recorder.automaticNeedsSettings { return "授权后将自动开始监听。" }
             if recorder.locationUnavailable { return "正在等待定位信号。" }
             if recorder.automaticTrips.showsMovement { return "路线正在保存到这台 iPhone 上。" }
