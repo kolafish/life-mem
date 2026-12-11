@@ -1045,6 +1045,8 @@ struct RouteChecks {
             precondition(report.sensorDuration == 240 && report.trackedDuration == 240)
             precondition(report.time.first { $0.use == .observed }?.seconds == 240)
             precondition(report.time.first { $0.use == .untracked }?.seconds == report.elapsedDuration - 240)
+            precondition(report.allocation == [.init(group: .unclassified, seconds: 240)])
+            precondition(report.awayFromHomeShare == nil)
         }
         let near = CLLocationCoordinate2D(latitude: 0, longitude: 0)
         let parkedTimes: [Double] = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540]
@@ -1113,9 +1115,22 @@ struct RouteChecks {
             memory.stayDecision = "confirmedTime"
             memory.text = "用户确认的停留留言"
         }
-        let savedSystemTime = archive([unobserved], [acknowledged]).days.flatMap(\.entries).first { $0.stay?.duration == 7_200 }
+        let savedSystemReview = archive([unobserved], [acknowledged])
+        let savedSystemTime = savedSystemReview.days.flatMap(\.entries).first { $0.stay?.duration == 7_200 }
         precondition(savedSystemTime?.stay?.explicitlyConfirmedTime == true && savedSystemTime?.memoryKeys.contains(confirmedTime) == true)
         precondition(savedSystemTime?.stay?.sensorCoverage.reduce(0) { $0 + $1.duration } == 1_200)
+        let savedDay = savedSystemReview.days[0].date
+        let savedWorkReport = RouteAnalytics(
+            review: savedSystemReview,
+            range: savedDay...savedDay,
+            calendar: .current,
+            now: start.addingTimeInterval(7_200),
+            category: { _ in .work }
+        )
+        precondition(savedWorkReport.sensorDuration == 1_200 && savedWorkReport.confirmedAdditionalDuration == 6_000)
+        precondition(savedWorkReport.allocation == [.init(group: .work, seconds: 7_200)])
+        precondition(savedWorkReport.awayFromHomeShare == 1.0)
+        precondition(RouteAnalytics.awayDuration(for: savedSystemReview.days[0], calendar: .current, category: { _ in .work }) == 7_200)
 
         let secondSession = start.addingTimeInterval(9_000)
         let openRoute = route(9_000, [(0, 0, .stationary, true), (7_200, 0, .stationary, false)])

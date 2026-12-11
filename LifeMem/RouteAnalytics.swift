@@ -101,6 +101,7 @@ struct RouteAnalytics: Sendable {
         case work = "工作"
         case away = "外出"
         case moving = "移动"
+        case unclassified = "未分类"
 
         var id: Self { self }
     }
@@ -153,7 +154,8 @@ struct RouteAnalytics: Sendable {
             case .home: totals[.home, default: 0] += bucket.seconds
             case .work: totals[.work, default: 0] += bucket.seconds
             case .moving: totals[.moving, default: 0] += bucket.seconds
-            case .leisure, .exercise, .other, .observed: totals[.away, default: 0] += bucket.seconds
+            case .leisure, .exercise, .other: totals[.away, default: 0] += bucket.seconds
+            case .observed: totals[.unclassified, default: 0] += bucket.seconds
             case .untracked: break
             }
         }
@@ -161,6 +163,15 @@ struct RouteAnalytics: Sendable {
             guard let seconds = totals[group], seconds > 0 else { return nil }
             return AllocationBucket(group: group, seconds: seconds)
         }
+    }
+
+    var awayFromHomeShare: Double? {
+        let classifiable = allocation
+            .filter { $0.group != .unclassified }
+            .reduce(0.0) { $0 + $1.seconds }
+        guard classifiable > 0 else { return nil }
+        let home = allocation.first { $0.group == .home }?.seconds ?? 0
+        return max(0, (classifiable - home) / classifiable)
     }
 
     static func awayDuration(
@@ -171,10 +182,7 @@ struct RouteAnalytics: Sendable {
         guard let window = calendar.dateInterval(of: .day, for: day.date) else { return 0 }
         var intervals = day.movementIntervals
         for stay in day.stays where stay.duration > 0 && category(stay.coordinate) != .home {
-            intervals += stay.coverage
-            if stay.explicitlyConfirmedTime == true, let confirmed = stay.confirmedInterval {
-                intervals.append(confirmed)
-            }
+            intervals += stay.accountedCoverage
         }
         return mergedIntervals(intervals, during: window).reduce(0) { $0 + $1.duration }
     }
@@ -320,10 +328,9 @@ struct RouteAnalytics: Sendable {
         }
         for stay in summary.stays.sorted(by: { $0.startedAt < $1.startedAt }) where stay.duration > 0 {
             let use = RouteTimeUse(category: category(stay.coordinate))
-            for span in stay.coverage {
-                guard let observed = clip(span, to: elapsed) else { continue }
-                observations.append(Observation(use: use, interval: observed))
-                onStay(stay, observed.duration)
+            for span in mergedIntervals(stay.accountedCoverage, during: elapsed) {
+                observations.append(Observation(use: use, interval: span))
+                onStay(stay, span.duration)
             }
         }
         observations += observedIntervals(summary, during: elapsed).map { Observation(use: .observed, interval: $0) }
