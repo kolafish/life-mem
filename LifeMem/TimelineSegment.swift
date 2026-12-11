@@ -489,17 +489,19 @@ struct RouteReviewDay: Identifiable {
         return result
     }
 
-    func placeSequence(named: (CLLocationCoordinate2D) -> String?) -> String? {
+    func placeSequence(limit: Int = .max, named: (CLLocationCoordinate2D) -> String?) -> String? {
+        guard limit > 0 else { return nil }
         var result: [String] = []
         func append(_ name: String?) {
             if let name, name != result.last { result.append(name) }
         }
         for entry in entries {
+            if result.count == limit { break }
             if let stay = entry.stay {
                 append(stay.visitName ?? named(stay.coordinate))
             } else if let ends = entry.endpoints {
                 append(ends.startName ?? named(ends.start))
-                append(ends.endName ?? named(ends.end))
+                if result.count < limit { append(ends.endName ?? named(ends.end)) }
             }
         }
         return result.isEmpty ? nil : result.joined(separator: " → ")

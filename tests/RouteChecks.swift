@@ -5055,6 +5055,13 @@ struct RouteChecks {
         let targets = today.placeNameCoordinates()
         precondition(targets.count == 6 && targets.contains(StoredCoordinate(today.entries[0].visitCoordinate!)))
         precondition(today.placeNameCoordinates(recordingSince: start) == Array(targets.dropLast()))
+        let labels = ["甲站", "甲站", nil, "乙站", "丙站", "丁站"]
+        var lookedUp: [StoredCoordinate] = []
+        let preview = today.placeSequence(limit: 3) { coordinate in
+            lookedUp.append(StoredCoordinate(coordinate))
+            return labels[lookedUp.count - 1]
+        }
+        precondition(preview == "甲站 → 乙站 → 丙站" && lookedUp == Array(targets.prefix(5)))
         let first = today.entries[0], second = today.entries[2]
         precondition(first.memoryKey != nil && second.memoryKey != nil && first.memoryKey != second.memoryKey)
         precondition(yesterday.entries.last?.memoryKey == first.memoryKey && first.startedAt == midnight)

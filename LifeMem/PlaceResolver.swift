@@ -329,18 +329,36 @@ final class PlaceResolver {
     }
 
     private func cacheIndex(near location: CLLocation, version: Int?, stale: Bool, partial: Bool = false) -> Int? {
-        entries.indices.lazy.compactMap { index -> (index: Int, distance: CLLocationDistance)? in
-            let entry = self.entries[index]
+        let entries = entries
+        let latitude = location.coordinate.latitude
+        // One degree of latitude exceeds 100 km, so this only rejects out-of-range centers.
+        let latitudeMargin = Self.cacheRadius / 100_000
+        func nearbyDistance(latitude centerLatitude: Double, longitude: Double) -> CLLocationDistance? {
+            guard abs(centerLatitude - latitude) <= latitudeMargin else { return nil }
+            let coordinate = CLLocationCoordinate2D(latitude: centerLatitude, longitude: longitude)
+            let distance = coordinate.location.distance(from: location)
+            guard distance <= Self.cacheRadius,
+                  Self.lookupVersion(for: coordinate, projection: projection) == version else { return nil }
+            return distance
+        }
+
+        return entries.enumerated().lazy.compactMap { index, entry -> (index: Int, distance: CLLocationDistance)? in
             let fresh = entry.lookupVersion == version && entry.rankingVersion == Self.rankingVersion
-            var centers: [StoredCoordinate] = []
-            if fresh != stale, (entry.partial == true) == partial { centers.append(StoredCoordinate(entry.location.coordinate)) }
+            var distance: CLLocationDistance?
+            if fresh != stale, (entry.partial == true) == partial {
+                distance = nearbyDistance(latitude: entry.latitude, longitude: entry.longitude)
+            }
             // Reuse the result, while preserving the older centers' fallback order.
-            if stale { centers += (entry.alternateCenters ?? []).filter { $0.partial == partial }.map(\.coordinate) }
-            let distance = centers.lazy.filter {
-                Self.lookupVersion(for: $0.coordinate, projection: self.projection) == version
-            }.map { $0.coordinate.location.distance(from: location) }.min()
-            guard let distance, distance <= Self.cacheRadius else { return nil }
-            return (index, distance)
+            if stale, let alternates = entry.alternateCenters {
+                for alternate in alternates where alternate.partial == partial {
+                    let center = alternate.coordinate
+                    if let candidate = nearbyDistance(latitude: center.latitude, longitude: center.longitude),
+                       candidate < (distance ?? .infinity) {
+                        distance = candidate
+                    }
+                }
+            }
+            return distance.map { (index, $0) }
         }.min { $0.distance < $1.distance }?.index
     }
 

@@ -479,7 +479,7 @@ private struct HistoryDayCard: View {
                 Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
                 Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
+                if let sequence = day.placeSequence(limit: 3, named: { resolver.label(near: $0, names: names) }) {
                     Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → "))
                         .font(.subheadline).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
