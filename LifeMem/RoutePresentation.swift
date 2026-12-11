@@ -77,13 +77,13 @@ func clockRange(_ start: Date, _ end: Date) -> String {
 extension PlaceCategory {
     var mapColor: Color {
         switch self {
-        case .home: .teal
-        case .work: .indigo
-        case .dining: .orange
-        case .shopping: .pink
-        case .exercise: .green
-        case .leisure: .blue
-        case .other: .gray
+        case .home: DesignSystem.Colors.home
+        case .work: DesignSystem.Colors.work
+        case .dining: DesignSystem.Colors.dining
+        case .shopping: DesignSystem.Colors.shopping
+        case .exercise: DesignSystem.Colors.exercise
+        case .leisure: DesignSystem.Colors.leisure
+        case .other: DesignSystem.Colors.other
         }
     }
 }

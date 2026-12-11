@@ -153,11 +153,16 @@ struct FootprintSnapshot: View {
                                y: (p.y - rect.minY) / rect.height * size.height)
             }
             let context = renderer.cgContext
+            let traits = options.traitCollection
+            let accent = UIColor(RouteStyle.accent).resolvedColor(with: traits)
+            let stay = UIColor(RouteStyle.stay).resolvedColor(with: traits)
             context.setLineWidth(density ? 6 : wide ? 2 : 2.5)
             context.setLineCap(.round)
             for (mode, coordinates) in paths {
                 guard let start = coordinates.first else { continue }
-                let color = density ? UIColor(RouteStyle.accent).withAlphaComponent(0.3) : UIColor(mode.mapColor)
+                let color = density
+                    ? accent.withAlphaComponent(0.3)
+                    : UIColor(mode.mapColor).resolvedColor(with: traits)
                 context.setStrokeColor(color.cgColor)
                 context.beginPath()
                 context.move(to: pixel(start))
@@ -169,7 +174,7 @@ struct FootprintSnapshot: View {
                     context.fillEllipse(in: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4))
                 }
             }
-            context.setFillColor((density ? UIColor(RouteStyle.accent).withAlphaComponent(0.32) : UIColor(RouteStyle.stay)).cgColor)
+            context.setFillColor((density ? accent.withAlphaComponent(0.32) : stay).cgColor)
             for stop in stops {
                 let p = pixel(stop)
                 context.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
