@@ -36,6 +36,7 @@ struct RouteAnalysisRequest: Hashable, Sendable {
         let placesRevision: UUID
         let calendar: Calendar
         let range: ClosedRange<Date>
+        var periodKind: InsightsPeriodKind = .custom
         var dayMetrics: [InsightDayMetric] = []
         var workouts: [WorkoutInsightSample] = []
         var healthConnected: Bool = false
@@ -110,9 +111,10 @@ actor RouteAnalysisWorker {
             : nil
         let routeInsights = RouteInsights(
             summary: summary, analytics: data, range: scope.range, calendar: scope.calendar, now: request.now,
-            patterns: allPatterns, hasHome: hasHome, priorHomeShare: priorHomeShare
+            patterns: allPatterns, hasHome: hasHome, priorHomeShare: priorHomeShare, periodKind: scope.periodKind
         )
-        let isCurrentWeek = scope.calendar.dateInterval(of: .weekOfYear, for: request.now)?.start == scope.range.lowerBound
+        let isCurrentWeek = scope.periodKind == .week
+            && scope.calendar.dateInterval(of: .weekOfYear, for: request.now)?.start == scope.range.lowerBound
             && scope.calendar.dateInterval(of: .weekOfYear, for: request.now).map {
                 scope.calendar.startOfDay(for: $0.end.addingTimeInterval(-1)) == scope.range.upperBound
             } == true
@@ -135,7 +137,8 @@ actor RouteAnalysisWorker {
             places: places,
             category: places.category(for:),
             hasHome: hasHome,
-            hasWork: hasWork
+            hasWork: hasWork,
+            periodKind: scope.periodKind
         )
 
         let result = RouteAnalysisReport(

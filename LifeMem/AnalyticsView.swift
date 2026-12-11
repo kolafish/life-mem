@@ -88,6 +88,15 @@ struct AnalyticsView: View {
             }
         }
 
+        var kind: InsightsPeriodKind {
+            switch self {
+            case .week: .week
+            case .month: .month
+            case .threeMonths: .threeMonths
+            case .custom: .custom
+            }
+        }
+
         func label(hasAnchor: Bool) -> String {
             guard hasAnchor else { return rawValue }
             switch self {
@@ -110,6 +119,7 @@ struct AnalyticsView: View {
                 placesRevision: places.revision,
                 calendar: calendar,
                 range: range,
+                periodKind: period.kind,
                 dayMetrics: dayMetrics,
                 workouts: workoutSamples,
                 healthConnected: health.isReady
@@ -647,10 +657,10 @@ struct AnalyticsView: View {
         if item.duration > 0 && item.unallocatedBoundaryCount > 0 {
             return "\(prefix)\(routeDuration(item.duration)) · 另含跨期全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
         }
-        if item.duration > 0 {
-            return "\(prefix)\(routeDuration(item.duration))"
+        if item.unallocatedBoundaryCount > 0 {
+            return "\(prefix)跨期训练 · 全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
         }
-        return "\(prefix)跨期训练 · 全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
+        return "\(prefix)\(routeDuration(item.duration))"
     }
 
     // MARK: - Weekday vs Weekend

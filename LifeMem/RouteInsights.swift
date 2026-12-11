@@ -35,7 +35,8 @@ struct RouteInsights: Sendable {
 
     init(
         summary: RouteSummary, analytics: RouteAnalytics, range: ClosedRange<Date>, calendar: Calendar,
-        now: Date = .now, patterns: [RouteBehavior.RoutePattern], hasHome: Bool, priorHomeShare: Double?
+        now: Date = .now, patterns: [RouteBehavior.RoutePattern], hasHome: Bool, priorHomeShare: Double?,
+        periodKind: InsightsPeriodKind = .custom
     ) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
@@ -48,7 +49,9 @@ struct RouteInsights: Sendable {
             return
         }
         let current = DateInterval(start: start, end: end)
-        let previous = Self.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar)
+        let previous = Self.previousComparisonWindow(
+            for: range, periodKind: periodKind, end: end, fullEnd: fullEnd, calendar: calendar
+        )
         let compared = patterns.compactMap { pattern -> (RouteBehavior.RoutePattern, [RouteBehavior.TravelSample])? in
             let samples = Self.completedSamples(pattern.samples, departingIn: current, asOf: now)
             return samples.count >= 2 ? (pattern, samples) : nil
@@ -103,31 +106,44 @@ struct RouteInsights: Sendable {
     }
 
     static func previousComparisonWindow(
-        for range: ClosedRange<Date>, end: Date, fullEnd: Date, calendar: Calendar
+        for range: ClosedRange<Date>, periodKind: InsightsPeriodKind = .custom,
+        end: Date, fullEnd: Date, calendar: Calendar
     ) -> DateInterval? {
         let start = calendar.startOfDay(for: range.lowerBound)
         guard end > start else { return nil }
         let previousStart: Date
-        let previousEnd: Date
-        if let week = calendar.dateInterval(of: .weekOfYear, for: start), week.start == start, week.end == fullEnd {
+        switch periodKind {
+        case .week:
             previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: start) ?? start
-            previousEnd = end >= fullEnd
-                ? start
-                : min(start, calendar.date(byAdding: .weekOfYear, value: -1, to: end) ?? start)
-        } else if let month = calendar.dateInterval(of: .month, for: start), month.start == start, month.end == fullEnd {
+        case .month:
             previousStart = calendar.date(byAdding: .month, value: -1, to: start) ?? start
-            previousEnd = end >= fullEnd
-                ? start
-                : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
-        } else {
+        case .threeMonths, .custom:
             let spanDays = max(1, calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 1)
             previousStart = calendar.date(byAdding: .day, value: -spanDays, to: start) ?? start
-            previousEnd = end >= fullEnd
-                ? start
-                : min(start, calendar.date(byAdding: .day, value: -spanDays, to: end) ?? start)
         }
+        let previousEnd = end >= fullEnd
+            ? start
+            : alignedPreviousEnd(from: previousStart, currentStart: start, currentEnd: end, calendar: calendar)
         guard previousStart < previousEnd else { return nil }
         return DateInterval(start: previousStart, end: previousEnd)
+    }
+
+    private static func alignedPreviousEnd(
+        from previousStart: Date, currentStart: Date, currentEnd: Date, calendar: Calendar
+    ) -> Date {
+        let endDay = calendar.startOfDay(for: currentEnd)
+        let elapsedDays = max(0, calendar.dateComponents([.day], from: currentStart, to: endDay).day ?? 0)
+        guard let targetDay = calendar.date(byAdding: .day, value: elapsedDays, to: previousStart) else {
+            return min(currentStart, previousStart.addingTimeInterval(currentEnd.timeIntervalSince(currentStart)))
+        }
+        var components = calendar.dateComponents([.era, .year, .month, .day], from: targetDay)
+        let time = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: currentEnd)
+        components.hour = time.hour
+        components.minute = time.minute
+        components.second = time.second
+        components.nanosecond = time.nanosecond
+        let aligned = calendar.date(from: components) ?? targetDay
+        return min(currentStart, aligned)
     }
 
     private static func completedSamples(
@@ -248,6 +264,13 @@ struct WeeklyVisits: Sendable {
     }
 }
 
+enum InsightsPeriodKind: String, Hashable, Sendable {
+    case week
+    case month
+    case threeMonths
+    case custom
+}
+
 enum InsightsDefaultPeriod: String, CaseIterable, Identifiable, Sendable {
     case week
     case month
@@ -358,7 +381,10 @@ struct WorkoutPeriodSummary: Sendable {
         count > 0 || duration > 0 || activeDays > 0 || unallocatedBoundaryCount > 0
     }
 
-    init(samples: [WorkoutInsightSample], range: ClosedRange<Date>, calendar: Calendar, now: Date = .now) {
+    init(
+        samples: [WorkoutInsightSample], range: ClosedRange<Date>, calendar: Calendar, now: Date = .now,
+        periodKind: InsightsPeriodKind = .custom
+    ) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
         let end = min(fullEnd, now)
@@ -394,7 +420,9 @@ struct WorkoutPeriodSummary: Sendable {
         latestWorkoutDay = currentMetrics.latestWorkoutDay
 
         isFullPeriodComparison = end >= fullEnd
-        if let priorWindow = RouteInsights.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar) {
+        if let priorWindow = RouteInsights.previousComparisonWindow(
+            for: range, periodKind: periodKind, end: end, fullEnd: fullEnd, calendar: calendar
+        ) {
             let priorMetrics = Self.aggregate(samples, during: priorWindow, calendar: calendar)
             previousCount = priorMetrics.count
             previousDuration = priorMetrics.duration
@@ -414,7 +442,12 @@ struct WorkoutPeriodSummary: Sendable {
            twoWeeksAgo < now, sixWeeksAgo < twoWeeksAgo {
             let recentWindow = DateInterval(start: twoWeeksAgo, end: now)
             let priorFourWeeks = DateInterval(start: sixWeeksAgo, end: twoWeeksAgo)
-            let recentAny = samples.contains { $0.timing.interval(on: recentWindow) != nil }
+            let recentAny = samples.contains { sample in
+                if let known = sample.timing.duration(on: recentWindow) {
+                    return known > 0
+                }
+                return sample.timing.interval(on: recentWindow) != nil
+            }
             let priorCount = samples.filter { $0.timing.start >= priorFourWeeks.start && $0.timing.start < priorFourWeeks.end }.count
             recentDroughtPriorCount = (!recentAny && priorCount >= 3) ? priorCount : nil
         } else {
@@ -457,7 +490,15 @@ struct WorkoutPeriodSummary: Sendable {
             }
 
             for day in sample.timing.days(in: calendar) where day >= window.start && day < window.end {
-                days.insert(day)
+                guard let dayInterval = calendar.dateInterval(of: .day, for: day),
+                      let clipped = dayInterval.intersection(with: window) else { continue }
+                if let active = sample.timing.active {
+                    if active.contains(where: { ($0.intersection(with: clipped)?.duration ?? 0) > 0 }) {
+                        days.insert(day)
+                    }
+                } else if sample.timing.interval(on: clipped) != nil {
+                    days.insert(day)
+                }
             }
 
             var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0, unallocatedCount: 0, unallocatedFullDuration: 0)
@@ -604,7 +645,8 @@ struct PeriodInsights: Sendable {
         places: RoutePlaceSnapshot? = nil,
         category: (CLLocationCoordinate2D) -> PlaceCategory?,
         hasHome: Bool,
-        hasWork: Bool
+        hasWork: Bool,
+        periodKind: InsightsPeriodKind = .custom
     ) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
@@ -616,7 +658,7 @@ struct PeriodInsights: Sendable {
         totalMovingMeters = periodMetrics.reduce(0) { $0 + $1.movingDistanceMeters }
 
         let workoutSummary = healthConnected
-            ? WorkoutPeriodSummary(samples: workouts, range: range, calendar: calendar, now: now)
+            ? WorkoutPeriodSummary(samples: workouts, range: range, calendar: calendar, now: now, periodKind: periodKind)
             : nil
         self.workouts = workoutSummary
 
@@ -681,7 +723,7 @@ struct PeriodInsights: Sendable {
                 destination: nil
             ))
         } else if let routeChange = Self.generalRouteChange(
-            patterns: allPatterns, range: range, fullEnd: fullEnd, end: end, calendar: calendar, now: now
+            patterns: allPatterns, range: range, periodKind: periodKind, fullEnd: fullEnd, end: end, calendar: calendar, now: now
         ) {
             let faster = routeChange.average < routeChange.previousAverage
             items.append(InsightFinding(
@@ -1012,6 +1054,7 @@ struct PeriodInsights: Sendable {
     private static func generalRouteChange(
         patterns: [RouteBehavior.RoutePattern],
         range: ClosedRange<Date>,
+        periodKind: InsightsPeriodKind,
         fullEnd: Date,
         end: Date,
         calendar: Calendar,
@@ -1019,7 +1062,9 @@ struct PeriodInsights: Sendable {
     ) -> GeneralRouteDelta? {
         let start = calendar.startOfDay(for: range.lowerBound)
         let current = DateInterval(start: start, end: end)
-        guard let prior = RouteInsights.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar) else {
+        guard let prior = RouteInsights.previousComparisonWindow(
+            for: range, periodKind: periodKind, end: end, fullEnd: fullEnd, calendar: calendar
+        ) else {
             return nil
         }
 

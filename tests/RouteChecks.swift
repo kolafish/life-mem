@@ -4733,20 +4733,26 @@ struct RouteChecks {
         let marchAnalyticsWithWork = RouteAnalytics(summary: marchSummary, range: marchRange, calendar: calendar, now: apr2, category: homeAndWorkCategory)
         let marchPatternsWithWork = RouteInsights.routePatterns(in: marchJourneys, calendar: calendar, category: homeAndWorkCategory)
         let marchInsightsWithWork = RouteInsights(summary: marchSummary, analytics: marchAnalyticsWithWork, range: marchRange, calendar: calendar,
-                                                  now: apr2, patterns: marchPatternsWithWork, hasHome: true, priorHomeShare: nil)
+                                                  now: apr2, patterns: marchPatternsWithWork, hasHome: true, priorHomeShare: nil, periodKind: .month)
         precondition(marchInsightsWithWork.commute?.previousSampleCount == 2)
         precondition(marchInsightsWithWork.commute?.previousAverage == 1800)
         precondition(marchInsightsWithWork.commute?.average == 1200)
 
+        // Selecting the exact same March 1-31 dates as a custom 31-day range compares against Jan 29-Feb 28 (4 samples, avg 1200).
+        let customMarchInsights = RouteInsights(summary: marchSummary, analytics: marchAnalyticsWithWork, range: marchRange, calendar: calendar,
+                                                now: apr2, patterns: marchPatternsWithWork, hasHome: true, priorHomeShare: nil, periodKind: .custom)
+        precondition(customMarchInsights.commute?.previousSampleCount == 4)
+        precondition(customMarchInsights.commute?.previousAverage == 1200)
+
         let marchAnalyticsNoWork = RouteAnalytics(summary: marchSummary, range: marchRange, calendar: calendar, now: apr2, category: homeOnlyCategory)
         let marchPatternsNoWork = RouteInsights.routePatterns(in: marchJourneys, calendar: calendar, category: homeOnlyCategory)
         let marchInsightsNoWork = RouteInsights(summary: marchSummary, analytics: marchAnalyticsNoWork, range: marchRange, calendar: calendar,
-                                                now: apr2, patterns: marchPatternsNoWork, hasHome: true, priorHomeShare: nil)
+                                                now: apr2, patterns: marchPatternsNoWork, hasHome: true, priorHomeShare: nil, periodKind: .month)
         let marchPeriodNoWork = PeriodInsights(
             summary: marchSummary, analytics: marchAnalyticsNoWork, behavior: nil, weekly: nil,
             routeInsights: marchInsightsNoWork, allPatterns: marchPatternsNoWork, dayMetrics: [],
             workouts: [], healthConnected: false, range: marchRange, calendar: calendar,
-            now: apr2, category: homeOnlyCategory, hasHome: true, hasWork: false
+            now: apr2, category: homeOnlyCategory, hasHome: true, hasWork: false, periodKind: .month
         )
         precondition(marchPeriodNoWork.findings.contains {
             if case .frequentRouteChange(_, let avg, let prevAvg, let count, _) = $0.payload {
@@ -4755,22 +4761,98 @@ struct RouteChecks {
             return false
         })
 
-        // 7. Cancelled RouteAnalysisWorker request must NOT poison patternCache with an empty pattern list.
+        // 7. Cancelled RouteAnalysisWorker request must NOT poison patternCache, and worker cache distinguishes month vs custom on same dates.
         let worker = RouteAnalysisWorker()
         let emptyPlaces = await MainActor.run {
             RoutePlaceNames(file: URL.temporaryDirectory.appending(path: "insights-check-\(UUID().uuidString).json")).snapshot
         }
-        let workerScope = RouteAnalysisRequest.Scope(
-            summaryID: marchSummary.id, placesRevision: emptyPlaces.revision, calendar: calendar, range: marchRange
+        let monthWorkerScope = RouteAnalysisRequest.Scope(
+            summaryID: marchSummary.id, placesRevision: emptyPlaces.revision, calendar: calendar, range: marchRange, periodKind: .month
         )
         let cancelledTask = Task {
-            await worker.report(for: .init(scope: workerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
+            await worker.report(for: .init(scope: monthWorkerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
         }
         cancelledTask.cancel()
         _ = await cancelledTask.value
-        let recovered = await worker.report(for: .init(scope: workerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
+        let recovered = await worker.report(for: .init(scope: monthWorkerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
         precondition(recovered?.insights.routes.count == 1)
         precondition(recovered?.periodInsights.findings.contains { if case .frequentRouteChange = $0.payload { return true }; return false } == true)
+
+        let customWorkerScope = RouteAnalysisRequest.Scope(
+            summaryID: marchSummary.id, placesRevision: emptyPlaces.revision, calendar: calendar, range: marchRange, periodKind: .custom
+        )
+        let customWorkerReport = await worker.report(for: .init(scope: customWorkerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
+        precondition(customWorkerReport?.scope.periodKind == .custom)
+        // Under custom 31-day window, previous avg is 1200 (matching current 1200), so no route change finding fires.
+        precondition(customWorkerReport?.periodInsights.findings.contains { if case .frequentRouteChange = $0.payload { return true }; return false } == false)
+
+        // 8. Paused across midnight: next day with 0 active minutes must NOT be counted as an active day.
+        let pausedOvernight = WorkoutInsightSample(
+            id: UUID(), title: "户外跑步", symbol: "figure.run",
+            timing: WorkoutTiming(
+                start: mon.addingTimeInterval(-20 * 60), // Sunday 23:40
+                end: mon.addingTimeInterval(30 * 60),    // Monday 00:30
+                duration: 15 * 60,                       // Active 23:40-23:55
+                transitions: [(mon.addingTimeInterval(-5 * 60), true)]
+            ),
+            distanceMeters: 2_500
+        )
+        precondition(pausedOvernight.timing.active != nil)
+        let pausedNextDay = WorkoutPeriodSummary(samples: [pausedOvernight], range: mon...mon, calendar: calendar, now: dec11)
+        precondition(pausedNextDay.count == 0)
+        precondition(pausedNextDay.duration == 0)
+        precondition(pausedNextDay.unallocatedBoundaryCount == 0)
+        precondition(pausedNextDay.activeDays == 0)
+        precondition(!pausedNextDay.hasAnyActivity)
+        precondition(pausedNextDay.activities.isEmpty)
+
+        // 9. Paused at start on Sunday, active 20 min on Monday: Sunday has count 1, known 0 duration, and 0 unallocated workouts.
+        let pausedAtStart = WorkoutInsightSample(
+            id: UUID(), title: "力量训练", symbol: "dumbbell.fill",
+            timing: WorkoutTiming(
+                start: mon.addingTimeInterval(-10 * 60), // Sunday 23:50
+                end: mon.addingTimeInterval(25 * 60),    // Monday 00:25
+                duration: 20 * 60,                       // Active Monday 00:05-00:25
+                transitions: [(mon.addingTimeInterval(-10 * 60), true), (mon.addingTimeInterval(5 * 60), false)]
+            ),
+            distanceMeters: nil
+        )
+        precondition(pausedAtStart.timing.active != nil)
+        let pausedStartDay = WorkoutPeriodSummary(samples: [pausedAtStart], range: sun...sun, calendar: calendar, now: dec11)
+        precondition(pausedStartDay.count == 1)
+        precondition(pausedStartDay.duration == 0)
+        precondition(pausedStartDay.unallocatedBoundaryCount == 0)
+        precondition(pausedStartDay.activeDays == 0)
+        precondition(pausedStartDay.activities.count == 1 && pausedStartDay.activities[0].unallocatedBoundaryCount == 0)
+
+        // 10. Ongoing monthly report across DST transition (America/Los_Angeles, March 11 08:00 PDT -> Feb 11 08:00 PST).
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let laMar1 = laCalendar.date(from: DateComponents(year: 2026, month: 3, day: 1))!
+        let laMar31 = laCalendar.date(from: DateComponents(year: 2026, month: 3, day: 31))!
+        let laApr1 = laCalendar.date(from: DateComponents(year: 2026, month: 4, day: 1))!
+        let laNow = laCalendar.date(from: DateComponents(year: 2026, month: 3, day: 11, hour: 8, minute: 0))!
+        let laFeb1 = laCalendar.date(from: DateComponents(year: 2026, month: 2, day: 1))!
+        let laFeb11_0800 = laCalendar.date(from: DateComponents(year: 2026, month: 2, day: 11, hour: 8, minute: 0))!
+        let laWindow = RouteInsights.previousComparisonWindow(
+            for: laMar1...laMar31, periodKind: .month, end: laNow, fullEnd: laApr1, calendar: laCalendar
+        )
+        precondition(laWindow == DateInterval(start: laFeb1, end: laFeb11_0800))
+
+        // A workout at Feb 11 07:30 PST must be included in the prior comparison window for March 11 08:00 PDT.
+        let feb11Workout = WorkoutInsightSample(
+            id: UUID(), title: "户外跑步", symbol: "figure.run",
+            timing: WorkoutTiming(
+                start: laCalendar.date(from: DateComponents(year: 2026, month: 2, day: 11, hour: 7, minute: 30))!,
+                end: laCalendar.date(from: DateComponents(year: 2026, month: 2, day: 11, hour: 7, minute: 55))!,
+                duration: 25 * 60
+            ),
+            distanceMeters: 4_000
+        )
+        let laWorkoutSummary = WorkoutPeriodSummary(
+            samples: [feb11Workout], range: laMar1...laMar31, calendar: laCalendar, now: laNow, periodKind: .month
+        )
+        precondition(laWorkoutSummary.previousCount == 1)
     }
 
     @MainActor
