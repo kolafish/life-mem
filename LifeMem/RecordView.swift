@@ -269,7 +269,7 @@ struct RecordView: View {
                     Image(systemName: primarySymbol)
                         .offset(x: primarySymbol == "play.fill" ? 1.5 : 0)
                         .frame(width: 46, height: 46)
-                        .foregroundStyle(.white).background(RouteStyle.accent, in: .circle)
+                        .foregroundStyle(.white).background(RouteStyle.accentFill, in: .circle)
                 }
                 .buttonStyle(RecordControlButtonStyle())
                 .accessibilityLabel(primaryTitle)

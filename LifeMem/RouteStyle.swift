@@ -2,7 +2,8 @@ import SwiftUI
 
 enum RouteStyle {
     static let accent = DesignSystem.Colors.brand
-    static let stay = DesignSystem.Colors.brand
+    static let accentFill = DesignSystem.Colors.brandFill
+    static let stay = DesignSystem.Colors.stay
     static let record = DesignSystem.Colors.record
     static let pageMargin: CGFloat = DesignSystem.Spacing.pageMargin
     static let cardRadius: CGFloat = DesignSystem.Radius.card
@@ -16,7 +17,7 @@ extension TravelMode {
         case .walking: DesignSystem.Colors.walk
         case .cycling: DesignSystem.Colors.cycle
         case .automotive: DesignSystem.Colors.drive
-        case .stationary: DesignSystem.Colors.brand
+        case .stationary: DesignSystem.Colors.stay
         case .unknown: DesignSystem.Colors.unknown
         }
     }

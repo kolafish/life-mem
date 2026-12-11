@@ -8,7 +8,7 @@ enum DesignSystem {
         static let surfaceElevated = adaptive(light: 0xFFFFFF, dark: 0x23272B)
 
         static let ink = adaptive(light: 0x1C1B19, dark: 0xF2F0EA)
-        static let inkSecondary = adaptive(light: 0x78746B, dark: 0x9A968D)
+        static let inkSecondary = adaptive(light: 0x6E6A61, dark: 0x9A968D)
         static let inkTertiary = adaptive(light: 0xA9A59C, dark: 0x6E6B64)
         static let hairline = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
@@ -17,7 +17,9 @@ enum DesignSystem {
         })
 
         static let brand = adaptive(light: 0x1F7A6B, dark: 0x3FB59E)
+        static let brandFill = adaptive(light: 0x1F7A6B, dark: 0x21806F)
         static let brandSoft = adaptive(light: 0xE3F0EC, dark: 0x183630)
+        static let stay = adaptive(light: 0x2D6A8E, dark: 0x5EA4CA)
         static let record = adaptive(light: 0xF2554A, dark: 0xFF6B5F)
         static let recordSoft = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
@@ -126,8 +128,8 @@ private struct SurfaceCardModifier: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 1.5, y: 1)
-            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.08), radius: 12, y: 6)
+            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 1, y: 1)
+            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.06), radius: 6, y: 3)
     }
 }
 
@@ -182,8 +184,9 @@ struct MetricView: View {
             }
             Text(label)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .accessibilityElement(children: .combine)
     }
@@ -212,6 +215,7 @@ struct PillButton: View {
                     Image(systemName: symbol)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(resolvedSymbolColor)
+                        .accessibilityHidden(true)
                 }
                 Text(title)
                     .font(DesignSystem.Typography.label(.subheadline, weight: .semibold))
@@ -235,6 +239,12 @@ struct PillButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(TactilePressButtonStyle())
+        .accessibilityAddTraits(isSelectedState ? .isSelected : [])
+    }
+
+    private var isSelectedState: Bool {
+        if case .selectable(true) = style { return true }
+        return false
     }
 
     private var showsSurfaceOutline: Bool {
@@ -263,7 +273,7 @@ struct PillButton: View {
 
     private var backgroundColor: Color {
         switch style {
-        case .prominent: DesignSystem.Colors.brand
+        case .prominent: DesignSystem.Colors.brandFill
         case .subtle: DesignSystem.Colors.surface
         case .tinted: DesignSystem.Colors.brandSoft
         case let .selectable(isSelected): isSelected ? DesignSystem.Colors.ink : DesignSystem.Colors.surface
@@ -288,6 +298,7 @@ struct FloatingButton: View {
                         .font(DesignSystem.Typography.label(.subheadline, weight: .semibold))
                         .lineLimit(1)
                         .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                 } else {
                     Image(systemName: symbol)
                         .font(.body.weight(.semibold))
@@ -312,13 +323,14 @@ struct FloatingButton: View {
     }
 }
 
-struct MapCard<Hero: View, Footer: View>: View {
+struct MapCard<Hero: View, HeroOverlay: View, Footer: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     var radius: CGFloat = DesignSystem.Radius.card
     var heroHeight: CGFloat = 172
     var showsBottomScrim = true
     @ViewBuilder let hero: () -> Hero
+    @ViewBuilder let heroOverlay: () -> HeroOverlay
     @ViewBuilder let footer: () -> Footer
 
     var body: some View {
@@ -332,13 +344,16 @@ struct MapCard<Hero: View, Footer: View>: View {
                 if showsBottomScrim {
                     LinearGradient(
                         colors: [.clear, Color.black.opacity(0.68)],
-                        startPoint: .center,
+                        startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: min(heroHeight * 0.6, 96))
+                    .frame(height: min(heroHeight * 0.58, 96))
                     .allowsHitTesting(false)
                 }
+                heroOverlay()
+                    .frame(maxWidth: .infinity, maxHeight: heroHeight)
             }
+            .frame(height: heroHeight)
             footer()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DesignSystem.Spacing.cardPadding)
@@ -351,14 +366,37 @@ struct MapCard<Hero: View, Footer: View>: View {
                     .allowsHitTesting(false)
             }
         }
-        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 1.5, y: 1)
-        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.09), radius: 14, y: 6)
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 1, y: 1)
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.07), radius: 8, y: 4)
+    }
+}
+
+extension MapCard where HeroOverlay == EmptyView {
+    init(
+        radius: CGFloat = DesignSystem.Radius.card,
+        heroHeight: CGFloat = 172,
+        showsBottomScrim: Bool = true,
+        @ViewBuilder hero: @escaping () -> Hero,
+        @ViewBuilder footer: @escaping () -> Footer
+    ) {
+        self.radius = radius
+        self.heroHeight = heroHeight
+        self.showsBottomScrim = showsBottomScrim
+        self.hero = hero
+        self.heroOverlay = { EmptyView() }
+        self.footer = footer
     }
 }
 
 enum TimelineSpine {
     static let railColumnWidth: CGFloat = 34
     static let nodeSize: CGFloat = 32
+    fileprivate static let timeTrailingPadding: CGFloat = 4
+    fileprivate static let nodeTopOffset: CGFloat = 6
+
+    fileprivate static func resolvedTimeWidth(_ scaled: CGFloat) -> CGFloat {
+        min(scaled, 72)
+    }
 
     struct StopRow<Content: View>: View {
         @ScaledMetric(relativeTo: .caption) private var timeColumnWidth: CGFloat = 46
@@ -372,33 +410,42 @@ enum TimelineSpine {
         @ViewBuilder let content: () -> Content
 
         var body: some View {
+            let timeWidth = TimelineSpine.resolvedTimeWidth(timeColumnWidth)
+            let railLeading = timeWidth + TimelineSpine.timeTrailingPadding
+
             HStack(alignment: .top, spacing: 0) {
                 Text(time)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                    .frame(width: min(timeColumnWidth, 72), alignment: .trailing)
-                    .padding(.trailing, 4)
+                    .frame(width: timeWidth, alignment: .trailing)
+                    .padding(.trailing, TimelineSpine.timeTrailingPadding)
                     .padding(.top, 8)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
 
+                node
+                    .padding(.top, TimelineSpine.nodeTopOffset)
+                    .frame(width: railColumnWidth)
+                    .accessibilityHidden(true)
+
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 8)
+                    .padding(.bottom, 10)
+            }
+            .background(alignment: .leading) {
                 VStack(spacing: 0) {
                     Rectangle()
                         .fill(connectsTop ? DesignSystem.Colors.hairline : .clear)
-                        .frame(width: 2, height: 6)
-                    node
+                        .frame(width: 2, height: TimelineSpine.nodeTopOffset + nodeSize / 2)
                     Rectangle()
                         .fill(connectsBottom ? DesignSystem.Colors.hairline : .clear)
                         .frame(width: 2)
                         .frame(maxHeight: .infinity)
                 }
                 .frame(width: railColumnWidth)
+                .padding(.leading, railLeading)
                 .accessibilityHidden(true)
-
-                content()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 8)
-                    .padding(.bottom, 10)
             }
         }
 
@@ -412,24 +459,27 @@ enum TimelineSpine {
                         Circle()
                             .strokeBorder(DesignSystem.Colors.brand, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
                     }
+                    .frame(width: nodeSize, height: nodeSize)
             } else {
-                ZStack {
-                    if isActive {
+                Circle()
+                    .fill(color)
+                    .frame(width: nodeSize, height: nodeSize)
+                    .overlay {
                         Circle()
-                            .fill(color.opacity(0.20))
-                            .frame(width: nodeSize + 10, height: nodeSize + 10)
+                            .strokeBorder(DesignSystem.Colors.canvas, lineWidth: 2.5)
                     }
-                    Circle()
-                        .fill(color)
-                        .frame(width: nodeSize, height: nodeSize)
-                        .overlay {
+                    .overlay {
+                        Image(systemName: symbol)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .background {
+                        if isActive {
                             Circle()
-                                .strokeBorder(DesignSystem.Colors.canvas, lineWidth: 2.5)
+                                .fill(color.opacity(0.20))
+                                .frame(width: nodeSize + 10, height: nodeSize + 10)
                         }
-                    Image(systemName: symbol)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                    }
             }
         }
     }
@@ -440,20 +490,29 @@ enum TimelineSpine {
         @ViewBuilder let content: () -> Content
 
         var body: some View {
+            let timeWidth = TimelineSpine.resolvedTimeWidth(timeColumnWidth)
+            let railLeading = timeWidth + TimelineSpine.timeTrailingPadding
+
             HStack(alignment: .center, spacing: 0) {
                 Color.clear
-                    .frame(width: min(timeColumnWidth, 72))
+                    .frame(width: timeWidth, height: 1)
+                    .padding(.trailing, TimelineSpine.timeTrailingPadding)
 
-                rail
-                    .frame(width: railColumnWidth)
+                Color.clear
+                    .frame(width: railColumnWidth, height: 1)
                     .accessibilityHidden(true)
 
                 content()
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                     .padding(.leading, 8)
                     .padding(.vertical, 6)
             }
-            .frame(minHeight: 42)
+            .background(alignment: .leading) {
+                rail
+                    .frame(width: railColumnWidth)
+                    .padding(.leading, railLeading)
+                    .accessibilityHidden(true)
+            }
         }
 
         private var rail: some View {

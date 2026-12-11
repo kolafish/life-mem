@@ -247,7 +247,7 @@ struct RouteMapContainer: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .foregroundStyle(selected ? Color.white : Color.primary)
-            .background(selected ? RouteStyle.accent : RouteStyle.surface, in: .capsule)
+            .background(selected ? RouteStyle.accentFill : RouteStyle.surface, in: .capsule)
             .overlay {
                 if !selected {
                     Capsule().strokeBorder(category?.mapColor ?? RouteStyle.stay, lineWidth: 1.5)
@@ -323,7 +323,7 @@ struct RouteMapContainer: View {
                     .rotationEffect(.radians(direction))
                     .foregroundStyle(.white)
                     .frame(width: 23, height: 23)
-                    .background(RouteStyle.accent, in: Circle())
+                    .background(RouteStyle.accentFill, in: Circle())
             }
             .annotationTitles(.hidden)
         }
