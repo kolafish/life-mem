@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var confirmsAutomaticLookup = false
     @State private var confirmsCacheRemoval = false
     @State private var cacheRemovalFailed = false
+    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 28
 
     var body: some View {
         Form {
@@ -71,7 +72,7 @@ struct SettingsView: View {
                 Button {
                     showsArchive = true
                 } label: {
-                    settingsRowLabel("管理记录", symbol: "internaldrive", tint: DesignSystem.Colors.brand)
+                    settingsRowLabel("管理记录", symbol: "internaldrive", tint: DesignSystem.Colors.brandFill)
                 }
                 .accessibilityLabel("管理记录")
             } header: {
@@ -118,12 +119,13 @@ struct SettingsView: View {
     }
 
     private func settingsRowLabel(_ title: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 12) {
+        let size = min(badgeSize, 40)
+        return HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
+                .font(.system(size: size * 0.52, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(width: size, height: size)
+                .background(tint, in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
                 .accessibilityHidden(true)
             Text(title)
                 .foregroundStyle(DesignSystem.Colors.ink)
