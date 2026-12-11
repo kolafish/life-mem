@@ -685,6 +685,13 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var sensorCoverage: [DateInterval] { isInferred == true ? inferredSensorSpans ?? observedSpans ?? [] : coverage }
     var observedSpans: [DateInterval]?
     var coverage: [DateInterval] { observedSpans ?? [DateInterval(start: startedAt, end: endedAt)] }
+    var accountedCoverage: [DateInterval] {
+        var spans = coverage
+        if explicitlyConfirmedTime == true, let confirmedInterval {
+            spans.append(confirmedInterval)
+        }
+        return spans
+    }
     var duration: TimeInterval {
         guard let observedSpans else { return endedAt.timeIntervalSince(startedAt) }
         let observed = observedSpans.reduce(0) { $0 + $1.duration }

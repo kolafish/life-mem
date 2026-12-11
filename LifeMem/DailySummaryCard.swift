@@ -70,11 +70,7 @@ struct DailySummaryCard: View {
 
         for stay in day.stays where stay.duration > 0 {
             let color = placeNames.category(for: stay.coordinate)?.mapColor ?? RouteStyle.stay
-            var spans = stay.coverage
-            if stay.explicitlyConfirmedTime == true, let confirmed = stay.confirmedInterval {
-                spans.append(confirmed)
-            }
-            for (index, span) in spans.enumerated() {
+            for (index, span) in stay.accountedCoverage.enumerated() {
                 let clampedStart = max(span.start, dayStart)
                 let clampedEnd = min(span.end, interval.end)
                 guard clampedEnd > clampedStart else { continue }

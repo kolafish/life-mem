@@ -394,9 +394,13 @@ struct AnalyticsView: View {
             layout {
                 if total > 0 {
                     let hasHome = names.snapshot.hasCategory(.home)
-                    let homeSeconds = slices.first { $0.group == .home }?.seconds ?? 0
-                    let awayShare = max(0, (total - homeSeconds) / total)
+                    let awayShare = hasHome ? analytics.awayFromHomeShare : nil
                     let totalParts = routeDurationParts(total)
+                    let centerValue = awayShare.map { $0.formatted(.percent.precision(.fractionLength(0))) }
+                        ?? "\(totalParts.value)\(totalParts.unit)"
+                    let centerCaption = awayShare != nil
+                        ? "不在家"
+                        : (analytics.awayFromHomeShare == nil ? "已观测" : "已记录")
                     VStack(alignment: .leading, spacing: 10) {
                         Text("时间都去哪了")
                             .font(.subheadline.weight(.semibold))
@@ -416,12 +420,12 @@ struct AnalyticsView: View {
                             .accessibilityHidden(true)
 
                             VStack(spacing: 1) {
-                                Text(hasHome ? awayShare.formatted(.percent.precision(.fractionLength(0))) : "\(totalParts.value)\(totalParts.unit)")
+                                Text(centerValue)
                                     .font(DesignSystem.Typography.numeric(.headline, weight: .bold))
                                     .foregroundStyle(DesignSystem.Colors.ink)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
-                                Text(hasHome ? "不在家" : "已记录")
+                                Text(centerCaption)
                                     .font(.caption2)
                                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
                             }
@@ -490,6 +494,7 @@ struct AnalyticsView: View {
         case .work: DesignSystem.Colors.work
         case .away: DesignSystem.Colors.leisure
         case .moving: DesignSystem.Colors.drive
+        case .unclassified: DesignSystem.Colors.unknown
         }
     }
 
