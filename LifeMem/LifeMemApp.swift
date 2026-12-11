@@ -126,7 +126,7 @@ struct LifeMemApp: App {
 
 private struct RootView: View {
     private enum Tab {
-        case record, review
+        case record, review, places, insights
     }
 
     private struct Request: Equatable {
@@ -195,7 +195,7 @@ private struct RootView: View {
             .tag(Tab.record)
 
             NavigationStack {
-                RouteHistoryView(review: displayedReview, summary: displayedSummary, recorder: recorder,
+                RouteHistoryView(review: displayedReview, summary: displayedSummary,
                                  archiveFailed: automatic && archiveLoader.failed) {
                     archiveLoader.submit(archiveRequest, in: modelContext.container)
                 }
@@ -203,7 +203,22 @@ private struct RootView: View {
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
 
+            NavigationStack {
+                PlacesTabView(review: displayedReview, archiveFailed: automatic && archiveLoader.failed) {
+                    archiveLoader.submit(archiveRequest, in: modelContext.container)
+                }
+            }
+            .tabItem { Label("地点", systemImage: "mappin.and.ellipse") }
+            .tag(Tab.places)
 
+            NavigationStack {
+                InsightsTabView(review: displayedReview, summary: displayedSummary,
+                                archiveFailed: automatic && archiveLoader.failed) {
+                    archiveLoader.submit(archiveRequest, in: modelContext.container)
+                }
+            }
+            .tabItem { Label("洞察", systemImage: "chart.bar") }
+            .tag(Tab.insights)
         }
         .environment(\.archiveRequest, archiveRequest)
         .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? {
@@ -246,13 +261,13 @@ private struct RootView: View {
                 await previewReader.clear(in: modelContext.container)
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayStays = []
-                if request.tab == .review { review = reviewCache.review(routes: routes, calendar: calendar) }
+                if request.tab != .record { review = reviewCache.review(routes: routes, calendar: calendar) }
                 if summary == nil || summaryRevision != request.revision {
                     summary = nil
                     let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index)
                     guard !Task.isCancelled else { return }
                     if let value { summary = value }
-                    else if request.tab == .review, let review {
+                    else if request.tab != .record, let review {
                         let fallback = await Task.detached(priority: .utility) { RouteSummary(review: review) }.value
                         guard !Task.isCancelled else { return }
                         summary = fallback

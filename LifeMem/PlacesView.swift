@@ -3,6 +3,34 @@ import SwiftData
 import MapKit
 import SwiftUI
 
+struct PlacesTabView: View {
+    let review: RouteReview?
+    let archiveFailed: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        Group {
+            if let review {
+                PlacesView(review: review)
+            } else if archiveFailed {
+                ContentUnavailableView {
+                    Label("暂时无法读取地点", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重试", action: retry)
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RouteStyle.page)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if archiveFailed && review != nil { ArchiveRetryBanner(retry: retry) }
+        }
+        .navigationTitle("地点")
+    }
+}
+
 struct PlacesView: View {
     let review: RouteReview
     @Environment(\.calendar) private var calendar
