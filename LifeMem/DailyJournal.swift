@@ -58,6 +58,7 @@ struct JournalLink: View {
 struct JournalPresentation: View {
     let day: RouteReviewDay?
     let date: Date
+    var embedded = false
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @Environment(\.journalArchive) private var archive
@@ -70,7 +71,7 @@ struct JournalPresentation: View {
     var body: some View {
         Group {
             if let opened {
-                if let day = opened.day { DailyJournal(day: day, review: opened.review) }
+                if let day = opened.day { DailyJournal(day: day, review: opened.review, embedded: embedded) }
                 else {
                     ContentUnavailableView(calendar.isDateInToday(date) ? "今天的日记还是空白" : "这一天的日记还是空白", systemImage: "book",
                                            description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
@@ -107,6 +108,7 @@ private struct DailyJournal: View {
     @Environment(\.todayPlaceStays) private var todayStays
     @Environment(HealthWorkouts.self) private var health
     let review: RouteReview?
+    var embedded = false
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var library = DayPhotoLibrary()
@@ -164,8 +166,27 @@ private struct DailyJournal: View {
                     }
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
+                        HStack(spacing: 10) {
+                            PillButton(title: "编辑日记", symbol: "pencil", style: .subtle) {
+                                playback.stop()
+                                editing = true
+                            }
+                            PillButton(title: "分享日记", symbol: "square.and.arrow.up", style: .prominent) {
+                                playback.stop()
+                                sharing = true
+                            }
+                            .disabled(!hasSelectedContent)
+                        }
+                        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(.ultraThinMaterial)
+                    }
+                }
                 .toolbar {
-                    if !day.entries.isEmpty || day.gaps.contains(where: \.isSaved) {
+                    if !embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
                         ToolbarItemGroup(placement: .topBarLeading) {
                             Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
                             Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }

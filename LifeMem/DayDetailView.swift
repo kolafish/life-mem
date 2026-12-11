@@ -109,15 +109,12 @@ struct RouteDayReviewView: View {
                         .padding(.bottom, 6)
                     }
 
-                    if detailTab == .journal {
-                        Picker("查看方式", selection: $detailTab) {
-                            ForEach(DetailTab.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, RouteStyle.pageMargin)
-                        .padding(.vertical, 8)
+                    if detailTab == .journal && currentReview != nil {
+                        detailTabPicker
+                            .padding(.horizontal, RouteStyle.pageMargin)
+                            .padding(.vertical, 8)
 
-                        JournalPresentation(day: day, date: date)
+                        JournalPresentation(day: day, date: date, embedded: true)
                             .id(date)
                             .tint(Color(uiColor: JournalPalette.readingAccent))
                     } else if detailTab == .stats {
@@ -126,10 +123,7 @@ struct RouteDayReviewView: View {
                                 if currentReview != nil { dateNavigation }
                                 editorialHeader
                                 if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
-                                Picker("查看方式", selection: $detailTab) {
-                                    ForEach(DetailTab.allCases) { Text($0.rawValue).tag($0) }
-                                }
-                                .pickerStyle(.segmented)
+                                detailTabPicker
                                 dayStatsView
                             }
                             .padding(.horizontal, RouteStyle.pageMargin)
@@ -141,10 +135,7 @@ struct RouteDayReviewView: View {
                                 if currentReview != nil { dateNavigation.id("day-start") }
                                 editorialHeader
                                 if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
-                                Picker("查看方式", selection: $detailTab) {
-                                    ForEach(DetailTab.allCases) { Text($0.rawValue).tag($0) }
-                                }
-                                .pickerStyle(.segmented)
+                                detailTabPicker
                                 PendingDayPhotosButton()
                             }
                             .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
@@ -258,9 +249,13 @@ struct RouteDayReviewView: View {
         .modifier(DayPhotoSource(day: day, fullPhotoDay: fullPhotoDay, library: photoLibrary, enabled: matchDayPhotos))
         .background(RouteStyle.page)
         .toolbar {
-            if currentReview != nil {
+            if currentReview != nil && detailTab != .journal {
                 ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date) }
             }
+        }
+        .onChange(of: detailTab) {
+            playback.stop()
+            MemoPlayback.stopActive()
         }
         .navigationTitle(day.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
         .navigationBarTitleDisplayMode(.inline)
@@ -277,6 +272,17 @@ struct RouteDayReviewView: View {
         }
         .modifier(ItineraryPlaceNames(day: day, enabled: allowsAutomaticLookup && namingTarget == nil && mapNamingTarget == nil))
         .sheet(item: $namingTarget) { namingEditor($0) }
+    }
+
+    private var availableTabs: [DetailTab] {
+        currentReview == nil ? [.timeline, .stats] : DetailTab.allCases
+    }
+
+    private var detailTabPicker: some View {
+        Picker("查看方式", selection: $detailTab) {
+            ForEach(availableTabs) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 
     private var editorialHeader: some View {
@@ -303,12 +309,12 @@ struct RouteDayReviewView: View {
 
     private var dayStatsView: some View {
         let moves = day.entries.flatMap(\.moves)
-        let byMode: [(TravelMode, Double, TimeInterval)] = [TravelMode.walking, .cycling, .automotive].compactMap { mode in
+        let byMode: [(TravelMode, Double, TimeInterval)] = [TravelMode.walking, .cycling, .automotive, .unknown].compactMap { mode in
             let group = moves.filter { $0.mode == mode }
             guard !group.isEmpty else { return nil }
             return (mode, group.reduce(0) { $0 + $1.distanceMeters }, group.reduce(0) { $0 + $1.duration })
         }
-        let maxMeters = byMode.map(\.1).max() ?? 1
+        let maxMeters = max(1, byMode.map(\.1).max() ?? 1)
 
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
@@ -340,6 +346,7 @@ struct RouteDayReviewView: View {
                                 }
                             }
                             .frame(height: 6)
+                            .accessibilityHidden(true)
                         }
                     }
                 }

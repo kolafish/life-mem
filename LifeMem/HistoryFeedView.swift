@@ -373,14 +373,17 @@ private struct MonthHeatmapCard: View {
 
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var colorScheme
 
     private let weekdaySymbols = ["一", "二", "三", "四", "五", "六", "日"]
 
     var body: some View {
         let interval = calendar.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 86_400)
-        let monthStart = interval.start
+        let monthStart = calendar.startOfDay(for: interval.start)
         let dayCount = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 30
-        let monthDates = (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: monthStart) }
+        let monthDates = (0..<dayCount).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: monthStart).map { calendar.startOfDay(for: $0) }
+        }
         let recordedInMonth = monthDates.filter { recordedDates.contains($0) }
         let totalMeters = recordedInMonth.reduce(0.0) { $0 + (days[$1]?.movingDistanceMeters ?? 0) }
         let distanceParts = routeDistanceParts(totalMeters)
@@ -390,42 +393,41 @@ private struct MonthHeatmapCard: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                Text(monthStart, format: sameYear ? .dateTime.month(.wide) : .dateTime.year().month())
+                    .font(DesignSystem.Typography.serif(.title3, weight: .semibold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button { moveMonth(-1) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("上一月")
+
+                Button { moveMonth(1) } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下一月")
+            }
+
             layout {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text(monthStart, format: sameYear ? .dateTime.month(.wide) : .dateTime.year().month())
-                            .font(DesignSystem.Typography.serif(.title3, weight: .semibold))
-                            .foregroundStyle(DesignSystem.Colors.ink)
-                        Spacer(minLength: 4)
-                        Button { moveMonth(-1) } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("上一月")
-
-                        Button { moveMonth(1) } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("下一月")
-                    }
-
                     Text("已记录 \(recordedInMonth.count) 天")
                         .font(.caption)
                         .foregroundStyle(DesignSystem.Colors.inkSecondary)
 
-                    Spacer(minLength: textSize.isAccessibilitySize ? 4 : 14)
+                    Spacer(minLength: textSize.isAccessibilitySize ? 4 : 12)
 
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(distanceParts.value)
@@ -438,7 +440,7 @@ private struct MonthHeatmapCard: View {
                             .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     }
                 }
-                .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 138, alignment: .leading)
+                .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 112, alignment: .leading)
 
                 VStack(spacing: 4) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
@@ -487,7 +489,7 @@ private struct MonthHeatmapCard: View {
                 .lineLimit(1)
                 .foregroundStyle(
                     recorded
-                        ? (intensity > 0.52 ? Color.white : DesignSystem.Colors.ink)
+                        ? ((colorScheme == .dark || intensity > 0.78) ? Color.white : DesignSystem.Colors.ink)
                         : (isFuture ? DesignSystem.Colors.inkTertiary : DesignSystem.Colors.inkSecondary)
                 )
                 .frame(maxWidth: .infinity)
@@ -526,11 +528,13 @@ private struct OnThisDayCard: View {
 
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
 
     var body: some View {
         let year = calendar.component(.year, from: date)
+        let shape = RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
         let summaryText: String = {
             if let day {
                 if let sequence = day.placeSequence(limit: 2, named: { resolver.label(near: $0, names: names) }) {
@@ -551,7 +555,7 @@ private struct OnThisDayCard: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("那年今日 · \(year)")
+                    Text("那年今日 · \(String(year))")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(DesignSystem.Colors.home)
                     Text(summaryText)
@@ -576,8 +580,14 @@ private struct OnThisDayCard: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                in: RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
+                in: shape
             )
+            .overlay {
+                if colorScheme == .dark {
+                    shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1 / displayScale)
+                        .allowsHitTesting(false)
+                }
+            }
             .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.05), radius: 6, y: 3)
         }
         .buttonStyle(TactilePressButtonStyle())
@@ -750,16 +760,17 @@ private struct HistoryStoryCard: View {
                         Text(day.date, format: .dateTime.month().day())
                             .font(DesignSystem.Typography.serif(.title2, weight: .semibold))
                             .foregroundStyle(.white)
+                            .lineLimit(1)
                         Text(day.date, format: .dateTime.weekday(.abbreviated))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    HStack(spacing: 6) {
-                        statBadge("\(distance.value) \(distance.unit)")
-                        statBadge(day.stopCountLabel)
-                        if let summary, summary.count > 0 {
-                            statBadge("\(summary.count) 张照片")
+                    if !textSize.isAccessibilitySize {
+                        HStack(spacing: 5) {
+                            statBadge("\(distance.value) \(distance.unit)")
+                            statBadge(day.stopCountLabel)
                         }
                     }
                 }
@@ -768,6 +779,12 @@ private struct HistoryStoryCard: View {
             }
         } footer: {
             VStack(alignment: .leading, spacing: 10) {
+                if textSize.isAccessibilitySize || (summary?.count ?? 0) > 0 {
+                    Text(footerMetricsText(summary: summary))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+
                 if !placeSteps.isEmpty {
                     Text(placeSteps.joined(separator: " › "))
                         .font(.subheadline.weight(.medium))
@@ -778,21 +795,25 @@ private struct HistoryStoryCard: View {
                 if let summary, !summary.previews.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(Array(summary.previews.enumerated()), id: \.element.id) { index, photo in
-                            ZStack {
-                                photo.image
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 70)
-                                    .clipped()
-                                if index == 2 && summary.count > 3 {
-                                    Color.black.opacity(0.38)
-                                    Text("+\(summary.count - 3)")
-                                        .font(.subheadline.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(.white)
+                            Color.clear
+                                .frame(height: 70)
+                                .overlay {
+                                    photo.image
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 70)
-                            .photoFrame(radius: 10)
+                                .overlay {
+                                    if index == 2 && summary.count > 3 {
+                                        ZStack {
+                                            Color.black.opacity(0.45)
+                                            Text("+\(summary.count - 3)")
+                                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(.white)
+                                        }
+                                        .accessibilityHidden(true)
+                                    }
+                                }
+                                .clipped()
+                                .photoFrame(radius: 10)
                         }
                     }
                 }
@@ -838,12 +859,25 @@ private struct HistoryStoryCard: View {
         .modifier(ItineraryPlaceNames(day: day))
     }
 
+    private func footerMetricsText(summary: HistoryPhotoSummary?) -> String {
+        var parts: [String] = []
+        if textSize.isAccessibilitySize {
+            parts.append(routeDistance(day.movingDistanceMeters))
+            parts.append(day.stopCountLabel)
+        }
+        if let summary, summary.count > 0 {
+            parts.append("\(summary.count) 张照片")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func statBadge(_ text: String) -> some View {
         Text(text)
             .font(.caption2.monospacedDigit().weight(.semibold))
+            .lineLimit(1)
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

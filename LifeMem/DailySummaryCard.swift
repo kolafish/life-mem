@@ -18,9 +18,12 @@ struct DailySummaryCard: View {
         let durations = stayDurations
         let categories = PlaceCategory.allCases.filter { (durations[$0] ?? 0) > 0 }
         let bands = dayBands
+        let dayInterval = calendar.dateInterval(of: .day, for: day.date)
         let awayDuration = day.entries.reduce(0.0) { total, entry in
             if let stay = entry.stay, placeNames.category(for: stay.coordinate) == .home { return total }
-            return total + entry.endedAt.timeIntervalSince(entry.startedAt)
+            let start = dayInterval.map { max(entry.startedAt, $0.start) } ?? entry.startedAt
+            let end = dayInterval.map { min(entry.endedAt, $0.end) } ?? entry.endedAt
+            return total + max(0, end.timeIntervalSince(start))
         }
 
         VStack(alignment: .leading, spacing: 10) {
@@ -110,12 +113,13 @@ struct DailySummaryCard: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(DesignSystem.Colors.hairline)
                     ForEach(bands) { band in
-                        let barWidth = max(2.5, width * band.widthFraction)
+                        let barWidth = min(width, max(2.5, width * band.widthFraction))
                         let barHeight = band.isMovement ? height * 0.42 : height
+                        let barOffset = min(max(0, width - barWidth), width * band.startFraction)
                         Rectangle()
                             .fill(band.color)
                             .frame(width: barWidth, height: barHeight)
-                            .offset(x: width * band.startFraction)
+                            .offset(x: barOffset)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -154,15 +158,24 @@ struct DailySummaryCard: View {
             }
         }
         if day.movingDuration > 0 {
+            let dominantColor = dominantMoveColor
             HStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(DesignSystem.Colors.drive)
+                    .fill(dominantColor)
                     .frame(width: 8, height: 8)
                 Text("移动 \(routeDuration(day.movingDuration))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
             }
         }
+    }
+
+    private var dominantMoveColor: Color {
+        var totals: [TravelMode: TimeInterval] = [:]
+        for move in day.entries.flatMap(\.moves) {
+            totals[move.mode, default: 0] += move.duration
+        }
+        return totals.max { $0.value < $1.value }?.key.mapColor ?? DesignSystem.Colors.drive
     }
 
     private func stayDistribution(categories: [PlaceCategory], durations: [PlaceCategory: TimeInterval]) -> some View {
