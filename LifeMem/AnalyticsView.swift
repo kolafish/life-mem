@@ -18,16 +18,17 @@ struct InsightsTabView: View {
                 } actions: {
                     Button("重试", action: retry)
                 }
+                .navigationTitle("洞察")
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(RouteStyle.page)
+                    .navigationTitle("洞察")
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if archiveFailed && review != nil { ArchiveRetryBanner(retry: retry) }
         }
-        .navigationTitle("洞察")
     }
 }
 

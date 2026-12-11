@@ -1802,8 +1802,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["回顾"].tap()
-        app.tabBars.buttons["今天"].tap()
+        app.navigationBars.buttons["今天"].tap()
         let journal = app.buttons["open-journal"]
         scrollTo(journal, in: app)
         journal.tap()
