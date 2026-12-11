@@ -103,14 +103,18 @@ struct RouteDayReviewView: View {
                             if currentReview != nil { dateNavigation.id("day-start") }
                             if !day.entries.isEmpty { DailySummaryCard(day: day).routeCard() }
                             PendingDayPhotosButton()
-                            DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
-                                            includeWorkouts: currentReview != nil, focusedEntry: selection.id) { entry in
-                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
-                                } nameTarget: { namingTarget = $0 }
-                            }
                         }
                         .listRowInsets(EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+
+                        DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
+                                        includeWorkouts: currentReview != nil, focusedEntry: selection.id) { entry in
+                            TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { selection.focus(entry.id) }
+                            } nameTarget: { namingTarget = $0 }
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: RouteStyle.pageMargin, bottom: 0, trailing: RouteStyle.pageMargin))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }

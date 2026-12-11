@@ -100,12 +100,13 @@ enum DesignSystem {
 struct TactilePressButtonStyle: ButtonStyle {
     var isStatic = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shouldScale = configuration.isPressed && !reduceMotion && !isStatic
+        let shouldScale = isEnabled && configuration.isPressed && !reduceMotion && !isStatic
         configuration.label
             .scaleEffect(shouldScale ? DesignSystem.Motion.pressScale : 1)
-            .opacity(configuration.isPressed && (reduceMotion || isStatic) ? 0.72 : 1)
+            .opacity(!isEnabled ? 0.45 : (configuration.isPressed && (reduceMotion || isStatic) ? 0.72 : 1))
             .animation(reduceMotion || isStatic ? nil : DesignSystem.Motion.press, value: configuration.isPressed)
     }
 }

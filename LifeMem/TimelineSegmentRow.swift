@@ -5,9 +5,14 @@ import SwiftUI
 struct TimelineSegmentRow: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var photoActions
+    @Environment(\.dayLibrary) private var libraryContext
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @State private var showsMoves = false
     @State private var choosingPending = false
-    @Environment(\.dayLibrary) private var libraryContext
     @State private var editVisit = false
     @State private var confirmIgnore = false
     @State private var saveError = false
@@ -29,10 +34,204 @@ struct TimelineSegmentRow: View {
         let category = entry.stay.flatMap { placeNames.category(for: $0.coordinate) }
         let moves = entry.moves
         let color = category?.mapColor ?? (entry.kind == .visit ? RouteStyle.stay : moves.first?.mode.mapColor ?? .secondary)
+        let primaryMode = moves.first?.mode ?? .unknown
+
+        Group {
+            if showMemoryActions {
+                // Embedded inside the full-screen map overlay card without a left spine.
+                cardContent(category: category, moves: moves, color: color)
+            } else if entry.kind == .visit {
+                TimelineSpine.StopRow(
+                    time: startClock(entry.startedAt),
+                    symbol: category?.symbol ?? entry.symbol,
+                    color: color,
+                    isCandidate: entry.stay?.isCandidate == true,
+                    isActive: selected
+                ) {
+                    stopCard(category: category, moves: moves, color: color)
+                }
+            } else {
+                TimelineSpine.MoveConnector(mode: primaryMode) {
+                    if selected || hasMedia(for: entry) {
+                        moveCard(category: category, moves: moves, color: color)
+                    } else {
+                        compactMoveRow(moves: moves, mode: primaryMode, color: color)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $choosingPending) { PendingPhotoPicker(destination: entry) }
+        .alert("只改这次地点", isPresented: $editVisit) {
+            TextField("地点名称", text: $draftName)
+            Button("保存") { if let stay = entry.stay { save(stay, name: draftName) } }
+            Button("取消", role: .cancel) {}
+        } message: { Text("留空会使用附近地点的默认名称。") }
+        .alert("忽略这次停留并移除附件？", isPresented: $confirmIgnore) {
+            Button("取消", role: .cancel) {}
+            Button("忽略并移除", role: .destructive) {
+                if let stay = entry.stay { save(stay, name: nil, ignore: true, removeMedia: true) }
+            }
+        } message: { Text("保存在这次停留里的照片和原声会从记录里移除。系统相册中的原图会保留。") }
+        .alert("未能保存到访", isPresented: $saveError) {
+            Button("好", role: .cancel) {}
+        } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
+    }
+
+    private func stopCard(category: PlaceCategory?, moves: [MoveEvent], color: Color) -> some View {
+        let isCandidate = entry.stay?.isCandidate == true
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                select()
-            } label: {
+            Button(action: select) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(title(for: entry))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(DesignSystem.Colors.ink)
+                                .fixedSize()
+                            Spacer(minLength: 6)
+                            if let stay = entry.stay {
+                                durationLabel(stay).fixedSize()
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title(for: entry))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(DesignSystem.Colors.ink)
+                            if let stay = entry.stay { durationLabel(stay) }
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        entryTime
+                        if isCandidate {
+                            Text("待确认")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(DesignSystem.Colors.stay)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DesignSystem.Colors.stay.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    if let stay = entry.stay, stay.duration == 0, stay.endedAt > stay.startedAt {
+                        Text(stay.continuesFromPreviousDay(day.date) ? "从昨天延续，今天缺少连续定位" : "此时段缺少连续定位")
+                            .font(.caption)
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RouteRowButtonStyle())
+            .accessibilityIdentifier(rowIdentifier)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            attachmentsAndActions(moves: moves)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(isCandidate ? DesignSystem.Colors.surface.opacity(0.75) : DesignSystem.Colors.surface, in: shape)
+        .overlay {
+            if selected {
+                shape.strokeBorder(DesignSystem.Colors.brand, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            } else if isCandidate {
+                shape.strokeBorder(DesignSystem.Colors.stay.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                    .allowsHitTesting(false)
+            } else if colorScheme == .dark {
+                shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1 / displayScale)
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(selected ? 0.09 : 0.04), radius: selected ? 8 : 2, y: selected ? 4 : 1)
+    }
+
+    private func compactMoveRow(moves: [MoveEvent], mode: TravelMode, color: Color) -> some View {
+        Button(action: select) {
+            HStack(spacing: 8) {
+                Image(systemName: entry.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 24, height: 24)
+                    .background(color.opacity(0.14), in: Circle())
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title(for: entry))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        if let detail = moveDetail(moves) {
+                            Text(detail)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        }
+                        entryTime
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RouteRowButtonStyle())
+        .accessibilityIdentifier(rowIdentifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func moveCard(category: PlaceCategory?, moves: [MoveEvent], color: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button(action: select) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: entry.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(color)
+                        .frame(width: 28, height: 28)
+                        .background(color.opacity(0.14), in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title(for: entry))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                        HStack(spacing: 6) {
+                            if let detail = moveDetail(moves) {
+                                Text(detail)
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                            }
+                            entryTime
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RouteRowButtonStyle())
+            .accessibilityIdentifier(rowIdentifier)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            attachmentsAndActions(moves: moves)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(DesignSystem.Colors.surface, in: shape)
+        .overlay {
+            if selected {
+                shape.strokeBorder(DesignSystem.Colors.brand, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            } else if colorScheme == .dark {
+                shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1 / displayScale)
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(selected ? 0.09 : 0.04), radius: selected ? 8 : 2, y: selected ? 4 : 1)
+    }
+
+    private func cardContent(category: PlaceCategory?, moves: [MoveEvent], color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: select) {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: category?.symbol ?? entry.symbol)
                         .foregroundStyle(color)
@@ -41,12 +240,12 @@ struct TimelineSegmentRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(title(for: entry)).font(.body.weight(.medium)).fixedSize()
+                                Text(title(for: entry)).font(.body.weight(.semibold)).fixedSize()
                                 Spacer(minLength: 6)
                                 entryTime.fixedSize()
                             }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(title(for: entry)).font(.body.weight(.medium))
+                                Text(title(for: entry)).font(.body.weight(.semibold))
                                 entryTime
                             }
                         }
@@ -70,83 +269,87 @@ struct TimelineSegmentRow: View {
             .buttonStyle(RouteRowButtonStyle())
             .accessibilityIdentifier(rowIdentifier)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if selected { Divider().padding(.vertical, 4) }
-            if photosReady, let key = entry.memoryKey {
-                EntryPhotosView(day: day, entry: entry, key: key)
-            }
-            if let key = entry.editableNoteKey {
-                noteButton(key, compact: false)
-            }
-            if let key = entry.memoryKey { EntryVoiceMemo(key: key) }
-            ForEach(entry.additionalMemoryKeys, id: \.self) { key in
-                if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
-                EntryMemoryView(entry: entry.displaying(key), key: key, title: title(for: entry),
-                                time: clockRange(entry.startedAt, entry.endedAt))
-                EntryVoiceMemo(key: key)
-            }
-            if selected || showMemoryActions {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) {
-                        memoryButtons
-                        detailButtons
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 4) { memoryButtons }
-                        if selected { HStack(spacing: 4) { detailButtons } }
-                    }
-                }
-                .font(.subheadline)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .frame(minHeight: 44)
-                if photosReady, let key = entry.memoryKey, let first = day.photoContext.dates[key]?.first, first != day.date {
-                    Text("没有拍摄日期的照片会显示在\(first.formatted(.dateTime.year().month().day()))。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            if let stay = entry.stay {
-                if stay.isCandidate == true {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { candidateActions(stay) }
-                        VStack(alignment: .leading) { candidateActions(stay) }
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    VisitMemoryLink(stay: stay, includesFirstVisit: selected && openVisitRecall == nil, open: openVisitRecall)
-                }
-            }
-            if selected && showsMoves {
-                ForEach(moves) { move in
-                    ReviewTextRow(title: move.mode.recordedTitle, detail: moveDetail([move], includesSpeed: true),
-                                  time: clockRange(move.startedAt, move.endedAt))
-                }
-            }
+
+            attachmentsAndActions(moves: moves)
         }
-        .sheet(isPresented: $choosingPending) { PendingPhotoPicker(destination: entry) }
-        .alert("只改这次地点", isPresented: $editVisit) {
-            TextField("地点名称", text: $draftName)
-            Button("保存") { if let stay = entry.stay { save(stay, name: draftName) } }
-            Button("取消", role: .cancel) {}
-        } message: { Text("留空会使用附近地点的默认名称。") }
-        .alert("忽略这次停留并移除附件？", isPresented: $confirmIgnore) {
-            Button("取消", role: .cancel) {}
-            Button("忽略并移除", role: .destructive) {
-                if let stay = entry.stay { save(stay, name: nil, ignore: true, removeMedia: true) }
-            }
-        } message: { Text("保存在这次停留里的照片和原声会从记录里移除。系统相册中的原图会保留。") }
-        .alert("未能保存到访", isPresented: $saveError) {
-            Button("好", role: .cancel) {}
-        } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(showMemoryActions ? Color.clear : RouteStyle.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
-        .overlay {
-            if selected || entry.stay?.isCandidate == true {
-                RoundedRectangle(cornerRadius: RouteStyle.cardRadius)
-                    .strokeBorder(selected ? RouteStyle.accent : RouteStyle.stay, style: StrokeStyle(lineWidth: 1, dash: entry.stay?.isCandidate == true ? [4, 4] : []))
-                    .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func attachmentsAndActions(moves: [MoveEvent]) -> some View {
+        if photosReady, let key = entry.memoryKey {
+            EntryPhotosView(day: day, entry: entry, key: key)
+        }
+        if let key = entry.editableNoteKey {
+            noteButton(key, compact: false)
+        }
+        if let key = entry.memoryKey { EntryVoiceMemo(key: key) }
+        ForEach(entry.additionalMemoryKeys, id: \.self) { key in
+            if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
+            EntryMemoryView(
+                entry: entry.displaying(key),
+                key: key,
+                title: title(for: entry),
+                time: clockRange(entry.startedAt, entry.endedAt)
+            )
+            EntryVoiceMemo(key: key)
+        }
+
+        if let stay = entry.stay {
+            if stay.isCandidate == true {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { candidateActions(stay) }
+                    VStack(alignment: .leading, spacing: 6) { candidateActions(stay) }
+                }
+                .padding(.top, 8)
+            } else {
+                VisitMemoryLink(stay: stay, includesFirstVisit: selected && openVisitRecall == nil, open: openVisitRecall)
             }
         }
+
+        if selected || showMemoryActions {
+            Divider()
+                .overlay(DesignSystem.Colors.hairline)
+                .padding(.vertical, 8)
+
+            actionBar
+            if photosReady, let key = entry.memoryKey, let first = day.photoContext.dates[key]?.first, first != day.date {
+                Text("没有拍摄日期的照片会显示在\(first.formatted(.dateTime.year().month().day()))。")
+                    .font(.footnote)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    .padding(.top, 4)
+            }
+        }
+
+        if selected && showsMoves {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(moves) { move in
+                    ReviewTextRow(
+                        title: move.mode.recordedTitle,
+                        detail: moveDetail([move], includesSpeed: true),
+                        time: clockRange(move.startedAt, move.endedAt)
+                    )
+                }
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private var actionBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                memoryButtons
+                detailButtons
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { memoryButtons }
+                if selected { HStack(spacing: 6) { detailButtons } }
+            }
+        }
+        .labelStyle(ActionChipLabelStyle(compactHorizontal: textSize.isAccessibilitySize))
+        .buttonStyle(TactilePressButtonStyle())
+        .tint(DesignSystem.Colors.brand)
     }
 
     @ViewBuilder private var memoryButtons: some View {
@@ -177,25 +380,65 @@ struct TimelineSegmentRow: View {
                 if !entry.moves.isEmpty {
                     Button(showsMoves ? "收起移动片段" : "移动片段") { showsMoves.toggle() }
                 }
-            } label: { Label("更多", systemImage: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
+            } label: { Label("更多", systemImage: "ellipsis").frame(minWidth: 44, minHeight: 44) }
             .disabled(entry.stay == nil && entry.moves.isEmpty)
             .accessibilityIdentifier("entry-more-actions")
         }
     }
 
     @ViewBuilder private func candidateActions(_ stay: StayEvent) -> some View {
-        Button { save(stay, name: nil) } label: { Text("确认到访").frame(minWidth: 44, minHeight: 44) }
-        Button { save(stay, name: nil, ignore: true) } label: { Text("忽略").frame(minWidth: 44, minHeight: 44) }
-            .disabled(photoActions.importing)
+        PillButton(title: "确认到访", symbol: "checkmark", style: .prominent) {
+            save(stay, name: nil)
+        }
+        PillButton(title: "忽略", style: .subtle) {
+            save(stay, name: nil, ignore: true)
+        }
+        .disabled(photoActions.importing)
+    }
+
+    private func durationLabel(_ stay: StayEvent) -> some View {
+        Text(stay.duration == 0 && stay.endedAt > stay.startedAt ? "" : routeDuration(stay.duration))
+            .font(.caption.monospacedDigit().weight(.medium))
+            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+    }
+
+    private func startClock(_ date: Date) -> String {
+        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+
+    private func hasMedia(for entry: RouteReviewEntry) -> Bool {
+        if !entry.additionalMemoryKeys.isEmpty { return true }
+        let keys = [entry.memoryKey, entry.editableNoteKey].compactMap { $0 }
+        for key in keys {
+            if let note = memories.notes[key.value],
+               !note.text.isEmpty || note.draft != nil || note.voiceDuration != nil {
+                return true
+            }
+            if photosReady, !GalleryPhoto.visible(
+                attachments: memories.photos[key.value] ?? [],
+                key: key,
+                libraryContext: libraryContext,
+                on: day,
+                calendar: calendar
+            ).isEmpty { return true }
+        }
+        return false
     }
 
     private var entryTime: some View {
         Text(clockRange(entry.startedAt, entry.endedAt))
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(DesignSystem.Colors.inkSecondary)
     }
 
     private func noteButton(_ key: RouteMemoryKey, compact: Bool) -> some View {
-        EntryMemoryView(entry: entry, key: key, title: title(for: entry), time: clockRange(entry.startedAt, entry.endedAt), compact: compact)
+        EntryMemoryView(
+            entry: entry,
+            key: key,
+            title: title(for: entry),
+            time: clockRange(entry.startedAt, entry.endedAt),
+            compact: compact
+        )
     }
 
     private func save(_ stay: StayEvent, name: String?, ignore: Bool = false, removeMedia: Bool = false) {
@@ -217,8 +460,9 @@ struct TimelineSegmentRow: View {
             Button {
                 namePlace("停留地点", at: coordinate)
             } label: {
-                Label("编辑地名", systemImage: "tag").frame(minWidth: 44, minHeight: 44)
+                Label("地名", systemImage: "tag").frame(minWidth: 44, minHeight: 44)
             }
+            .accessibilityLabel("编辑地名")
         }
     }
 
@@ -254,6 +498,42 @@ struct TimelineSegmentRow: View {
             return "\(distance) · \(duration) · \(speed) 公里/小时"
         }
         return "\(distance) · \(duration)"
+    }
+}
+
+private struct ActionChipLabelStyle: LabelStyle {
+    let compactHorizontal: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if compactHorizontal {
+                HStack(spacing: 4) {
+                    configuration.icon
+                        .font(.subheadline.weight(.semibold))
+                    configuration.title
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 3) {
+                    configuration.icon
+                        .font(.system(size: 15, weight: .semibold))
+                    configuration.title
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 7)
+            }
+        }
+        .foregroundStyle(DesignSystem.Colors.brand)
+        .frame(minWidth: 44, minHeight: 44)
+        .background(DesignSystem.Colors.brandSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

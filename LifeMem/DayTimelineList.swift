@@ -24,11 +24,16 @@ struct DayTimelineList<EntryRow: View>: View {
 
     @ViewBuilder
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(gaps) { gap in TimelineGapRow(gap: gap, date: date) }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(gaps) { gap in
+                TimelineGapRow(gap: gap, date: date)
+                    .padding(.vertical, 4)
+            }
             if hasContent(entry) { entryContent(entry) }
             ForEach(placements?.attached[entry.id] ?? []) { item in
-                WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
+                WorkoutTimelineCard(item: item, routeDay: day)
+                    .padding(.leading, 16)
+                    .padding(.bottom, 8)
             }
         }
     }

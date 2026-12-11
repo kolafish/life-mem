@@ -530,9 +530,10 @@ struct EditEntryVoiceButton: View {
     var body: some View {
         if editing || memories.notes[key.value]?.voiceDuration == nil {
             Button { editVoice(key) } label: {
-                Label(editing ? "编辑原声" : "录制原声", systemImage: editing ? "waveform" : "mic")
+                Label("原声", systemImage: editing ? "waveform" : "mic")
                     .frame(minWidth: 44, minHeight: 44)
             }
+            .accessibilityLabel(editing ? "编辑原声" : "录制原声")
         }
     }
 }
