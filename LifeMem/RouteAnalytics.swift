@@ -36,6 +36,9 @@ struct RouteAnalysisRequest: Hashable, Sendable {
         let placesRevision: UUID
         let calendar: Calendar
         let range: ClosedRange<Date>
+        var dayMetrics: [InsightDayMetric] = []
+        var workouts: [WorkoutInsightSample] = []
+        var healthConnected: Bool = false
     }
 
     let scope: Scope
@@ -46,6 +49,8 @@ struct RouteAnalysisReport: Sendable {
     let scope: RouteAnalysisRequest.Scope
     let analytics: RouteAnalytics
     let behavior: RouteBehavior?
+    let insights: RouteInsights
+    let periodInsights: PeriodInsights
     let placesByVisits: [RouteAnalytics.PlaceRank]
     let placesByDuration: [RouteAnalytics.PlaceRank]
     let weekly: WeeklyVisits?
@@ -53,7 +58,14 @@ struct RouteAnalysisReport: Sendable {
 }
 
 actor RouteAnalysisWorker {
+    private struct PatternKey: Equatable {
+        let summaryID: UUID
+        let placesRevision: UUID
+        let calendar: Calendar
+    }
+
     private var period: (scope: RouteAnalysisRequest.Scope, behavior: RouteBehavior)?
+    private var patternCache: (key: PatternKey, patterns: [RouteBehavior.RoutePattern])?
     private var previous: (request: RouteAnalysisRequest, report: RouteAnalysisReport)?
 
     func report(for request: RouteAnalysisRequest, summary: RouteSummary, places: RoutePlaceSnapshot) -> RouteAnalysisReport? {
@@ -76,11 +88,59 @@ actor RouteAnalysisWorker {
         }
 
         guard !Task.isCancelled else { return nil }
+        let patternKey = PatternKey(summaryID: scope.summaryID, placesRevision: scope.placesRevision, calendar: scope.calendar)
+        let allPatterns: [RouteBehavior.RoutePattern]
+        if let patternCache, patternCache.key == patternKey {
+            allPatterns = patternCache.patterns
+        } else {
+            let computed = RouteInsights.routePatterns(
+                in: summary.journeys, calendar: scope.calendar, places: places, category: places.category(for:)
+            )
+            patternCache = (patternKey, computed)
+            allPatterns = computed
+        }
+
+        guard !Task.isCancelled else { return nil }
+        let hasHome = places.hasCategory(.home)
+        let hasWork = places.hasCategory(.work)
+        let priorHomeShare = hasHome
+            ? RouteInsights.homeShareBefore(scope.range.lowerBound, summary: summary, calendar: scope.calendar, category: places.category(for:))
+            : nil
+        let routeInsights = RouteInsights(
+            summary: summary, analytics: data, range: scope.range, calendar: scope.calendar, now: request.now,
+            patterns: allPatterns, hasHome: hasHome, priorHomeShare: priorHomeShare
+        )
+        let isCurrentWeek = scope.calendar.dateInterval(of: .weekOfYear, for: request.now)?.start == scope.range.lowerBound
+            && scope.calendar.dateInterval(of: .weekOfYear, for: request.now).map {
+                scope.calendar.startOfDay(for: $0.end.addingTimeInterval(-1)) == scope.range.upperBound
+            } == true
+        let weekly = isCurrentWeek ? WeeklyVisits(summary: summary, calendar: scope.calendar, now: request.now) : nil
+
+        guard !Task.isCancelled else { return nil }
+        let periodInsights = PeriodInsights(
+            summary: summary,
+            analytics: data,
+            behavior: behavior,
+            weekly: weekly,
+            routeInsights: routeInsights,
+            allPatterns: allPatterns,
+            dayMetrics: scope.dayMetrics,
+            workouts: scope.workouts,
+            healthConnected: scope.healthConnected,
+            range: scope.range,
+            calendar: scope.calendar,
+            now: request.now,
+            places: places,
+            category: places.category(for:),
+            hasHome: hasHome,
+            hasWork: hasWork
+        )
+
         let result = RouteAnalysisReport(
             scope: scope, analytics: data, behavior: behavior,
+            insights: routeInsights, periodInsights: periodInsights,
             placesByVisits: data.topPlaces(by: .visits), placesByDuration: data.topPlaces(by: .duration),
-            weekly: scope.calendar.dateInterval(of: .weekOfYear, for: request.now)?.start == scope.range.lowerBound
-                ? WeeklyVisits(summary: summary, calendar: scope.calendar, now: request.now) : nil,
+            weekly: weekly,
             placeNumbers: Dictionary(uniqueKeysWithValues: data.places.enumerated().map { ($0.element.id, $0.offset + 1) })
         )
         previous = (request, result)

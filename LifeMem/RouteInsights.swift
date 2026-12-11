@@ -225,3 +225,934 @@ struct WeeklyVisits: Sendable {
         }
     }
 }
+
+enum InsightsDefaultPeriod: String, CaseIterable, Identifiable, Sendable {
+    case week
+    case month
+    case threeMonths
+
+    static let storageKey = "insightsDefaultPeriod"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .week: "本周"
+        case .month: "本月"
+        case .threeMonths: "近 3 个月"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .week: "本周"
+        case .month: "本月"
+        case .threeMonths: "近3月"
+        }
+    }
+
+    func dateRange(anchoredAt anchor: Date?, now: Date, calendar: Calendar) -> ClosedRange<Date> {
+        let base = calendar.startOfDay(for: anchor ?? now)
+        switch self {
+        case .week:
+            if let interval = calendar.dateInterval(of: .weekOfYear, for: base) {
+                return interval.start...calendar.startOfDay(for: interval.end.addingTimeInterval(-1))
+            }
+            return base...base
+        case .month:
+            if let interval = calendar.dateInterval(of: .month, for: base) {
+                return interval.start...calendar.startOfDay(for: interval.end.addingTimeInterval(-1))
+            }
+            return base...base
+        case .threeMonths:
+            let shifted = calendar.date(byAdding: .month, value: -3, to: base) ?? base
+            let start = calendar.date(byAdding: .day, value: 1, to: shifted) ?? shifted
+            return min(start, base)...base
+        }
+    }
+}
+
+struct InsightDayMetric: Hashable, Sendable {
+    let date: Date
+    let movingDistanceMeters: Double
+    let activeTravelMeters: Double
+    let movingDuration: TimeInterval
+
+    init(date: Date, movingDistanceMeters: Double, activeTravelMeters: Double, movingDuration: TimeInterval) {
+        self.date = date
+        self.movingDistanceMeters = movingDistanceMeters
+        self.activeTravelMeters = activeTravelMeters
+        self.movingDuration = movingDuration
+    }
+
+    init(day: RouteReviewDay) {
+        date = day.date
+        movingDistanceMeters = day.movingDistanceMeters
+        activeTravelMeters = day.moves
+            .filter { $0.mode == .walking || $0.mode == .cycling }
+            .reduce(0) { $0 + $1.distanceMeters }
+        movingDuration = day.movingDuration
+    }
+}
+
+struct WorkoutInsightSample: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let title: String
+    let symbol: String
+    let timing: WorkoutTiming
+    let distanceMeters: Double?
+}
+
+struct WorkoutPeriodSummary: Sendable {
+    struct ActivityStat: Identifiable, Equatable, Sendable {
+        let title: String
+        let symbol: String
+        let count: Int
+        let duration: TimeInterval
+        let distanceMeters: Double
+
+        var id: String { title }
+    }
+
+    let count: Int
+    let duration: TimeInterval
+    let activeDays: Int
+    let distanceMeters: Double
+    let previousCount: Int
+    let previousDuration: TimeInterval
+    let previousActiveDays: Int
+    let hasComparablePrevious: Bool
+    let isFullPeriodComparison: Bool
+    let activities: [ActivityStat]
+    let longestWorkout: WorkoutInsightSample?
+    let latestWorkoutDay: Date?
+    let recentDroughtPriorCount: Int?
+
+    init(samples: [WorkoutInsightSample], range: ClosedRange<Date>, calendar: Calendar, now: Date = .now) {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
+        let end = min(fullEnd, now)
+        guard end > start else {
+            count = 0
+            duration = 0
+            activeDays = 0
+            distanceMeters = 0
+            previousCount = 0
+            previousDuration = 0
+            previousActiveDays = 0
+            hasComparablePrevious = false
+            isFullPeriodComparison = false
+            activities = []
+            longestWorkout = nil
+            latestWorkoutDay = nil
+            recentDroughtPriorCount = nil
+            return
+        }
+
+        let currentWindow = DateInterval(start: start, end: end)
+        let currentMetrics = Self.aggregate(samples, during: currentWindow, calendar: calendar)
+        count = currentMetrics.count
+        duration = currentMetrics.duration
+        activeDays = currentMetrics.activeDays
+        distanceMeters = currentMetrics.distanceMeters
+        activities = currentMetrics.activities
+        longestWorkout = currentMetrics.longestWorkout
+        latestWorkoutDay = currentMetrics.latestWorkoutDay
+
+        let previousStart = Self.previousPeriodStart(for: range, fullEnd: fullEnd, calendar: calendar)
+        isFullPeriodComparison = end >= fullEnd
+        let previousEnd = isFullPeriodComparison
+            ? start
+            : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
+
+        if previousEnd > previousStart {
+            let priorWindow = DateInterval(start: previousStart, end: previousEnd)
+            let priorMetrics = Self.aggregate(samples, during: priorWindow, calendar: calendar)
+            previousCount = priorMetrics.count
+            previousDuration = priorMetrics.duration
+            previousActiveDays = priorMetrics.activeDays
+            hasComparablePrevious = priorMetrics.count > 0 || samples.contains { $0.timing.start < start }
+        } else {
+            previousCount = 0
+            previousDuration = 0
+            previousActiveDays = 0
+            hasComparablePrevious = false
+        }
+
+        let today = calendar.startOfDay(for: now)
+        if range.contains(today),
+           let twoWeeksAgo = calendar.date(byAdding: .day, value: -14, to: now),
+           let sixWeeksAgo = calendar.date(byAdding: .day, value: -42, to: now),
+           twoWeeksAgo < now, sixWeeksAgo < twoWeeksAgo {
+            let recentWindow = DateInterval(start: twoWeeksAgo, end: now)
+            let priorFourWeeks = DateInterval(start: sixWeeksAgo, end: twoWeeksAgo)
+            let recentAny = samples.contains { $0.timing.interval(on: recentWindow) != nil }
+            let priorCount = samples.filter { $0.timing.start >= priorFourWeeks.start && $0.timing.start < priorFourWeeks.end }.count
+            recentDroughtPriorCount = (!recentAny && priorCount >= 3) ? priorCount : nil
+        } else {
+            recentDroughtPriorCount = nil
+        }
+    }
+
+    private struct WindowMetrics {
+        let count: Int
+        let duration: TimeInterval
+        let activeDays: Int
+        let distanceMeters: Double
+        let activities: [ActivityStat]
+        let longestWorkout: WorkoutInsightSample?
+        let latestWorkoutDay: Date?
+    }
+
+    private static func aggregate(_ samples: [WorkoutInsightSample], during window: DateInterval, calendar: Calendar) -> WindowMetrics {
+        var count = 0
+        var totalDuration: TimeInterval = 0
+        var totalDistance: Double = 0
+        var days: Set<Date> = []
+        var longest: WorkoutInsightSample?
+        var latestDay: Date?
+        var byTitle: [String: (symbol: String, count: Int, duration: TimeInterval, distance: Double)] = [:]
+
+        for sample in samples {
+            guard sample.timing.interval(on: window) != nil else { continue }
+            let startsInWindow = sample.timing.start >= window.start && sample.timing.start < window.end
+            let pieceDuration = periodDuration(for: sample.timing, during: window, startsInWindow: startsInWindow)
+            totalDuration += pieceDuration
+
+            for day in sample.timing.days(in: calendar) where day >= window.start && day < window.end {
+                days.insert(day)
+            }
+
+            if startsInWindow {
+                count += 1
+                let distance = sample.distanceMeters ?? 0
+                totalDistance += distance
+                if longest == nil || sample.timing.duration > (longest?.timing.duration ?? 0) {
+                    longest = sample
+                }
+                let startDay = calendar.startOfDay(for: sample.timing.start)
+                if latestDay == nil || startDay > latestDay! {
+                    latestDay = startDay
+                }
+                var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0)
+                entry.count += 1
+                entry.duration += pieceDuration
+                entry.distance += distance
+                byTitle[sample.title] = entry
+            } else if pieceDuration > 0 {
+                var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0)
+                entry.duration += pieceDuration
+                byTitle[sample.title] = entry
+            }
+        }
+
+        let activities = byTitle.map { title, value in
+            ActivityStat(title: title, symbol: value.symbol, count: value.count, duration: value.duration, distanceMeters: value.distance)
+        }
+        .filter { $0.count > 0 || $0.duration > 0 }
+        .sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            if lhs.duration != rhs.duration { return lhs.duration > rhs.duration }
+            return lhs.title < rhs.title
+        }
+
+        return WindowMetrics(
+            count: count, duration: totalDuration, activeDays: days.count, distanceMeters: totalDistance,
+            activities: Array(activities.prefix(4)), longestWorkout: longest, latestWorkoutDay: latestDay
+        )
+    }
+
+    private static func periodDuration(for timing: WorkoutTiming, during window: DateInterval, startsInWindow: Bool) -> TimeInterval {
+        if timing.start >= window.start && timing.end <= window.end {
+            return timing.duration
+        }
+        if let active = timing.active {
+            return active.reduce(0) { $0 + ($1.intersection(with: window)?.duration ?? 0) }
+        }
+        return startsInWindow ? timing.duration : 0
+    }
+
+    fileprivate static func previousPeriodStart(for range: ClosedRange<Date>, fullEnd: Date, calendar: Calendar) -> Date {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        if let week = calendar.dateInterval(of: .weekOfYear, for: start), week.start == start, week.end == fullEnd {
+            return calendar.date(byAdding: .weekOfYear, value: -1, to: start) ?? start
+        }
+        if let month = calendar.dateInterval(of: .month, for: start), month.start == start, month.end == fullEnd {
+            return calendar.date(byAdding: .month, value: -1, to: start) ?? start
+        }
+        let spanDays = max(1, (calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 1))
+        return calendar.date(byAdding: .day, value: -spanDays, to: start) ?? start
+    }
+}
+
+struct WeekdayWeekendComparison: Equatable, Sendable {
+    struct Bucket: Equatable, Sendable {
+        let observedDays: Int
+        let averageDistanceMeters: Double
+        let averageMovingDuration: TimeInterval
+        let averageDepartureHour: Double?
+        let averageReturnHour: Double?
+    }
+
+    let weekday: Bucket
+    let weekend: Bucket
+}
+
+struct InsightFinding: Identifiable, Sendable {
+    enum Tone: Sendable {
+        case positive
+        case neutral
+        case attention
+    }
+
+    enum Destination: Sendable {
+        case day(Date)
+        case place(RoutePlace)
+    }
+
+    enum Payload: Sendable {
+        case visitFrequency(place: RoutePlace, currentDays: Int, usualDays: Double)
+        case dormantPlace(place: RoutePlace, weeksSinceLast: Int, totalDays: Int, lastVisitedAt: Date)
+        case routineShift(day: Date, kind: RouteBehavior.RoutineKind, time: Date, baselineHour: Double, deltaMinutes: Int)
+        case commuteChange(RouteInsights.CommuteChange)
+        case frequentRouteChange(pattern: RouteBehavior.RoutePattern, average: TimeInterval, previousAverage: TimeInterval,
+                                 sampleCount: Int, fastest: TimeInterval)
+        case homeShareShift(currentShare: Double, previousShare: Double)
+        case workoutChange(currentCount: Int, previousCount: Int, currentDuration: TimeInterval, latestDay: Date?)
+        case workoutDrought(priorFourWeekCount: Int)
+        case distanceRecord(day: Date, meters: Double, movingDuration: TimeInterval, lookbackDays: Int)
+        case newPlaces(count: Int, featured: RoutePlace)
+        case activeTravelShare(share: Double, activeMeters: Double, totalMeters: Double)
+    }
+
+    let id: String
+    let priority: Double
+    let symbol: String
+    let tone: Tone
+    let payload: Payload
+    let destination: Destination?
+
+    var unnamedCoordinates: [StoredCoordinate] {
+        switch payload {
+        case let .visitFrequency(place, _, _), let .dormantPlace(place, _, _, _), let .newPlaces(_, place):
+            return place.visitName == nil ? [StoredCoordinate(place.coordinate)] : []
+        case let .commuteChange(change):
+            return endpointCoordinates(for: change.pattern)
+        case let .frequentRouteChange(pattern, _, _, _, _):
+            return endpointCoordinates(for: pattern)
+        case .routineShift, .homeShareShift, .workoutChange, .workoutDrought, .distanceRecord, .activeTravelShare:
+            return []
+        }
+    }
+
+    private func endpointCoordinates(for pattern: RouteBehavior.RoutePattern) -> [StoredCoordinate] {
+        var result: [StoredCoordinate] = []
+        if pattern.startName == nil { result.append(StoredCoordinate(pattern.start)) }
+        if pattern.endName == nil { result.append(StoredCoordinate(pattern.end)) }
+        return result
+    }
+}
+
+struct PeriodInsights: Sendable {
+    let findings: [InsightFinding]
+    let workouts: WorkoutPeriodSummary?
+    let weekdayWeekend: WeekdayWeekendComparison?
+    let activeTravelMeters: Double
+    let totalMovingMeters: Double
+    let workPlaceCandidates: [RoutePlace]
+
+    init(
+        summary: RouteSummary,
+        analytics: RouteAnalytics,
+        behavior: RouteBehavior?,
+        weekly: WeeklyVisits?,
+        routeInsights: RouteInsights,
+        allPatterns: [RouteBehavior.RoutePattern],
+        dayMetrics: [InsightDayMetric],
+        workouts: [WorkoutInsightSample],
+        healthConnected: Bool,
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        now: Date = .now,
+        places: RoutePlaceSnapshot? = nil,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?,
+        hasHome: Bool,
+        hasWork: Bool
+    ) {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
+        let end = min(fullEnd, now)
+        let today = calendar.startOfDay(for: now)
+
+        let periodMetrics = dayMetrics.filter { $0.date >= start && $0.date < end }
+        activeTravelMeters = periodMetrics.reduce(0) { $0 + $1.activeTravelMeters }
+        totalMovingMeters = periodMetrics.reduce(0) { $0 + $1.movingDistanceMeters }
+
+        let workoutSummary = healthConnected
+            ? WorkoutPeriodSummary(samples: workouts, range: range, calendar: calendar, now: now)
+            : nil
+        self.workouts = workoutSummary
+
+        weekdayWeekend = Self.buildWeekdayWeekend(
+            summary: summary, behavior: behavior, dayMetrics: dayMetrics,
+            range: range, calendar: calendar, now: now
+        )
+        workPlaceCandidates = hasWork ? [] : Self.buildWorkPlaceCandidates(
+            summary: summary, calendar: calendar, now: now, category: category
+        )
+
+        guard end > start else {
+            findings = []
+            return
+        }
+
+        var items: [InsightFinding] = []
+
+        // 1. Weekly visit frequency spikes or drops (coverage-verified by WeeklyVisits).
+        if let weekly {
+            let candidates = weekly.places.compactMap { item -> (WeeklyVisits.Place, Double)? in
+                guard let usual = item.usualDays, category(item.place.coordinate) != .home else { return nil }
+                let diff = Double(item.current.visits.count) - usual
+                if diff >= 1.5 && item.current.visits.count >= 2 { return (item, diff) }
+                if diff <= -1.5 && usual >= 2 { return (item, diff) }
+                return nil
+            }
+            if let spike = candidates.filter({ $0.1 > 0 }).max(by: { $0.1 < $1.1 }) {
+                items.append(InsightFinding(
+                    id: "visit-spike-\(spike.0.id.hashValue)",
+                    priority: 86 + min(spike.1 * 4, 12),
+                    symbol: "arrow.up.right.circle.fill",
+                    tone: .positive,
+                    payload: .visitFrequency(place: spike.0.place, currentDays: spike.0.current.visits.count, usualDays: spike.0.usualDays ?? 0),
+                    destination: .place(spike.0.place)
+                ))
+            }
+            if let drop = candidates.filter({ $0.1 < 0 }).min(by: { $0.1 < $1.1 }) {
+                items.append(InsightFinding(
+                    id: "visit-drop-\(drop.0.id.hashValue)",
+                    priority: 83 + min(abs(drop.1) * 4, 10),
+                    symbol: "arrow.down.right.circle.fill",
+                    tone: .neutral,
+                    payload: .visitFrequency(place: drop.0.place, currentDays: drop.0.current.visits.count, usualDays: drop.0.usualDays ?? 0),
+                    destination: .place(drop.0.place)
+                ))
+            }
+        }
+
+        // 2. Commute or general frequent-route duration change.
+        if let commute = routeInsights.commute,
+           abs(commute.average - commute.previousAverage) >= 180,
+           commute.previousAverage > 0,
+           abs(commute.average - commute.previousAverage) / commute.previousAverage >= 0.12 {
+            let faster = commute.average < commute.previousAverage
+            items.append(InsightFinding(
+                id: "commute-\(commute.pattern.id.hashValue)",
+                priority: 85,
+                symbol: faster ? "bolt.circle.fill" : "clock.badge.exclamationmark.fill",
+                tone: faster ? .positive : .attention,
+                payload: .commuteChange(commute),
+                destination: nil
+            ))
+        } else if let routeChange = Self.generalRouteChange(
+            patterns: allPatterns, range: range, fullEnd: fullEnd, end: end, calendar: calendar, now: now
+        ) {
+            let faster = routeChange.average < routeChange.previousAverage
+            items.append(InsightFinding(
+                id: "route-\(routeChange.pattern.id.hashValue)",
+                priority: 74,
+                symbol: faster ? "bolt.circle.fill" : "clock.badge.exclamationmark.fill",
+                tone: faster ? .positive : .neutral,
+                payload: .frequentRouteChange(
+                    pattern: routeChange.pattern,
+                    average: routeChange.average,
+                    previousAverage: routeChange.previousAverage,
+                    sampleCount: routeChange.sampleCount,
+                    fastest: routeChange.fastest
+                ),
+                destination: nil
+            ))
+        }
+
+        // 3. Routine shift (late return or early/late departure vs 8-week baseline).
+        if hasHome, let behavior, !behavior.routine.isEmpty,
+           let shift = Self.findRoutineShift(
+               summary: summary, currentRoutine: behavior.routine, range: range,
+               calendar: calendar, now: now, category: category
+           ) {
+            items.append(InsightFinding(
+                id: "routine-\(Int(shift.day.timeIntervalSince1970))-\(shift.kind.rawValue)",
+                priority: 82,
+                symbol: shift.kind == .arrival ? "moon.stars.fill" : "sunrise.fill",
+                tone: shift.deltaMinutes > 0 && shift.kind == .arrival ? .attention : .neutral,
+                payload: .routineShift(
+                    day: shift.day, kind: shift.kind, time: shift.time,
+                    baselineHour: shift.baselineHour, deltaMinutes: shift.deltaMinutes
+                ),
+                destination: .day(shift.day)
+            ))
+        }
+
+        // 4. Workout change or drought (only when HealthKit is connected).
+        if let workoutSummary {
+            let elapsedDays = max(1, calendar.dateComponents([.day], from: start, to: end).day ?? 1)
+            if workoutSummary.hasComparablePrevious {
+                let delta = workoutSummary.count - workoutSummary.previousCount
+                if workoutSummary.count >= 2 && delta >= 2 {
+                    items.append(InsightFinding(
+                        id: "workout-up-\(workoutSummary.count)",
+                        priority: 81,
+                        symbol: "flame.fill",
+                        tone: .positive,
+                        payload: .workoutChange(
+                            currentCount: workoutSummary.count, previousCount: workoutSummary.previousCount,
+                            currentDuration: workoutSummary.duration, latestDay: workoutSummary.latestWorkoutDay
+                        ),
+                        destination: workoutSummary.latestWorkoutDay.map(InsightFinding.Destination.day)
+                    ))
+                } else if workoutSummary.previousCount >= 3 && delta <= -2 && (workoutSummary.isFullPeriodComparison || elapsedDays >= 3) {
+                    items.append(InsightFinding(
+                        id: "workout-down-\(workoutSummary.count)",
+                        priority: 77,
+                        symbol: "figure.cooldown",
+                        tone: .attention,
+                        payload: .workoutChange(
+                            currentCount: workoutSummary.count, previousCount: workoutSummary.previousCount,
+                            currentDuration: workoutSummary.duration, latestDay: workoutSummary.latestWorkoutDay
+                        ),
+                        destination: workoutSummary.latestWorkoutDay.map(InsightFinding.Destination.day)
+                    ))
+                }
+            }
+            if let priorCount = workoutSummary.recentDroughtPriorCount,
+               !items.contains(where: { if case .workoutChange = $0.payload { return true }; return false }) {
+                items.append(InsightFinding(
+                    id: "workout-drought-\(priorCount)",
+                    priority: 79,
+                    symbol: "figure.walk.circle.fill",
+                    tone: .attention,
+                    payload: .workoutDrought(priorFourWeekCount: priorCount),
+                    destination: nil
+                ))
+            }
+        }
+
+        // 5. Distance record within the last 90 days.
+        if let record = Self.findDistanceRecord(
+            periodMetrics: periodMetrics, allMetrics: dayMetrics, range: range, calendar: calendar, now: now
+        ) {
+            items.append(InsightFinding(
+                id: "distance-record-\(Int(record.date.timeIntervalSince1970))",
+                priority: 78,
+                symbol: "figure.walk.motion",
+                tone: .positive,
+                payload: .distanceRecord(
+                    day: record.date, meters: record.movingDistanceMeters,
+                    movingDuration: record.movingDuration, lookbackDays: 90
+                ),
+                destination: .day(record.date)
+            ))
+        }
+
+        // 6. Home-share shift compared to prior 30 days (classifiable time only, matching donut chart).
+        if hasHome,
+           let homeShift = Self.findHomeShareShift(
+               summary: summary, analytics: analytics, range: range, calendar: calendar, category: category
+           ) {
+            items.append(InsightFinding(
+                id: "home-share-\(Int((homeShift.current * 100).rounded()))",
+                priority: 76,
+                symbol: "house.fill",
+                tone: .neutral,
+                payload: .homeShareShift(currentShare: homeShift.current, previousShare: homeShift.previous),
+                destination: nil
+            ))
+        }
+
+        // 7. Dormant frequent place (21-180 days since last visit, guarded by recent recording coverage).
+        let periodNearNow = (calendar.dateComponents([.day], from: range.upperBound, to: today).day ?? 999) <= 7
+        if periodNearNow,
+           let dormant = Self.findDormantPlace(summary: summary, calendar: calendar, now: now, category: category) {
+            items.append(InsightFinding(
+                id: "dormant-\(dormant.place.id.hashValue)",
+                priority: 72,
+                symbol: "clock.arrow.circlepath",
+                tone: .neutral,
+                payload: .dormantPlace(
+                    place: dormant.place, weeksSinceLast: dormant.weeks,
+                    totalDays: dormant.totalDays, lastVisitedAt: dormant.lastVisitedAt
+                ),
+                destination: .place(dormant.place)
+            ))
+        }
+
+        // 8. Newly discovered places in this period.
+        let newPlaces = summary.places.filter { place in
+            guard let first = place.visits.first else { return false }
+            return first.startedAt >= start && first.startedAt < end
+        }
+        if !newPlaces.isEmpty {
+            let durationsByPlace = Dictionary(uniqueKeysWithValues: analytics.places.map { ($0.id, $0.seconds) })
+            if let featured = newPlaces.max(by: { durationsByPlace[$0.id, default: 0] < durationsByPlace[$1.id, default: 0] }) {
+                items.append(InsightFinding(
+                    id: "new-places-\(newPlaces.count)-\(featured.id.hashValue)",
+                    priority: 68,
+                    symbol: "sparkles",
+                    tone: .positive,
+                    payload: .newPlaces(count: newPlaces.count, featured: featured),
+                    destination: .place(featured)
+                ))
+            }
+        }
+
+        // 9. Active travel (walking + cycling) share highlight.
+        if totalMovingMeters >= 5_000, activeTravelMeters >= 2_000 {
+            let share = activeTravelMeters / totalMovingMeters
+            if share >= 0.35 {
+                items.append(InsightFinding(
+                    id: "active-travel-\(Int((share * 100).rounded()))",
+                    priority: 62,
+                    symbol: "bicycle",
+                    tone: .positive,
+                    payload: .activeTravelShare(share: share, activeMeters: activeTravelMeters, totalMeters: totalMovingMeters),
+                    destination: nil
+                ))
+            }
+        }
+
+        findings = Array(items.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            return lhs.id < rhs.id
+        }.prefix(5))
+    }
+
+    static func circularMeanHour(_ hours: [Double]) -> Double? {
+        guard !hours.isEmpty else { return nil }
+        var sumCos = 0.0
+        var sumSin = 0.0
+        for hour in hours {
+            let radians = (hour / 24.0) * 2.0 * .pi
+            sumCos += cos(radians)
+            sumSin += sin(radians)
+        }
+        guard hypot(sumCos, sumSin) > 1e-6 else {
+            return hours.reduce(0, +) / Double(hours.count)
+        }
+        let angle = atan2(sumSin, sumCos)
+        return (angle >= 0 ? angle : angle + 2.0 * .pi) / (2.0 * .pi) * 24.0
+    }
+
+    static func circularDeltaHours(from reference: Double, to value: Double) -> Double {
+        var diff = (value - reference).truncatingRemainder(dividingBy: 24)
+        if diff > 12 { diff -= 24 }
+        if diff <= -12 { diff += 24 }
+        return diff
+    }
+
+    private static func circularMedianHour(_ hours: [Double]) -> Double? {
+        guard hours.count >= 5 else { return nil }
+        var sumCos = 0.0
+        var sumSin = 0.0
+        for hour in hours {
+            let radians = (hour / 24.0) * 2.0 * .pi
+            sumCos += cos(radians)
+            sumSin += sin(radians)
+        }
+        // Require moderate concentration so scattered random hours do not produce a fake baseline.
+        guard hypot(sumCos, sumSin) / Double(hours.count) >= 0.35 else { return nil }
+        let angle = atan2(sumSin, sumCos)
+        let center = (angle >= 0 ? angle : angle + 2.0 * .pi) / (2.0 * .pi) * 24.0
+        let offsets = hours.map { circularDeltaHours(from: center, to: $0) }.sorted()
+        let medianOffset = (offsets[offsets.count / 2] + offsets[(offsets.count - 1) / 2]) / 2
+        return ((center + medianOffset).truncatingRemainder(dividingBy: 24) + 24).truncatingRemainder(dividingBy: 24)
+    }
+
+    private static func buildWeekdayWeekend(
+        summary: RouteSummary,
+        behavior: RouteBehavior?,
+        dayMetrics: [InsightDayMetric],
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        now: Date
+    ) -> WeekdayWeekendComparison? {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let today = calendar.startOfDay(for: now)
+        let last = min(calendar.startOfDay(for: range.upperBound), today)
+        guard start <= last else { return nil }
+
+        let metricsByDay = Dictionary(
+            dayMetrics.map { (calendar.startOfDay(for: $0.date), $0) },
+            uniquingKeysWith: { lhs, rhs in
+                InsightDayMetric(
+                    date: lhs.date,
+                    movingDistanceMeters: lhs.movingDistanceMeters + rhs.movingDistanceMeters,
+                    activeTravelMeters: lhs.activeTravelMeters + rhs.activeTravelMeters,
+                    movingDuration: lhs.movingDuration + rhs.movingDuration
+                )
+            }
+        )
+        let summariesByDay = Dictionary(uniqueKeysWithValues: summary.days.map { ($0.date, $0) })
+        let routineByDay = Dictionary(grouping: behavior?.routine ?? [], by: \.day)
+
+        var weekdayDays: [Date] = []
+        var weekendDays: [Date] = []
+        var cursor = start
+        while cursor <= last, let interval = calendar.dateInterval(of: .day, for: cursor) {
+            let elapsed = DateInterval(start: cursor, end: min(interval.end, now))
+            let metric = metricsByDay[cursor]
+            let sensorSeconds = RouteAnalytics.observedIntervals(summariesByDay[cursor], during: elapsed)
+                .reduce(0) { $0 + $1.duration }
+            let confirmedSeconds = (summariesByDay[cursor]?.stays ?? [])
+                .compactMap(\.confirmedInterval)
+                .reduce(0) { $0 + ($1.intersection(with: elapsed)?.duration ?? 0) }
+            let isObserved = (metric?.movingDistanceMeters ?? 0) > 0 || max(sensorSeconds, confirmedSeconds) >= 2 * 3600
+            if isObserved {
+                if calendar.isDateInWeekend(cursor) {
+                    weekendDays.append(cursor)
+                } else {
+                    weekdayDays.append(cursor)
+                }
+            }
+            cursor = interval.end
+        }
+
+        guard !weekdayDays.isEmpty, !weekendDays.isEmpty, weekdayDays.count + weekendDays.count >= 3 else {
+            return nil
+        }
+
+        func bucket(for dates: [Date]) -> WeekdayWeekendComparison.Bucket {
+            let totalDistance = dates.reduce(0.0) { $0 + (metricsByDay[$1]?.movingDistanceMeters ?? 0) }
+            let totalDuration = dates.reduce(0.0) { $0 + (metricsByDay[$1]?.movingDuration ?? 0) }
+            let points = dates.flatMap { routineByDay[$0] ?? [] }
+            let departures = points.filter { $0.kind == .departure }.map(\.clockHour)
+            let returns = points.filter { $0.kind == .arrival }.map(\.clockHour)
+            return WeekdayWeekendComparison.Bucket(
+                observedDays: dates.count,
+                averageDistanceMeters: totalDistance / Double(dates.count),
+                averageMovingDuration: totalDuration / Double(dates.count),
+                averageDepartureHour: circularMeanHour(departures),
+                averageReturnHour: circularMeanHour(returns)
+            )
+        }
+
+        return WeekdayWeekendComparison(weekday: bucket(for: weekdayDays), weekend: bucket(for: weekendDays))
+    }
+
+    private static func buildWorkPlaceCandidates(
+        summary: RouteSummary,
+        calendar: Calendar,
+        now: Date,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?
+    ) -> [RoutePlace] {
+        var candidates: [RoutePlace] = []
+        if let suggested = PlaceSuggestions.candidates(in: summary.places, calendar: calendar, now: now, category: category)
+            .first(where: { $0.category == .work }) {
+            candidates.append(suggested.place)
+        }
+
+        let frequentUncategorized = summary.places
+            .filter { place in
+                category(place.coordinate) == nil && !candidates.contains(where: { $0.id == place.id })
+            }
+            .map { place -> (RoutePlace, Int) in
+                let distinctDays = Set(place.visits.map { calendar.startOfDay(for: $0.startedAt) }).count
+                return (place, distinctDays)
+            }
+            .filter { $0.1 >= 2 }
+            .sorted { lhs, rhs in
+                if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                return lhs.0.mostRecentVisit.startedAt > rhs.0.mostRecentVisit.startedAt
+            }
+            .map(\.0)
+
+        for place in frequentUncategorized where candidates.count < 3 {
+            candidates.append(place)
+        }
+        return candidates
+    }
+
+    private struct GeneralRouteDelta {
+        let pattern: RouteBehavior.RoutePattern
+        let average: TimeInterval
+        let previousAverage: TimeInterval
+        let sampleCount: Int
+        let fastest: TimeInterval
+    }
+
+    private static func generalRouteChange(
+        patterns: [RouteBehavior.RoutePattern],
+        range: ClosedRange<Date>,
+        fullEnd: Date,
+        end: Date,
+        calendar: Calendar,
+        now: Date
+    ) -> GeneralRouteDelta? {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let current = DateInterval(start: start, end: end)
+        let previousStart = WorkoutPeriodSummary.previousPeriodStart(for: range, fullEnd: fullEnd, calendar: calendar)
+        let previousEnd = end >= fullEnd
+            ? start
+            : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
+        guard previousEnd > previousStart else { return nil }
+        let prior = DateInterval(start: previousStart, end: previousEnd)
+
+        var best: (delta: GeneralRouteDelta, score: Double)?
+        for pattern in patterns {
+            let currentSamples = pattern.samples.filter { sample in
+                guard let arrivedAt = sample.arrivedAt else { return false }
+                return sample.departedAt >= current.start && sample.departedAt < current.end && arrivedAt <= now
+            }
+            let priorSamples = pattern.samples.filter { sample in
+                guard let arrivedAt = sample.arrivedAt else { return false }
+                return sample.departedAt >= prior.start && sample.departedAt < prior.end && arrivedAt <= now
+            }
+            guard currentSamples.count >= 2, priorSamples.count >= 2,
+                  let fastest = currentSamples.map(\.duration).min() else { continue }
+            let avg = currentSamples.reduce(0) { $0 + $1.duration } / Double(currentSamples.count)
+            let prevAvg = priorSamples.reduce(0) { $0 + $1.duration } / Double(priorSamples.count)
+            guard prevAvg > 0 else { continue }
+            let absDiff = abs(avg - prevAvg)
+            let relDiff = absDiff / prevAvg
+            guard absDiff >= 180, relDiff >= 0.15 else { continue }
+            let score = relDiff * Double(currentSamples.count)
+            if best == nil || score > best!.score {
+                best = (GeneralRouteDelta(pattern: pattern, average: avg, previousAverage: prevAvg,
+                                          sampleCount: currentSamples.count, fastest: fastest), score)
+            }
+        }
+        return best?.delta
+    }
+
+    private struct RoutineDeviation {
+        let day: Date
+        let kind: RouteBehavior.RoutineKind
+        let time: Date
+        let baselineHour: Double
+        let deltaMinutes: Int
+    }
+
+    private static func findRoutineShift(
+        summary: RouteSummary,
+        currentRoutine: [RouteBehavior.RoutinePoint],
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        now: Date,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?
+    ) -> RoutineDeviation? {
+        let upper = min(calendar.startOfDay(for: range.upperBound), calendar.startOfDay(for: now))
+        guard let baselineStart = calendar.date(byAdding: .day, value: -55, to: upper) else { return nil }
+        let baselineBehavior = RouteBehavior(summary: summary, range: baselineStart...upper, calendar: calendar, category: category)
+
+        var best: RoutineDeviation?
+        for kind in RouteBehavior.RoutineKind.allCases {
+            let baselinePoints = baselineBehavior.routine.filter { $0.kind == kind }
+            for point in currentRoutine where point.kind == kind {
+                let referenceHours = baselinePoints.filter { $0.day != point.day }.map(\.clockHour)
+                guard let median = circularMedianHour(referenceHours) else { continue }
+                let deltaMinutes = Int((circularDeltaHours(from: median, to: point.clockHour) * 60).rounded())
+                let notable: Bool
+                switch kind {
+                case .arrival: notable = deltaMinutes >= 90
+                case .departure: notable = deltaMinutes <= -90 || deltaMinutes >= 120
+                }
+                guard notable else { continue }
+                if best == nil || abs(deltaMinutes) > abs(best!.deltaMinutes) {
+                    best = RoutineDeviation(day: point.day, kind: kind, time: point.time,
+                                            baselineHour: median, deltaMinutes: deltaMinutes)
+                }
+            }
+        }
+        return best
+    }
+
+    private static func findDistanceRecord(
+        periodMetrics: [InsightDayMetric],
+        allMetrics: [InsightDayMetric],
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        now: Date
+    ) -> InsightDayMetric? {
+        guard let best = periodMetrics.max(by: { $0.movingDistanceMeters < $1.movingDistanceMeters }),
+              best.movingDistanceMeters >= 3_000 else { return nil }
+        let upper = min(calendar.startOfDay(for: range.upperBound), calendar.startOfDay(for: now))
+        guard let lookbackStart = calendar.date(byAdding: .day, value: -89, to: upper) else { return nil }
+        let windowDays = allMetrics.filter { $0.date >= lookbackStart && $0.date <= upper && $0.movingDistanceMeters > 0 }
+        guard windowDays.count >= 5 else { return nil }
+        let maxInWindow = windowDays.map(\.movingDistanceMeters).max() ?? 0
+        guard best.movingDistanceMeters >= maxInWindow - 1 else { return nil }
+        let sorted = windowDays.map(\.movingDistanceMeters).sorted()
+        let median = (sorted[sorted.count / 2] + sorted[(sorted.count - 1) / 2]) / 2
+        guard median > 0, best.movingDistanceMeters >= median * 1.25 else { return nil }
+        return best
+    }
+
+    private static func findHomeShareShift(
+        summary: RouteSummary,
+        analytics: RouteAnalytics,
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?
+    ) -> (current: Double, previous: Double)? {
+        let classifiable = analytics.allocation
+            .filter { $0.group != .unclassified }
+            .reduce(0.0) { $0 + $1.seconds }
+        guard classifiable >= 6 * 3600 else { return nil }
+        let homeSeconds = analytics.allocation.first { $0.group == .home }?.seconds ?? 0
+        let currentShare = homeSeconds / classifiable
+
+        guard let priorStart = calendar.date(byAdding: .day, value: -30, to: range.lowerBound),
+              let priorEnd = calendar.date(byAdding: .day, value: -1, to: range.lowerBound) else { return nil }
+        let priorAnalytics = RouteAnalytics(
+            summary: summary, range: priorStart...priorEnd, calendar: calendar,
+            now: calendar.startOfDay(for: range.lowerBound), category: category
+        )
+        let priorClassifiable = priorAnalytics.allocation
+            .filter { $0.group != .unclassified }
+            .reduce(0.0) { $0 + $1.seconds }
+        guard priorClassifiable >= 12 * 3600 else { return nil }
+        let priorHome = priorAnalytics.allocation.first { $0.group == .home }?.seconds ?? 0
+        let priorShare = priorHome / priorClassifiable
+
+        guard abs(currentShare - priorShare) >= 0.08 else { return nil }
+        return (currentShare, priorShare)
+    }
+
+    private struct DormantCandidate {
+        let place: RoutePlace
+        let weeks: Int
+        let totalDays: Int
+        let lastVisitedAt: Date
+    }
+
+    private static func findDormantPlace(
+        summary: RouteSummary,
+        calendar: Calendar,
+        now: Date,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?
+    ) -> DormantCandidate? {
+        let today = calendar.startOfDay(for: now)
+        guard let coverageStart = calendar.date(byAdding: .day, value: -20, to: today) else { return nil }
+        let observedRecentDays = summary.days.filter { day in
+            guard day.date >= coverageStart && day.date <= today else { return false }
+            let sensor = day.sensorIntervals.reduce(0) { $0 + $1.duration }
+            let stays = day.stays.compactMap(\.confirmedInterval).reduce(0) { $0 + $1.duration }
+            return max(sensor, stays) >= 30 * 60 || day.movingDuration > 0
+        }.count
+        // Require recent active recording coverage so recording pauses are not misreported as dormant places.
+        guard observedRecentDays >= 10 else { return nil }
+
+        let candidates = summary.places.compactMap { place -> DormantCandidate? in
+            guard category(place.coordinate) != .home else { return nil }
+            let distinctDays = Set(place.visits.map { calendar.startOfDay(for: $0.startedAt) }).count
+            guard distinctDays >= 4 else { return nil }
+            let last = place.mostRecentVisit.startedAt
+            let daysAgo = calendar.dateComponents([.day], from: calendar.startOfDay(for: last), to: today).day ?? 0
+            guard (21...180).contains(daysAgo) else { return nil }
+            return DormantCandidate(place: place, weeks: max(3, daysAgo / 7), totalDays: distinctDays, lastVisitedAt: last)
+        }
+
+        return candidates.sorted { lhs, rhs in
+            if lhs.totalDays != rhs.totalDays { return lhs.totalDays > rhs.totalDays }
+            return lhs.lastVisitedAt > rhs.lastVisitedAt
+        }.first
+    }
+}

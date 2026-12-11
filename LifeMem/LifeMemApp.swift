@@ -258,7 +258,7 @@ private struct RootView: View {
         .environment(\.currentRouteReview, selection == .record ? (complete?.review ?? todayReview) : displayedReview)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
         .onChange(of: selection) {
-            if selection == .record && scenePhase == .active {
+            if (selection == .record || selection == .insights) && scenePhase == .active {
                 Task { await health.refresh() }
             }
         }

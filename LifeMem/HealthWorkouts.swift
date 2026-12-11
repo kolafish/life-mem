@@ -148,6 +148,10 @@ struct HealthWorkout: Identifiable {
         }
         return text
     }
+
+    var insightSample: WorkoutInsightSample {
+        WorkoutInsightSample(id: id, title: title, symbol: symbol, timing: timing, distanceMeters: meters)
+    }
 }
 
 @MainActor
