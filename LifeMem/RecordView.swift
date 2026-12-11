@@ -115,7 +115,7 @@ struct RecordView: View {
                 if !isFullSheet {
                     mapOverlays(visibleDay: visibleDay, selected: selected)
                         .padding(.top, topChromeHeight + 6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
 
                 sheet(
