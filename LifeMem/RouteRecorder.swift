@@ -136,14 +136,17 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func updateAutomaticAuthorization() {
-        canUpgradeVisitPermission = locationManager.authorizationStatus == .authorizedWhenInUse
-        setVisitMonitoring(RecordedVisit.shouldMonitor(automatic: automaticEnabled,
-                                                      authorization: locationManager.authorizationStatus))
+        let status = locationManager.authorizationStatus
+        canUpgradeVisitPermission = status == .authorizedWhenInUse
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
-        switch locationManager.authorizationStatus {
+        switch status {
         case .authorizedWhenInUse, .authorizedAlways:
             startAutomaticStream()
+            if automaticEnabled {
+                setVisitMonitoring(RecordedVisit.shouldMonitor(automatic: automaticEnabled, authorization: status))
+            }
         case .notDetermined:
+            setVisitMonitoring(false)
             if automaticTask != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
@@ -152,6 +155,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 automaticNeedsSettings = false
             }
         case .restricted, .denied:
+            setVisitMonitoring(false)
             if automaticTask != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"

@@ -95,16 +95,27 @@ struct LifeMemApp: App {
                 }
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
-            if ReviewTestFixture.scenario == "automatic-permission-needed" {
+            if ["automatic-permission-needed", "automatic-permission-denied", "automatic-always-default"].contains(ReviewTestFixture.scenario) {
                 let manager = ReviewTestFixture.ReplayLocationManager()
-                manager.access = .notDetermined
-                manager.onRequestWhenInUse = { manager in
-                    manager.access = .authorizedWhenInUse
-                    manager.delegate?.locationManagerDidChangeAuthorization?(manager)
+                if ReviewTestFixture.scenario == "automatic-always-default" {
+                    manager.access = .authorizedAlways
+                } else {
+                    manager.access = .notDetermined
+                    let target: CLAuthorizationStatus = ReviewTestFixture.scenario == "automatic-permission-denied"
+                        ? .denied : .authorizedWhenInUse
+                    manager.onRequestWhenInUse = { manager in
+                        manager.access = target
+                        manager.delegate?.locationManagerDidChangeAuthorization?(manager)
+                    }
                 }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
                                              locationManager: manager) { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
+                }
+                if ReviewTestFixture.scenario == "automatic-always-default" {
+                    let recordingSince = preferences.object(forKey: "automaticRecordingSince") as? Date
+                    let visitSince = preferences.object(forKey: "visitMonitoringSince") as? Date
+                    precondition(recordingSince != nil && visitSince != nil && recordingSince! <= visitSince!)
                 }
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
@@ -344,7 +355,7 @@ enum ReviewTestFixture {
 
     static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
     static var keepsDefaultAutomaticRecording: Bool {
-        ["automatic-default", "automatic-permission-needed", "automatic-revocation", "damaged-visit-key", "unfinished"].contains(scenario)
+        ["automatic-default", "automatic-permission-needed", "automatic-permission-denied", "automatic-always-default", "automatic-revocation", "damaged-visit-key", "unfinished"].contains(scenario)
     }
 
     fileprivate final class ReplayLocationManager: CLLocationManager {

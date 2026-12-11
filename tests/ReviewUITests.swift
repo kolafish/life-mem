@@ -368,6 +368,19 @@ final class ReviewUITests: XCTestCase {
         allow.tap()
         XCTAssertTrue(app.staticTexts["等待出发"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(allow.exists)
+        app.terminate()
+
+        let denied = launch(fixture: "automatic-permission-denied")
+        XCTAssertTrue(denied.staticTexts["等待定位授权"].waitForExistence(timeout: 5), denied.debugDescription)
+        let deniedAllow = denied.buttons["允许定位"]
+        XCTAssertTrue(deniedAllow.waitForExistence(timeout: 5))
+        deniedAllow.tap()
+        XCTAssertTrue(denied.buttons["打开系统设置"].waitForExistence(timeout: 5), denied.debugDescription)
+        XCTAssertFalse(deniedAllow.exists)
+        denied.terminate()
+
+        let always = launch(fixture: "automatic-always-default")
+        XCTAssertTrue(always.staticTexts["等待出发"].waitForExistence(timeout: 5), always.debugDescription)
     }
 
     func testDamagedVisitKeyKeepsSavingGPS() {
