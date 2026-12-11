@@ -12,7 +12,7 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开�
 | `LifeMem/RouteRecorder.swift`、`LifeMem/AutomaticTrips.swift` | 手动及自动记录、权限、系统停留、保存与中断恢复 |
 | `LifeMem/RecordView.swift`、`LifeMem/DayTimelineList.swift`、`LifeMem/DayDetailView.swift` | 今天地图和记录面板、共用时间线、日详情和选择状态 |
 | `LifeMem/HistoryFeedView.swift`、`LifeMem/PlacesView.swift`、`LifeMem/SettingsView.swift`、`LifeMem/RouteViews.swift` | 回顾卡片和日历、地点总览、用户设置、原始记录管理及历史到访导航 |
-| `LifeMem/RouteMapContainer.swift`、`LifeMem/FootprintSnapshot.swift`、`LifeMem/RouteMapProjection.swift`、`LifeMem/RouteStyle.swift` | 交互地图、内存快照、坐标投影和界面样式 |
+| `LifeMem/RouteMapContainer.swift`、`LifeMem/FootprintSnapshot.swift`、`LifeMem/RouteMapProjection.swift`、`LifeMem/DesignSystem.swift`、`LifeMem/RouteStyle.swift` | 交互地图、内存快照、坐标投影、设计令牌与界面样式 |
 | `LifeMem/SavedPlace.swift`、`LifeMem/PlaceResolver.swift`、`LifeMem/PlaceSuggestions.swift` | 地点别名、自动地名与分类建议 |
 | `LifeMem/DayMemories.swift`、`LifeMem/MemorySearch.swift`、`LifeMem/MemorySearchView.swift` | 按日读取留言与附件、记忆检索和结果展示 |
 | `LifeMem/DayPhotoLibrary.swift`、`LifeMem/MemoryPhotos.swift`、`LifeMem/PhotoVoiceMemo.swift`、`LifeMem/EntryMemoryView.swift` | 本机照片匹配、附件操作、照片语音及留言编辑 |

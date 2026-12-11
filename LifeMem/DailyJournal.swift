@@ -167,30 +167,58 @@ private struct DailyJournal: View {
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
-                        HStack(spacing: 10) {
-                            PillButton(title: "编辑日记", symbol: "pencil", style: .subtle) {
-                                playback.stop()
-                                editing = true
+                    if !day.entries.isEmpty || day.gaps.contains(where: \.isSaved) {
+                        if embedded {
+                            HStack(spacing: 10) {
+                                PillButton(title: "编辑日记", symbol: "pencil", style: .subtle) {
+                                    playback.stop()
+                                    editing = true
+                                }
+                                PillButton(title: "分享日记", symbol: "square.and.arrow.up", style: .prominent) {
+                                    playback.stop()
+                                    sharing = true
+                                }
+                                .disabled(!hasSelectedContent)
                             }
-                            PillButton(title: "分享日记", symbol: "square.and.arrow.up", style: .prominent) {
+                            .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
+                            .background(.ultraThinMaterial)
+                        } else {
+                            Button {
                                 playback.stop()
                                 sharing = true
+                            } label: {
+                                Label("分享日记 · 长图 / 视频", systemImage: "square.and.arrow.up")
+                                    .font(DesignSystem.Typography.label(.subheadline, weight: .semibold))
+                                    .foregroundStyle(DesignSystem.Colors.surface)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(DesignSystem.Colors.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
+                            .buttonStyle(TactilePressButtonStyle())
                             .disabled(!hasSelectedContent)
+                            .accessibilityLabel("分享日记")
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                            .padding(.bottom, 12)
+                            .background(
+                                LinearGradient(
+                                    colors: [
+                                        Color(uiColor: JournalPalette.readingPaper).opacity(0),
+                                        Color(uiColor: JournalPalette.readingPaper)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                                .ignoresSafeArea(edges: .bottom)
+                            )
                         }
-                        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(.ultraThinMaterial)
                     }
                 }
                 .toolbar {
                     if !embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
-                        ToolbarItemGroup(placement: .topBarLeading) {
+                        ToolbarItem(placement: .topBarLeading) {
                             Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
-                            Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
-                                .disabled(!hasSelectedContent)
                         }
                     }
                 }
