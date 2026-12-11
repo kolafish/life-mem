@@ -513,6 +513,7 @@ private struct ActionChipLabelStyle: LabelStyle {
                     configuration.title
                         .font(.footnote.weight(.semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)

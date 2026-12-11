@@ -26,9 +26,10 @@ struct RecordView: View {
     @State private var library = DayPhotoLibrary()
     @AppStorage("matchDayPhotos") private var matchPhotos = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @State private var routeToDiscard: RecordedRoute?
     @State private var discardFailed = false
-    @State private var pulseActive = false
     @State private var photoCoordinate: CLLocationCoordinate2D?
 
     private var status: String {
@@ -55,10 +56,6 @@ struct RecordView: View {
         case .recording: "location.fill"
         case .paused: "pause.circle.fill"
         }
-    }
-
-    private var isActivelyRecording: Bool {
-        recorder.state == .recording || (recorder.automaticEnabled && !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement)
     }
 
     private enum Drawer: Int, CaseIterable {
@@ -168,15 +165,6 @@ struct RecordView: View {
             focus(nil)
             changeDrawer(.half)
         }
-        .onChange(of: isActivelyRecording, initial: true) { _, active in
-            if active && !reduceMotion {
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
-                    pulseActive = true
-                }
-            } else {
-                pulseActive = false
-            }
-        }
         .navigationTitle("今天")
         .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("丢弃这次记录？", isPresented: Binding(
@@ -237,6 +225,7 @@ struct RecordView: View {
                 }
                 .floatingShadow()
                 .accessibilityElement(children: .combine)
+                .allowsHitTesting(false)
             }
 
             Spacer(minLength: 4)
@@ -251,16 +240,18 @@ struct RecordView: View {
 
     @ViewBuilder
     private func mapOverlays(visibleDay: RouteReviewDay, selected: RouteReviewEntry?) -> some View {
-        ZStack(alignment: .topLeading) {
-            HStack {
-                Spacer(minLength: 0)
-                liveStatusPill(visibleDay: visibleDay)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 2) {
+            if liveStatusVisible(visibleDay: visibleDay) {
+                HStack {
+                    Spacer(minLength: 0)
+                    liveStatusPill(visibleDay: visibleDay)
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
             }
             if selected != nil {
                 MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
                     .padding(.leading, 8)
-                    .padding(.top, liveStatusVisible(visibleDay: visibleDay) ? 44 : 0)
             }
         }
     }
@@ -359,7 +350,7 @@ struct RecordView: View {
                     recordingControl(available: available, fullHeight: fullHeight)
                 }
                 LocationPermissionHint(recorder: recorder, banner: true)
-                if hasMetrics && !(drawer == .compact && textSize.isAccessibilitySize) {
+                if hasMetrics && !textSize.isAccessibilitySize {
                     metricsCard(visibleDay: visibleDay)
                         .padding(.horizontal, DesignSystem.Spacing.pageMargin)
                         .padding(.bottom, 10)
@@ -372,6 +363,11 @@ struct RecordView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            if hasMetrics && textSize.isAccessibilitySize {
+                                metricsCard(visibleDay: visibleDay)
+                                    .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                                    .padding(.bottom, 10)
+                            }
                             HStack {
                                 Text("时间线")
                                     .font(.footnote.weight(.semibold))
@@ -423,6 +419,7 @@ struct RecordView: View {
     private func metricsCard(visibleDay: RouteReviewDay) -> some View {
         let distance = routeDistanceParts(visibleDay.movingDistanceMeters)
         let duration = routeDurationParts(visibleDay.movingDuration)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         return HStack(spacing: 0) {
             MetricView(value: distance.value, unit: distance.unit, label: "里程")
                 .frame(maxWidth: .infinity)
@@ -439,8 +436,14 @@ struct RecordView: View {
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
-        .background(DesignSystem.Colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+        .background(DesignSystem.Colors.surface, in: shape)
+        .overlay {
+            if colorScheme == .dark {
+                shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1 / displayScale)
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 2, y: 1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
         .accessibilityIdentifier("today-metrics")
@@ -473,7 +476,7 @@ struct RecordView: View {
         Capsule()
             .fill(DesignSystem.Colors.inkTertiary.opacity(0.65))
             .frame(width: 40, height: 5)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: DesignSystem.Spacing.minTapTarget)
             .contentShape(Rectangle())
             .gesture(drawerGesture(available: available, fullHeight: fullHeight).exclusively(before: TapGesture().onEnded { _ in cycleDrawer() }))
             .accessibilityAddTraits(.isButton)
@@ -517,9 +520,7 @@ struct RecordView: View {
                 let moving = !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement
                 ZStack {
                     if moving && !reduceMotion {
-                        Circle()
-                            .stroke(DesignSystem.Colors.record.opacity(pulseActive ? 0 : 0.45), lineWidth: 2)
-                            .scaleEffect(pulseActive ? 1.32 : 1.0)
+                        PulseRing(color: DesignSystem.Colors.record, lineWidth: 2, maxScale: 1.32)
                     }
                     Circle()
                         .fill(moving ? DesignSystem.Colors.recordSoft : DesignSystem.Colors.brandSoft)
@@ -534,9 +535,7 @@ struct RecordView: View {
                 Button(action: primaryAction) {
                     ZStack {
                         if isRecording && !reduceMotion {
-                            Circle()
-                                .stroke(DesignSystem.Colors.record.opacity(pulseActive ? 0 : 0.5), lineWidth: 3)
-                                .scaleEffect(pulseActive ? 1.35 : 1.0)
+                            PulseRing(color: DesignSystem.Colors.record, lineWidth: 3, maxScale: 1.35)
                         }
                         Circle()
                             .fill(isRecording ? DesignSystem.Colors.record : DesignSystem.Colors.brandFill)
@@ -636,5 +635,24 @@ struct RecordView: View {
 
     private func primaryAction() {
         if recorder.state == .recording { recorder.pause() } else { recorder.start() }
+    }
+}
+
+private struct PulseRing: View {
+    let color: Color
+    let lineWidth: CGFloat
+    let maxScale: CGFloat
+    @State private var expanded = false
+
+    var body: some View {
+        Circle()
+            .stroke(color.opacity(expanded ? 0 : 0.48), lineWidth: lineWidth)
+            .scaleEffect(expanded ? maxScale : 1.0)
+            .onAppear {
+                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                    expanded = true
+                }
+            }
+            .allowsHitTesting(false)
     }
 }
