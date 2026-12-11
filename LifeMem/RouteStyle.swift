@@ -1,31 +1,30 @@
 import SwiftUI
 
 enum RouteStyle {
-    static let accent = Color.indigo
-    static let stay = Color.teal
-    static let pageMargin: CGFloat = 16
-    static let cardRadius: CGFloat = 16
-    static let page = Color(uiColor: .systemGroupedBackground)
-    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let accent = DesignSystem.Colors.brand
+    static let stay = DesignSystem.Colors.brand
+    static let record = DesignSystem.Colors.record
+    static let pageMargin: CGFloat = DesignSystem.Spacing.pageMargin
+    static let cardRadius: CGFloat = DesignSystem.Radius.card
+    static let page = DesignSystem.Colors.canvas
+    static let surface = DesignSystem.Colors.surface
 }
 
 extension TravelMode {
     var mapColor: Color {
         switch self {
-        case .walking: .green
-        case .cycling: .orange
-        case .automotive: .blue
-        case .stationary: RouteStyle.stay
-        case .unknown: .gray
+        case .walking: DesignSystem.Colors.walk
+        case .cycling: DesignSystem.Colors.cycle
+        case .automotive: DesignSystem.Colors.drive
+        case .stationary: DesignSystem.Colors.brand
+        case .unknown: DesignSystem.Colors.unknown
         }
     }
 }
 
 extension View {
     func routeCard(radius: CGFloat = RouteStyle.cardRadius) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(RouteStyle.surface, in: .rect(cornerRadius: radius))
+        surfaceCard(radius: radius)
     }
 }
 
@@ -43,10 +42,10 @@ private struct PhotoFrame: ViewModifier {
     let radius: CGFloat
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.clipShape(shape)
             .overlay {
-                shape.strokeBorder((scheme == .dark ? Color.white : .black).opacity(0.12), lineWidth: 1 / scale)
+                shape.strokeBorder((scheme == .dark ? Color.white : .black).opacity(0.10), lineWidth: 1 / scale)
                     .allowsHitTesting(false)
             }
     }
@@ -65,11 +64,11 @@ struct CaptureStatus: View {
         Label {
             Text(text)
         } icon: {
-            Circle().fill(.red).frame(width: 9, height: 9)
+            Circle().fill(DesignSystem.Colors.record).frame(width: 9, height: 9)
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color.red.opacity(0.09), in: .capsule)
+        .background(DesignSystem.Colors.recordSoft, in: .capsule)
     }
 }
 
@@ -82,29 +81,9 @@ struct MapOverlayButton: View {
 
     var body: some View {
         let compact = iconOnly || textSize.isAccessibilitySize
-        Button(action: action) {
-            Group {
-                if compact { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
-                else { Label(title, systemImage: symbol).lineLimit(1) }
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, compact ? 0 : 12)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(.regularMaterial, in: .capsule)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .padding(8)
+        FloatingButton(title: title, symbol: symbol, showsTitle: !compact, action: action)
+            .padding(8)
     }
 }
 
-struct RecordControlButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
-    }
-}
+typealias RecordControlButtonStyle = TactilePressButtonStyle
