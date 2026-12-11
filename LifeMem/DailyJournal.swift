@@ -59,6 +59,7 @@ struct JournalPresentation: View {
     let day: RouteReviewDay?
     let date: Date
     var embedded = false
+    var showsActions = true
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
     @Environment(\.journalArchive) private var archive
@@ -71,7 +72,7 @@ struct JournalPresentation: View {
     var body: some View {
         Group {
             if let opened {
-                if let day = opened.day { DailyJournal(day: day, review: opened.review, embedded: embedded) }
+                if let day = opened.day { DailyJournal(day: day, review: opened.review, embedded: embedded, showsActions: showsActions) }
                 else {
                     ContentUnavailableView(calendar.isDateInToday(date) ? "今天的日记还是空白" : "这一天的日记还是空白", systemImage: "book",
                                            description: Text("记录一段行程或关联当天的训练后，就能在这里回顾。"))
@@ -109,6 +110,7 @@ private struct DailyJournal: View {
     @Environment(HealthWorkouts.self) private var health
     let review: RouteReview?
     var embedded = false
+    var showsActions = true
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var library = DayPhotoLibrary()
@@ -167,30 +169,61 @@ private struct DailyJournal: View {
                 }
                 .modifier(ItineraryPlaceNames(day: picked))
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
-                        HStack(spacing: 10) {
-                            PillButton(title: "编辑日记", symbol: "pencil", style: .subtle) {
-                                playback.stop()
-                                editing = true
+                    if showsActions && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
+                        if embedded {
+                            HStack(spacing: 10) {
+                                PillButton(title: "编辑日记", symbol: "pencil", style: .subtle) {
+                                    playback.stop()
+                                    editing = true
+                                }
+                                PillButton(title: "分享日记", symbol: "square.and.arrow.up", style: .prominent) {
+                                    playback.stop()
+                                    sharing = true
+                                }
+                                .disabled(!hasSelectedContent)
                             }
-                            PillButton(title: "分享日记", symbol: "square.and.arrow.up", style: .prominent) {
+                            .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
+                            .background(.ultraThinMaterial)
+                        } else {
+                            Button {
                                 playback.stop()
                                 sharing = true
+                            } label: {
+                                Label("分享日记 · 长图 / 视频", systemImage: "square.and.arrow.up")
+                                    .font(DesignSystem.Typography.label(.subheadline, weight: .semibold))
+                                    .multilineTextAlignment(.center)
+                                    .foregroundStyle(DesignSystem.Colors.surface)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(DesignSystem.Colors.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
+                            .buttonStyle(TactilePressButtonStyle())
                             .disabled(!hasSelectedContent)
+                            .accessibilityLabel("分享日记")
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                            .padding(.bottom, 12)
+                            .background(
+                                LinearGradient(
+                                    colors: [
+                                        Color(uiColor: JournalPalette.readingPaper).opacity(0),
+                                        Color(uiColor: JournalPalette.readingPaper)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                                .ignoresSafeArea(edges: .bottom)
+                            )
                         }
-                        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(.ultraThinMaterial)
                     }
                 }
                 .toolbar {
-                    if !embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
-                        ToolbarItemGroup(placement: .topBarLeading) {
+                    if showsActions && !embedded && (!day.entries.isEmpty || day.gaps.contains(where: \.isSaved)) {
+                        ToolbarItem(placement: .topBarLeading) {
                             Button { playback.stop(); editing = true } label: { Label("编辑日记", systemImage: "pencil") }
-                            Button { playback.stop(); sharing = true } label: { Label("分享日记", systemImage: "square.and.arrow.up") }
-                                .disabled(!hasSelectedContent)
                         }
                     }
                 }
@@ -233,7 +266,7 @@ struct JournalPreviewMenu: ViewModifier {
         content.contextMenu {
             Button("打开日记", systemImage: "book.pages", action: open)
         } preview: {
-            JournalPresentation(day: day, date: day.date).frame(width: 320, height: 420)
+            JournalPresentation(day: day, date: day.date, showsActions: false).frame(width: 320, height: 420)
         }
     }
 }
