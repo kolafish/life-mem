@@ -101,6 +101,21 @@ func routeDistance(_ meters: Double) -> String {
     return "\((meters / 1_000).formatted(.number.precision(.fractionLength(2)))) 公里"
 }
 
+func routeDistanceParts(_ meters: Double) -> (value: String, unit: String) {
+    if meters < 1_000 {
+        return (meters.formatted(.number.precision(.fractionLength(0))), "米")
+    }
+    return ((meters / 1_000).formatted(.number.precision(.fractionLength(1))), "公里")
+}
+
+func routeDurationParts(_ seconds: TimeInterval) -> (value: String, unit: String) {
+    if seconds <= 0 { return ("0", "分") }
+    if seconds < 60 { return ("\(Int(seconds.rounded()))", "秒") }
+    let minutes = Int((seconds / 60).rounded())
+    if minutes < 60 { return ("\(minutes)", "分") }
+    return (String(format: "%d:%02d", minutes / 60, minutes % 60), "小时")
+}
+
 extension RecordedRoute {
     var formattedDistance: String { routeDistance(distanceMeters) }
 }

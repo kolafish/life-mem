@@ -1,6 +1,6 @@
+import CoreLocation
 import SwiftUI
 import UIKit
-import CoreLocation
 
 struct RecordView: View {
     @Environment(\.dynamicTypeSize) private var textSize
@@ -17,6 +17,7 @@ struct RecordView: View {
     @State private var selection: RouteReviewEntry.ID?
     @State private var expandedStays: [Date: Bool] = [:]
     @State private var headerHeight: CGFloat = 0
+    @State private var topChromeHeight: CGFloat = 60
     @State private var drawerDrag: CGFloat = 0
     @GestureState private var draggingDrawer = false
     @State private var focusRequest = UUID()
@@ -27,6 +28,8 @@ struct RecordView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var routeToDiscard: RecordedRoute?
     @State private var discardFailed = false
+    @State private var pulseActive = false
+    @State private var photoCoordinate: CLLocationCoordinate2D?
 
     private var status: String {
         if recorder.automaticEnabled {
@@ -45,14 +48,17 @@ struct RecordView: View {
     private var statusSymbol: String {
         if recorder.automaticEnabled {
             if recorder.automaticNeedsSettings { return "location.slash" }
-            return recorder.automaticTrips.showsMovement ? "location.circle.fill" : "clock"
+            return recorder.automaticTrips.showsMovement ? "location.fill" : "clock"
         }
         return switch recorder.state {
-        case .idle: "location.circle"
-        case .requestingPermission: "location.circle"
-        case .recording: "location.circle.fill"
+        case .idle, .requestingPermission: "location.circle"
+        case .recording: "location.fill"
         case .paused: "pause.circle.fill"
         }
+    }
+
+    private var isActivelyRecording: Bool {
+        recorder.state == .recording || (recorder.automaticEnabled && !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement)
     }
 
     private enum Drawer: Int, CaseIterable {
@@ -67,6 +73,7 @@ struct RecordView: View {
         let visibleDay = day ?? RouteReviewDay(date: date, entries: [])
         let entries = visibleDay.entries
         let selected = entries.first { $0.id == selection }
+        let hasMetrics = !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly })
         let photoActions = DayPhotoActions(destinations: visibleDay.photoDestinations(at:), name: { entry in
             visibleDay.title(for: entry) { resolver.label(near: $0, names: names) }
         }, showMap: { request in
@@ -74,75 +81,61 @@ struct RecordView: View {
             photoCoordinate = request.coordinate
             changeDrawer(.compact)
         })
+
         GeometryReader { area in
             let available = area.size.height
-            let height = max(drawerHeight(.compact, available: available),
-                             min(available, drawerHeight(drawer, available: available) - drawerDrag))
-            VStack(spacing: 0) {
-                RouteMapContainer(entries: entries, selected: selected, focusRequest: focusRequest,
-                                  overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
-                                  liveTrack: liveTrack?.entries,
-                                  photo: photoCoordinate, showsUserLocation: recorder.hasLocationAccess) { id in
-                    focus(id)
-                    if drawer == .compact { changeDrawer(.half) }
-                }
-                .frame(maxHeight: .infinity)
-                .overlay(alignment: .topLeading) {
-                    if selected != nil {
-                        MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
-                    }
-                }
-                .frame(height: max(0, available - height) + 20)
-                .opacity(height < available ? 1 : 0)
-                .frame(height: max(0, available - height), alignment: .top)
-                .accessibilityHidden(height >= available)
-                .allowsHitTesting(height < available)
+            let fullHeight = max(240, available - topChromeHeight)
+            let height = max(
+                drawerHeight(.compact, available: available, fullHeight: fullHeight),
+                min(fullHeight, drawerHeight(drawer, available: available, fullHeight: fullHeight) - drawerDrag)
+            )
+            let isFullSheet = height >= fullHeight - 2
+
+            ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        VStack(spacing: 0) {
-                            drawerHandle(available: available)
-                            recordingControl(available: available)
-                        }
-                        LocationPermissionHint(recorder: recorder, banner: true)
+                    RouteMapContainer(
+                        entries: entries,
+                        selected: selected,
+                        focusRequest: focusRequest,
+                        overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
+                        liveTrack: liveTrack?.entries,
+                        photo: photoCoordinate,
+                        showsUserLocation: recorder.hasLocationAccess
+                    ) { id in
+                        focus(id)
+                        if drawer == .compact { changeDrawer(.half) }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                    if drawer != .compact || drawerDrag < 0 {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 10) {
-                                    if !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly }) {
-                                        Text("\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
-                                            .font(.subheadline.weight(.medium)).monospacedDigit()
-                                            .accessibilityIdentifier("today-metrics")
-                                    }
-                                    DayTimelineList(date: date, day: day, stays: stays, expandedStays: $expandedStays,
-                                                    workoutStays: stays.filter { !$0.isSystemOnly }, loading: loading, focusedEntry: selection) { entry in
-                                        TimelineSegmentRow(day: visibleDay, entry: entry, selected: selection == entry.id,
-                                                           photosReady: !preparingArchive, rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop") {
-                                            focus(entry.id)
-                                            if drawer == .full { changeDrawer(.half) }
-                                        } nameTarget: { namingTarget = $0 }
-                                    }
-                                    .disabled(preparingArchive)
-                                }
-                                .padding(.horizontal, RouteStyle.pageMargin)
-                                .padding(.bottom, 12)
-                            }
-                            .onChange(of: focusRequest, initial: true) {
-                                if let selection { proxy.scrollTo(selection, anchor: .top) }
-                            }
-                        }
-                    }
+                    .ignoresSafeArea(edges: .top)
+                    .frame(height: max(0, available - height) + DesignSystem.Radius.sheet)
+                    .opacity(isFullSheet ? 0 : 1)
+                    .frame(height: max(0, available - height), alignment: .top)
+                    .accessibilityHidden(isFullSheet)
+                    .allowsHitTesting(!isFullSheet)
+
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: height, alignment: .top)
-                .background(RouteStyle.page, in: UnevenRoundedRectangle(
-                    topLeadingRadius: height < available ? 20 : 0,
-                    topTrailingRadius: height < available ? 20 : 0
-                ))
-                .clipped()
-                .shadow(color: .black.opacity(0.12), radius: 6, y: -3)
+
+                if !isFullSheet {
+                    mapOverlays(visibleDay: visibleDay, selected: selected)
+                        .padding(.top, topChromeHeight + 6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+
+                sheet(
+                    visibleDay: visibleDay,
+                    entries: entries,
+                    hasMetrics: hasMetrics,
+                    selected: selected,
+                    available: available,
+                    fullHeight: fullHeight,
+                    height: height,
+                    isFullSheet: isFullSheet
+                )
+            }
+            .background(DesignSystem.Colors.canvas)
+            .overlay(alignment: .top) {
+                floatingTopBar
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topChromeHeight = $0 }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -152,12 +145,18 @@ struct RecordView: View {
         .modifier(EntryNotePresentation())
         .modifier(EntryVoicePresentation())
         .sheet(item: $namingTarget) { target in
-            PlaceNamingView(target: target, initialName: resolver.label(near: target.coordinate, names: names),
-                            category: names.category(for: target.coordinate))
+            PlaceNamingView(
+                target: target,
+                initialName: resolver.label(near: target.coordinate, names: names),
+                category: names.category(for: target.coordinate)
+            )
         }
         .environment(\.dayPhotoActions, photoActions)
         .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
-        .modifier(ItineraryPlaceNames(day: day, additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }))
+        .modifier(ItineraryPlaceNames(
+            day: day,
+            additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }
+        ))
         .onChange(of: stays.filter { $0.end == nil }.map(\.id), initial: true) { _, current in
             for id in current where expandedStays[id] == nil { expandedStays[id] = true }
         }
@@ -169,14 +168,17 @@ struct RecordView: View {
             focus(nil)
             changeDrawer(.half)
         }
-        .navigationTitle("今天")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink { SettingsView(recorder: recorder) } label: { Label("设置", systemImage: "person.circle").labelStyle(.iconOnly) }
+        .onChange(of: isActivelyRecording, initial: true) { _, active in
+            if active && !reduceMotion {
+                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                    pulseActive = true
+                }
+            } else {
+                pulseActive = false
             }
-            ToolbarItem(placement: .topBarTrailing) { JournalLink(day: day, date: date, title: "今日日记").disabled(loading) }
         }
+        .navigationTitle("今天")
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("丢弃这次记录？", isPresented: Binding(
             get: { routeToDiscard != nil },
             set: { if !$0 { routeToDiscard = nil } }
@@ -198,20 +200,266 @@ struct RecordView: View {
         }
     }
 
-    @State private var photoCoordinate: CLLocationCoordinate2D?
+    private var floatingTopBar: some View {
+        HStack(spacing: 10) {
+            NavigationLink {
+                SettingsView(recorder: recorder)
+            } label: {
+                Image(systemName: "person")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(DesignSystem.Colors.hairline, lineWidth: 0.5)
+                    }
+                    .floatingShadow()
+            }
+            .buttonStyle(TactilePressButtonStyle())
+            .accessibilityLabel("设置")
+
+            Spacer(minLength: 4)
+
+            if !textSize.isAccessibilitySize {
+                HStack(spacing: 6) {
+                    Text(date, format: .dateTime.month().day())
+                        .font(DesignSystem.Typography.serif(.subheadline, weight: .semibold))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                    Text(date, format: .dateTime.weekday(.abbreviated))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(DesignSystem.Colors.hairline, lineWidth: 0.5)
+                }
+                .floatingShadow()
+                .accessibilityElement(children: .combine)
+            }
+
+            Spacer(minLength: 4)
+
+            JournalLink(day: day, date: date, title: "今日日记", floating: true)
+                .disabled(loading)
+        }
+        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    private func mapOverlays(visibleDay: RouteReviewDay, selected: RouteReviewEntry?) -> some View {
+        ZStack(alignment: .topLeading) {
+            HStack {
+                Spacer(minLength: 0)
+                liveStatusPill(visibleDay: visibleDay)
+                Spacer(minLength: 0)
+            }
+            if selected != nil {
+                MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
+                    .padding(.leading, 8)
+                    .padding(.top, liveStatusVisible(visibleDay: visibleDay) ? 44 : 0)
+            }
+        }
+    }
+
+    private func liveStatusVisible(visibleDay: RouteReviewDay) -> Bool {
+        if recorder.automaticEnabled { return true }
+        if recorder.state == .recording || recorder.state == .paused { return true }
+        return !visibleDay.stays.isEmpty
+    }
+
+    @ViewBuilder
+    private func liveStatusPill(visibleDay: RouteReviewDay) -> some View {
+        if recorder.state == .recording {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                let start = recorder.activeRoute?.startedAt ?? tick.date
+                let elapsed = max(0, Int(tick.date.timeIntervalSince(start)))
+                let clock = String(format: "%02d:%02d:%02d", elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60)
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(DesignSystem.Colors.record)
+                        .frame(width: 8, height: 8)
+                    Text("记录中 · \(recorder.mode.title)")
+                        .font(.caption.weight(.semibold))
+                    Text(clock)
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .opacity(0.82)
+                }
+                .foregroundStyle(DesignSystem.Colors.surface)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(DesignSystem.Colors.ink.opacity(0.92), in: Capsule())
+                .floatingShadow()
+                .accessibilityHidden(true)
+            }
+        } else if recorder.automaticEnabled {
+            let moving = !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(moving ? DesignSystem.Colors.record : DesignSystem.Colors.brand)
+                    .frame(width: 8, height: 8)
+                Text(status)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(moving ? DesignSystem.Colors.surface : DesignSystem.Colors.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background {
+                if moving {
+                    Capsule().fill(DesignSystem.Colors.ink.opacity(0.92))
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .floatingShadow()
+            .accessibilityHidden(true)
+        } else if recorder.state == .paused {
+            Label("已暂停", systemImage: "pause.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignSystem.Colors.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .floatingShadow()
+                .accessibilityHidden(true)
+        } else if !visibleDay.stays.isEmpty {
+            Label("今天走过 \(visibleDay.stays.count) 个地方", systemImage: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignSystem.Colors.brand)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .floatingShadow()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func sheet(
+        visibleDay: RouteReviewDay,
+        entries: [RouteReviewEntry],
+        hasMetrics: Bool,
+        selected: RouteReviewEntry?,
+        available: CGFloat,
+        fullHeight: CGFloat,
+        height: CGFloat,
+        isFullSheet: Bool
+    ) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: isFullSheet ? 20 : DesignSystem.Radius.sheet,
+            topTrailingRadius: isFullSheet ? 20 : DesignSystem.Radius.sheet,
+            style: .continuous
+        )
+        return VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    drawerHandle(available: available, fullHeight: fullHeight)
+                    recordingControl(available: available, fullHeight: fullHeight)
+                }
+                LocationPermissionHint(recorder: recorder, banner: true)
+                if hasMetrics && !(drawer == .compact && textSize.isAccessibilitySize) {
+                    metricsCard(visibleDay: visibleDay)
+                        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                        .padding(.bottom, 10)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+
+            if drawer != .compact || drawerDrag < 0 {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            HStack {
+                                Text("时间线")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                            .padding(.top, 2)
+                            .padding(.bottom, 10)
+
+                            DayTimelineList(
+                                date: date,
+                                day: day,
+                                stays: stays,
+                                expandedStays: $expandedStays,
+                                workoutStays: stays.filter { !$0.isSystemOnly },
+                                loading: loading,
+                                focusedEntry: selection
+                            ) { entry in
+                                TimelineSegmentRow(
+                                    day: visibleDay,
+                                    entry: entry,
+                                    selected: selection == entry.id,
+                                    photosReady: !preparingArchive,
+                                    rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop"
+                                ) {
+                                    focus(entry.id)
+                                    if drawer == .full { changeDrawer(.half) }
+                                } nameTarget: { namingTarget = $0 }
+                            }
+                            .disabled(preparingArchive)
+                            .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+                        }
+                        .padding(.bottom, 20)
+                    }
+                    .onChange(of: focusRequest, initial: true) {
+                        if let selection { proxy.scrollTo(selection, anchor: .top) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height, alignment: .top)
+        .background(DesignSystem.Colors.canvas, in: shape)
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.14), radius: 14, y: -4)
+    }
+
+    private func metricsCard(visibleDay: RouteReviewDay) -> some View {
+        let distance = routeDistanceParts(visibleDay.movingDistanceMeters)
+        let duration = routeDurationParts(visibleDay.movingDuration)
+        return HStack(spacing: 0) {
+            MetricView(value: distance.value, unit: distance.unit, label: "里程")
+                .frame(maxWidth: .infinity)
+            Rectangle()
+                .fill(DesignSystem.Colors.hairline)
+                .frame(width: 1, height: 28)
+            MetricView(value: duration.value, unit: duration.unit, label: "移动")
+                .frame(maxWidth: .infinity)
+            Rectangle()
+                .fill(DesignSystem.Colors.hairline)
+                .frame(width: 1, height: 28)
+            MetricView(value: "\(visibleDay.stays.count)", unit: "处", label: "停留")
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .background(DesignSystem.Colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
+        .accessibilityIdentifier("today-metrics")
+    }
 
     private func focus(_ id: RouteReviewEntry.ID?) {
         if let id, let entry = day?.entries.first(where: { $0.id == id }),
            let stay = stays.first(where: { $0.covers(entry) }) {
             expandedStays[stay.id] = true
         }
-        selection = id
+        withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) {
+            selection = id
+        }
         photoCoordinate = nil
         focusRequest = UUID()
     }
 
     private func changeDrawer(_ next: Drawer) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) {
             drawer = next
             drawerDrag = 0
         }
@@ -221,11 +469,13 @@ struct RecordView: View {
         changeDrawer(drawer == .half ? .full : drawer == .full ? .compact : .half)
     }
 
-    private func drawerHandle(available: CGFloat) -> some View {
-        Capsule().fill(.secondary.opacity(0.5)).frame(width: 38, height: 5)
-            .frame(maxWidth: .infinity, minHeight: 44)
+    private func drawerHandle(available: CGFloat, fullHeight: CGFloat) -> some View {
+        Capsule()
+            .fill(DesignSystem.Colors.inkTertiary.opacity(0.65))
+            .frame(width: 40, height: 5)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .contentShape(Rectangle())
-            .gesture(drawerGesture(available: available).exclusively(before: TapGesture().onEnded { _ in cycleDrawer() }))
+            .gesture(drawerGesture(available: available, fullHeight: fullHeight).exclusively(before: TapGesture().onEnded { _ in cycleDrawer() }))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { cycleDrawer() }
             .accessibilityLabel("调整行程面板")
@@ -237,65 +487,119 @@ struct RecordView: View {
             }
     }
 
-    private func drawerHeight(_ state: Drawer, available: CGFloat) -> CGFloat {
+    private func drawerHeight(_ state: Drawer, available: CGFloat, fullHeight: CGFloat) -> CGFloat {
         switch state {
-        case .compact: min(available, max(headerHeight, 96))
-        case .half: min(available, max(headerHeight, available * (textSize.isAccessibilitySize ? 0.76 : 0.53)))
-        case .full: available
+        case .compact: min(fullHeight, max(headerHeight, 112))
+        case .half: min(fullHeight, max(headerHeight, available * (textSize.isAccessibilitySize ? 0.76 : 0.56)))
+        case .full: fullHeight
         }
     }
 
-    private func drawerGesture(available: CGFloat) -> some Gesture {
+    private func drawerGesture(available: CGFloat, fullHeight: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($draggingDrawer) { _, active, _ in active = true }
             .onChanged { drawerDrag = $0.translation.height }
             .onEnded { value in
                 guard abs(value.translation.height) > 20 else { changeDrawer(drawer); return }
-                let projected = drawerHeight(drawer, available: available) - value.predictedEndTranslation.height
+                let projected = drawerHeight(drawer, available: available, fullHeight: fullHeight) - value.predictedEndTranslation.height
                 if let next = Drawer.allCases.min(by: {
-                    abs(drawerHeight($0, available: available) - projected) < abs(drawerHeight($1, available: available) - projected)
+                    abs(drawerHeight($0, available: available, fullHeight: fullHeight) - projected)
+                        < abs(drawerHeight($1, available: available, fullHeight: fullHeight) - projected)
                 }) {
                     changeDrawer(next)
                 }
             }
     }
 
-    private func recordingControl(available: CGFloat) -> some View {
-        HStack(spacing: 12) {
+    private func recordingControl(available: CGFloat, fullHeight: CGFloat) -> some View {
+        HStack(spacing: 14) {
             if recorder.automaticEnabled {
-                Image(systemName: statusSymbol).font(.title2).foregroundStyle(RouteStyle.accent)
+                let moving = !recorder.automaticNeedsSettings && recorder.automaticTrips.showsMovement
+                ZStack {
+                    if moving && !reduceMotion {
+                        Circle()
+                            .stroke(DesignSystem.Colors.record.opacity(pulseActive ? 0 : 0.45), lineWidth: 2)
+                            .scaleEffect(pulseActive ? 1.32 : 1.0)
+                    }
+                    Circle()
+                        .fill(moving ? DesignSystem.Colors.recordSoft : DesignSystem.Colors.brandSoft)
+                    Image(systemName: statusSymbol)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(moving ? DesignSystem.Colors.record : DesignSystem.Colors.brand)
+                }
+                .frame(width: 56, height: 56)
+                .accessibilityHidden(true)
             } else {
+                let isRecording = recorder.state == .recording
                 Button(action: primaryAction) {
-                    Image(systemName: primarySymbol)
-                        .offset(x: primarySymbol == "play.fill" ? 1.5 : 0)
-                        .frame(width: 46, height: 46)
-                        .foregroundStyle(.white).background(RouteStyle.accentFill, in: .circle)
+                    ZStack {
+                        if isRecording && !reduceMotion {
+                            Circle()
+                                .stroke(DesignSystem.Colors.record.opacity(pulseActive ? 0 : 0.5), lineWidth: 3)
+                                .scaleEffect(pulseActive ? 1.35 : 1.0)
+                        }
+                        Circle()
+                            .fill(isRecording ? DesignSystem.Colors.record : DesignSystem.Colors.brandFill)
+                            .shadow(
+                                color: (isRecording ? DesignSystem.Colors.record : DesignSystem.Colors.brandFill).opacity(0.32),
+                                radius: 10,
+                                y: 5
+                            )
+                        Image(systemName: primarySymbol)
+                            .font(.title2.weight(.bold))
+                            .offset(x: primarySymbol == "play.fill" ? 2 : 0)
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 64, height: 64)
                 }
                 .buttonStyle(RecordControlButtonStyle())
                 .accessibilityLabel(primaryTitle)
                 .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(status).font(.headline).fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(status)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(DesignSystem.Colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
-                Text(statusDetail).font(.caption).foregroundStyle(.secondary)
+                Text(statusDetail)
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(drawerGesture(available: available))
+            .gesture(drawerGesture(available: available, fullHeight: fullHeight))
+
             if recorder.state == .paused, let route = recorder.activeRoute {
-                Menu {
-                    if route.pointCount > 0 {
-                        NavigationLink("回看当前路线") { RouteDetailView(routeID: route.id) }
+                HStack(spacing: 4) {
+                    if !textSize.isAccessibilitySize {
+                        PillButton(title: "结束", style: .subtle) { recorder.finish() }
+                            .disabled(recorder.isDeletingRoute)
                     }
-                    Button("结束这次记录", action: recorder.finish).disabled(recorder.isDeletingRoute)
-                    Button("丢弃这次记录", role: .destructive) { routeToDiscard = route }
-                        .disabled(!recorder.canDelete(route))
-                } label: { Label("记录选项", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(width: 44, height: 44) }
+                    Menu {
+                        if route.pointCount > 0 {
+                            NavigationLink("回看当前路线") { RouteDetailView(routeID: route.id) }
+                        }
+                        Button("结束这次记录", action: recorder.finish).disabled(recorder.isDeletingRoute)
+                        Button("丢弃这次记录", role: .destructive) { routeToDiscard = route }
+                            .disabled(!recorder.canDelete(route))
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                            .frame(width: 36, height: 36)
+                            .background(DesignSystem.Colors.surface, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Circle())
+                    }
+                    .accessibilityLabel("记录选项")
+                }
             }
         }
-        .padding(.horizontal, RouteStyle.pageMargin)
-        .padding(.bottom, 10)
+        .padding(.horizontal, DesignSystem.Spacing.pageMargin)
+        .padding(.bottom, 12)
     }
 
     private var statusDetail: String {
@@ -333,5 +637,4 @@ struct RecordView: View {
     private func primaryAction() {
         if recorder.state == .recording { recorder.pause() } else { recorder.start() }
     }
-
 }

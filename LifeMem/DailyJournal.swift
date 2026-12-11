@@ -27,21 +27,31 @@ struct JournalLink: View {
     let day: RouteReviewDay?
     var date = Date.now
     var title = "日记"
+    var floating = false
     @State private var presented = false
 
     var body: some View {
-        Button {
-            MemoPlayback.stopActive()
-            presented = true
-        } label: { Text(title).frame(minWidth: 44, minHeight: 44) }
-            .accessibilityIdentifier("open-journal")
-            .sheet(isPresented: $presented) {
-                NavigationStack {
-                    JournalPresentation(day: day, date: date)
-                        .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { presented = false } } }
-                }.tint(Color(uiColor: JournalPalette.readingAccent))
+        Group {
+            if floating {
+                FloatingButton(title: title, symbol: "book.closed", showsTitle: false) {
+                    MemoPlayback.stopActive()
+                    presented = true
+                }
+            } else {
+                Button {
+                    MemoPlayback.stopActive()
+                    presented = true
+                } label: { Text(title).frame(minWidth: 44, minHeight: 44) }
             }
+        }
+        .accessibilityIdentifier("open-journal")
+        .sheet(isPresented: $presented) {
+            NavigationStack {
+                JournalPresentation(day: day, date: date)
+                    .navigationTitle("当日日记").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { presented = false } } }
+            }.tint(Color(uiColor: JournalPalette.readingAccent))
+        }
     }
 }
 
