@@ -2195,6 +2195,29 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
     }
 
+    func testFullScreenMapFromStatsTabReturnsToTimelineSelection() {
+        let app = launch(fixture: "day")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let statsTab = app.buttons["数据"]
+        XCTAssertTrue(revealTimelineControl(statsTab, in: app), app.debugDescription)
+        statsTab.tap()
+        XCTAssertTrue(app.staticTexts["出行方式"].waitForExistence(timeout: 5))
+        app.buttons["展开地图"].tap()
+        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 5))
+        let office = app.buttons.matching(identifier: "stay-marker")
+            .matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
+        XCTAssertTrue(office.waitForExistence(timeout: 5), app.debugDescription)
+        office.tap()
+        app.buttons["返回时间线"].tap()
+        let selectedRow = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "isSelected == true AND label CONTAINS %@", "测试办公室")).firstMatch
+        XCTAssertTrue(selectedRow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(selectedRow.isHittable, app.debugDescription)
+    }
+
     private func expandGap(in app: XCUIApplication) {
         let gap = app.buttons.matching(identifier: "timeline-gap").firstMatch
         XCTAssertTrue(revealTimelineControl(gap, in: app))

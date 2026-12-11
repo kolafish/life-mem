@@ -2860,6 +2860,91 @@ struct RouteChecks {
         precondition(bothDays.time.first { $0.use == .untracked }?.seconds == 2 * 86_400 - 480)
         precondition(midnightReview.days.allSatisfy { $0.movingDuration == 30 })
         precondition(bothDays.places.count == 1 && bothDays.places[0].visits == 1 && bothDays.places[0].seconds == 480)
+        precondition(bothDays.allocation == [.init(group: .home, seconds: 420), .init(group: .moving, seconds: 60)])
+        let midnightSummary = RouteSummary(review: midnightReview)
+        let twoDayDepartures = RouteAnalytics.departureHours(in: midnightSummary, range: day...nextDay, calendar: calendar, now: nextDay.addingTimeInterval(86_400))
+        precondition(twoDayDepartures[23] == 1 && twoDayDepartures[0] == 0 && twoDayDepartures.reduce(0, +) == 1)
+        let nextDayDepartures = RouteAnalytics.departureHours(in: midnightSummary, range: nextDay...nextDay, calendar: calendar, now: nextDay.addingTimeInterval(86_400))
+        precondition(nextDayDepartures.allSatisfy { $0 == 0 })
+
+        // Verify awayDuration excludes signal gaps, candidate stays, and home stays, and unions overlapping moves.
+        let awayStart = calendar.date(byAdding: .hour, value: 9, to: day)!
+        let awayMoveRoute = insertRoute(
+            context: context,
+            start: awayStart.addingTimeInterval(-300),
+            samples: (0...10).map { (TimeInterval($0 * 60), Double($0) * 0.0004, .walking, $0 == 0) }
+        )
+        let awayMoveReview = RouteReview(routes: [awayMoveRoute], calendar: calendar)
+        let awayMoveEntry = awayMoveReview.days[0].entries.first { $0.kind == .trip }!
+        var splitStay = StayEvent(
+            id: before.stays[0].id,
+            visitID: before.stays[0].visitID,
+            coordinate: CLLocationCoordinate2D(latitude: 0.01, longitude: 0.01),
+            startedAt: awayStart,
+            endedAt: awayStart.addingTimeInterval(4_800)
+        )
+        splitStay.observedSpans = [
+            DateInterval(start: awayStart, end: awayStart.addingTimeInterval(1_200)),
+            DateInterval(start: awayStart.addingTimeInterval(3_600), end: awayStart.addingTimeInterval(4_800))
+        ]
+        var candidateStay = StayEvent(
+            id: after.stays[0].id,
+            visitID: after.stays[0].visitID,
+            coordinate: CLLocationCoordinate2D(latitude: 0.02, longitude: 0.02),
+            startedAt: awayStart.addingTimeInterval(5_400),
+            endedAt: awayStart.addingTimeInterval(9_000)
+        )
+        candidateStay.isCandidate = true
+        let homeStay = StayEvent(
+            id: afterTrip.segments[0].id,
+            visitID: afterTrip.segments[0].id,
+            coordinate: CLLocationCoordinate2D(latitude: 0.03, longitude: 0.03),
+            startedAt: day,
+            endedAt: day.addingTimeInterval(28_800)
+        )
+        let awayDay = RouteReviewDay(date: day, entries: [
+            RouteReviewEntry(journalKey: "away-home", kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: homeStay),
+            awayMoveEntry,
+            RouteReviewEntry(journalKey: "away-split", kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: splitStay),
+            RouteReviewEntry(journalKey: "away-candidate", kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: candidateStay)
+        ])
+        let computedAway = RouteAnalytics.awayDuration(for: awayDay, calendar: calendar) { coord in
+            abs(coord.latitude - 0.03) < 0.001 ? .home : .work
+        }
+        // Move [-300..+300] unions with splitStay [0..1200] -> 1500s, plus second span [3600..4800] -> 1200s = 2700s.
+        precondition(abs(computedAway - 2_700) < 0.01)
+
+        // Verify ManualRecordingClock excludes paused gaps across pause/resume and relaunch recovery.
+        let t0 = day
+        var clock = ManualRecordingClock()
+        clock.begin(at: t0)
+        precondition(clock.elapsed(at: t0.addingTimeInterval(300)) == 300)
+        clock.pause(at: t0.addingTimeInterval(300))
+        precondition(clock.elapsed(at: t0.addingTimeInterval(3_900)) == 300)
+        clock.begin(at: t0.addingTimeInterval(3_900))
+        precondition(clock.elapsed(at: t0.addingTimeInterval(3_900)) == 300)
+        precondition(clock.elapsed(at: t0.addingTimeInterval(4_020)) == 420)
+        let clockRouteID = UUID()
+        let runPoints = [
+            LocationPoint(id: 0, timestamp: t0, coordinate: .init(latitude: 0, longitude: 0), accuracy: 5, mode: .walking, startsNewSegment: true, startsRecordingRun: true),
+            LocationPoint(id: 1, timestamp: t0.addingTimeInterval(295), coordinate: .init(latitude: 0, longitude: 0.001), accuracy: 5, mode: .walking, startsNewSegment: false, startsRecordingRun: false),
+            LocationPoint(id: 2, timestamp: t0.addingTimeInterval(3_900), coordinate: .init(latitude: 0, longitude: 0.002), accuracy: 5, mode: .walking, startsNewSegment: true, startsRecordingRun: true),
+            LocationPoint(id: 3, timestamp: t0.addingTimeInterval(4_020), coordinate: .init(latitude: 0, longitude: 0.003), accuracy: 5, mode: .walking, startsNewSegment: false, startsRecordingRun: false)
+        ]
+        precondition(LocationPoint.recordedRunDuration(in: runPoints) == 415)
+        let recoveredPaused = ManualRecordingClock.recover(
+            routeID: clockRouteID, storedRouteID: clockRouteID, storedAccumulated: 300, storedRunStart: nil, points: Array(runPoints.prefix(2))
+        )
+        precondition(recoveredPaused.elapsed(at: t0.addingTimeInterval(3_900)) == 300)
+        let recoveredCrashed = ManualRecordingClock.recover(
+            routeID: clockRouteID, storedRouteID: clockRouteID, storedAccumulated: 300, storedRunStart: t0.addingTimeInterval(3_900), points: runPoints
+        )
+        precondition(recoveredCrashed.elapsed(at: t0.addingTimeInterval(5_000)) == 420)
+        let recoveredPointsOnly = ManualRecordingClock.recover(
+            routeID: clockRouteID, storedRouteID: nil, storedAccumulated: 0, storedRunStart: nil, points: runPoints
+        )
+        precondition(recoveredPointsOnly.elapsed(at: t0.addingTimeInterval(5_000)) == 415)
+
         let onlyNextDay = RouteAnalytics(review: midnightReview, range: nextDay...nextDay, calendar: calendar, now: nextDay.addingTimeInterval(86_400)) { _ in nil }
         precondition(onlyNextDay.time.first { $0.use == .other }?.seconds == 330)
         precondition(onlyNextDay.places[0].visits == 1 && onlyNextDay.places[0].seconds == 360)

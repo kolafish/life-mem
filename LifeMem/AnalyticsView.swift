@@ -98,8 +98,10 @@ struct AnalyticsView: View {
                     } else {
                         let days = review.days.filter { range.contains($0.date) }
                         comparison(days, range: range)
-                        timeAllocationCard(days: days, routine: report.behavior?.routine ?? [])
-                        departureHeatmapCard(days: days)
+                        timeAllocationCard(analytics: data, routine: report.behavior?.routine ?? [])
+                        if let summary {
+                            departureHeatmapCard(summary: summary, range: range)
+                        }
                         if !data.places.isEmpty { topPlaces(report) }
                         newPlaces(range)
                         transport(days)
@@ -376,16 +378,9 @@ struct AnalyticsView: View {
         return result
     }
 
-    private struct TimeSlice: Identifiable {
-        let id: String
-        let title: String
-        let seconds: TimeInterval
-        let color: Color
-    }
-
     @ViewBuilder
-    private func timeAllocationCard(days: [RouteReviewDay], routine: [RouteBehavior.RoutinePoint]) -> some View {
-        let slices = timeSlices(in: days)
+    private func timeAllocationCard(analytics: RouteAnalytics, routine: [RouteBehavior.RoutinePoint]) -> some View {
+        let slices = analytics.allocation
         let total = slices.reduce(0.0) { $0 + $1.seconds }
         let departures = routine.filter { $0.kind == .departure }.map(\.clockHour)
         let returns = routine.filter { $0.kind == .arrival }.map(\.clockHour)
@@ -399,7 +394,7 @@ struct AnalyticsView: View {
             layout {
                 if total > 0 {
                     let hasHome = names.snapshot.hasCategory(.home)
-                    let homeSeconds = slices.first { $0.id == "home" }?.seconds ?? 0
+                    let homeSeconds = slices.first { $0.group == .home }?.seconds ?? 0
                     let awayShare = max(0, (total - homeSeconds) / total)
                     let totalParts = routeDurationParts(total)
                     VStack(alignment: .leading, spacing: 10) {
@@ -414,7 +409,7 @@ struct AnalyticsView: View {
                                     innerRadius: .ratio(0.62),
                                     angularInset: 1.5
                                 )
-                                .foregroundStyle(slice.color)
+                                .foregroundStyle(allocationColor(for: slice.group))
                                 .cornerRadius(3)
                             }
                             .frame(height: 120)
@@ -437,10 +432,10 @@ struct AnalyticsView: View {
                             ForEach(slices) { slice in
                                 HStack(spacing: 5) {
                                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(slice.color)
+                                        .fill(allocationColor(for: slice.group))
                                         .frame(width: 8, height: 8)
                                         .accessibilityHidden(true)
-                                    Text("\(slice.title) \((slice.seconds / total).formatted(.percent.precision(.fractionLength(0))))")
+                                    Text("\(slice.group.rawValue) \((slice.seconds / total).formatted(.percent.precision(.fractionLength(0))))")
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(DesignSystem.Colors.inkSecondary)
                                         .lineLimit(1)
@@ -489,28 +484,13 @@ struct AnalyticsView: View {
         }
     }
 
-    private func timeSlices(in days: [RouteReviewDay]) -> [TimeSlice] {
-        var home: TimeInterval = 0
-        var work: TimeInterval = 0
-        var otherStay: TimeInterval = 0
-        var moving: TimeInterval = 0
-
-        for day in days {
-            moving += day.movingDuration
-            for stay in day.stays {
-                switch names.category(for: stay.coordinate) {
-                case .home: home += stay.duration
-                case .work: work += stay.duration
-                default: otherStay += stay.duration
-                }
-            }
+    private func allocationColor(for group: RouteAnalytics.AllocationGroup) -> Color {
+        switch group {
+        case .home: DesignSystem.Colors.home
+        case .work: DesignSystem.Colors.work
+        case .away: DesignSystem.Colors.leisure
+        case .moving: DesignSystem.Colors.drive
         }
-        return [
-            TimeSlice(id: "home", title: "家", seconds: home, color: DesignSystem.Colors.home),
-            TimeSlice(id: "work", title: "工作", seconds: work, color: DesignSystem.Colors.work),
-            TimeSlice(id: "other", title: "外出", seconds: otherStay, color: DesignSystem.Colors.leisure),
-            TimeSlice(id: "move", title: "移动", seconds: moving, color: DesignSystem.Colors.drive)
-        ].filter { $0.seconds > 0 }
     }
 
     private func circularMeanHour(_ hours: [Double]) -> Double? {
@@ -536,20 +516,9 @@ struct AnalyticsView: View {
         return String(format: "%02d:%02d", totalMinutes / 60, totalMinutes % 60)
     }
 
-    private func departureHourCounts(in days: [RouteReviewDay]) -> [Int] {
-        var counts = Array(repeating: 0, count: 24)
-        for day in days {
-            for entry in day.entries where entry.kind == .trip {
-                let hour = calendar.component(.hour, from: entry.startedAt)
-                if (0..<24).contains(hour) { counts[hour] += 1 }
-            }
-        }
-        return counts
-    }
-
     @ViewBuilder
-    private func departureHeatmapCard(days: [RouteReviewDay]) -> some View {
-        let counts = departureHourCounts(in: days)
+    private func departureHeatmapCard(summary: RouteSummary, range: ClosedRange<Date>) -> some View {
+        let counts = RouteAnalytics.departureHours(in: summary, range: range, calendar: calendar, now: now)
         let maxCount = counts.max() ?? 0
         if maxCount > 0 {
             let peakHour = counts.enumerated().max { $0.element < $1.element }?.offset ?? 0

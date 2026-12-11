@@ -18,13 +18,7 @@ struct DailySummaryCard: View {
         let durations = stayDurations
         let categories = PlaceCategory.allCases.filter { (durations[$0] ?? 0) > 0 }
         let bands = dayBands
-        let dayInterval = calendar.dateInterval(of: .day, for: day.date)
-        let awayDuration = day.entries.reduce(0.0) { total, entry in
-            if let stay = entry.stay, placeNames.category(for: stay.coordinate) == .home { return total }
-            let start = dayInterval.map { max(entry.startedAt, $0.start) } ?? entry.startedAt
-            let end = dayInterval.map { min(entry.endedAt, $0.end) } ?? entry.endedAt
-            return total + max(0, end.timeIntervalSince(start))
-        }
+        let awayDuration = RouteAnalytics.awayDuration(for: day, calendar: calendar, category: placeNames.category(for:))
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -74,32 +68,41 @@ struct DailySummaryCard: View {
         let totalSeconds = max(1, interval.duration)
         var result: [DayBand] = []
 
-        for entry in day.entries {
-            let clampedStart = max(entry.startedAt, dayStart)
-            let clampedEnd = min(entry.endedAt, interval.end)
-            guard clampedEnd > clampedStart else { continue }
-            let startFraction = clampedStart.timeIntervalSince(dayStart) / totalSeconds
-            let widthFraction = max(0.008, clampedEnd.timeIntervalSince(clampedStart) / totalSeconds)
-
-            if let stay = entry.stay {
-                let color = placeNames.category(for: stay.coordinate)?.mapColor ?? RouteStyle.stay
+        for stay in day.stays where stay.duration > 0 {
+            let color = placeNames.category(for: stay.coordinate)?.mapColor ?? RouteStyle.stay
+            var spans = stay.coverage
+            if stay.explicitlyConfirmedTime == true, let confirmed = stay.confirmedInterval {
+                spans.append(confirmed)
+            }
+            for (index, span) in spans.enumerated() {
+                let clampedStart = max(span.start, dayStart)
+                let clampedEnd = min(span.end, interval.end)
+                guard clampedEnd > clampedStart else { continue }
+                let startFraction = clampedStart.timeIntervalSince(dayStart) / totalSeconds
+                let widthFraction = max(0.008, clampedEnd.timeIntervalSince(clampedStart) / totalSeconds)
                 result.append(DayBand(
-                    id: "stay-\(entry.id)",
+                    id: "stay-\(stay.id)-\(index)",
                     startFraction: startFraction,
                     widthFraction: min(1 - startFraction, widthFraction),
                     color: color,
                     isMovement: false
                 ))
-            } else {
-                let color = entry.moves.first?.mode.mapColor ?? DesignSystem.Colors.drive
-                result.append(DayBand(
-                    id: "move-\(entry.id)",
-                    startFraction: startFraction,
-                    widthFraction: min(1 - startFraction, widthFraction),
-                    color: color,
-                    isMovement: true
-                ))
             }
+        }
+
+        for move in day.moves {
+            let clampedStart = max(move.startedAt, dayStart)
+            let clampedEnd = min(move.endedAt, interval.end)
+            guard clampedEnd > clampedStart else { continue }
+            let startFraction = clampedStart.timeIntervalSince(dayStart) / totalSeconds
+            let widthFraction = max(0.008, clampedEnd.timeIntervalSince(clampedStart) / totalSeconds)
+            result.append(DayBand(
+                id: "move-\(move.id)",
+                startFraction: startFraction,
+                widthFraction: min(1 - startFraction, widthFraction),
+                color: move.mode.mapColor,
+                isMovement: true
+            ))
         }
         return result
     }

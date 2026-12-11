@@ -47,6 +47,7 @@ struct RouteDayReviewView: View {
     }
 
     @State private var detailTab = DetailTab.timeline
+    @State private var pendingTimelineScroll: UUID?
     @State private var selection: Selection
     @State private var namingTarget: PlaceNamingTarget?
     @State private var mapNamingTarget: PlaceNamingTarget?
@@ -90,7 +91,7 @@ struct RouteDayReviewView: View {
                                           preview: true) { id in
                             selection.focus(id)
                             detailTab = .timeline
-                            scrollToSelection(using: proxy)
+                            pendingTimelineScroll = UUID()
                         }
                         .frame(height: min(area.size.height * 0.34, 300))
                         .clipShape(RoundedRectangle(cornerRadius: RouteStyle.cardRadius, style: .continuous))
@@ -157,6 +158,11 @@ struct RouteDayReviewView: View {
                         .scrollContentBackground(.hidden)
                         .buttonStyle(.borderless)
                         .environment(\.defaultMinListRowHeight, 0)
+                        .task(id: pendingTimelineScroll) {
+                            guard pendingTimelineScroll != nil else { return }
+                            pendingTimelineScroll = nil
+                            scrollToSelection(using: proxy)
+                        }
                     }
                 }
             }
@@ -164,7 +170,7 @@ struct RouteDayReviewView: View {
             .modifier(EntryNotePresentation())
             .modifier(EntryVoicePresentation(playback: playback, playbackActive: !expandedMap))
             .fullScreenCover(isPresented: $expandedMap, onDismiss: {
-                scrollToSelection(using: proxy)
+                if selection.id != nil { pendingTimelineScroll = UUID() }
                 playback.stop()
                 playback.error = nil
                 photoRequest = nil
@@ -434,6 +440,8 @@ struct RouteDayReviewView: View {
     private func dismissMap() {
         playback.stop()
         playback.error = nil
+        detailTab = .timeline
+        if selection.id != nil { pendingTimelineScroll = UUID() }
         expandedMap = false
     }
 }

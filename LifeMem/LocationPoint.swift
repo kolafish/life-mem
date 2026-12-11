@@ -403,4 +403,68 @@ extension LocationPoint {
     var fix: CLLocation {
         CLLocation(coordinate: coordinate, altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: timestamp)
     }
+
+    static func recordedRunDuration(in points: [LocationPoint<ID>]) -> TimeInterval {
+        let ordered = points.sorted { $0.timestamp < $1.timestamp }
+        guard let first = ordered.first else { return 0 }
+        var total: TimeInterval = 0
+        var runStart = first.timestamp
+        var runEnd = first.timestamp
+        for point in ordered.dropFirst() {
+            let startsRun = point.startsRecordingRun
+                ?? (point.startsNewSegment && point.timestamp.timeIntervalSince(runEnd) > LocationSampling.maximumGap)
+            if startsRun {
+                total += max(0, runEnd.timeIntervalSince(runStart))
+                runStart = point.timestamp
+            }
+            runEnd = point.timestamp
+        }
+        total += max(0, runEnd.timeIntervalSince(runStart))
+        return total
+    }
+}
+
+struct ManualRecordingClock: Equatable, Sendable {
+    private(set) var accumulated: TimeInterval = 0
+    private(set) var activeRunStart: Date? = nil
+
+    mutating func begin(at now: Date) {
+        activeRunStart = now
+    }
+
+    mutating func pause(at now: Date) {
+        if let start = activeRunStart {
+            accumulated += max(0, now.timeIntervalSince(start))
+            activeRunStart = nil
+        }
+    }
+
+    mutating func reset() {
+        accumulated = 0
+        activeRunStart = nil
+    }
+
+    func elapsed(at now: Date) -> TimeInterval {
+        let currentRun = activeRunStart.map { max(0, now.timeIntervalSince($0)) } ?? 0
+        return accumulated + currentRun
+    }
+
+    static func recover<ID>(
+        routeID: UUID,
+        storedRouteID: UUID?,
+        storedAccumulated: TimeInterval,
+        storedRunStart: Date?,
+        points: [LocationPoint<ID>]
+    ) -> ManualRecordingClock {
+        let pointDuration = LocationPoint.recordedRunDuration(in: points)
+        guard storedRouteID == routeID else {
+            return ManualRecordingClock(accumulated: pointDuration, activeRunStart: nil)
+        }
+        var restored = max(0, storedAccumulated)
+        if let runStart = storedRunStart,
+           let lastInRun = points.map(\.timestamp).filter({ $0 >= runStart }).max() {
+            restored += max(0, lastInRun.timeIntervalSince(runStart))
+        }
+        return ManualRecordingClock(accumulated: max(restored, pointDuration), activeRunStart: nil)
+    }
 }

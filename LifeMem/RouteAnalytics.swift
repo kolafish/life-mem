@@ -96,6 +96,22 @@ struct RouteAnalytics: Sendable {
         var id: Self { self }
     }
 
+    enum AllocationGroup: String, CaseIterable, Identifiable, Sendable {
+        case home = "家"
+        case work = "工作"
+        case away = "外出"
+        case moving = "移动"
+
+        var id: Self { self }
+    }
+
+    struct AllocationBucket: Identifiable, Equatable, Sendable {
+        let group: AllocationGroup
+        let seconds: TimeInterval
+
+        var id: AllocationGroup { group }
+    }
+
     struct TimeBucket: Identifiable, Sendable {
         let use: RouteTimeUse
         let seconds: TimeInterval
@@ -129,6 +145,56 @@ struct RouteAnalytics: Sendable {
     }
 
     var elapsedDuration: TimeInterval { time.reduce(0) { $0 + $1.seconds } }
+
+    var allocation: [AllocationBucket] {
+        var totals: [AllocationGroup: TimeInterval] = [:]
+        for bucket in time where bucket.use != .untracked {
+            switch bucket.use {
+            case .home: totals[.home, default: 0] += bucket.seconds
+            case .work: totals[.work, default: 0] += bucket.seconds
+            case .moving: totals[.moving, default: 0] += bucket.seconds
+            case .leisure, .exercise, .other, .observed: totals[.away, default: 0] += bucket.seconds
+            case .untracked: break
+            }
+        }
+        return AllocationGroup.allCases.compactMap { group in
+            guard let seconds = totals[group], seconds > 0 else { return nil }
+            return AllocationBucket(group: group, seconds: seconds)
+        }
+    }
+
+    static func awayDuration(
+        for day: RouteReviewDay,
+        calendar: Calendar,
+        category: (CLLocationCoordinate2D) -> PlaceCategory?
+    ) -> TimeInterval {
+        guard let window = calendar.dateInterval(of: .day, for: day.date) else { return 0 }
+        var intervals = day.movementIntervals
+        for stay in day.stays where stay.duration > 0 && category(stay.coordinate) != .home {
+            intervals += stay.coverage
+            if stay.explicitlyConfirmedTime == true, let confirmed = stay.confirmedInterval {
+                intervals.append(confirmed)
+            }
+        }
+        return mergedIntervals(intervals, during: window).reduce(0) { $0 + $1.duration }
+    }
+
+    static func departureHours(
+        in summary: RouteSummary,
+        range: ClosedRange<Date>,
+        calendar: Calendar,
+        now: Date = .now
+    ) -> [Int] {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let upperEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
+        let end = min(upperEnd, now)
+        var counts = Array(repeating: 0, count: 24)
+        for journey in summary.journeys where start <= journey.departedAt && journey.departedAt < end {
+            let hour = calendar.component(.hour, from: journey.departedAt)
+            if (0..<24).contains(hour) { counts[hour] += 1 }
+        }
+        return counts
+    }
 
     static func coverageLabel(tracked: TimeInterval, elapsed: TimeInterval, locale: Locale = .current) -> String {
         let share = elapsed > 0 ? tracked / elapsed : 0
