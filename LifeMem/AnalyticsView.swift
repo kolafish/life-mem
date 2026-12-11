@@ -98,14 +98,16 @@ struct AnalyticsView: View {
                     } else {
                         let days = review.days.filter { range.contains($0.date) }
                         comparison(days, range: range)
+                        timeAllocationCard(days: days, routine: report.behavior?.routine ?? [])
+                        departureHeatmapCard(days: days)
                         if !data.places.isEmpty { topPlaces(report) }
                         newPlaces(range)
                         transport(days)
                         if !days.isEmpty {
                             analyticsCard("足迹分布") {
                                 FootprintSnapshot(days: days, reviewID: review.id, wide: true, density: true)
-                                    .frame(height: 180).photoFrame(radius: 8)
-                                Text("颜色越深，经过次数越多").font(.caption).foregroundStyle(.secondary)
+                                    .frame(height: 180).photoFrame(radius: 12)
+                                Text("颜色越深，经过次数越多").font(.caption).foregroundStyle(DesignSystem.Colors.inkSecondary)
                             }
                         }
                         if period == .week, let weekly = report.weekly, !weekly.places.isEmpty { weeklyVisits(weekly) }
@@ -280,6 +282,7 @@ struct AnalyticsView: View {
         let showChange = !previous.isEmpty && !comparable.isEmpty
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                                                    : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        let stackedBars = dailyStackedBars(days: days, range: range)
         return analyticsCard("里程与移动时长") {
             layout {
                 periodMetric("本期里程", value: routeDistance(days.reduce(0) { $0 + $1.movingDistanceMeters }),
@@ -289,17 +292,273 @@ struct AnalyticsView: View {
                              current: comparable.reduce(0) { $0 + $1.movingDuration },
                              previous: previous.reduce(0) { $0 + $1.movingDuration }, showChange: showChange)
             }
+            if !stackedBars.isEmpty {
+                Chart(stackedBars) { item in
+                    BarMark(
+                        x: .value("日期", item.date, unit: .day),
+                        y: .value("里程", item.kilometers)
+                    )
+                    .foregroundStyle(by: .value("方式", item.mode.recordedTitle))
+                    .cornerRadius(4)
+                }
+                .chartForegroundStyleScale([
+                    TravelMode.walking.recordedTitle: DesignSystem.Colors.walk,
+                    TravelMode.cycling.recordedTitle: DesignSystem.Colors.cycle,
+                    TravelMode.automotive.recordedTitle: DesignSystem.Colors.drive,
+                    TravelMode.unknown.recordedTitle: DesignSystem.Colors.unknown
+                ])
+                .chartXAxis {
+                    let uniqueDays = Set(stackedBars.map(\.date)).count
+                    AxisMarks(values: .stride(by: .day, count: period == .week ? 1 : max(1, uniqueDays / 6))) { _ in
+                        AxisValueLabel(format: period == .week ? .dateTime.weekday(.narrow) : .dateTime.day())
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let km = value.as(Double.self) {
+                                Text("\(km.formatted(.number.precision(.fractionLength(0)))) km")
+                                    .font(.caption2.monospacedDigit())
+                            }
+                        }
+                    }
+                }
+                .chartLegend(position: .bottom, alignment: .leading, spacing: 12)
+                .frame(height: 150)
+                .padding(.top, 4)
+            }
             if showChange {
                 Text(elapsedEnd == fullEnd ? "与上期相比" : "与上期前 \(matchedDays) 天相比")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(DesignSystem.Colors.inkSecondary)
             }
+        }
+    }
+
+    private struct DailyModeBar: Identifiable {
+        let id: String
+        let date: Date
+        let mode: TravelMode
+        let kilometers: Double
+    }
+
+    private func dailyStackedBars(days: [RouteReviewDay], range: ClosedRange<Date>) -> [DailyModeBar] {
+        guard !days.isEmpty else { return [] }
+        let byDate = Dictionary(uniqueKeysWithValues: days.map { (calendar.startOfDay(for: $0.date), $0) })
+        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
+        var result: [DailyModeBar] = []
+        var cursor = calendar.startOfDay(for: range.lowerBound)
+        let last = calendar.startOfDay(for: range.upperBound)
+        var stepCount = 0
+        while cursor <= last && stepCount < 62 {
+            stepCount += 1
+            if let day = byDate[cursor] {
+                let moves = day.entries.flatMap(\.moves)
+                for mode in modes {
+                    let km = moves.filter { $0.mode == mode }.reduce(0.0) { $0 + $1.distanceMeters } / 1_000
+                    if km > 0 {
+                        result.append(DailyModeBar(id: "\(cursor.timeIntervalSince1970)-\(mode.rawValue)", date: cursor, mode: mode, kilometers: km))
+                    }
+                }
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return result
+    }
+
+    private struct TimeSlice: Identifiable {
+        let id: String
+        let title: String
+        let seconds: TimeInterval
+        let color: Color
+    }
+
+    @ViewBuilder
+    private func timeAllocationCard(days: [RouteReviewDay], routine: [RouteBehavior.RoutinePoint]) -> some View {
+        let slices = timeSlices(in: days)
+        let total = slices.reduce(0.0) { $0 + $1.seconds }
+        let departures = routine.filter { $0.kind == .departure }.map(\.clockHour)
+        let returns = routine.filter { $0.kind == .arrival }.map(\.clockHour)
+        let hasRoutine = !departures.isEmpty || !returns.isEmpty
+
+        if total > 0 || hasRoutine {
+            let layout = textSize.isAccessibilitySize || !hasRoutine || total == 0
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
+            layout {
+                if total > 0 {
+                    let homeSeconds = slices.first { $0.id == "home" }?.seconds ?? 0
+                    let awayShare = max(0, (total - homeSeconds) / total)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("时间都去哪了")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+
+                        ZStack {
+                            Chart(slices) { slice in
+                                SectorMark(
+                                    angle: .value("时长", slice.seconds),
+                                    innerRadius: .ratio(0.62),
+                                    angularInset: 1.5
+                                )
+                                .foregroundStyle(slice.color)
+                                .cornerRadius(3)
+                            }
+                            .frame(height: 120)
+                            .accessibilityHidden(true)
+
+                            VStack(spacing: 1) {
+                                Text(awayShare.formatted(.percent.precision(.fractionLength(0))))
+                                    .font(DesignSystem.Typography.numeric(.headline, weight: .bold))
+                                    .foregroundStyle(DesignSystem.Colors.ink)
+                                Text("不在家")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                            }
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+                            ForEach(slices) { slice in
+                                HStack(spacing: 5) {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(slice.color)
+                                        .frame(width: 8, height: 8)
+                                    Text("\(slice.title) \((slice.seconds / total).formatted(.percent.precision(.fractionLength(0))))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .surfaceCard(padding: 14)
+                    .frame(maxWidth: .infinity)
+                }
+
+                if hasRoutine {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("离家与回家")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        if !departures.isEmpty {
+                            let avg = departures.reduce(0, +) / Double(departures.count)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("平均出门")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                                Text(formattedClockHour(avg))
+                                    .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
+                                    .foregroundStyle(DesignSystem.Colors.ink)
+                            }
+                        }
+                        if !returns.isEmpty {
+                            let avg = returns.reduce(0, +) / Double(returns.count)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("平均到家")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                                Text(formattedClockHour(avg))
+                                    .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
+                                    .foregroundStyle(DesignSystem.Colors.ink)
+                            }
+                        }
+                    }
+                    .surfaceCard(padding: 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+    }
+
+    private func timeSlices(in days: [RouteReviewDay]) -> [TimeSlice] {
+        var home: TimeInterval = 0
+        var work: TimeInterval = 0
+        var otherStay: TimeInterval = 0
+        var moving: TimeInterval = 0
+
+        for day in days {
+            moving += day.movingDuration
+            for stay in day.stays {
+                switch names.category(for: stay.coordinate) {
+                case .home: home += stay.duration
+                case .work: work += stay.duration
+                default: otherStay += stay.duration
+                }
+            }
+        }
+        return [
+            TimeSlice(id: "home", title: "家", seconds: home, color: DesignSystem.Colors.home),
+            TimeSlice(id: "work", title: "工作", seconds: work, color: DesignSystem.Colors.work),
+            TimeSlice(id: "other", title: "外出", seconds: otherStay, color: DesignSystem.Colors.leisure),
+            TimeSlice(id: "move", title: "移动", seconds: moving, color: DesignSystem.Colors.drive)
+        ].filter { $0.seconds > 0 }
+    }
+
+    private func formattedClockHour(_ hours: Double) -> String {
+        let clamped = max(0, min(23.99, hours))
+        let totalMinutes = Int((clamped * 60).rounded())
+        return String(format: "%02d:%02d", (totalMinutes / 60) % 24, totalMinutes % 60)
+    }
+
+    private func departureHourCounts(in days: [RouteReviewDay]) -> [Int] {
+        var counts = Array(repeating: 0, count: 24)
+        for day in days {
+            for entry in day.entries where entry.kind == .trip {
+                let hour = calendar.component(.hour, from: entry.startedAt)
+                if (0..<24).contains(hour) { counts[hour] += 1 }
+            }
+        }
+        return counts
+    }
+
+    @ViewBuilder
+    private func departureHeatmapCard(days: [RouteReviewDay]) -> some View {
+        let counts = departureHourCounts(in: days)
+        let maxCount = counts.max() ?? 0
+        if maxCount > 0 {
+            let peakHour = counts.enumerated().max { $0.element < $1.element }?.offset ?? 0
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("出发时段")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    Spacer()
+                    Text("\(clockHour(peakHour)) 最常出发")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.brand)
+                }
+
+                HStack(spacing: 3) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        let value = counts[hour]
+                        let intensity = value > 0 ? (0.18 + Double(value) / Double(maxCount) * 0.82) : 0
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(value > 0 ? DesignSystem.Colors.brandFill.opacity(intensity) : DesignSystem.Colors.hairline)
+                            .frame(height: 28)
+                    }
+                }
+                .accessibilityHidden(true)
+
+                HStack {
+                    ForEach(["0", "6", "12", "18", "23"], id: \.self) { label in
+                        Text(label)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                        if label != "23" { Spacer(minLength: 0) }
+                    }
+                }
+            }
+            .surfaceCard(padding: 14)
         }
     }
 
     private func periodMetric(_ title: String, value: String, current: Double, previous: Double, showChange: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold))
+            Text(title).font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
+            Text(value).font(DesignSystem.Typography.numeric(.title2, weight: .bold))
+                .foregroundStyle(DesignSystem.Colors.ink)
             if showChange, previous > 0 {
                 let change = ((current - previous) / previous * 100).rounded() / 100
                 Label(abs(change).formatted(.percent.precision(.fractionLength(0))),
@@ -307,10 +566,10 @@ struct AnalyticsView: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .foregroundStyle(RouteStyle.accent)
-                    .background(RouteStyle.accent.opacity(0.09), in: .capsule)
+                    .background(DesignSystem.Colors.brandSoft, in: .capsule)
                     .accessibilityLabel(change == 0 ? "与上期持平" : (change > 0 ? "增加 " : "减少 ") + abs(change).formatted(.percent.precision(.fractionLength(0))))
             } else if showChange, current > 0 {
-                Text("上期为零").font(.caption).foregroundStyle(.secondary)
+                Text("上期为零").font(.caption).foregroundStyle(DesignSystem.Colors.inkSecondary)
             }
         }
         .monospacedDigit()
