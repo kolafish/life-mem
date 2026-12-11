@@ -193,20 +193,22 @@ private struct HistoryFeedView: View {
                                 .accessibilityIdentifier("history-week-report")
                                 ForEach(dates, id: \.self) { date in
                                     VStack(alignment: .leading, spacing: 4) {
-                                        let link = dayLink(date, day: days[date], workouts: workoutLabels[date])
-                                        ViewThatFits(in: .horizontal) {
-                                            HStack(alignment: .top, spacing: 4) {
-                                                dayPreview(link, day: days[date], date: date)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                journalButton(for: date, days: days, compact: true)
-                                            }
+                                        let day = days[date]
+                                        let preview = dayPreview(dayLink(date, day: day, workouts: workoutLabels[date]), day: day, date: date)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        // Choose a stable layout as previews and place names arrive.
+                                        if textSize.isAccessibilitySize {
                                             VStack(alignment: .trailing, spacing: 4) {
                                                 journalButton(for: date, days: days)
-                                                dayPreview(link, day: days[date], date: date)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                preview
+                                            }
+                                        } else {
+                                            HStack(alignment: .top, spacing: 4) {
+                                                preview
+                                                journalButton(for: date, days: days, compact: true)
                                             }
                                         }
-                                        if let day = days[date], !day.candidateEntries.isEmpty {
+                                        if let day, !day.candidateEntries.isEmpty {
                                             Button { shortcut = .candidate(date) } label: {
                                                 Label("查看待确认", systemImage: "mappin.and.ellipse").frame(minHeight: 44)
                                             }
@@ -479,7 +481,7 @@ private struct HistoryDayCard: View {
                 Text(day.date, format: .dateTime.month().day().weekday(.wide)).font(.headline)
                 Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (summary.map { " · \($0.count) 张照片" } ?? ""))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if let sequence = day.placeSequence(named: { resolver.label(near: $0, names: names) }) {
+                if let sequence = day.placeSequence(limit: 3, named: { resolver.label(near: $0, names: names) }) {
                     Text(sequence.components(separatedBy: " → ").prefix(3).joined(separator: " → "))
                         .font(.subheadline).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 }
