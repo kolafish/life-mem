@@ -181,7 +181,7 @@ private struct HistoryFeedView: View {
                             ContentUnavailableView(
                                 "还没有记录",
                                 systemImage: "calendar",
-                                description: Text("在「今天」开始记录后，走过的路线和记忆都会沉淀在这里。")
+                                description: Text("记录路线后，走过的轨迹和记忆都会沉淀在这里。")
                             )
                             .listRowBackground(Color.clear)
                         } else {

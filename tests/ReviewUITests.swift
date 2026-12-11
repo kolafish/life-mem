@@ -304,17 +304,17 @@ final class ReviewUITests: XCTestCase {
     }
 
     func testAutomaticRecordingSwitchAndRestore() {
-        let app = launch(fixture: "empty")
-        let toggle = app.switches["自动记录（试用）"]
-        // Core Location may deliver the first raw fix immediately after the switch or relaunch.
+        let app = launch(fixture: "automatic-default")
+        let toggle = app.switches["自动记录"]
+        // Core Location may deliver the first raw fix immediately after launch or relaunch.
         let automatic = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["等待出发", "正在自动记录"])).firstMatch
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["开始记录"].exists)
         openSettings(app)
         scrollTo(toggle, in: app)
         XCTAssertTrue(toggle.isEnabled)
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, "1")
         app.navigationBars.buttons["今天"].tap()
-        XCTAssertTrue(automatic.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.buttons["开始记录"].exists)
         app.terminate()
         app.launch()
         XCTAssertTrue(automatic.waitForExistence(timeout: 8))
@@ -344,10 +344,43 @@ final class ReviewUITests: XCTestCase {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.navigationBars.buttons["今天"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+        openSettings(app)
+        scrollTo(toggle, in: app)
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8), app.debugDescription)
         #if targetEnvironment(simulator)
         app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 8))
         #endif
+    }
+
+    func testDefaultAutomaticRecordingRequestsPermissionFromToday() {
+        let app = launch(fixture: "automatic-permission-needed")
+        XCTAssertTrue(app.staticTexts["等待定位授权"].waitForExistence(timeout: 5), app.debugDescription)
+        let allow = app.buttons["允许定位"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["打开系统设置"].exists)
+        allow.tap()
+        XCTAssertTrue(app.staticTexts["等待出发"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(allow.exists)
+        app.terminate()
+
+        let denied = launch(fixture: "automatic-permission-denied")
+        XCTAssertTrue(denied.staticTexts["等待定位授权"].waitForExistence(timeout: 5), denied.debugDescription)
+        let deniedAllow = denied.buttons["允许定位"]
+        XCTAssertTrue(deniedAllow.waitForExistence(timeout: 5))
+        deniedAllow.tap()
+        XCTAssertTrue(denied.buttons["打开系统设置"].waitForExistence(timeout: 5), denied.debugDescription)
+        XCTAssertFalse(deniedAllow.exists)
+        denied.terminate()
+
+        let always = launch(fixture: "automatic-always-default")
+        XCTAssertTrue(always.staticTexts["等待出发"].waitForExistence(timeout: 5), always.debugDescription)
     }
 
     func testDamagedVisitKeyKeepsSavingGPS() {
@@ -761,7 +794,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["today-drawer"].tap()
         scrollTo(stay, in: app)
         XCTAssertTrue(stay.isHittable)
-        let toggle = app.switches["自动记录（试用）"]
+        let toggle = app.switches["自动记录"]
         openSettings(app)
         scrollTo(toggle, in: app)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()

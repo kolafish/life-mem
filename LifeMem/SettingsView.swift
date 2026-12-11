@@ -14,12 +14,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("记录") {
-                Toggle("自动记录（试用）", isOn: Binding(
+                Toggle("自动记录", isOn: Binding(
                     get: { recorder.automaticEnabled }, set: { recorder.setAutomatic($0) }
                 ))
                 .disabled(recorder.state != .idle || recorder.isDeletingRoute)
                 Text(recorder.state == .idle
-                     ? "允许「使用 App 期间」定位后，可以锁屏自动记录。"
+                     ? "允许「使用 App 期间」定位后可锁屏自动记录；关闭后可改为手动记录。"
                      : "结束当前手动记录后可以开启。")
                     .font(.subheadline)
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
@@ -147,14 +147,30 @@ struct LocationPermissionHint: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
+    private var prompt: (message: String, symbol: String, actionTitle: String, requestsAuthorization: Bool)? {
+        if recorder.automaticNeedsPermission {
+            return ("允许「使用 App 期间」定位后即可自动记录。", "location", "允许定位", true)
+        }
+        if recorder.automaticNeedsSettings || recorder.locationAccessDenied {
+            return ("请在定位设置中选择「使用 App 期间」。", "location.slash", "打开系统设置", false)
+        }
+        if recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled) {
+            return ("开启精确位置后才能绘制详细路线。", "location.slash", "打开系统设置", false)
+        }
+        return nil
+    }
+
     var body: some View {
-        let needsPermission = recorder.automaticNeedsSettings || recorder.locationAccessDenied
-        if needsPermission || (recorder.needsPreciseLocation && (recorder.state == .recording || recorder.automaticEnabled)) {
-            let message = Label(needsPermission ? "请在定位设置中选择「使用 App 期间」。" : "开启精确位置后才能绘制详细路线。", systemImage: "location.slash")
+        if let prompt {
+            let message = Label(prompt.message, systemImage: prompt.symbol)
                 .font(.subheadline)
                 .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            let settings = Button("打开系统设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            let settings = Button(prompt.actionTitle) {
+                if prompt.requestsAuthorization {
+                    recorder.requestAutomaticAuthorization()
+                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
             }
             .font(.subheadline.weight(.semibold))
             .frame(minHeight: 44)
