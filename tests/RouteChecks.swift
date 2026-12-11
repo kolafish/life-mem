@@ -1840,7 +1840,7 @@ struct RouteChecks {
         checkWorkoutDays()
         try checkWorkoutLinks()
         checkWeeklyVisits()
-        checkPeriodInsights()
+        await checkPeriodInsights()
         try checkMemorySearch()
         try checkVisitCandidates()
         try checkPartialVisitCoverage()
@@ -4457,7 +4457,7 @@ struct RouteChecks {
         precondition(report(records)?.usualDays == nil)
     }
 
-    private static func checkPeriodInsights() {
+    private static func checkPeriodInsights() async {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
         calendar.firstWeekday = 2
@@ -4650,6 +4650,127 @@ struct RouteChecks {
         precondition(threeMonthPeriod.weekdayWeekend != nil)
         precondition((threeMonthPeriod.weekdayWeekend?.weekday.observedDays ?? 0) > 0)
         precondition((threeMonthPeriod.weekdayWeekend?.weekend.observedDays ?? 0) > 0)
+
+        // 4. Cross-period workout without pause transitions must keep duration unknown instead of crediting full duration to start day.
+        let sun = calendar.date(byAdding: .day, value: -1, to: mon)!
+        let crossMidnightUnknown = WorkoutInsightSample(
+            id: UUID(), title: "户外跑步", symbol: "figure.run",
+            // 70-minute wall span with 50-minute active duration and no pause transitions -> timing.active is nil.
+            timing: WorkoutTiming(start: mon.addingTimeInterval(-600), end: mon.addingTimeInterval(3600), duration: 3000),
+            distanceMeters: 6_000
+        )
+        precondition(crossMidnightUnknown.timing.active == nil)
+        let sundaySummary = WorkoutPeriodSummary(samples: [crossMidnightUnknown], range: sun...sun, calendar: calendar, now: dec11)
+        precondition(sundaySummary.count == 1)
+        precondition(sundaySummary.duration == 0)
+        precondition(sundaySummary.unallocatedBoundaryCount == 1)
+        precondition(sundaySummary.unallocatedBoundaryFullDuration == 3000)
+        precondition(sundaySummary.activeDays == 1)
+        precondition(sundaySummary.hasAnyActivity)
+        let mondaySummary = WorkoutPeriodSummary(samples: [crossMidnightUnknown], range: mon...mon, calendar: calendar, now: dec11)
+        precondition(mondaySummary.count == 0)
+        precondition(mondaySummary.duration == 0)
+        precondition(mondaySummary.unallocatedBoundaryCount == 1)
+        precondition(mondaySummary.unallocatedBoundaryFullDuration == 3000)
+        precondition(mondaySummary.activeDays == 1)
+        precondition(mondaySummary.hasAnyActivity)
+        precondition(mondaySummary.activities.count == 1 && mondaySummary.activities[0].unallocatedBoundaryCount == 1)
+
+        // 5. Distance record in a 180-day custom range must stay within the 90-day lookback window.
+        let day179Ago = calendar.date(byAdding: .day, value: -179, to: dec11Day)!
+        let custom180Range = day179Ago...dec11Day
+        let longMetrics = [InsightDayMetric(date: day179Ago, movingDistanceMeters: 80_000, activeTravelMeters: 0, movingDuration: 7200)] + metrics
+        let custom180Analytics = RouteAnalytics(summary: fullSummary, range: custom180Range, calendar: calendar, now: dec11, category: homeOnlyCategory)
+        let custom180Period = PeriodInsights(
+            summary: fullSummary, analytics: custom180Analytics, behavior: nil, weekly: nil,
+            routeInsights: routeInsights, allPatterns: patterns, dayMetrics: longMetrics,
+            workouts: [], healthConnected: false, range: custom180Range, calendar: calendar,
+            now: dec11, category: homeOnlyCategory, hasHome: true, hasWork: true
+        )
+        precondition(custom180Period.findings.contains {
+            if case .distanceRecord(let d, let m, _, _) = $0.payload {
+                return calendar.isDate(d, inSameDayAs: thu) && m == 16_000
+            }
+            return false
+        })
+        precondition(!custom180Period.findings.contains {
+            if case .distanceRecord(let d, _, _, _) = $0.payload { return calendar.isDate(d, inSameDayAs: day179Ago) }
+            return false
+        })
+
+        // 6. Monthly report previous comparison window must match natural calendar month for both commute and general routes.
+        let mar1 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 1))!
+        let mar31Day = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31))!
+        let apr2 = calendar.date(from: DateComponents(year: 2026, month: 4, day: 2, hour: 12))!
+        func monthlyTrip(_ year: Int, _ month: Int, _ day: Int, duration: TimeInterval) -> RouteJourney {
+            let dep = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 8))!
+            return RouteJourney(
+                id: RecordedRoute(startedAt: dep).persistentModelID,
+                endpoints: .init(start: home, end: office),
+                departedAt: dep,
+                duration: duration,
+                mode: .automotive,
+                departureStay: .init(coordinate: home, time: dep),
+                arrivalStay: .init(coordinate: office, time: dep.addingTimeInterval(duration))
+            )
+        }
+        let marchJourneys = [
+            // Late January trips must NOT leak into February's baseline for a complete March report.
+            monthlyTrip(2026, 1, 29, duration: 600),
+            monthlyTrip(2026, 1, 30, duration: 600),
+            monthlyTrip(2026, 2, 10, duration: 1800),
+            monthlyTrip(2026, 2, 11, duration: 1800),
+            monthlyTrip(2026, 3, 10, duration: 1200),
+            monthlyTrip(2026, 3, 11, duration: 1200)
+        ]
+        let marchSummary = RouteSummary(records: [RouteSummaryRecord(days: [], visits: [], journeys: marchJourneys)], calendar: calendar)
+        func homeAndWorkCategory(_ coordinate: CLLocationCoordinate2D) -> PlaceCategory? {
+            if coordinate.location.distance(from: home.location) < 200 { return .home }
+            if coordinate.location.distance(from: office.location) < 200 { return .work }
+            return nil
+        }
+        let marchRange = mar1...mar31Day
+        let marchAnalyticsWithWork = RouteAnalytics(summary: marchSummary, range: marchRange, calendar: calendar, now: apr2, category: homeAndWorkCategory)
+        let marchPatternsWithWork = RouteInsights.routePatterns(in: marchJourneys, calendar: calendar, category: homeAndWorkCategory)
+        let marchInsightsWithWork = RouteInsights(summary: marchSummary, analytics: marchAnalyticsWithWork, range: marchRange, calendar: calendar,
+                                                  now: apr2, patterns: marchPatternsWithWork, hasHome: true, priorHomeShare: nil)
+        precondition(marchInsightsWithWork.commute?.previousSampleCount == 2)
+        precondition(marchInsightsWithWork.commute?.previousAverage == 1800)
+        precondition(marchInsightsWithWork.commute?.average == 1200)
+
+        let marchAnalyticsNoWork = RouteAnalytics(summary: marchSummary, range: marchRange, calendar: calendar, now: apr2, category: homeOnlyCategory)
+        let marchPatternsNoWork = RouteInsights.routePatterns(in: marchJourneys, calendar: calendar, category: homeOnlyCategory)
+        let marchInsightsNoWork = RouteInsights(summary: marchSummary, analytics: marchAnalyticsNoWork, range: marchRange, calendar: calendar,
+                                                now: apr2, patterns: marchPatternsNoWork, hasHome: true, priorHomeShare: nil)
+        let marchPeriodNoWork = PeriodInsights(
+            summary: marchSummary, analytics: marchAnalyticsNoWork, behavior: nil, weekly: nil,
+            routeInsights: marchInsightsNoWork, allPatterns: marchPatternsNoWork, dayMetrics: [],
+            workouts: [], healthConnected: false, range: marchRange, calendar: calendar,
+            now: apr2, category: homeOnlyCategory, hasHome: true, hasWork: false
+        )
+        precondition(marchPeriodNoWork.findings.contains {
+            if case .frequentRouteChange(_, let avg, let prevAvg, let count, _) = $0.payload {
+                return avg == 1200 && prevAvg == 1800 && count == 2
+            }
+            return false
+        })
+
+        // 7. Cancelled RouteAnalysisWorker request must NOT poison patternCache with an empty pattern list.
+        let worker = RouteAnalysisWorker()
+        let emptyPlaces = await MainActor.run {
+            RoutePlaceNames(file: URL.temporaryDirectory.appending(path: "insights-check-\(UUID().uuidString).json")).snapshot
+        }
+        let workerScope = RouteAnalysisRequest.Scope(
+            summaryID: marchSummary.id, placesRevision: emptyPlaces.revision, calendar: calendar, range: marchRange
+        )
+        let cancelledTask = Task {
+            await worker.report(for: .init(scope: workerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
+        }
+        cancelledTask.cancel()
+        _ = await cancelledTask.value
+        let recovered = await worker.report(for: .init(scope: workerScope, now: apr2), summary: marchSummary, places: emptyPlaces)
+        precondition(recovered?.insights.routes.count == 1)
+        precondition(recovered?.periodInsights.findings.contains { if case .frequentRouteChange = $0.payload { return true }; return false } == true)
     }
 
     @MainActor

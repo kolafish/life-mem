@@ -103,7 +103,7 @@ struct AnalyticsView: View {
         let range = dateRange(at: now)
         let places = names.snapshot
         let dayMetrics = review.days.map(InsightDayMetric.init(day:))
-        let workoutSamples = health.connected ? health.visibleWorkouts.map(\.insightSample) : []
+        let workoutSamples = health.isReady ? health.visibleWorkouts.map(\.insightSample) : []
         let scope = summary.map {
             RouteAnalysisRequest.Scope(
                 summaryID: $0.id,
@@ -112,7 +112,7 @@ struct AnalyticsView: View {
                 range: range,
                 dayMetrics: dayMetrics,
                 workouts: workoutSamples,
-                healthConnected: health.connected
+                healthConnected: health.isReady
             )
         }
         let isActive = scenePhase == .active
@@ -211,6 +211,11 @@ struct AnalyticsView: View {
             guard let clock else { return }
             await updateClock(clock)
         }
+        .task(id: health.connected) {
+            if health.connected && !health.hasLoaded && !health.busy && health.readError == nil {
+                await health.refresh()
+            }
+        }
     }
 
     private var navigationTitle: String {
@@ -277,7 +282,7 @@ struct AnalyticsView: View {
     @ViewBuilder
     private func findingsSection(_ report: RouteAnalysisReport) -> some View {
         let findings = report.periodInsights.findings
-        let hasData = report.analytics.trackedDuration > 0 || (report.periodInsights.workouts?.count ?? 0) > 0
+        let hasData = report.analytics.trackedDuration > 0 || (report.periodInsights.workouts?.hasAnyActivity == true)
         if !findings.isEmpty {
             let unnamed = findings.flatMap(\.unnamedCoordinates)
             analyticsCard("本期发现") {
@@ -430,17 +435,27 @@ struct AnalyticsView: View {
                 return ("本期外出时间明显增多", "在家时间占 \(pct)，比前 30 天少了 \(diff)。")
             }
 
-        case let .workoutChange(currentCount, previousCount, currentDuration, _):
+        case let .workoutChange(currentCount, previousCount, currentDuration, hasUnallocatedBoundary, _):
             let delta = currentCount - previousCount
+            let durationPrefix: String
+            if currentDuration > 0 {
+                durationPrefix = hasUnallocatedBoundary
+                    ? "已知时长 \(routeDuration(currentDuration))（另含跨期训练），"
+                    : "累计 \(routeDuration(currentDuration))，"
+            } else if hasUnallocatedBoundary {
+                durationPrefix = "含跨期训练（仅提供全程时长），"
+            } else {
+                durationPrefix = ""
+            }
             if delta > 0 {
                 let tail = previousCount == 0
-                    ? "累计 \(routeDuration(currentDuration))，上期无训练。"
-                    : "累计 \(routeDuration(currentDuration))，比上期同期多 \(delta) 次。"
+                    ? "\(durationPrefix)上期无训练。"
+                    : "\(durationPrefix)比上期同期多 \(delta) 次。"
                 return ("本期完成 \(currentCount) 次训练", tail)
             } else {
                 let tail = currentCount == 0
                     ? "上期同期完成了 \(previousCount) 次训练。"
-                    : "累计 \(routeDuration(currentDuration))，比上期同期少 \(abs(delta)) 次。"
+                    : "\(durationPrefix)比上期同期少 \(abs(delta)) 次。"
                 return ("本期训练减少到 \(currentCount) 次", tail)
             }
 
@@ -489,76 +504,121 @@ struct AnalyticsView: View {
 
     @ViewBuilder
     private func workoutSection(_ periodInsights: PeriodInsights) -> some View {
-        if let workouts = periodInsights.workouts {
-            let hasWorkouts = workouts.count > 0 || workouts.duration > 0
+        if health.connected {
             analyticsCard("运动与活跃") {
-                if hasWorkouts {
-                    let metricLayout = textSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                        : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
-                    metricLayout {
-                        periodMetric(
-                            "训练次数",
-                            value: "\(workouts.count) 次",
-                            current: Double(workouts.count),
-                            previous: Double(workouts.previousCount),
-                            showChange: workouts.hasComparablePrevious
-                        )
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("训练时长").font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
-                            Text(routeDuration(workouts.duration))
-                                .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
-                                .foregroundStyle(DesignSystem.Colors.ink)
-                            Text("活跃 \(workouts.activeDays) 天")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if !workouts.activities.isEmpty {
-                        let maxDuration = workouts.activities.map(\.duration).max() ?? 1
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(workouts.activities) { item in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ViewThatFits(in: .horizontal) {
-                                        HStack {
-                                            Label(item.title, systemImage: item.symbol)
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(DesignSystem.Colors.ink)
-                                            Spacer(minLength: 8)
-                                            Text("\(item.count) 次 · \(routeDuration(item.duration))")
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                        }
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Label(item.title, systemImage: item.symbol)
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(DesignSystem.Colors.ink)
-                                            Text("\(item.count) 次 · \(routeDuration(item.duration))")
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                        }
-                                    }
-                                    GeometryReader { geometry in
-                                        Capsule().fill(Color.primary.opacity(0.08))
-                                            .overlay(alignment: .leading) {
-                                                Capsule().fill(DesignSystem.Colors.exercise)
-                                                    .frame(width: maxDuration > 0 ? geometry.size.width * item.duration / maxDuration : 0)
-                                            }
-                                    }
-                                    .frame(height: 6)
-                                    .accessibilityHidden(true)
-                                }
-                                .accessibilityElement(children: .combine)
+                if let error = health.readError {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        HStack(spacing: 10) {
+                            Button("重试") {
+                                Task { await health.refresh() }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(health.busy)
+                            if health.busy {
+                                ProgressView()
                             }
                         }
-                        .padding(.top, 2)
                     }
-                } else {
-                    Text("本期暂无体能训练")
-                        .font(.subheadline)
-                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                } else if !health.hasLoaded || (health.busy && periodInsights.workouts == nil) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在读取训练")
+                            .font(.subheadline)
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    }
+                } else if let workouts = periodInsights.workouts {
+                    if workouts.hasAnyActivity {
+                        let metricLayout = textSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                        metricLayout {
+                            periodMetric(
+                                "训练次数",
+                                value: "\(workouts.count) 次",
+                                current: Double(workouts.count),
+                                previous: Double(workouts.previousCount),
+                                showChange: workouts.hasComparablePrevious
+                            )
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("训练时长").font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                if workouts.duration > 0 {
+                                    Text(routeDuration(workouts.duration))
+                                        .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
+                                        .foregroundStyle(DesignSystem.Colors.ink)
+                                    Text(workouts.unallocatedBoundaryCount > 0
+                                         ? "活跃 \(workouts.activeDays) 天 · 另含 \(workouts.unallocatedBoundaryCount) 次跨期训练（仅提供全程时长）"
+                                         : "活跃 \(workouts.activeDays) 天")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                } else if workouts.unallocatedBoundaryCount > 0 {
+                                    Text("全程 \(routeDuration(workouts.unallocatedBoundaryFullDuration))")
+                                        .font(DesignSystem.Typography.numeric(.title3, weight: .bold))
+                                        .foregroundStyle(DesignSystem.Colors.ink)
+                                    Text("活跃 \(workouts.activeDays) 天 · 跨期训练仅提供全程时长")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                } else {
+                                    Text(routeDuration(0))
+                                        .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
+                                        .foregroundStyle(DesignSystem.Colors.ink)
+                                    Text("活跃 \(workouts.activeDays) 天")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        if !workouts.activities.isEmpty {
+                            let maxDuration = workouts.activities.map(\.duration).max() ?? 0
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(workouts.activities) { item in
+                                    let detail = workoutActivityDetail(item)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack {
+                                                Label(item.title, systemImage: item.symbol)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(DesignSystem.Colors.ink)
+                                                Spacer(minLength: 8)
+                                                Text(detail)
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                            }
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Label(item.title, systemImage: item.symbol)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(DesignSystem.Colors.ink)
+                                                Text(detail)
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                            }
+                                        }
+                                        if maxDuration > 0 && item.duration > 0 {
+                                            GeometryReader { geometry in
+                                                Capsule().fill(Color.primary.opacity(0.08))
+                                                    .overlay(alignment: .leading) {
+                                                        Capsule().fill(DesignSystem.Colors.exercise)
+                                                            .frame(width: geometry.size.width * item.duration / maxDuration)
+                                                    }
+                                            }
+                                            .frame(height: 6)
+                                            .accessibilityHidden(true)
+                                        }
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                    } else {
+                        Text("本期暂无体能训练")
+                            .font(.subheadline)
+                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    }
                 }
 
                 if periodInsights.activeTravelMeters >= 500 {
@@ -580,6 +640,17 @@ struct AnalyticsView: View {
             }
             .accessibilityIdentifier("analytics-workouts")
         }
+    }
+
+    private func workoutActivityDetail(_ item: WorkoutPeriodSummary.ActivityStat) -> String {
+        let prefix = item.count > 0 ? "\(item.count) 次 · " : ""
+        if item.duration > 0 && item.unallocatedBoundaryCount > 0 {
+            return "\(prefix)\(routeDuration(item.duration)) · 另含跨期全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
+        }
+        if item.duration > 0 {
+            return "\(prefix)\(routeDuration(item.duration))"
+        }
+        return "\(prefix)跨期训练 · 全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
     }
 
     // MARK: - Weekday vs Weekend

@@ -48,13 +48,7 @@ struct RouteInsights: Sendable {
             return
         }
         let current = DateInterval(start: start, end: end)
-        let dayCount = calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 0
-        let previous = calendar.date(byAdding: .day, value: -dayCount, to: start).flatMap { previousStart in
-            calendar.date(byAdding: .day, value: -dayCount, to: end).flatMap { previousEnd -> DateInterval? in
-                guard previousStart < previousEnd else { return nil }
-                return DateInterval(start: previousStart, end: min(start, previousEnd))
-            }
-        }
+        let previous = Self.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar)
         let compared = patterns.compactMap { pattern -> (RouteBehavior.RoutePattern, [RouteBehavior.TravelSample])? in
             let samples = Self.completedSamples(pattern.samples, departingIn: current, asOf: now)
             return samples.count >= 2 ? (pattern, samples) : nil
@@ -106,6 +100,34 @@ struct RouteInsights: Sendable {
                               category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RouteBehavior.RoutePattern] {
         let complete = journeys.filter { $0.departureStay != nil && $0.arrivalStay != nil }
         return RouteBehavior.routePatterns(in: complete, calendar: calendar, places: places, category: category)
+    }
+
+    static func previousComparisonWindow(
+        for range: ClosedRange<Date>, end: Date, fullEnd: Date, calendar: Calendar
+    ) -> DateInterval? {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        guard end > start else { return nil }
+        let previousStart: Date
+        let previousEnd: Date
+        if let week = calendar.dateInterval(of: .weekOfYear, for: start), week.start == start, week.end == fullEnd {
+            previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: start) ?? start
+            previousEnd = end >= fullEnd
+                ? start
+                : min(start, calendar.date(byAdding: .weekOfYear, value: -1, to: end) ?? start)
+        } else if let month = calendar.dateInterval(of: .month, for: start), month.start == start, month.end == fullEnd {
+            previousStart = calendar.date(byAdding: .month, value: -1, to: start) ?? start
+            previousEnd = end >= fullEnd
+                ? start
+                : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
+        } else {
+            let spanDays = max(1, calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 1)
+            previousStart = calendar.date(byAdding: .day, value: -spanDays, to: start) ?? start
+            previousEnd = end >= fullEnd
+                ? start
+                : min(start, calendar.date(byAdding: .day, value: -spanDays, to: end) ?? start)
+        }
+        guard previousStart < previousEnd else { return nil }
+        return DateInterval(start: previousStart, end: previousEnd)
     }
 
     private static func completedSamples(
@@ -310,12 +332,16 @@ struct WorkoutPeriodSummary: Sendable {
         let count: Int
         let duration: TimeInterval
         let distanceMeters: Double
+        let unallocatedBoundaryCount: Int
+        let unallocatedBoundaryFullDuration: TimeInterval
 
         var id: String { title }
     }
 
     let count: Int
     let duration: TimeInterval
+    let unallocatedBoundaryCount: Int
+    let unallocatedBoundaryFullDuration: TimeInterval
     let activeDays: Int
     let distanceMeters: Double
     let previousCount: Int
@@ -328,6 +354,10 @@ struct WorkoutPeriodSummary: Sendable {
     let latestWorkoutDay: Date?
     let recentDroughtPriorCount: Int?
 
+    var hasAnyActivity: Bool {
+        count > 0 || duration > 0 || activeDays > 0 || unallocatedBoundaryCount > 0
+    }
+
     init(samples: [WorkoutInsightSample], range: ClosedRange<Date>, calendar: Calendar, now: Date = .now) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let fullEnd = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
@@ -335,6 +365,8 @@ struct WorkoutPeriodSummary: Sendable {
         guard end > start else {
             count = 0
             duration = 0
+            unallocatedBoundaryCount = 0
+            unallocatedBoundaryFullDuration = 0
             activeDays = 0
             distanceMeters = 0
             previousCount = 0
@@ -353,20 +385,16 @@ struct WorkoutPeriodSummary: Sendable {
         let currentMetrics = Self.aggregate(samples, during: currentWindow, calendar: calendar)
         count = currentMetrics.count
         duration = currentMetrics.duration
+        unallocatedBoundaryCount = currentMetrics.unallocatedBoundaryCount
+        unallocatedBoundaryFullDuration = currentMetrics.unallocatedBoundaryFullDuration
         activeDays = currentMetrics.activeDays
         distanceMeters = currentMetrics.distanceMeters
         activities = currentMetrics.activities
         longestWorkout = currentMetrics.longestWorkout
         latestWorkoutDay = currentMetrics.latestWorkoutDay
 
-        let previousStart = Self.previousPeriodStart(for: range, fullEnd: fullEnd, calendar: calendar)
         isFullPeriodComparison = end >= fullEnd
-        let previousEnd = isFullPeriodComparison
-            ? start
-            : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
-
-        if previousEnd > previousStart {
-            let priorWindow = DateInterval(start: previousStart, end: previousEnd)
+        if let priorWindow = RouteInsights.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar) {
             let priorMetrics = Self.aggregate(samples, during: priorWindow, calendar: calendar)
             previousCount = priorMetrics.count
             previousDuration = priorMetrics.duration
@@ -397,6 +425,8 @@ struct WorkoutPeriodSummary: Sendable {
     private struct WindowMetrics {
         let count: Int
         let duration: TimeInterval
+        let unallocatedBoundaryCount: Int
+        let unallocatedBoundaryFullDuration: TimeInterval
         let activeDays: Int
         let distanceMeters: Double
         let activities: [ActivityStat]
@@ -407,22 +437,30 @@ struct WorkoutPeriodSummary: Sendable {
     private static func aggregate(_ samples: [WorkoutInsightSample], during window: DateInterval, calendar: Calendar) -> WindowMetrics {
         var count = 0
         var totalDuration: TimeInterval = 0
+        var unallocatedCount = 0
+        var unallocatedFullDuration: TimeInterval = 0
         var totalDistance: Double = 0
         var days: Set<Date> = []
         var longest: WorkoutInsightSample?
         var latestDay: Date?
-        var byTitle: [String: (symbol: String, count: Int, duration: TimeInterval, distance: Double)] = [:]
+        var byTitle: [String: (symbol: String, count: Int, duration: TimeInterval, distance: Double, unallocatedCount: Int, unallocatedFullDuration: TimeInterval)] = [:]
 
         for sample in samples {
             guard sample.timing.interval(on: window) != nil else { continue }
             let startsInWindow = sample.timing.start >= window.start && sample.timing.start < window.end
-            let pieceDuration = periodDuration(for: sample.timing, during: window, startsInWindow: startsInWindow)
-            totalDuration += pieceDuration
+            let pieceDuration = sample.timing.duration(on: window)
+            if let pieceDuration {
+                totalDuration += pieceDuration
+            } else {
+                unallocatedCount += 1
+                unallocatedFullDuration += sample.timing.duration
+            }
 
             for day in sample.timing.days(in: calendar) where day >= window.start && day < window.end {
                 days.insert(day)
             }
 
+            var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0, unallocatedCount: 0, unallocatedFullDuration: 0)
             if startsInWindow {
                 count += 1
                 let distance = sample.distanceMeters ?? 0
@@ -434,54 +472,42 @@ struct WorkoutPeriodSummary: Sendable {
                 if latestDay == nil || startDay > latestDay! {
                     latestDay = startDay
                 }
-                var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0)
                 entry.count += 1
-                entry.duration += pieceDuration
                 entry.distance += distance
-                byTitle[sample.title] = entry
-            } else if pieceDuration > 0 {
-                var entry = byTitle[sample.title] ?? (symbol: sample.symbol, count: 0, duration: 0, distance: 0)
+            }
+            if let pieceDuration {
                 entry.duration += pieceDuration
+            } else {
+                entry.unallocatedCount += 1
+                entry.unallocatedFullDuration += sample.timing.duration
+            }
+            if startsInWindow || (pieceDuration ?? 0) > 0 || pieceDuration == nil {
                 byTitle[sample.title] = entry
             }
         }
 
         let activities = byTitle.map { title, value in
-            ActivityStat(title: title, symbol: value.symbol, count: value.count, duration: value.duration, distanceMeters: value.distance)
+            ActivityStat(
+                title: title, symbol: value.symbol, count: value.count, duration: value.duration,
+                distanceMeters: value.distance, unallocatedBoundaryCount: value.unallocatedCount,
+                unallocatedBoundaryFullDuration: value.unallocatedFullDuration
+            )
         }
-        .filter { $0.count > 0 || $0.duration > 0 }
+        .filter { $0.count > 0 || $0.duration > 0 || $0.unallocatedBoundaryCount > 0 }
         .sorted { lhs, rhs in
             if lhs.count != rhs.count { return lhs.count > rhs.count }
-            if lhs.duration != rhs.duration { return lhs.duration > rhs.duration }
+            let lhsWeight = lhs.duration + lhs.unallocatedBoundaryFullDuration
+            let rhsWeight = rhs.duration + rhs.unallocatedBoundaryFullDuration
+            if lhsWeight != rhsWeight { return lhsWeight > rhsWeight }
             return lhs.title < rhs.title
         }
 
         return WindowMetrics(
-            count: count, duration: totalDuration, activeDays: days.count, distanceMeters: totalDistance,
-            activities: Array(activities.prefix(4)), longestWorkout: longest, latestWorkoutDay: latestDay
+            count: count, duration: totalDuration, unallocatedBoundaryCount: unallocatedCount,
+            unallocatedBoundaryFullDuration: unallocatedFullDuration, activeDays: days.count,
+            distanceMeters: totalDistance, activities: Array(activities.prefix(4)),
+            longestWorkout: longest, latestWorkoutDay: latestDay
         )
-    }
-
-    private static func periodDuration(for timing: WorkoutTiming, during window: DateInterval, startsInWindow: Bool) -> TimeInterval {
-        if timing.start >= window.start && timing.end <= window.end {
-            return timing.duration
-        }
-        if let active = timing.active {
-            return active.reduce(0) { $0 + ($1.intersection(with: window)?.duration ?? 0) }
-        }
-        return startsInWindow ? timing.duration : 0
-    }
-
-    fileprivate static func previousPeriodStart(for range: ClosedRange<Date>, fullEnd: Date, calendar: Calendar) -> Date {
-        let start = calendar.startOfDay(for: range.lowerBound)
-        if let week = calendar.dateInterval(of: .weekOfYear, for: start), week.start == start, week.end == fullEnd {
-            return calendar.date(byAdding: .weekOfYear, value: -1, to: start) ?? start
-        }
-        if let month = calendar.dateInterval(of: .month, for: start), month.start == start, month.end == fullEnd {
-            return calendar.date(byAdding: .month, value: -1, to: start) ?? start
-        }
-        let spanDays = max(1, (calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 1))
-        return calendar.date(byAdding: .day, value: -spanDays, to: start) ?? start
     }
 }
 
@@ -518,7 +544,8 @@ struct InsightFinding: Identifiable, Sendable {
         case frequentRouteChange(pattern: RouteBehavior.RoutePattern, average: TimeInterval, previousAverage: TimeInterval,
                                  sampleCount: Int, fastest: TimeInterval)
         case homeShareShift(currentShare: Double, previousShare: Double)
-        case workoutChange(currentCount: Int, previousCount: Int, currentDuration: TimeInterval, latestDay: Date?)
+        case workoutChange(currentCount: Int, previousCount: Int, currentDuration: TimeInterval,
+                               hasUnallocatedBoundary: Bool, latestDay: Date?)
         case workoutDrought(priorFourWeekCount: Int)
         case distanceRecord(day: Date, meters: Double, movingDuration: TimeInterval, lookbackDays: Int)
         case newPlaces(count: Int, featured: RoutePlace)
@@ -705,7 +732,9 @@ struct PeriodInsights: Sendable {
                         tone: .positive,
                         payload: .workoutChange(
                             currentCount: workoutSummary.count, previousCount: workoutSummary.previousCount,
-                            currentDuration: workoutSummary.duration, latestDay: workoutSummary.latestWorkoutDay
+                            currentDuration: workoutSummary.duration,
+                            hasUnallocatedBoundary: workoutSummary.unallocatedBoundaryCount > 0,
+                            latestDay: workoutSummary.latestWorkoutDay
                         ),
                         destination: workoutSummary.latestWorkoutDay.map(InsightFinding.Destination.day)
                     ))
@@ -717,7 +746,9 @@ struct PeriodInsights: Sendable {
                         tone: .attention,
                         payload: .workoutChange(
                             currentCount: workoutSummary.count, previousCount: workoutSummary.previousCount,
-                            currentDuration: workoutSummary.duration, latestDay: workoutSummary.latestWorkoutDay
+                            currentDuration: workoutSummary.duration,
+                            hasUnallocatedBoundary: workoutSummary.unallocatedBoundaryCount > 0,
+                            latestDay: workoutSummary.latestWorkoutDay
                         ),
                         destination: workoutSummary.latestWorkoutDay.map(InsightFinding.Destination.day)
                     ))
@@ -988,12 +1019,9 @@ struct PeriodInsights: Sendable {
     ) -> GeneralRouteDelta? {
         let start = calendar.startOfDay(for: range.lowerBound)
         let current = DateInterval(start: start, end: end)
-        let previousStart = WorkoutPeriodSummary.previousPeriodStart(for: range, fullEnd: fullEnd, calendar: calendar)
-        let previousEnd = end >= fullEnd
-            ? start
-            : min(start, previousStart.addingTimeInterval(end.timeIntervalSince(start)))
-        guard previousEnd > previousStart else { return nil }
-        let prior = DateInterval(start: previousStart, end: previousEnd)
+        guard let prior = RouteInsights.previousComparisonWindow(for: range, end: end, fullEnd: fullEnd, calendar: calendar) else {
+            return nil
+        }
 
         var best: (delta: GeneralRouteDelta, score: Double)?
         for pattern in patterns {
@@ -1071,10 +1099,11 @@ struct PeriodInsights: Sendable {
         calendar: Calendar,
         now: Date
     ) -> InsightDayMetric? {
-        guard let best = periodMetrics.max(by: { $0.movingDistanceMeters < $1.movingDistanceMeters }),
-              best.movingDistanceMeters >= 3_000 else { return nil }
         let upper = min(calendar.startOfDay(for: range.upperBound), calendar.startOfDay(for: now))
         guard let lookbackStart = calendar.date(byAdding: .day, value: -89, to: upper) else { return nil }
+        let candidates = periodMetrics.filter { $0.date >= lookbackStart && $0.date <= upper }
+        guard let best = candidates.max(by: { $0.movingDistanceMeters < $1.movingDistanceMeters }),
+              best.movingDistanceMeters >= 3_000 else { return nil }
         let windowDays = allMetrics.filter { $0.date >= lookbackStart && $0.date <= upper && $0.movingDistanceMeters > 0 }
         guard windowDays.count >= 5 else { return nil }
         let maxInWindow = windowDays.map(\.movingDistanceMeters).max() ?? 0

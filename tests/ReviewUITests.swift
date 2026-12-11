@@ -2151,6 +2151,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["近3月"].isSelected)
     }
 
+    func testInsightsShowsHealthReadErrorAndRetries() {
+        let app = launch(fixture: "health-retry")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+
+        // Switching to Insights triggers a second HealthKit refresh which fails in the health-retry fixture.
+        app.tabBars.buttons["洞察"].tap()
+        let errorText = app.staticTexts["暂时无法读取训练，请稍后再刷新。"]
+        XCTAssertTrue(errorText.waitForExistence(timeout: 8), app.debugDescription)
+        let retry = app.buttons["重试"]
+        scrollTo(retry, in: app)
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["本期暂无体能训练"].exists)
+
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testDiscardCurrentAndDeleteLegacyUnfinishedRecord() {
         let app = launch(fixture: "unfinished")
         let paused = app.staticTexts["已暂停"]

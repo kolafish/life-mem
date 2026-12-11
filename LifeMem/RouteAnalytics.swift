@@ -82,6 +82,7 @@ actor RouteAnalysisWorker {
                 guard !Task.isCancelled else { return nil }
                 let value = RouteBehavior(summary: summary, range: scope.range, calendar: scope.calendar,
                                           places: places, category: places.category(for:))
+                guard !Task.isCancelled else { return nil }
                 period = (scope, value)
                 behavior = value
             }
@@ -96,6 +97,7 @@ actor RouteAnalysisWorker {
             let computed = RouteInsights.routePatterns(
                 in: summary.journeys, calendar: scope.calendar, places: places, category: places.category(for:)
             )
+            guard !Task.isCancelled else { return nil }
             patternCache = (patternKey, computed)
             allPatterns = computed
         }

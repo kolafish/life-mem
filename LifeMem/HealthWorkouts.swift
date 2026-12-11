@@ -164,6 +164,7 @@ final class HealthWorkouts {
     private var request = UUID()
     private(set) var connected: Bool
     private(set) var busy = false
+    private(set) var hasLoaded = false
     private(set) var message: String?
     private(set) var workouts: [HealthWorkout] = []
 
@@ -171,6 +172,9 @@ final class HealthWorkouts {
     private(set) var choices: [UUID: WorkoutChoice] = [:]
     private(set) var choiceError: String?
     private(set) var needsRemoval: Bool
+
+    var readError: String? { message ?? choiceError }
+    var isReady: Bool { connected && hasLoaded && readError == nil }
 
     var visibleWorkouts: [HealthWorkout] {
         guard choiceError == nil else { return [] }
@@ -248,9 +252,11 @@ final class HealthWorkouts {
             }
             workouts = result.workouts
             message = nil
+            hasLoaded = choiceError == nil
         } catch {
             guard request == token else { return }
             workouts = []
+            hasLoaded = false
             message = (error as? HKError)?.code == .errorDatabaseInaccessible
                 ? "请解锁 iPhone 后再刷新训练。"
                 : "暂时无法读取训练，请稍后再刷新。"
@@ -301,6 +307,7 @@ final class HealthWorkouts {
         defaults.removeObject(forKey: connectionKey)
         workouts = []
         choices = [:]
+        hasLoaded = false
         message = nil
         busy = false
         needsRemoval = true
