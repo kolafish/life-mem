@@ -2163,6 +2163,49 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(analysis.value as? String, "1")
     }
 
+    func testCalendarSuggestionsRequireConfirmation() {
+        let app = launch(fixture: "day")
+        openSettings(app)
+        let enable = app.switches["用日历建议活动名称"]
+        scrollTo(enable, in: app)
+        XCTAssertEqual(enable.value as? String, "0")
+        let control = enable.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        control.tap()
+        app.alerts.buttons["取消"].tap()
+        XCTAssertEqual(enable.value as? String, "0")
+        control.tap()
+        app.alerts.buttons["继续"].tap()
+        let picker = app.buttons["calendar-picker"]
+        scrollTo(picker, in: app)
+        picker.tap()
+        app.buttons["测试日历"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let yesterday = app.buttons.matching(identifier: "review-day").element(boundBy: 1)
+        XCTAssertTrue(yesterday.waitForExistence(timeout: 5))
+        yesterday.tap()
+        let office = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "测试办公室", "→")).firstMatch
+        XCTAssertTrue(revealTimelineControl(office, in: app))
+        office.tap()
+        let suggestion = app.buttons["calendar-activity"]
+        XCTAssertTrue(revealTimelineControl(suggestion, in: app))
+        XCTAssertTrue(suggestion.label.contains("是去参加"))
+        suggestion.tap()
+        app.alerts.buttons["保存"].tap()
+        let accepted = app.buttons.matching(identifier: "calendar-activity")
+            .matching(NSPredicate(format: "label == %@", "合成读书会")).firstMatch
+        XCTAssertTrue(accepted.waitForExistence(timeout: 5))
+        openSettings(app)
+        scrollTo(enable, in: app)
+        control.tap()
+        XCTAssertEqual(enable.value as? String, "0")
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertTrue(office.waitForExistence(timeout: 5))
+        XCTAssertFalse(suggestion.exists)
+    }
+
     func testPhotoConsentAndReturn() {
         let app = launch(fixture: "day")
         openSettings(app)

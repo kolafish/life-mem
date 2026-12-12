@@ -80,6 +80,10 @@ import SwiftData
         precondition(placement.includes(crossing.memoryKey!, entry: crossing))
         let deleting = CommandLine.arguments.count > 2
         if deleting {
+            precondition(note.calendarDigest == "fixture" && note.privateActivity == "私人活动样本")
+            let privateSearch = try MemorySearch.read(term: "私人活动样本", filter: .all, in: ModelContext(store))
+            precondition(MemorySearch.results(term: "私人活动样本", filter: .all, content: privateSearch,
+                                               days: days, calendar: .current).isEmpty)
             precondition(note.voiceAudio == Data([4, 5, 6]) && note.voiceTranscript == "停留原声")
             for route in try context.fetch(FetchDescriptor<RecordedRoute>()) {
                 try RecordedRoute.deleteWithMemories(id: route.id, in: store)
@@ -88,9 +92,12 @@ import SwiftData
             let count = try reader.fetchCount(FetchDescriptor<RouteMemory>()) + reader.fetchCount(FetchDescriptor<MemoryPhoto>())
             precondition(count == 0)
         } else {
+            precondition(memories.allSatisfy { $0.calendarDigest == nil && $0.privateActivity == nil })
             precondition(note.voiceAudio == nil && note.voiceDuration == nil && note.voiceTranscript == nil)
             precondition(!note.owner!.isFinished)
             try crossing.memoryKey!.update(in: store) { memory, _ in
+                memory.calendarDigest = "fixture"
+                memory.privateActivity = "私人活动样本"
                 memory.setVoice(audio: Data([4, 5, 6]), duration: 3, transcript: "停留原声")
             }
             let voice = try MemorySearch.read(term: "停留原声", filter: .voice, in: ModelContext(store))

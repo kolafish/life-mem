@@ -1,3 +1,4 @@
+import EventKit
 import CoreLocation
 import Foundation
 import SwiftData
@@ -22,6 +23,7 @@ struct LifeMemApp: App {
 
     private let storage: Result<AppStorage, Error>
     private let preferences: UserDefaults
+    @State private var activityCalendar: ActivityCalendar
     @State private var health: HealthWorkouts
     @State private var placeNames: RoutePlaceNames
     @State private var placeResolver: PlaceResolver
@@ -35,6 +37,7 @@ struct LifeMemApp: App {
             preferences = isolated
         }
         #endif
+        _activityCalendar = State(initialValue: ActivityCalendar(defaults: preferences))
         _health = State(initialValue: HealthWorkouts(defaults: preferences, directory: Self.storageDirectory))
         self.preferences = preferences
         _placeNames = State(initialValue: names)
@@ -138,6 +141,7 @@ struct LifeMemApp: App {
                     .defaultAppStorage(preferences)
                     .environment(\.journalDirectory, Self.storageDirectory)
                     .environment(health)
+                    .environment(activityCalendar)
                     .environment(placeNames)
                     .environment(placeResolver)
             case .failure:
@@ -169,6 +173,7 @@ private struct RootView: View {
 
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ActivityCalendar.self) private var activityCalendar
     @Environment(HealthWorkouts.self) private var health
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
@@ -263,8 +268,12 @@ private struct RootView: View {
                 Task { await health.refreshIfNeeded() }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+            if scenePhase == .active, activityCalendar.enabled { activityCalendar.refresh() }
+        }
         .task(id: scenePhase) {
             if scenePhase == .active {
+                if activityCalendar.enabled { activityCalendar.refresh() }
                 today = .now
                 await health.refresh()
             }
