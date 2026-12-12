@@ -116,6 +116,12 @@ struct WorkoutTimelineCard: View {
                 if let nearby = item.nearbyStay {
                     Text(nearby.name.map { "同期可能停留 · \($0)" } ?? "同期可能停留")
                 }
+                if let ascent = item.workout.ascent, ascent.isFinite, ascent > 0 {
+                    Text("全程爬升 \(Int(ascent.rounded())) 米")
+                }
+                if !health.enabledDetails.isDisjoint(with: [.heartRate, .energy]) {
+                    TrainingDetails(id: item.id).id(item.id)
+                }
                 if health.enabledDetails.contains(.routes) { WorkoutRoutePreview(id: item.id) }
                 Text("来源 · \(item.workout.source)")
                 Text("全程 · \(item.workout.metrics)")
@@ -294,5 +300,27 @@ private struct WorkoutRoutePreview: View {
     private var message: String {
         if case .failure = result { return "暂时无法读取路线，请解锁后重试。" }
         return "暂无可读取的训练路线。可在同步完成后重试。"
+    }
+}
+
+private struct TrainingDetails: View {
+    let id: UUID
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.scenePhase) private var phase
+    @State private var details: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if phase == .active, !details.isEmpty {
+                Text("全程 · " + details.joined(separator: " · "))
+                    .accessibilityIdentifier("workout-details")
+            }
+        }
+        .task(id: phase == .active ? health.detailRevision : nil) {
+            details = []
+            guard phase == .active else { return }
+            let loaded = try? await health.trainingDetails(for: id)
+            if !Task.isCancelled { details = loaded ?? [] }
+        }
     }
 }

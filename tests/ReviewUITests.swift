@@ -191,6 +191,67 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["分享日记"].exists)
     }
 
+    func testStepsOnSelectedStay() {
+        let app = launch(fixture: "health-links")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let toggle = app.switches["时段步数"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let yesterday = app.buttons.matching(identifier: "review-day").element(boundBy: 1)
+        XCTAssertTrue(yesterday.waitForExistence(timeout: 5))
+        yesterday.tap()
+        let office = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "测试办公室", "→")).firstMatch
+        XCTAssertTrue(revealTimelineControl(office, in: app))
+        office.tap()
+        let steps = app.staticTexts["interval-steps"].firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 5))
+        XCTAssertTrue(steps.label.contains("376"), steps.debugDescription)
+    }
+
+    func testStepDetailPreference() {
+        let app = launch(fixture: "health-links")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let toggle = app.switches["时段步数"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertEqual(app.switches["训练路线"].value as? String, "0")
+        app.buttons["断开并清除运动数据"].tap()
+        app.buttons["断开并清除"].tap()
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    func testTrainingDetailPermissionsAreIndependent() {
+        let app = launch(fixture: "health-links")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let rate = app.switches["训练心率"]
+        let energy = app.switches["训练活动能量"]
+        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertEqual(rate.value as? String, "0")
+        rate.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(rate.value as? String, "1")
+        XCTAssertEqual(energy.value as? String, "0")
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        let card = app.buttons["workout-card"].firstMatch
+        scrollTo(card, in: app)
+        card.tap()
+        let detail = app.staticTexts["workout-details"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.label.contains("138"))
+        XCTAssertFalse(detail.label.contains("千卡"))
+    }
+
     func testWorkoutRouteOptIn() {
         let app = launch(fixture: "health-links")
         openHealth(app)
