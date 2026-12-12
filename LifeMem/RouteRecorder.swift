@@ -2,6 +2,7 @@ import CoreLocation
 import CoreMotion
 import Foundation
 import Observation
+import os
 import SwiftData
 
 @MainActor
@@ -34,12 +35,6 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var automaticStreamID = UUID()
     private var lastReceiptFailure: RemovedVisitReceipt.ReadFailure?
     private var automaticTask: Task<Void, Never>?
-    @ObservationIgnored private var distanceManager: CLLocationManager?
-    @ObservationIgnored private var distanceTimeout: Task<Void, Never>?
-    @ObservationIgnored private var steadyTravel = SteadyTravel()
-    @ObservationIgnored private var latestFixTime = Date.distantPast
-    private let automaticNow: @MainActor () -> Date
-    private let makeDistanceManager: @MainActor () -> CLLocationManager
     private var backgroundSession: CLBackgroundActivitySession?
 
     private let context: ModelContext
@@ -47,7 +42,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     typealias LiveLocations = @MainActor (@MainActor (CLLocation?, Bool) throws -> Void) async throws -> Void
     private let locationManager: CLLocationManager
     private let motionManager: CMMotionActivityManager
-    private let liveLocations: LiveLocations
+    private let liveLocations: LiveLocations?
     private var recordingStartedAt: Date?
     private var manualClock = ManualRecordingClock()
     private var lastPoint: (location: CLLocation, mode: TravelMode)?
@@ -60,14 +55,10 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     init(context: ModelContext, summaryIndex: RouteSummaryIndex, preferences: UserDefaults,
          locationManager: CLLocationManager = CLLocationManager(),
          motionManager: CMMotionActivityManager = CMMotionActivityManager(),
-         automaticNow: @escaping @MainActor () -> Date = { .now },
-         makeDistanceManager: @escaping @MainActor () -> CLLocationManager = { CLLocationManager() },
          liveLocations: LiveLocations? = nil) {
         self.locationManager = locationManager
         self.motionManager = motionManager
-        self.automaticNow = automaticNow
-        self.makeDistanceManager = makeDistanceManager
-        self.liveLocations = liveLocations ?? Self.systemLocations
+        self.liveLocations = liveLocations
         self.preferences = preferences
         requestedVisitPermission = preferences.bool(forKey: "requestedVisitPermission")
         automaticEnabled = preferences.object(forKey: "automaticRecordingEnabled") as? Bool ?? true
@@ -157,7 +148,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             }
         case .notDetermined:
             setVisitMonitoring(false)
-            if backgroundSession != nil {
+            if automaticTask != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
             } else {
@@ -166,7 +157,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             }
         case .restricted, .denied:
             setVisitMonitoring(false)
-            if backgroundSession != nil {
+            if automaticTask != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
             } else {
@@ -180,7 +171,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func startAutomaticStream() {
-        guard backgroundSession == nil, state == .idle, automaticEnabled else { return }
+        guard automaticTask == nil, state == .idle, automaticEnabled else { return }
         automaticNeedsPermission = false
         automaticNeedsSettings = false
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
@@ -199,6 +190,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             return
         }
         let streamID = UUID()
+        // Shared only by this session's motion, recording and location callbacks.
+        let filter = OSAllocatedUnfairLock(initialState: AutomaticUpdateFilter())
         automaticStreamID = streamID
         if CMMotionActivityManager.isActivityAvailable(), CMMotionActivityManager.authorizationStatus() == .authorized {
             motionManager.startActivityUpdates(to: .main) { [weak self] activity in
@@ -206,35 +199,32 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 MainActor.assumeIsolated {
                     guard let self, self.automaticEnabled, self.automaticStreamID == streamID else { return }
                     let mode = activity.confidence == .low ? TravelMode.unknown : Self.detectedMode(for: activity)
+                    let previous = self.automaticTrips.motionActivity?.mode
                     self.automaticTrips.receiveMotion(mode, since: activity.startDate)
-                    if self.distanceManager != nil, self.automaticTrips.motionActivity?.mode != self.steadyTravel.mode {
-                        self.returnToLiveUpdates()
+                    if self.automaticTrips.motionActivity?.mode != previous {
+                        filter.withLock { $0 = AutomaticUpdateFilter() }
                     }
                 }
             }
         }
         // On a background relaunch the first fix may predate this process.
         backgroundSession = CLBackgroundActivitySession()
-        startLiveUpdates()
-    }
-
-    private func startLiveUpdates() {
-        guard automaticTask == nil, backgroundSession != nil else { return }
-        let streamID = automaticStreamID
         automaticTask = Task {
             do {
-                try await liveLocations { location, stationary in
+                let receive: @MainActor @Sendable (CLLocation?, Bool) throws -> Void = { [self] location, stationary in
                     guard !Task.isCancelled, automaticStreamID == streamID, !isDeletingRoute else { return }
-                    let now = automaticNow()
+                    let now = Date.now
                     if let location, !LocationSampling.acceptsSource(location) { return }
                     guard automaticTrips.acceptsUpdate(at: location?.timestamp ?? now, receivedAt: now) else { return }
-                    if let location, !stationary, location.timestamp <= latestFixTime { return }
-                    let distance = try recordAutomatic(location, stationary: stationary, now: now)
-                    if let distance, distanceManager == nil {
-                        beginDistanceUpdates(distance)
-                    } else if distance == nil, distanceManager != nil {
-                        stopDistanceUpdates()
-                    }
+                    locationUnavailable = location == nil && !stationary
+                    try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
+                    let movement = automaticTrips.latestMovement
+                    filter.withLock { $0.movement = movement }
+                }
+                if let liveLocations {
+                    try await liveLocations(receive)
+                } else {
+                    try await Self.systemLocations(filter: filter, receive)
                 }
                 guard !Task.isCancelled, automaticStreamID == streamID else { return }
                 stopAutomatic()
@@ -246,94 +236,18 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
     }
 
-    private func recordAutomatic(_ location: CLLocation?, stationary: Bool, now: Date) throws -> CLLocationDistance? {
-        locationUnavailable = location == nil && !stationary
-        try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
-        if let location { latestFixTime = max(latestFixTime, location.timestamp) }
-        guard let location, !stationary, !needsPreciseLocation else {
-            steadyTravel = SteadyTravel()
-            return nil
-        }
-        return steadyTravel.observe(location, mode: automaticTrips.movingMode(at: location.timestamp), receivedAt: now)
-    }
-
-    // Keep liveUpdates and its stationary signal until the new source actually delivers.
-    // Each handoff gets a distinct delegate sender so late callbacks cannot cross sessions.
-    private func beginDistanceUpdates(_ distance: CLLocationDistance) {
-        let manager = makeDistanceManager()
-        distanceManager = manager
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = distance
-        manager.pausesLocationUpdatesAutomatically = false
-        manager.showsBackgroundLocationIndicator = true
-        manager.allowsBackgroundLocationUpdates = true
-        armDistanceTimeout(manager)
-        manager.startUpdatingLocation()
-    }
-
-    private func receiveDistanceUpdates(_ locations: [CLLocation], from manager: CLLocationManager) {
-        guard manager === distanceManager, !isDeletingRoute else { return }
-        let now = automaticNow()
-        var resumeLive = false
-        var delivered = false
-        do {
-            for fix in locations {
-                guard LocationSampling.acceptsSource(fix), fix.timestamp >= latestFixTime,
-                      automaticTrips.acceptsUpdate(at: fix.timestamp, receivedAt: now) else { continue }
-                // The first callback may repeat the fix just delivered by liveUpdates.
-                if fix.timestamp == latestFixTime {
-                    if automaticTask != nil, (0...5).contains(now.timeIntervalSince(fix.timestamp)) { delivered = true }
-                    continue
-                }
-                delivered = true
-                if try recordAutomatic(fix, stationary: false, now: now) == nil { resumeLive = true }
-            }
-        } catch {
-            automaticFailure()
-            return
-        }
-        guard delivered else { return }
-        if resumeLive {
-            returnToLiveUpdates()
-        } else {
-            automaticTask?.cancel()
-            automaticTask = nil
-            armDistanceTimeout(manager)
-        }
-    }
-
-    // A stop may generate no more distance events. Return to the system's stationary
-    // detection well before the recording heartbeat, without inventing a stop or fix.
-    private func armDistanceTimeout(_ manager: CLLocationManager) {
-        distanceTimeout?.cancel()
-        distanceTimeout = Task { [weak self, weak manager] in
-            do { try await Task.sleep(for: .seconds(SteadyTravel.timeout)) } catch { return }
-            guard !Task.isCancelled, let self, let manager, manager === self.distanceManager else { return }
-            self.returnToLiveUpdates()
-        }
-    }
-
-    private func returnToLiveUpdates() {
-        stopDistanceUpdates()
-        startLiveUpdates()
-    }
-
-    private func stopDistanceUpdates() {
-        distanceTimeout?.cancel()
-        distanceTimeout = nil
-        steadyTravel = SteadyTravel()
-        let manager = distanceManager
-        distanceManager = nil
-        manager?.delegate = nil
-        manager?.stopUpdatingLocation()
-        manager?.allowsBackgroundLocationUpdates = false
-    }
-
-    private static func systemLocations(_ receive: @MainActor (CLLocation?, Bool) throws -> Void) async throws {
+    // A standard CLLocationManager alone cannot relaunch a terminated recorder.
+    // Filter before crossing to the main actor without giving up liveUpdates.
+    @concurrent
+    private static func systemLocations(filter: OSAllocatedUnfairLock<AutomaticUpdateFilter>,
+                                        _ receive: @MainActor @Sendable (CLLocation?, Bool) throws -> Void) async throws {
         for try await update in CLLocationUpdate.liveUpdates() {
             try Task.checkCancellation()
-            try receive(update.location, update.stationary)
+            let location = update.location
+            if let location, !LocationSampling.acceptsSource(location) { continue }
+            let stationary = update.stationary
+            guard filter.withLock({ $0.shouldForward(location, stationary: stationary, receivedAt: .now) }) else { continue }
+            try await receive(location, stationary)
         }
     }
 
@@ -344,8 +258,6 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         motionManager.stopActivityUpdates()
         automaticTask?.cancel()
         automaticTask = nil
-        stopDistanceUpdates()
-        latestFixTime = .distantPast
         backgroundSession?.invalidate()
         backgroundSession = nil
         automaticEnabled = false
@@ -483,12 +395,10 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        guard manager === locationManager else { return }
         hasLocationAccess = manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
         locationAccessDenied = manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
         if automaticEnabled {
             updateAutomaticAuthorization()
-            if needsPreciseLocation, distanceManager != nil { returnToLiveUpdates() }
             return
         }
         switch manager.authorizationStatus {
@@ -526,10 +436,6 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if manager !== locationManager {
-            receiveDistanceUpdates(locations, from: manager)
-            return
-        }
         guard state == .recording, let route = activeRoute, let recordingStartedAt else { return }
         let latestAllowed = Date().addingTimeInterval(5)
         for location in locations where location.timestamp >= recordingStartedAt && location.timestamp <= latestAllowed {
@@ -570,10 +476,6 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if manager !== locationManager {
-            if manager === distanceManager { returnToLiveUpdates() }
-            return
-        }
         guard state == .recording else { return }
         if (error as? CLError)?.code == .denied {
             pause()

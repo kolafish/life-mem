@@ -162,6 +162,27 @@ struct LocationSampling {
     }
 }
 
+/// Keep the system stream alive for stationary events and background relaunch.
+/// Compare to the most recently saved moving point, never to a discarded fix.
+struct AutomaticUpdateFilter {
+    private var travel = SteadyTravel()
+    var movement: (fix: CLLocation, mode: TravelMode)?
+
+    mutating func shouldForward(_ location: CLLocation?, stationary: Bool, receivedAt: Date) -> Bool {
+        guard !stationary, let location, let movement else {
+            self = Self()
+            return true
+        }
+        let elapsed = location.timestamp.timeIntervalSince(movement.fix.timestamp)
+        guard elapsed > 0, elapsed < SteadyTravel.timeout,
+              let distance = travel.observe(location, mode: movement.mode, receivedAt: receivedAt) else {
+            if elapsed >= SteadyTravel.timeout { self = Self() }
+            return true
+        }
+        return location.distance(from: movement.fix) >= distance
+    }
+}
+
 /// Distance filtering is only worthwhile on a sustained, well-observed straight stretch.
 /// Compare against the start of the stretch so a gradual bend or slowdown also ends it.
 struct SteadyTravel {
@@ -169,7 +190,7 @@ struct SteadyTravel {
 
     private var start: CLLocation?
     private var last: Date?
-    private(set) var mode: TravelMode?
+    private var mode: TravelMode?
 
     mutating func observe(_ fix: CLLocation, mode: TravelMode?, receivedAt: Date) -> CLLocationDistance? {
         guard let mode, let minimum = Self.minimumSpeed(for: mode),

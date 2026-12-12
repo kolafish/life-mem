@@ -496,19 +496,6 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "3")
     }
 
-    func testAutomaticDistanceHandoffTurnTimeoutAndRevocation() {
-        let app = launch(fixture: "automatic-adaptive")
-        let recording = app.staticTexts["正在自动记录"]
-        XCTAssertTrue(recording.waitForExistence(timeout: 8))
-        let alert = app.alerts["Life Mem"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 25), app.debugDescription)
-        XCTAssertTrue(alert.staticTexts["自动记录已关闭。允许使用定位后，可以重新开启。"].exists)
-        alert.buttons["好"].tap()
-        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["回顾"].tap()
-        XCTAssertTrue(app.buttons.matching(identifier: "review-day").firstMatch.waitForExistence(timeout: 8))
-    }
-
     func testRevokingAutomaticLocationStopsRecordingAndKeepsHistory() {
         let app = launch(fixture: "automatic-revocation")
         let alert = app.alerts["Life Mem"]

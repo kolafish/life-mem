@@ -1754,37 +1754,42 @@ struct RouteChecks {
         for t in 31...35 { _ = observe(&north, fix(t, course: Double(t - 30) * 2)) }
         precondition(observe(&north, fix(36, course: 15)) == nil)
 
-        // Model a distance-filtered provider on an ideal straight trace. Compare
-        // saved geometry and delivery counts, not device energy or GPS duty cycle.
+        // Run every raw fix through the same filter as the system stream.
+        // Count forwards to the recorder, not system wakeups or GPS duty cycle.
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try RouteStore.open(directory: root)
         for (mode, speed, expected) in [(TravelMode.walking, 1.5, 8.0), (.cycling, 5.5, 15), (.automotive, 16, 60)] {
-            var travel = SteadyTravel()
+            var filter = AutomaticUpdateFilter()
             let trips = AutomaticTrips(context: ModelContext(store))
             trips.sessionStart = start
             trips.receiveMotion(mode, since: start)
-            var last: CLLocation?
-            var filter: Double?
             var deliveries = 0
             for t in 0...180 {
                 let point = fix(t, speed: speed)
-                if let last, let filter, point.distance(from: last) < filter { continue }
+                guard filter.shouldForward(point, stationary: false, receivedAt: point.timestamp) else { continue }
                 try trips.receive(point, stationary: false, receivedAt: point.timestamp)
-                last = point
+                filter.movement = trips.latestMovement
                 deliveries += 1
-                filter = observe(&travel, point, mode: trips.movingMode(at: point.timestamp))
             }
-            precondition(filter == expected && deliveries < 100)
+            precondition(deliveries < 100)
+            var turn = filter
+            let changed = fix(181, speed: speed, course: 135)
+            precondition(turn.shouldForward(changed, stationary: false, receivedAt: changed.timestamp))
+            var drop = filter
+            let slow = fix(181, speed: 0.4, meters: 180 * speed)
+            precondition(drop.shouldForward(slow, stationary: false, receivedAt: slow.timestamp))
             let route = trips.route!
             precondition(abs(route.distanceMeters - speed * 180) <= expected + speed)
             precondition(route.points.filter { $0.startsRecordingRun == true }.count == 1)
             let stop = start.addingTimeInterval(181)
+            precondition(filter.shouldForward(nil, stationary: true, receivedAt: stop))
             try trips.receive(nil, stationary: true, receivedAt: stop)
-            precondition(trips.movingMode(at: stop) == nil && route.isFinished)
+            precondition(trips.latestMovement == nil && route.isFinished)
             let departure = fix(200, speed: speed)
+            precondition(filter.shouldForward(departure, stationary: false, receivedAt: departure.timestamp))
             try trips.receive(departure, stationary: false, receivedAt: departure.timestamp)
-            precondition(trips.movingMode(at: departure.timestamp) == nil && !route.isFinished)
+            precondition(trips.latestMovement == nil && !route.isFinished)
             precondition(route.points.contains { $0.timestamp == departure.timestamp && $0.startsRecordingRun == true })
         }
     }
@@ -7139,7 +7144,10 @@ struct RouteChecks {
             let entries = review.days.flatMap(\.entries)
             let hasVisit = shop && !inVehicle && !distantSignalLoss
             let expected = hasVisit ? 2 : 1
-            precondition(routes.count == 1 && review.journeys.count == expected && index.journeys.count == expected,
+            let chunks = routes.sorted { $0.startedAt < $1.startedAt }
+            precondition(chunks.first?.continuationOf == nil && chunks.dropFirst().allSatisfy { $0.continuationOf == chunks.first?.id })
+            precondition(chunks.dropLast().allSatisfy { $0.pointCount == AutomaticTrips.chunkLimit })
+            precondition(Set(routes.map(\.recordingID)).count == 1 && review.journeys.count == expected && index.journeys.count == expected,
                          "shop=\(shop) paused=\(paused) latePause=\(latePause) restore=\(restore) raw=\(routes.count) cards=\(entries.map(\.kind))")
             precondition(entries.map(\.kind) == (hasVisit ? [.trip, .visit, .trip] : [.trip]))
             if hasVisit {
