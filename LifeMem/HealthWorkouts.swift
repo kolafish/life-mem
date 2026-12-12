@@ -189,14 +189,11 @@ final class HealthWorkouts {
         needsRemoval = defaults.bool(forKey: pendingRemovalKey)
     }
 
-    private static let distances: [HKQuantityTypeIdentifier] = {
-        var types: [HKQuantityTypeIdentifier] = [.distanceWalkingRunning, .distanceCycling, .distanceSwimming,
-                                                  .distanceWheelchair, .distanceDownhillSnowSports]
-        if #available(iOS 18, *) {
-            types += [.distanceRowing, .distancePaddleSports, .distanceSkatingSports, .distanceCrossCountrySkiing]
-        }
-        return types
-    }()
+    private static let distances: [HKQuantityTypeIdentifier] = [
+        .distanceWalkingRunning, .distanceCycling, .distanceSwimming, .distanceWheelchair,
+        .distanceDownhillSnowSports, .distanceRowing, .distancePaddleSports,
+        .distanceSkatingSports, .distanceCrossCountrySkiing
+    ]
 
     private static func distance(of sample: HKWorkout) -> Double? {
         let known = distances.compactMap {

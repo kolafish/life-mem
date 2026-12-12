@@ -42,12 +42,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["划船"].waitForExistence(timeout: 5))
         let distance = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1.00 公里")).firstMatch
-        if #available(iOS 18, *) {
-            XCTAssertTrue(distance.exists)
-        } else {
-            // On iOS 17 HealthKit discards rowing distance when constructing this synthetic HKWorkout.
-            XCTAssertFalse(distance.exists)
-        }
+        XCTAssertTrue(distance.exists)
     }
 
     func testHealthReadErrorAndForegroundRecovery() {
