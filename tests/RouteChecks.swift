@@ -5351,6 +5351,43 @@ struct RouteChecks {
             return false
         } == true)
 
+        // Two drifting groups both match home A and together outweigh home B.
+        let secondHome = CLLocationCoordinate2D(latitude: 31.20, longitude: 121.75)
+        let homes = await MainActor.run {
+            let file = URL.temporaryDirectory.appending(path: "insights-homes-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let names = RoutePlaceNames(file: file)
+            try! names.save("家甲", category: .home, for: home)
+            try! names.save("家乙", category: .home, for: secondHome)
+            return names.snapshot
+        }
+        func homeSample(_ site: CLLocationCoordinate2D, day: Date, hours: Int) {
+            let start = day.addingTimeInterval(3 * 3600)
+            let id = RecordedRoute(startedAt: start).persistentModelID
+            let end = start.addingTimeInterval(Double(hours * 3600))
+            let stay = StayEvent(id: id, visitID: id, coordinate: site, startedAt: start, endedAt: end)
+            radiusDays.append(DailySummary(date: day, inferredStay: stay))
+            radiusVisits.append(RouteVisit(id: id, date: day, startedAt: start, endedAt: end, coordinate: site))
+        }
+        homeSample(.init(latitude: home.latitude - 0.0004, longitude: home.longitude), day: mon, hours: 4)
+        homeSample(.init(latitude: home.latitude + 0.0004, longitude: home.longitude), day: tue, hours: 4)
+        homeSample(secondHome, day: thu, hours: 5)
+        homeSample(home, day: prevMon, hours: 4)
+        func multiHomeFootprint() async -> ActivityFootprint? {
+            let summary = RouteSummary(records: [.init(days: radiusDays, visits: radiusVisits, journeys: [])], calendar: calendar)
+            let request = RouteAnalysisRequest(
+                scope: .init(summaryID: summary.id, placesRevision: homes.revision, calendar: calendar,
+                             range: weekRange, periodKind: .week), now: dec11
+            )
+            return await RouteAnalysisWorker().report(for: request, summary: summary, places: homes)?.periodInsights.footprint
+        }
+        let sameHome = await multiHomeFootprint()
+        precondition(abs((sameHome?.p90RadiusMeters ?? 0) - home.location.distance(from: office.location)) < 1)
+        precondition(abs((sameHome?.previousP90RadiusMeters ?? 0) - home.location.distance(from: nearHome.location)) < 1)
+        homeSample(secondHome, day: calendar.date(byAdding: .day, value: 1, to: prevMon)!, hours: 6)
+        let differentHome = await multiHomeFootprint()
+        precondition(differentHome != nil && differentHome?.previousP90RadiusMeters == nil)
+
         // Keep the same visits while varying observation coverage of either period.
         let gym = CLLocationCoordinate2D(latitude: 31.21, longitude: 121.42)
         func frequency(_ kind: InsightsPeriodKind, _ range: ClosedRange<Date>,
@@ -5411,6 +5448,16 @@ struct RouteChecks {
         precondition(frequency(.threeMonths, threeMonthRange, observed: [70, 70],
                                gymDays: [12, 0], asOf: dec11).isEmpty)
 
+        for previousDays in [4, 5, 6] {
+            let priorWeek = frequency(.week, weekRange, observed: [4, previousDays], gymDays: [4, 1], asOf: afterWeek)
+            precondition(priorWeek.isEmpty == (previousDays == 6))
+        }
+        // 52/65 is exactly 80%. Both periods also exceed the minimum coverage.
+        precondition(!frequency(.threeMonths, threeMonthRange, observed: [52, 65],
+                                gymDays: [12, 3], asOf: dec11).isEmpty)
+        precondition(frequency(.threeMonths, threeMonthRange, observed: [51, 65],
+                               gymDays: [12, 3], asOf: dec11).isEmpty)
+
         // Check the recurring and exceptional cases separately.
         precondition(PeriodInsights.circularIQRMinutes([8, 8, 8]) == nil)
         precondition(PeriodInsights.circularIQRMinutes([8, 8, 8, 8]) == 0)
@@ -5426,21 +5473,21 @@ struct RouteChecks {
 
         var streakJourneys: [RouteJourney] = []
         var streakDays: [DailySummary] = []
-        // Days -14...-1: erratic departures (07:00..10:30) and consistent 20:30 returns.
+        // Days -14...-1: erratic departures (07:00..10:30) and consistent 20:10 returns.
         // Days 0...6 (completed week): tight departures around 08:30 (IQR <= 15 min -> regularity improved!)
-        // and 3 consecutive late returns at 22:30 on Wed/Thu/Fri (+120 min vs 20:30 baseline -> lateReturnStreak!).
+        // and 3 consecutive late returns on Wed/Thu/Fri. The first is exactly 60 minutes late.
         let completedWeekEnd = weekRange.upperBound
         let afterCompletedWeek = calendar.date(byAdding: .day, value: 4, to: dec11Day)!.addingTimeInterval(9 * 3600)
         let completedWeekRange = mon...completedWeekEnd
+        let delays = [1: 59, 2: 60, 3: 61, 4: 120]
         for offset in -14...6 {
             let d = calendar.date(byAdding: .day, value: offset, to: mon)!
             let depHour: Double = offset < 0
                 ? [7.0, 10.5, 7.25, 10.25, 8.0, 9.75, 7.5][abs(offset) % 7]
                 : (8.5 + Double(offset % 2) * 0.1)
-            let isLateStreakDay = (2...4).contains(offset) // Wed, Thu, Fri
-            let retHour: Double = isLateStreakDay ? 22.5 : 20.5
+            let returnMinutes = 20 * 60 + 10 + delays[offset, default: 0]
             let depTime = d.addingTimeInterval(depHour * 3600)
-            let retTime = d.addingTimeInterval(retHour * 3600)
+            let retTime = d.addingTimeInterval(Double(returnMinutes * 60))
             let hID = RecordedRoute(startedAt: d).persistentModelID
             streakDays.append(DailySummary(
                 date: d,

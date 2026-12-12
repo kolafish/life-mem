@@ -1339,10 +1339,21 @@ struct PeriodInsights: Sendable {
         func anchor(in ranks: [RouteAnalytics.PlaceRank]) -> (place: RoutePlace?, coordinate: CLLocationCoordinate2D)? {
             if hasHome {
                 if let home = places?.uniqueHomeCoordinate { return (nil, home) }
-                guard let home = ranks.filter({ category($0.place.coordinate) == .home }).max(by: {
-                    $0.seconds == $1.seconds ? $0.visits < $1.visits : $0.seconds < $1.seconds
-                }) else { return nil }
-                return (home.place, home.place.coordinate)
+                // Separate visit groups can match the same saved home even when their centroids are far apart.
+                var totals: [StoredCoordinate: (seconds: TimeInterval, visits: Int)] = [:]
+                var best: StoredCoordinate?
+                for rank in ranks where category(rank.place.coordinate) == .home {
+                    let coordinate = rank.place.coordinate
+                    let key = StoredCoordinate(places?.savedPlace(near: coordinate)?.center ?? coordinate)
+                    var total = totals[key] ?? (seconds: 0, visits: 0)
+                    total.seconds += rank.seconds
+                    total.visits += rank.visits
+                    totals[key] = total
+                    if let best, let leader = totals[best],
+                       (leader.seconds, leader.visits) >= (total.seconds, total.visits) { continue }
+                    best = key
+                }
+                return best.map { (nil, $0.coordinate) }
             }
             guard let primary = primaryStayRank(in: ranks) else { return nil }
             return (primary.place, primary.place.coordinate)
@@ -1542,7 +1553,6 @@ struct PeriodInsights: Sendable {
               currentCoverage.observedDays >= max(minObservedFloor, Int(ceil(Double(currentCoverage.totalDays) * 0.5))) else {
             return []
         }
-        let currentRate = Double(currentCoverage.observedDays) / Double(currentCoverage.totalDays)
 
         func comparablePrior(_ window: DateInterval) -> (window: DateInterval, scaleToCurrent: Double)? {
             let cov = windowCoverage(window)
@@ -1550,8 +1560,10 @@ struct PeriodInsights: Sendable {
                   cov.observedDays >= max(minObservedFloor, Int(ceil(Double(cov.totalDays) * 0.5))) else {
                 return nil
             }
-            let rate = Double(cov.observedDays) / Double(cov.totalDays)
-            guard min(rate, currentRate) >= max(rate, currentRate) * 0.8 else { return nil }
+            // Compare the two fractions exactly, including the 4/5 boundary.
+            let current = currentCoverage.observedDays * cov.totalDays
+            let previous = cov.observedDays * currentCoverage.totalDays
+            guard min(previous, current) * 5 >= max(previous, current) * 4 else { return nil }
             return (window, Double(currentCoverage.totalDays) / Double(cov.totalDays))
         }
 
@@ -1782,8 +1794,9 @@ struct PeriodInsights: Sendable {
         var bestRun: [RouteBehavior.RoutinePoint] = []
         var currentRun: [RouteBehavior.RoutinePoint] = []
         for point in arrivals {
-            let deltaMinutes = circularDeltaHours(from: median, to: point.clockHour) * 60
-            guard deltaMinutes >= 60 else {
+            // The median of minute-resolution readings can fall on a half-minute.
+            let seconds = (circularDeltaHours(from: median, to: point.clockHour) * 3600).rounded()
+            guard seconds >= 3600 else {
                 currentRun = []
                 continue
             }
