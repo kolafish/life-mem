@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-struct LocationPoint<ID: Hashable> {
+struct LocationPoint<ID: Hashable>: Equatable {
     let id: ID
     let timestamp: Date
     let coordinate: CLLocationCoordinate2D
@@ -11,6 +11,14 @@ struct LocationPoint<ID: Hashable> {
     let startsRecordingRun: Bool?
     var resumedAfterStationaryPause: Bool? = nil
     var excludesPreviousDistance = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.timestamp == rhs.timestamp &&
+            lhs.coordinate.latitude == rhs.coordinate.latitude && lhs.coordinate.longitude == rhs.coordinate.longitude &&
+            lhs.accuracy == rhs.accuracy && lhs.mode == rhs.mode && lhs.startsNewSegment == rhs.startsNewSegment &&
+            lhs.startsRecordingRun == rhs.startsRecordingRun && lhs.resumedAfterStationaryPause == rhs.resumedAfterStationaryPause &&
+            lhs.excludesPreviousDistance == rhs.excludesPreviousDistance
+    }
 
     func continuesObservation(after previous: Self) -> Bool {
         let elapsed = timestamp.timeIntervalSince(previous.timestamp)

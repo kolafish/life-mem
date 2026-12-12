@@ -8,6 +8,7 @@ struct RecordView: View {
     let date: Date
     let recorder: RouteRecorder
     let day: RouteReviewDay?
+    let showsUserLocation: Bool
     let liveTrack: RouteReviewDay?
     let loading: Bool
     let stays: [TodayPlaceStay]
@@ -98,7 +99,7 @@ struct RecordView: View {
                         overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
                         liveTrack: liveTrack?.entries,
                         photo: photoCoordinate,
-                        showsUserLocation: recorder.hasLocationAccess
+                        showsUserLocation: showsUserLocation && !isFullSheet
                     ) { id in
                         focus(id)
                         if drawer == .compact { changeDrawer(.half) }

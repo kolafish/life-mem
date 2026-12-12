@@ -1524,6 +1524,64 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkIncrementalHistory(at start: Date) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let writer = store.mainContext
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: start)
+        let route = insertRoute(context: writer, start: midnight.addingTimeInterval(-30), samples: [
+            (0, 0, .walking, true), (60, 0.001, .walking, false),
+            (180, 0.002, .unknown, true), (195, 0.0025, .unknown, false),
+            (210, 0.003, .unknown, false)
+        ])
+        route.isAutomatic = true
+        route.automaticSessionStart = route.startedAt
+        try writer.save()
+        let cache = RouteReview.MovementCache()
+        func compare() {
+            let cold = RouteReview(archive: [route], visits: [], calendar: calendar)
+            let incremental = RouteReview(archive: [route], visits: [], calendar: calendar, movements: cache)
+            precondition(incremental.days.count == 2 && incremental.days.map(\.journalKeys) == cold.days.map(\.journalKeys))
+            for (day, expected) in zip(incremental.days, cold.days) {
+                precondition(day.gpsCoverage == expected.gpsCoverage)
+                precondition(day.entries.map(\.memoryKeys) == expected.entries.map(\.memoryKeys))
+                let actual = day.entries.flatMap(\.segments)
+                let full = expected.entries.flatMap(\.segments)
+                precondition(actual.map(\.id) == full.map(\.id))
+                precondition(actual.map(\.mode) == full.map(\.mode))
+                precondition(actual.map(\.distanceMeters) == full.map(\.distanceMeters))
+                precondition(actual.map(\.sensorIntervals) == full.map(\.sensorIntervals))
+            }
+        }
+        compare()
+        precondition(cache.reusedRuns == 0)
+        let loader = AutomaticHistoryLoader(reader: AutomaticArchiveReader())
+        func request() -> ArchiveRequest { .init(routes: .init(calendar: calendar, routes: [route]), visits: []) }
+        loader.submit(request(), in: store)
+        loader.suspend()
+        let fix = location(longitude: 0.0035, at: midnight.addingTimeInterval(195))
+        writer.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: false, route: route))
+        route.pointCount += 1
+        try writer.save()
+        compare()
+        precondition(cache.reusedRuns == 1, "Appending must reuse the earlier run across midnight")
+        let latest = request()
+        loader.submit(latest, in: store)
+        for _ in 0..<200 where loader.snapshot == nil { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(!loader.failed && loader.snapshot?.request == latest)
+        let previousID = loader.snapshot?.review.id
+        loader.suspend()
+        loader.submit(latest, in: store)
+        precondition(loader.snapshot?.review.id == previousID)
+        // A corrected point with the same identity must invalidate its run.
+        route.points.first(where: { $0.timestamp == midnight.addingTimeInterval(30) })!.excludesPreviousDistance = true
+        compare()
+        precondition(cache.reusedRuns == 2)
+    }
+
+    @MainActor
     private static func checkArchiveReader(at start: Date) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1994,6 +2052,7 @@ struct RouteChecks {
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
+        try await checkIncrementalHistory(at: start)
         try await checkArchiveReader(at: start)
         try await checkArchiveGapDays(at: start)
         try checkAnchorProjection(context: context, start: start)

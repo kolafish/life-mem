@@ -193,6 +193,8 @@ private struct HistoryFeedView: View {
                             ) { target in
                                 proxy.scrollTo(target, anchor: .top)
                             }
+                            // iOS 17 can repeatedly resize this row as the grid accepts the list's proposed height.
+                            .fixedSize(horizontal: false, vertical: true)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
 
@@ -446,19 +448,26 @@ private struct MonthHeatmapCard: View {
                 }
                 .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 112, alignment: .leading)
 
-                VStack(spacing: 4) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
+                // Measure all weeks together. Lazy row estimates can oscillate during list sizing on iOS 17.
+                Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+                    GridRow {
                         ForEach(weekdaySymbols, id: \.self) { symbol in
                             Text(symbol)
                                 .font(.caption2)
                                 .foregroundStyle(DesignSystem.Colors.inkTertiary)
                                 .frame(maxWidth: .infinity)
                         }
-                        ForEach(0..<firstWeekday, id: \.self) { _ in
-                            Color.clear.aspectRatio(1, contentMode: .fit)
-                        }
-                        ForEach(monthDates, id: \.self) { date in
-                            calendarCell(for: date)
+                    }
+                    ForEach(0..<((firstWeekday + monthDates.count + 6) / 7), id: \.self) { week in
+                        GridRow {
+                            ForEach(0..<7, id: \.self) { weekday in
+                                let index = week * 7 + weekday - firstWeekday
+                                if monthDates.indices.contains(index) {
+                                    calendarCell(for: monthDates[index])
+                                } else {
+                                    Color.clear.aspectRatio(1, contentMode: .fit)
+                                }
+                            }
                         }
                     }
                 }

@@ -194,14 +194,22 @@ private struct RootView: View {
 
     var body: some View {
         let midnight = calendar.startOfDay(for: today)
-        let request = Request(tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
-                              placesRevision: placeNames.snapshot.revision,
-                              activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
-                              monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished, visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init))
-        let archiveRequest = ArchiveRequest(routes: request.revision, visits: request.visitVersions)
-        let liveVisits = TodayPlaceStay.SystemVisits(request.visitVersions, session: request.activeSession, monitoring: request.monitoringSince)
-        let currentStays = todayStays.filter { $0.isCurrent(session: request.activeSession, visits: liveVisits) }
-        let automatic = routes.contains(where: { $0.isAutomatic == true }) || !systemVisits.isEmpty
+        // Keep recording, but don't enumerate historical versions or rebuild views on background saves.
+        let request = scenePhase == .active ? Request(
+            tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
+            placesRevision: placeNames.snapshot.revision,
+            activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
+            monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished,
+            visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init)
+        ) : nil
+        let archiveRequest = request.map { ArchiveRequest(routes: $0.revision, visits: $0.visitVersions) }
+        let retry: () -> Void = {
+            if let archiveRequest { archiveLoader.submit(archiveRequest, in: modelContext.container) }
+        }
+        let liveVisits = TodayPlaceStay.SystemVisits(request?.visitVersions ?? [], session: request?.activeSession,
+                                                    monitoring: request?.monitoringSince)
+        let currentStays = request == nil ? todayStays : todayStays.filter { $0.isCurrent(session: request?.activeSession, visits: liveVisits) }
+        let automatic = !systemVisits.isEmpty || routes.contains(where: { $0.isAutomatic == true })
         let complete = automatic ? archiveLoader.snapshot : nil
         let preparingArchive = automatic && complete == nil
         let displayedReview = automatic ? complete?.review : review
@@ -213,7 +221,8 @@ private struct RootView: View {
         TabView(selection: $selection) {
             NavigationStack {
                 RecordView(date: midnight, recorder: recorder, day: currentDay,
-                           liveTrack: automatic && previewRevision == archiveRequest && complete?.request != archiveRequest
+                           showsUserLocation: selection == .record && scenePhase == .active && recorder.hasLocationAccess,
+                           liveTrack: automatic && archiveRequest != nil && previewRevision == archiveRequest && complete?.request != archiveRequest
                                ? todayReview?.days.first { $0.date == midnight } : nil,
                            loading: complete == nil && todayReview == nil && !routes.isEmpty,
                            stays: currentStays, preparingArchive: preparingArchive)
@@ -223,34 +232,26 @@ private struct RootView: View {
 
             NavigationStack {
                 RouteHistoryView(review: displayedReview, summary: displayedSummary,
-                                 archiveFailed: automatic && archiveLoader.failed) {
-                    archiveLoader.submit(archiveRequest, in: modelContext.container)
-                }
+                                 archiveFailed: automatic && archiveLoader.failed, retry: retry)
             }
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
 
             NavigationStack {
-                PlacesTabView(review: displayedReview, archiveFailed: automatic && archiveLoader.failed) {
-                    archiveLoader.submit(archiveRequest, in: modelContext.container)
-                }
+                PlacesTabView(review: displayedReview, archiveFailed: automatic && archiveLoader.failed, retry: retry)
             }
             .tabItem { Label("地点", systemImage: "mappin.and.ellipse") }
             .tag(Tab.places)
 
             NavigationStack {
                 InsightsTabView(review: displayedReview, summary: displayedSummary,
-                                archiveFailed: automatic && archiveLoader.failed) {
-                    archiveLoader.submit(archiveRequest, in: modelContext.container)
-                }
+                                archiveFailed: automatic && archiveLoader.failed, retry: retry)
             }
             .tabItem { Label("洞察", systemImage: "chart.bar") }
             .tag(Tab.insights)
         }
         .environment(\.archiveRequest, archiveRequest)
-        .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? {
-            archiveLoader.submit(archiveRequest, in: modelContext.container)
-        } : nil)
+        .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? retry : nil)
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, currentStays.filter { !$0.isSystemOnly })
@@ -268,8 +269,9 @@ private struct RootView: View {
                 await health.refresh()
             }
         }
-        .onChange(of: automatic ? archiveRequest : nil, initial: true) {
-            archiveLoader.submit(automatic ? archiveRequest : nil, in: modelContext.container)
+        .onChange(of: archiveRequest, initial: true) { _, visible in
+            guard let visible else { archiveLoader.suspend(); return }
+            archiveLoader.submit(automatic ? visible : nil, in: modelContext.container)
         }
         #if DEBUG && targetEnvironment(simulator)
         .onChange(of: complete?.request) {
@@ -281,11 +283,12 @@ private struct RootView: View {
         #endif
         .tint(RouteStyle.accent)
         .task(id: request) {
-            guard !Task.isCancelled else { return }
-            if !routes.contains(where: { $0.isAutomatic == true }), systemVisits.isEmpty {
+            guard let request, !Task.isCancelled else { return }
+            if !automatic {
                 await AutomaticArchiveReader.shared.clear(in: modelContext.container)
                 guard !Task.isCancelled else { return }
                 await previewReader.clear(in: modelContext.container)
+                guard !Task.isCancelled else { return }
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayStays = []
                 if request.tab != .record { review = reviewCache.review(routes: routes, calendar: calendar) }
