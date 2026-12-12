@@ -193,6 +193,8 @@ private struct HistoryFeedView: View {
                             ) { target in
                                 proxy.scrollTo(target, anchor: .top)
                             }
+                            // iOS 17 can repeatedly resize this row as the grid accepts the list's proposed height.
+                            .fixedSize(horizontal: false, vertical: true)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
 

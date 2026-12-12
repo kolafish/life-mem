@@ -515,6 +515,34 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(marker.isSelected)
     }
 
+    func testBackgroundSaveDefersArchiveUntilForeground() throws {
+        let app = launch(fixture: "midnight-attachment")
+        XCTAssertTrue(app.buttons.matching(identifier: "open-journal").firstMatch.waitForExistence(timeout: 8))
+        let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+
+        let saved = expectation(description: "后台定位点已保存")
+        let background = expectation(description: "后台不重建归档")
+        background.isInverted = true
+        let foreground = expectation(description: "回到前台后归档已更新")
+        var saveToken: Int32 = 0
+        var deliveryToken: Int32 = 0
+        XCTAssertEqual(notify_register_dispatch(signal + ".saved", &saveToken, .main) { _ in saved.fulfill() },
+                       UInt32(NOTIFY_STATUS_OK))
+        defer { notify_cancel(saveToken) }
+        XCTAssertEqual(notify_register_dispatch(signal + ".delivered", &deliveryToken, .main) { _ in
+            if app.state == .runningBackground { background.fulfill() }
+            else { foreground.fulfill() }
+        }, UInt32(NOTIFY_STATUS_OK))
+        defer { notify_cancel(deliveryToken) }
+        notify_post(signal + ".append")
+        wait(for: [saved], timeout: 3)
+        wait(for: [background], timeout: 1)
+        app.activate()
+        wait(for: [foreground], timeout: 8)
+    }
+
     func testNewLocationPreservesOpenJournalDraft() throws {
         for history in [false, true] {
             let app = launch(fixture: "midnight-attachment")
@@ -600,7 +628,11 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(route.waitForExistence(timeout: 8))
         route.tap()
         XCTAssertTrue(app.buttons["当天选项"].waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(revealTimelineControl(app.buttons.matching(identifier: "timeline-entry").firstMatch, in: app))
+        // This sheet covers the tab bar. The last row can extend below the underlying tab bar's frame.
+        let entry = app.buttons.matching(identifier: "timeline-entry").firstMatch
+        scrollTo(entry, in: app)
+        entry.tap()
+        XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testDeleteSystemVisitFromManagement() {

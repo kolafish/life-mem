@@ -590,8 +590,55 @@ struct RouteReview {
         }
     }
 
+    // Only an observation break resets both mode inference and the connecting edge.
+    // Midnight and storage shard boundaries can fall inside a continuous run.
+    final class MovementCache {
+        typealias Point = LocationPoint<PersistentIdentifier>
+        private struct Run {
+            let points: [Point]
+            let leading, trailing: Point?
+            let segments: [RouteActivitySegment]
+        }
+        private var previous: [PersistentIdentifier: Run] = [:]
+        private var current: [PersistentIdentifier: Run] = [:]
+        private(set) var reusedRuns = 0
+
+        func group(_ samples: [Point], leading: Point?, trailing: Point?) -> [RouteActivitySegment] {
+            var segments: [RouteActivitySegment] = []
+            var start = 0
+            while start < samples.count {
+                var end = start + 1
+                while end < samples.count, samples[end].continuesObservation(after: samples[end - 1]) { end += 1 }
+                let first = samples[start].id
+                let before = start == 0 ? leading : nil
+                let after = end == samples.count ? trailing : nil
+                let run: Run
+                if let cached = previous[first], cached.leading == before, cached.trailing == after,
+                   cached.points.elementsEqual(samples[start..<end]) {
+                    run = cached
+                    reusedRuns += 1
+                } else {
+                    let points = Array(samples[start..<end])
+                    run = Run(points: points, leading: before, trailing: after,
+                              segments: SegmentBuilder.group(sortedPoints: points, inferModes: true,
+                                                             leadingStayPoint: before, trailingStayPoint: after))
+                }
+                current[first] = run
+                segments += run.segments
+                start = end
+            }
+            return segments
+        }
+
+        func finishProjection() {
+            previous = current
+            current = [:]
+        }
+    }
+
     init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar, knownSession: Date? = nil,
-         prepared: [UUID: ShardInput] = [:], archiveFallback: LegacyJournalTimeline? = nil) {
+         prepared: [UUID: ShardInput] = [:], archiveFallback: LegacyJournalTimeline? = nil, movements: MovementCache? = nil) {
+        defer { movements?.finishProjection() }
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
         let automatic = routes.filter { $0.isAutomatic == true }
@@ -1032,13 +1079,15 @@ struct RouteReview {
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
-                    let observed = SegmentBuilder.group(sortedPoints: samples, inferModes: true,
-                                                        leadingStayPoint: leading?.point, trailingStayPoint: trailing?.point)
+                    let observed = movements?.group(samples, leading: leading?.point, trailing: trailing?.point)
+                        ?? SegmentBuilder.group(sortedPoints: samples, inferModes: true,
+                                                leadingStayPoint: leading?.point, trailingStayPoint: trailing?.point)
                     let segments = observed.compactMap {
                         $0.clipped(from: leading?.stay.time ?? $0.movementStartedAt, to: trailing?.stay.time ?? $0.endedAt)
                     }
                     let key = RouteMemoryKey(owner: owner, start: first.timestamp)
                     let excludedEdges = Set(samples.lazy.filter(\.excludesPreviousDistance).map(\.id))
+                    let sources = Set(samples.compactMap { owners[$0.id] })
                     for (date, observedPieces) in SegmentBuilder.project(segments, by: calendar) {
                         let moving = observedPieces.contains { $0.distanceMeters > 0 }
                         // Keep the storage key above. A departure begins with its measured edge
@@ -1055,7 +1104,7 @@ struct RouteReview {
                         endpoints?.startName = departure?.name
                         endpoints?.endName = arrival?.name
                         rows[date, default: []].append(.init(journalKey: key.value, memoryKey: moving ? key : nil,
-                            sourceRoutes: Set(samples.compactMap { owners[$0.id] }), kind: moving ? .trip : .fragment, followsGap: false, segments: pieces,
+                            sourceRoutes: sources, kind: moving ? .trip : .fragment, followsGap: false, segments: pieces,
                             endpoints: endpoints, stay: nil))
                     }
                     if let result = Self.journey(in: segments, points: samples[...], departure: leading?.confirmed == true ? leading?.stay.coordinate : nil,
@@ -2053,6 +2102,7 @@ actor AutomaticArchiveReader {
         let visits: [RouteReviewCache.VisitVersion]
     }
     private struct Block {
+        let movements: RouteReview.MovementCache
         let version: Version
         let result: RouteReview
     }
@@ -2202,6 +2252,7 @@ actor AutomaticArchiveReader {
             try Task.checkCancellation()
             let shards = routeGroups[key] ?? [], events = visitGroups[key] ?? []
             let groupVersion = Version(routes: shards.map(RouteReviewRevision.RouteVersion.init), visits: events.map(RouteReviewCache.VisitVersion.init))
+            let movements = cache[key]?.movements ?? RouteReview.MovementCache()
             if let cached = cache[key], cached.version != groupVersion { cache[key] = nil }
             if let range {
                 if let cached = cache[key] {
@@ -2231,9 +2282,10 @@ actor AutomaticArchiveReader {
                     inputs[version] = input
                     prepared[route.id] = input
                 }
-                let projection = RouteReview(archive: shards, visits: events, calendar: revision.calendar, knownSession: session, prepared: prepared)
+                let projection = RouteReview(archive: shards, visits: events, calendar: revision.calendar,
+                                             knownSession: session, prepared: prepared, movements: movements)
                 // Discard lazy closures capturing models before storing or sending the projection.
-                cache[key] = Block(version: groupVersion, result: RouteReview(combining: [projection], calendar: revision.calendar))
+                cache[key] = Block(movements: movements, version: groupVersion, result: RouteReview(combining: [projection], calendar: revision.calendar))
             }
             results.append(cache[key]!.result)
             ids += shards.map(\.id)
@@ -2339,30 +2391,46 @@ struct ArchiveRequest: Equatable, Sendable {
     private(set) var snapshot: Snapshot?
     @ObservationIgnored private var latest: ArchiveRequest?
     @ObservationIgnored private var pending: ArchiveRequest?
-    @ObservationIgnored private var running = false
+    @ObservationIgnored private var worker: Task<Void, Never>?
     private let reader: AutomaticArchiveReader
 
     init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
 
+    func suspend() {
+        worker?.cancel()
+        worker = nil
+        latest = nil
+        pending = nil
+    }
+
     func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
         failed = false
+        guard let request else {
+            suspend()
+            snapshot = nil
+            return
+        }
+        if snapshot?.request == request {
+            suspend()
+            return
+        }
         latest = request
         pending = request
-        if let snapshot, request.map({ snapshot.request.canDisplay(whileAppending: $0) }) != true { self.snapshot = nil }
-        guard request != nil, !running else { return }
-        running = true
-        Task {
-            defer { running = false }
-            while let request = pending {
+        if let snapshot, !snapshot.request.canDisplay(whileAppending: request) { self.snapshot = nil }
+        guard worker == nil else { return }
+        worker = Task {
+            defer { if !Task.isCancelled { worker = nil } }
+            while !Task.isCancelled, let request = pending {
                 pending = nil
                 do {
                     let review = try await reader.load(request.routes, visits: request.visits, scope: .all, in: store)
+                    try Task.checkCancellation()
                     let summary = try await reader.summary(request.routes, visits: request.visits, in: store)
-                    guard let latest, request.canDisplay(whileAppending: latest) else { continue }
+                    guard !Task.isCancelled, let latest, request.canDisplay(whileAppending: latest) else { continue }
                     snapshot = Snapshot(request: request, review: review, summary: summary)
                     failed = false
                 } catch {
-                    if latest == request { failed = true }
+                    if !Task.isCancelled, latest == request { failed = true }
                 }
             }
         }
