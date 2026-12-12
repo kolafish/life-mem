@@ -44,27 +44,40 @@ struct EntryVideos: View {
             }
         }
         .task(id: request) {
-            videos = []
-            playing = nil
-            changes.observe(false)
-            guard active, let interval = calendar.dateInterval(of: .day, for: day.date) else { return }
-            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            guard status == .authorized || status == .limited else { return }
+            guard !Task.isCancelled else { return }
+            guard active, hasAccess, let interval = calendar.dateInterval(of: .day, for: day.date) else {
+                changes.observe(false)
+                videos = []
+                playing = nil
+                return
+            }
             changes.observe(true)
             let items = await Self.candidates(interval)
             guard !Task.isCancelled else { return }
             let keys = Set(entry.memoryKeys)
-            videos = items.filter { item in
+            videos = hasAccess ? items.filter { item in
                 guard let time = item.creationDate, time >= entry.startedAt, time <= entry.endedAt,
                       case let .record(key) = source.placement(forPhotoAt: time, coordinate: item.location?.coordinate, in: library.fullPhotoDay == nil ? nil : day)
                 else { return false }
                 return keys.contains(key)
+            } : []
+            if let current = playing, !revision(current).canContinue(active: active, matches: videos.map(revision)) {
+                playing = nil
             }
         }
         .onDisappear { changes.observe(false) }
         .sheet(isPresented: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } })) {
             if let playing { LocalVideoPlayer(asset: playing) }
         }
+    }
+
+    private var hasAccess: Bool {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        return status == .authorized || status == .limited
+    }
+
+    private func revision(_ item: PHAsset) -> ReviewVideoRevision {
+        ReviewVideoRevision(id: item.localIdentifier, modified: item.modificationDate)
     }
 
     private static func candidates(_ interval: DateInterval) async -> [PHAsset] {

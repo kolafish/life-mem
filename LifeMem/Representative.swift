@@ -32,14 +32,27 @@ struct ReviewPhotoCandidate: Sendable {
         let sorted = input.sorted(by: preferred)
         var counts: [String: Int] = [:]
         var rounds = [[Self]]()
+        var moments: [String: [Self]] = [:]
+        var alternates = [Self]()
         for item in sorted {
             let round = counts[item.event, default: 0]
             guard round < limit else { continue }
+            let repeated = moments[item.event, default: []].contains { earlier in
+                if let burst = item.burst, burst == earlier.burst { return true }
+                guard let a = earlier.taken, let b = item.taken else { return false }
+                return abs(a.timeIntervalSince(b)) < 8
+            }
+            if repeated {
+                if alternates.count < limit { alternates.append(item) }
+                continue
+            }
+            moments[item.event, default: []].append(item)
             if rounds.count == round { rounds.append([]) }
             rounds[round].append(item)
             counts[item.event] = round + 1
         }
-        return Array(rounds.joined().prefix(limit))
+        let distinct = Array(rounds.joined().prefix(limit))
+        return distinct + alternates.prefix(limit - distinct.count)
     }
 
     static func select(_ input: [Self], similar: (String, String) -> Bool = { _, _ in false }) -> [String] {
@@ -59,5 +72,14 @@ struct ReviewPhotoCandidate: Sendable {
             }
         }
         return chosen.map(\.id)
+    }
+}
+
+struct ReviewVideoRevision: Equatable {
+    let id: String
+    let modified: Date?
+
+    func canContinue(active: Bool, matches: [Self]) -> Bool {
+        active && matches.contains(self)
     }
 }

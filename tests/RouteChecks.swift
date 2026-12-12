@@ -20,6 +20,14 @@ struct RouteChecks {
         precondition(Photo.select([blurred, clear, later]) == ["clear", "later"])
         precondition(Photo.select([blurred, clear, later], similar: { _, _ in true }) == ["clear"])
         precondition(Photo.select([]).isEmpty)
+        precondition(Photo.select(Photo.shortlist(park + [later])).contains("later"))
+        let current = ReviewVideoRevision(id: "playing", modified: now)
+        let other = ReviewVideoRevision(id: "other", modified: now)
+        let edited = ReviewVideoRevision(id: "playing", modified: now.addingTimeInterval(1))
+        precondition(current.canContinue(active: true, matches: [other, current]))
+        precondition(!current.canContinue(active: true, matches: [other]))
+        precondition(!current.canContinue(active: false, matches: [current]))
+        precondition(!current.canContinue(active: true, matches: [edited]))
     }
 
     private static func checkWeeklyMemory() {
