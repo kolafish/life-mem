@@ -54,6 +54,7 @@
 		AA0000000000000000000454 /* NoteDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000354 /* NoteDictation.swift */; };
 		AA0000000000000000000455 /* NoteTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000355 /* NoteTranscript.swift */; };
 		AA0000000000000000000453 /* DayPhotoLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000353 /* DayPhotoLibrary.swift */; };
+		AA000000000000000000E231 /* HealthPeriod.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E230 /* HealthPeriod.swift */; };
 		AA000000000000000000E221 /* PhotoAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E220 /* PhotoAnalysis.swift */; };
 		AA000000000000000000E211 /* Representative.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E210 /* Representative.swift */; };
 		AA000000000000000000E201 /* EntryVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E200 /* EntryVideos.swift */; };
@@ -139,6 +140,7 @@
 		AA0000000000000000000354 /* NoteDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDictation.swift; sourceTree = "<group>"; };
 		AA0000000000000000000355 /* NoteTranscript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTranscript.swift; sourceTree = "<group>"; };
 		AA0000000000000000000353 /* DayPhotoLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayPhotoLibrary.swift; sourceTree = "<group>"; };
+		AA000000000000000000E230 /* HealthPeriod.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthPeriod.swift; sourceTree = "<group>"; };
 		AA000000000000000000E220 /* PhotoAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoAnalysis.swift; sourceTree = "<group>"; };
 		AA000000000000000000E210 /* Representative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Representative.swift; sourceTree = "<group>"; };
 		AA000000000000000000E200 /* EntryVideos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryVideos.swift; sourceTree = "<group>"; };
@@ -250,6 +252,7 @@
 				AA0000000000000000000354 /* NoteDictation.swift */,
 				AA0000000000000000000355 /* NoteTranscript.swift */,
 				AA0000000000000000000353 /* DayPhotoLibrary.swift */,
+				AA000000000000000000E230 /* HealthPeriod.swift */,
 				AA000000000000000000E220 /* PhotoAnalysis.swift */,
 				AA000000000000000000E210 /* Representative.swift */,
 				AA000000000000000000E200 /* EntryVideos.swift */,
@@ -393,6 +396,7 @@
 				AA0000000000000000000454 /* NoteDictation.swift in Sources */,
 				AA0000000000000000000455 /* NoteTranscript.swift in Sources */,
 				AA0000000000000000000453 /* DayPhotoLibrary.swift in Sources */,
+				AA000000000000000000E231 /* HealthPeriod.swift in Sources */,
 				AA000000000000000000E221 /* PhotoAnalysis.swift in Sources */,
 				AA000000000000000000E211 /* Representative.swift in Sources */,
 				AA000000000000000000E201 /* EntryVideos.swift in Sources */,

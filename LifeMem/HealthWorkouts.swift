@@ -161,6 +161,8 @@ enum HealthDetail: String, CaseIterable, Identifiable {
     case steps = "时段步数"
     case heartRate = "训练心率"
     case energy = "训练活动能量"
+    case sleep = "睡眠回顾"
+    case daylight = "日照回顾"
 
     var id: Self { self }
     var key: String { "healthDetail." + rawValue }
@@ -170,6 +172,8 @@ enum HealthDetail: String, CaseIterable, Identifiable {
         case .steps: HKQuantityType(.stepCount)
         case .heartRate: HKQuantityType(.heartRate)
         case .energy: HKQuantityType(.activeEnergyBurned)
+        case .sleep: HKCategoryType(.sleepAnalysis)
+        case .daylight: HKQuantityType(.timeInDaylight)
         }
     }
 }
@@ -258,6 +262,52 @@ final class HealthWorkouts {
         }
         defaults.set(enabled, forKey: detail.key)
         detailRevision = UUID()
+    }
+
+    func periodFinding(_ period: HealthPeriod) async -> String? {
+        let token = detailRevision
+        guard connected, !enabledDetails.isDisjoint(with: [.sleep, .daylight]) else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture {
+            guard ReviewTestFixture.scenario == "health-insights-court" else { return nil }
+            return enabledDetails.contains(.sleep) ? "本期有记录的主要睡眠比此前多了35分钟。" : "本期有记录的日照比此前多了20分钟。"
+        }
+        #endif
+        var sleep: [Date: TimeInterval] = [:]
+        var daylight: [Date: TimeInterval] = [:]
+        if enabledDetails.contains(.sleep) {
+            let predicate = HKQuery.predicateForSamples(withStart: period.previous.addingTimeInterval(-86400),
+                                                         end: min(.now, period.end.addingTimeInterval(86400)))
+            let query = HKSampleQueryDescriptor(predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis),
+                                                                              predicate: predicate)], sortDescriptors: [])
+            if let samples = try? await query.result(for: store) {
+                guard token == detailRevision, !Task.isCancelled else { return nil }
+                let asleep = samples.compactMap { sample -> DateInterval? in
+                    guard let stage = HKCategoryValueSleepAnalysis(rawValue: sample.value),
+                          HKCategoryValueSleepAnalysis.allAsleepValues.contains(stage),
+                          sample.startDate < sample.endDate else { return nil }
+                    return DateInterval(start: sample.startDate, end: sample.endDate)
+                }
+                sleep = period.nights(asleep)
+            }
+        }
+        guard token == detailRevision, !Task.isCancelled else { return nil }
+        if enabledDetails.contains(.daylight) {
+            let predicate = HKQuery.predicateForSamples(withStart: period.previous, end: period.end)
+            let query = HKStatisticsCollectionQueryDescriptor(
+                predicate: .quantitySample(type: HKQuantityType(.timeInDaylight), predicate: predicate),
+                options: .cumulativeSum, anchorDate: period.start,
+                intervalComponents: DateComponents(calendar: period.calendar, timeZone: period.calendar.timeZone, day: 1)
+            )
+            if let result = try? await query.result(for: store) {
+                for day in result.statistics() {
+                    guard let total = day.sumQuantity()?.doubleValue(for: .second()) else { continue }
+                    daylight[period.calendar.startOfDay(for: day.startDate)] = total
+                }
+            }
+        }
+        guard token == detailRevision, !Task.isCancelled else { return nil }
+        return period.finding(sleep: sleep, daylight: daylight)
     }
 
     func trainingDetails(for id: UUID) async throws -> [String] {

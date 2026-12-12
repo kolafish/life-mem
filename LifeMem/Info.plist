@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>NSHealthShareUsageDescription</key>
-    <string>读取体能训练和距离。可另行开启训练路线、步数、训练心率和活动能量，在本机回看训练与出行活动。</string>
+    <string>读取体能训练和距离。可另行开启训练路线、步数、训练心率、活动能量、睡眠和日照，在本机回顾训练与活动变化。</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
     <string>自动记录开启时，允许 Life Mem 在后台接收停留和离开提醒，以便记录下一段行程。位置仅保存在这台 iPhone 上，不会上传。</string>
     <key>NSLocationWhenInUseUsageDescription</key>
