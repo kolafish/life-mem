@@ -2413,6 +2413,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["analytics-footprint-row"].exists)
         XCTAssertFalse(app.buttons["更多分析"].exists)
         XCTAssertFalse(app.staticTexts["出行趋势"].exists)
+        XCTAssertFalse(app.buttons["analytics-weekly-rhythm"].exists)
 
         app.tabBars.buttons["今天"].tap()
         openSettings(app)
@@ -2529,6 +2530,49 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(finding.waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    func testInsightsWeeklyRhythmAndHourlyDetails() {
+        let app = launch(fixture: "insights-rhythm")
+        app.tabBars.buttons["洞察"].tap()
+        app.buttons["近3月"].tap()
+        let matrix = app.buttons["analytics-weekly-rhythm"]
+        XCTAssertTrue(matrix.waitForExistence(timeout: 12), app.debugDescription)
+        scrollTo(matrix, in: app)
+        XCTAssertTrue(matrix.label.contains("28 天有记录"), matrix.label)
+        app.swipeUp()
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Four weeks of synthetic observations"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        matrix.tap()
+        XCTAssertTrue(app.navigationBars["各时段活动"].waitForExistence(timeout: 5), app.debugDescription)
+        let work = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "工作 ·")).firstMatch
+        scrollTo(work, in: app)
+        XCTAssertTrue(work.isHittable && work.label.contains("09:00"), app.debugDescription)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(matrix.waitForExistence(timeout: 5))
+    }
+
+    func testInsightsSparseRhythmWithLargeType() {
+        let app = launch(fixture: "insights-rhythm-day", largeType: true)
+        app.tabBars.buttons["洞察"].tap()
+        app.buttons["近3月"].tap()
+        let matrix = app.buttons["analytics-weekly-rhythm"]
+        XCTAssertTrue(matrix.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(matrix, in: app)
+        for _ in 0..<4 where matrix.frame.maxY > app.frame.height * 0.85 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
+                .press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50)))
+        }
+        XCTAssertTrue(matrix.isHittable && matrix.label.contains("1 天有记录"), app.debugDescription)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Sparse observations at accessibility size"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        matrix.tap()
+        XCTAssertTrue(app.navigationBars["各时段活动"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+    }
+
     func testInsightsWorkoutVenuesAndDailyTravel() {
         let app = launch(fixture: "health-insights-places")
         openHealth(app)
@@ -2566,7 +2610,8 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["本周"].isSelected)
         XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
         XCTAssertTrue(app.staticTexts["出行与运动"].exists, app.debugDescription)
-        XCTAssertFalse(app.staticTexts["时间与节奏"].exists)
+        XCTAssertFalse(app.staticTexts["生活节奏"].exists)
+        XCTAssertFalse(app.buttons["analytics-weekly-rhythm"].exists)
         XCTAssertFalse(app.staticTexts["运动日对比"].exists)
         XCTAssertFalse(app.buttons["analytics-workout-venue"].exists)
 
