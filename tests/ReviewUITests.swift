@@ -96,6 +96,11 @@ final class ReviewUITests: XCTestCase {
         let venue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "已关联", "测试羽毛球馆")).firstMatch
         XCTAssertTrue(venue.waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["open-journal"].tap()
+        let highlight = app.buttons["journal-highlight"]
+        XCTAssertTrue(highlight.waitForExistence(timeout: 5))
+        XCTAssertTrue(highlight.label.contains("羽毛球"), highlight.label)
+        XCTAssertTrue(highlight.label.contains("35"), highlight.label)
+        highlight.tap()
         let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
         scrollTo(workout, in: app)
         XCTAssertTrue(workout.label.contains("羽毛球"), app.debugDescription)
@@ -108,6 +113,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
         XCTAssertFalse(workout.exists)
+        XCTAssertFalse(app.buttons["journal-highlight"].exists)
     }
 
     func testWorkoutAtOngoingCourtStay() {
@@ -174,6 +180,9 @@ final class ReviewUITests: XCTestCase {
         let journal = app.navigationBars.buttons["open-journal"]
         XCTAssertTrue(journal.waitForExistence(timeout: 5), app.debugDescription)
         journal.tap()
+        let highlight = app.buttons["journal-highlight"]
+        XCTAssertTrue(highlight.waitForExistence(timeout: 5))
+        XCTAssertTrue(highlight.label.contains("户外跑步") && highlight.label.contains("当天"), highlight.label)
         let item = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5) && item.label.contains("户外跑步"), app.debugDescription)
         XCTAssertTrue(item.label.contains("分钟"), item.label)
@@ -1787,6 +1796,9 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         card.tap()
         app.buttons["open-journal"].tap()
+        let highlight = app.buttons["journal-highlight"]
+        XCTAssertTrue(highlight.waitForExistence(timeout: 5))
+        XCTAssertTrue(highlight.label.contains("原声"))
         let memo = app.buttons["journal-stop-voice"].firstMatch
         scrollTo(memo, in: app)
         XCTAssertTrue(memo.isHittable, app.debugDescription)
