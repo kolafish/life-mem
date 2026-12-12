@@ -593,7 +593,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "long-walk" || scenario == "walk-map" {
+        if ["long-walk", "walk-map", "health-hike"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true

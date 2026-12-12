@@ -10,6 +10,7 @@ struct DayTimelineList<EntryRow: View>: View {
     var includeWorkouts = true
     var showsGaps = true
     var walks: [ReviewWalk] = []
+    var focusedWalkID: RouteReviewEntry.ID?
     var showWalk: ((RouteReviewEntry.ID?) -> Void)?
     var focusedEntry: RouteReviewEntry.ID?
     var focusRequest: UUID?
@@ -44,7 +45,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
     @ViewBuilder
     var body: some View {
-        let placements = includeWorkouts ? DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar, todayStays: workoutStays) { resolver.label(near: $0, names: names) } : nil
+        let placements = includeWorkouts ? DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar, todayStays: workoutStays, walks: walks) { resolver.label(near: $0, names: names) } : nil
         let buckets = showsGaps ? day?.gapRows ?? [:] : [:]
         let entries = day?.entries ?? []
         let gaps = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.id, buckets[$0.offset] ?? []) })
@@ -180,8 +181,10 @@ struct DayTimelineList<EntryRow: View>: View {
                          gaps: [RouteReviewEntry.ID: [TimelineGap]]) -> some View {
         let expanded = expandedWalks.contains(walk.id)
         let place = walk.locationLabel(names: names, resolver: resolver)
-        let title = "长距离步行"
-        let detail = [routeDistance(walk.meters), routeDuration(walk.interval.duration),
+        let training = placements?.onWalk[walk.id]
+        let title = training?.workout.title ?? "长距离步行"
+        let distance = (training?.workout.meters).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let detail = [routeDistance(distance ?? walk.meters), routeDuration(walk.interval.duration),
                       walk.breaks.isEmpty ? nil : "途中停留 \(walk.breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
             ForEach(gaps[walk.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
@@ -189,7 +192,10 @@ struct DayTimelineList<EntryRow: View>: View {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                     if expanded { expandedWalks.remove(walk.id) }
                     else { expandedWalks.insert(walk.id) }
-                    showWalk?(expanded ? nil : walk.id)
+                    if !expanded { showWalk?(walk.id) }
+                    else if focusedWalkID == walk.id || walk.entries.contains(where: { $0.id == focusedEntry }) {
+                        showWalk?(nil)
+                    }
                 }
             } label: {
                 HStack(spacing: 12) {
@@ -197,6 +203,10 @@ struct DayTimelineList<EntryRow: View>: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(place.map { "\($0) · \(title)" } ?? title).font(.body.weight(.semibold))
                         Text(detail).font(.subheadline.monospacedDigit())
+                        if training != nil {
+                            Text(distance == nil ? "手机里程 · 已关联健康训练" : "训练里程 · 来自 Apple 健康")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if walk.returnsNearStart { Text("回到起点附近").font(.caption).foregroundStyle(.secondary) }
                         if !expanded, let media = mediaSummary(walk) {
                             Text(media).font(.caption).foregroundStyle(DesignSystem.Colors.brand)
@@ -219,7 +229,10 @@ struct DayTimelineList<EntryRow: View>: View {
             .accessibilityIdentifier("review-walk")
             .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded {
-                if focusedEntry != nil {
+                if let training {
+                    WorkoutTimelineCard(item: training, routeDay: day)
+                }
+                if focusedWalkID != walk.id {
                     Button { showWalk?(walk.id) } label: {
                         Label("显示整段步行", systemImage: "map").frame(minHeight: 44)
                     }

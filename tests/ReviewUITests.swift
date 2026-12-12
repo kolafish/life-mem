@@ -583,6 +583,38 @@ final class ReviewUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testWalkWorkoutSpansTwoLegsAndCanBeDetached() {
+        let app = launch(fixture: "health-hike")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["徒步"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let walk = app.buttons["review-walk"]
+        XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
+        XCTAssertTrue(walk.label.contains("徒步") && walk.label.contains("4.60 公里"), walk.label)
+        XCTAssertFalse(walk.label.contains("4.45 公里"))
+        XCTAssertEqual(app.buttons.matching(identifier: "workout-card").count, 0)
+        walk.tap()
+        let details = app.buttons["workout-card"].firstMatch
+        XCTAssertTrue(revealTimelineControl(details, in: app), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "workout-card").count, 1)
+        details.tap()
+        let match = app.staticTexts["walk-workout-link"]
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        XCTAssertTrue(match.label.contains("2 段步行"))
+        let change = app.buttons["更改关联"].firstMatch
+        XCTAssertTrue(revealTimelineControl(change, in: app))
+        change.tap()
+        app.buttons["解除关联"].tap()
+        XCTAssertTrue(revealTimelineControl(walk, in: app))
+        XCTAssertTrue(walk.label.contains("长距离步行") && walk.label.contains("4.45 公里"), walk.label)
+    }
+
     func testWalkMapShowsRealBreakAndLinkedPhoto() {
         let app = launch(fixture: "walk-map")
         app.tabBars.buttons["回顾"].tap()
@@ -597,6 +629,11 @@ final class ReviewUITests: XCTestCase {
         let pin = app.buttons["walk-photo"].firstMatch
         XCTAssertTrue(pin.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["stay-marker"].firstMatch.label.contains("合成观景台"))
+        app.buttons["显示全天"].tap()
+        let refocus = app.buttons["显示整段步行"]
+        XCTAssertTrue(revealTimelineControl(refocus, in: app))
+        refocus.tap()
+        XCTAssertTrue(pin.waitForExistence(timeout: 8))
         app.buttons["展开地图"].tap()
         XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 8))
         XCTAssertTrue(pin.waitForExistence(timeout: 8))

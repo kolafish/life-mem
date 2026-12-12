@@ -151,7 +151,7 @@ struct RouteDayReviewView: View {
 
                             DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
                                             includeWorkouts: currentReview != nil, walks: walks,
-                                            showWalk: { selection.focus(nil, walkID: $0) },
+                                            focusedWalkID: focusedWalk?.id, showWalk: { selection.focus(nil, walkID: $0) },
                                             focusedEntry: selection.id, focusRequest: selection.request) { entry in
                                 TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id,
                                                    walk: walks.first { $0.entries.contains { $0.id == entry.id } }) {
