@@ -1792,6 +1792,28 @@ struct RouteChecks {
             precondition(trips.latestMovement == nil && !route.isFinished)
             precondition(route.points.contains { $0.timestamp == departure.timestamp && $0.startsRecordingRun == true })
         }
+
+        // Without motion permission, two isolated spikes must not look like consecutive driving fixes.
+        let cycling = AutomaticTrips(context: ModelContext(store))
+        cycling.sessionStart = start
+        var filter = AutomaticUpdateFilter()
+        for t in 0...110 {
+            let speed = (t == 84 || t == 86) ? 7.65 : 7.4
+            let point = fix(t, speed: speed, meters: Double(t) * 7.52)
+            let forward = filter.shouldForward(point, stationary: false, receivedAt: point.timestamp)
+            if (84...86).contains(t) { precondition(forward) }
+            guard forward else { continue }
+            try cycling.receive(point, stationary: false, receivedAt: point.timestamp)
+            filter.movement = cycling.latestMovement
+        }
+        precondition(cycling.latestMovement?.mode == .cycling)
+        precondition(cycling.route?.points.contains { $0.mode == .automotive } == false)
+
+        var ride = SteadyTravel()
+        for t in 0..<30 { _ = observe(&ride, fix(t, speed: 5), mode: .cycling) }
+        precondition(observe(&ride, fix(30, speed: 5), mode: .cycling) == 15)
+        precondition(observe(&ride, fix(31, speed: 5, speedAccuracy: 1.6), mode: .cycling) == nil)
+        precondition(observe(&ride, fix(32, speed: 5), mode: .cycling) == nil)
     }
 
     @MainActor

@@ -199,7 +199,8 @@ struct SteadyTravel {
               (0...15).contains(fix.horizontalAccuracy),
               (0..<360).contains(fix.course), (0...20).contains(fix.courseAccuracy),
               (minimum...LocationSampling(mode: mode).maximumTravelSpeed).contains(fix.speed),
-              (0...min(2, fix.speed * 0.5)).contains(fix.speedAccuracy) else {
+              (0...min(2, fix.speed * 0.5)).contains(fix.speedAccuracy),
+              SpeedModeEstimate.observation(for: fix, currentMode: mode)?.mode == mode else {
             self = Self()
             return nil
         }
@@ -244,30 +245,25 @@ struct SpeedModeEstimate {
     private var firstObservation = Date.distantPast
     private var lastObservation = Date.distantPast
 
-    mutating func observe(_ location: CLLocation, currentMode: TravelMode) -> TravelMode? {
+    // The filter must forward changes and interruptions in a sequence of speed observations.
+    fileprivate static func observation(for location: CLLocation, currentMode: TravelMode)
+        -> (mode: TravelMode, minimumDuration: TimeInterval)? {
         guard location.speed.isFinite, location.speed >= 0,
               (0...3).contains(location.speedAccuracy),
-              (0...35).contains(location.horizontalAccuracy) else {
-            candidate = nil
-            return nil
-        }
+              (0...35).contains(location.horizontalAccuracy) else { return nil }
 
-        let next: TravelMode
-        let minimumDuration: TimeInterval
         switch location.speed {
-        case 7.5...:
-            next = .automotive
-            minimumDuration = 0
-        case 0.7...2.8 where currentMode != .automotive:
-            next = .walking
-            minimumDuration = 0
+        case 7.5...: return (.automotive, 0)
+        case 0.7...2.8 where currentMode != .automotive: return (.walking, 0)
         case 2.8..<7.5 where currentMode != .automotive && location.speedAccuracy <= 1.5:
-            next = .cycling
-            minimumDuration = Self.minimumCyclingDuration
-        case 0..<0.7 where location.speedAccuracy <= 1:
-            next = .stationary
-            minimumDuration = 12
-        default:
+            return (.cycling, minimumCyclingDuration)
+        case 0..<0.7 where location.speedAccuracy <= 1: return (.stationary, 12)
+        default: return nil
+        }
+    }
+
+    mutating func observe(_ location: CLLocation, currentMode: TravelMode) -> TravelMode? {
+        guard let (next, minimumDuration) = Self.observation(for: location, currentMode: currentMode) else {
             candidate = nil
             return nil
         }
