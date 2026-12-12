@@ -368,6 +368,15 @@ final class PlaceResolver {
         return index.map { entries[$0].suggestion }
     }
 
+    func walkStopLabel(_ stay: StayEvent, names: RoutePlaceNames) -> String {
+        if let manual = stay.visitName ?? names.name(for: stay.coordinate) { return manual }
+        guard let label = cached(near: stay.coordinate)?.displayName,
+              !label.hasSuffix("（城市范围）"),
+              !["区附近", "县附近", "市附近", "镇附近", "乡附近"].contains(where: { label.hasSuffix($0) }) ||
+              label.hasSuffix("景区附近") || label.hasSuffix("保护区附近") else { return "途中停留" }
+        return label
+    }
+
     func label(near coordinate: CLLocationCoordinate2D, names: RoutePlaceNames) -> String? {
         names.name(for: coordinate) ?? cached(near: coordinate)?.displayName
     }
@@ -673,5 +682,32 @@ final class PlaceResolver {
                 areasOfInterest: place.areasOfInterest ?? []
             )
         }
+    }
+}
+
+extension ReviewWalk {
+    // The archive may already have local names near observations that are no longer stops.
+    // Consult only the cache. Do not issue a geocoding request along the route.
+    @MainActor
+    func locationLabel(names: RoutePlaceNames, resolver: PlaceResolver) -> String? {
+        if let explicit = breaks.compactMap(\.visitName).first { return explicit }
+        if let endpoint = entries.first?.endpoints?.startName ?? entries.last?.endpoints?.endName { return endpoint }
+        let ends = [entries.first?.endpoints?.start, entries.last?.endpoints?.end].compactMap { $0 }
+        let sites = breaks.map(\.coordinate) + ends
+        if let saved = sites.compactMap({ names.name(for: $0) }).first { return saved }
+        let track = entries.flatMap(\.moves).flatMap(\.coordinates)
+        let step = max(1, (track.count + 63) / 64)
+        let along = stride(from: 0, to: track.count, by: step).map { track[$0] }
+        if let saved = along.lazy.compactMap({ names.name(for: $0) }).first { return saved }
+        let labels = (sites + along).compactMap { resolver.cached(near: $0)?.displayName }
+        return Self.routeLabel(labels)
+    }
+
+    static func routeLabel(_ labels: [String]) -> String? {
+        let features = ["公园", "步道", "绿道", "景区", "风景区", "自然保护区", "森林", "登山口"]
+        let local = labels.filter { !$0.hasSuffix("（城市范围）") }
+        return local.first { label in
+            features.contains { label.hasSuffix($0 + "附近") || label.hasSuffix($0) }
+        } ?? local.first
     }
 }

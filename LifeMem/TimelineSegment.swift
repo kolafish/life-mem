@@ -858,7 +858,7 @@ struct ReviewWalk: Identifiable {
     let interval: DateInterval
     var id: RouteReviewEntry.ID { entries[0].id }
     var breaks: [StayEvent] { entries.compactMap(\.stay) }
-    var isLoop: Bool {
+    var returnsNearStart: Bool {
         guard let start = entries.first?.endpoints?.start, let end = entries.last?.endpoints?.end else { return false }
         return start.location.distance(from: end.location) <= 150
     }

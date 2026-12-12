@@ -1,4 +1,5 @@
 import MapKit
+import Photos
 import SwiftUI
 
 struct RouteMapContainer: View {
@@ -7,12 +8,18 @@ struct RouteMapContainer: View {
     let focusRequest: UUID
     enum Overview { case automatic, dayDetail, compact }
     var overview = Overview.automatic
+    var walk: ReviewWalk?
+    var walkDay: RouteReviewDay?
     var liveTrack: [RouteReviewEntry]? = nil
     var photo: CLLocationCoordinate2D? = nil
     var showsUserLocation = false
     var preview = false
     let selectEntry: (RouteReviewEntry.ID) -> Void
 
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+    @Environment(\.dayPhotoActions) private var photoActions
+    @Environment(\.calendar) private var calendar
     @Environment(\.currentRouteReview) private var review
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(RoutePlaceNames.self) private var placeNames
@@ -33,12 +40,15 @@ struct RouteMapContainer: View {
 
     var body: some View {
         let stops = visibleStayMarkers
+        let pins = walkPhotos()
         let padded = overview == .compact || (overview == .dayDetail && typeSize.isAccessibilitySize)
         return MapReader { proxy in
             Map(position: $position, interactionModes: [.pan, .zoom]) {
                 if showsUserLocation { UserAnnotation() }
                 ForEach(stops) { group in
-                    let name = group.stays.first?.visitName ?? placeResolver.label(near: group.coordinate, names: placeNames)
+                    let name = walk == nil
+                        ? group.stays[0].visitName ?? placeResolver.label(near: group.coordinate, names: placeNames)
+                        : placeResolver.walkStopLabel(group.stays[0], names: placeNames)
                     let focused = selected == nil || group.stays.contains { $0.id == selected?.stay?.id }
                     Annotation(name ?? "停留", coordinate: RouteMapProjection.standard.coordinate(for: group.coordinate)) {
                         stayMarker(group, name: name)
@@ -67,7 +77,24 @@ struct RouteMapContainer: View {
                         tripMarkers(entry)
                     }
                 }
-                if selected == nil, stops.isEmpty,
+                if let walk, let walkDay {
+                    walkMarkers(walk)
+                    ForEach(pins) { pin in
+                        Annotation("沿途照片", coordinate: RouteMapProjection.standard.coordinate(for: pin.site)) {
+                            Button {
+                                photoActions.view(walkDay, pin.entry, pin.key, pin.photo)
+                            } label: {
+                                Image(systemName: "camera.fill").foregroundStyle(.white)
+                                    .frame(width: 30, height: 30).background(.purple, in: .circle)
+                                    .frame(width: 44, height: 44).contentShape(.circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("查看沿途照片")
+                            .accessibilityIdentifier("walk-photo")
+                        }
+                        .annotationTitles(.hidden)
+                    }
+                } else if selected == nil, stops.isEmpty,
                    let first = entries.first(where: { $0.kind == .trip }),
                    let last = entries.last(where: { $0.kind == .trip }) {
                     tripEndpoints(from: first, to: last)
@@ -113,7 +140,7 @@ struct RouteMapContainer: View {
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                 if overview == .compact, let stop = compactStop(at: tap.location, proxy: proxy) {
                     selectCompactStop(stop)
-                } else if let id = trip(at: tap.location, proxy: proxy) { selectEntry(id) }
+                } else if let id = trip(at: tap.location, proxy: proxy, pins: pins) { selectEntry(id) }
             })
         }
         .confirmationDialog("选择停留", isPresented: Binding(
@@ -140,10 +167,14 @@ struct RouteMapContainer: View {
         else { compactVisits = group }
     }
 
-    private func trip(at tap: CGPoint, proxy: MapProxy) -> RouteReviewEntry.ID? {
+    private func trip(at tap: CGPoint, proxy: MapProxy, pins: [WalkPhoto]) -> RouteReviewEntry.ID? {
         func screenPoint(_ coordinate: CLLocationCoordinate2D) -> CGPoint? {
             proxy.convert(RouteMapProjection.standard.coordinate(for: coordinate), to: .local)
         }
+        if pins.contains(where: { pin in
+            guard let point = screenPoint(pin.site) else { return false }
+            return hypot(point.x - tap.x, point.y - tap.y) <= 22
+        }) { return nil }
         // Give the visible stay buttons priority where a trip meets a stop.
         if visibleStayMarkers.contains(where: { marker in
             guard let point = screenPoint(marker.coordinate) else { return false }
@@ -260,12 +291,12 @@ struct RouteMapContainer: View {
 
     private func overviewCamera(padded: Bool) -> MapCameraPosition {
         if entries.isEmpty && showsUserLocation { return .userLocation(fallback: .automatic) }
-        guard padded else { return .automatic }
+        guard padded || walk != nil else { return .automatic }
         // Large labels in day detail need more room at the edge than compact markers.
         let coordinates = entries.flatMap { entry in
             entry.visitCoordinate.map { [$0] } ?? entry.segments.flatMap(\.coordinates)
         }
-        return camera(fitting: coordinates, padding: overview == .compact ? 1.55 : 2.4)
+        return camera(fitting: coordinates, padding: overview == .compact || !padded ? 1.55 : 2.4)
     }
 
     private func stayCamera(at coordinate: CLLocationCoordinate2D) -> MapCameraPosition {
@@ -286,6 +317,58 @@ struct RouteMapContainer: View {
             span: MKCoordinateSpan(latitudeDelta: min(180, max(0.004, bounds.region.span.latitudeDelta * padding)),
                                    longitudeDelta: min(360, max(0.004, bounds.region.span.longitudeDelta * padding)))
         ))
+    }
+
+    @MapContentBuilder
+    private func walkMarkers(_ walk: ReviewWalk) -> some MapContent {
+        if let first = walk.entries.first?.moves.first?.activity.firstCoordinate,
+           let last = walk.entries.last?.moves.last?.activity.lastCoordinate {
+            let start = RouteMapProjection.standard.coordinate(for: first)
+            if walk.returnsNearStart {
+                Marker("起终点", systemImage: "flag.checkered", coordinate: start).tint(RouteStyle.accent)
+            } else {
+                Marker("步行起点", systemImage: "flag", coordinate: start).tint(RouteStyle.accent)
+                Marker("步行终点", systemImage: "flag.checkered", coordinate: RouteMapProjection.standard.coordinate(for: last))
+                    .tint(RouteStyle.accent)
+            }
+        }
+    }
+
+    private struct WalkPhoto: Identifiable {
+        let site: CLLocationCoordinate2D
+        let entry: RouteReviewEntry
+        let key: RouteMemoryKey
+        let photo: GalleryPhoto
+        var id: String { photo.id }
+    }
+
+    private func walkPhotos() -> [WalkPhoto] {
+        guard let walk, let walkDay else { return [] }
+        var pins: [String: WalkPhoto] = [:]
+        var candidates: [ReviewPhotoCandidate] = []
+        for entry in walk.entries where entry.kind == .trip {
+            for key in entry.memoryKeys {
+                let photos = GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key,
+                                                  libraryContext: library, on: walkDay, calendar: calendar)
+                for photo in photos {
+                    guard pins[photo.id] == nil, let site = photo.coordinate, CLLocationCoordinate2DIsValid(site),
+                          let taken = photo.taken, entry.segments.contains(where: {
+                              guard $0.mode == .walking, let fix = $0.coordinate(at: taken) else { return false }
+                              return fix.location.distance(from: site.location) <= SegmentBuilder.stayRadius
+                          }), !walk.breaks.contains(where: { $0.coordinate.location.distance(from: site.location) < 60 }) else { continue }
+                    pins[photo.id] = WalkPhoto(site: site, entry: entry, key: key, photo: photo)
+                    candidates.append(.init(id: photo.id, event: entry.journalKey, taken: taken,
+                                            burst: photo.asset?.burstIdentifier, manual: photo.saved != nil,
+                                            voiced: photo.saved?.voiceDuration != nil, favorite: photo.asset?.isFavorite == true))
+                }
+            }
+        }
+        var result: [WalkPhoto] = []
+        for id in ReviewPhotoCandidate.select(candidates) {
+            guard let pin = pins[id], !result.contains(where: { $0.site.location.distance(from: pin.site.location) < 100 }) else { continue }
+            result.append(pin)
+        }
+        return result
     }
 
     @MapContentBuilder
