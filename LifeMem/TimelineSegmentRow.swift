@@ -79,20 +79,11 @@ struct TimelineSegmentRow: View {
     }
 
     private var stepWindow: DateInterval? {
-        let start = entry.startedAt
-        let end = entry.endedAt
-        guard start < end, end <= Date.now else { return nil }
-        if let stay = entry.stay {
-            guard stay.isCandidate != true, end.timeIntervalSince(start) >= 900 else { return nil }
-        } else {
-            let moves = entry.moves
-            guard !moves.isEmpty, moves.allSatisfy({ $0.mode == .walking }),
-                  moves.reduce(0, { $0 + $1.duration }) >= end.timeIntervalSince(start) - 1 else { return nil }
-        }
+        guard let window = entry.continuousStepWindow, window.end <= Date.now else { return nil }
         guard !day.entries.contains(where: { other in
-            other.id != entry.id && other.startedAt < end && start < other.endedAt
+            other.id != entry.id && other.startedAt < window.end && window.start < other.endedAt
         }) else { return nil }
-        return DateInterval(start: start, end: end)
+        return window
     }
 
     private func stopCard(category: PlaceCategory?, moves: [MoveEvent], color: Color) -> some View {

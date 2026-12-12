@@ -3134,6 +3134,12 @@ struct RouteChecks {
             DateInterval(start: awayStart, end: awayStart.addingTimeInterval(1_200)),
             DateInterval(start: awayStart.addingTimeInterval(3_600), end: awayStart.addingTimeInterval(4_800))
         ]
+        var splitEntry = RouteReviewEntry(journalKey: "split", kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: splitStay)
+        precondition(splitEntry.continuousStepWindow == nil)
+        splitEntry.stay?.observedSpans = nil
+        precondition(splitEntry.continuousStepWindow?.duration == 4_800)
+        splitEntry.stay?.isCandidate = true
+        precondition(splitEntry.continuousStepWindow == nil)
         var candidateStay = StayEvent(
             id: after.stays[0].id,
             visitID: after.stays[0].visitID,

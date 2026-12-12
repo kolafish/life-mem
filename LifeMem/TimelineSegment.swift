@@ -141,6 +141,29 @@ struct RouteReviewEntry: Identifiable, Sendable {
         if let stay { return [.stay(stay)] }
         return moves.map(TimelineSegment.move)
     }
+    var continuousStepWindow: DateInterval? {
+        guard startedAt < endedAt else { return nil }
+        var spans: [DateInterval]
+        if let stay {
+            guard stay.isCandidate != true, endedAt.timeIntervalSince(startedAt) >= 900 else { return nil }
+            spans = stay.sensorCoverage
+            if stay.explicitlyConfirmedTime == true, let confirmed = stay.confirmedInterval {
+                spans.append(confirmed)
+            }
+        } else {
+            let walking = moves
+            guard !walking.isEmpty, walking.allSatisfy({ $0.mode == .walking && $0.startedAt < $0.endedAt }) else { return nil }
+            spans = walking.map { DateInterval(start: $0.startedAt, end: $0.endedAt) }
+        }
+        var cursor = startedAt
+        for span in spans.sorted(by: { $0.start < $1.start }) {
+            guard span.start <= cursor else { return nil }
+            cursor = max(cursor, span.end)
+            if cursor >= endedAt { return DateInterval(start: startedAt, end: endedAt) }
+        }
+        return nil
+    }
+
     var moves: [MoveEvent] {
         guard stay == nil else { return [] }
         return segments.filter { $0.distanceMeters > 0 }.map(MoveEvent.init)
