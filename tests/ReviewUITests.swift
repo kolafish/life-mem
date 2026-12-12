@@ -2448,6 +2448,33 @@ final class ReviewUITests: XCTestCase {
         let coverage = app.descendants(matching: .any)["settings-coverage"].firstMatch
         XCTAssertTrue(coverage.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(coverage.isHittable)
+        app.buttons["近 30 天"].tap()
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
+        app.buttons["全部"].tap()
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
+    }
+
+    func testInsightsWorkPlacePrompt() {
+        let app = launch(fixture: "insights-no-work")
+        app.tabBars.buttons["洞察"].tap()
+
+        let workPrompt = app.descendants(matching: .any)["insights-work-prompt"].firstMatch
+        XCTAssertTrue(workPrompt.waitForExistence(timeout: 8), app.debugDescription)
+        let labelButton = app.buttons["insights-work-prompt-label"]
+        let dismissButton = app.buttons["insights-work-prompt-dismiss"]
+        XCTAssertTrue(labelButton.isHittable, app.debugDescription)
+        XCTAssertTrue(dismissButton.isHittable, app.debugDescription)
+
+        labelButton.tap()
+        let namingSheet = app.navigationBars["标注工作地点"]
+        XCTAssertTrue(namingSheet.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["取消"].tap()
+        let sheetDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: namingSheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [sheetDismissed], timeout: 5), .completed, app.debugDescription)
+
+        dismissButton.tap()
+        let promptDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: workPrompt)
+        XCTAssertEqual(XCTWaiter.wait(for: [promptDismissed], timeout: 5), .completed, app.debugDescription)
     }
 
     func testOptionalHealthFindings() {
@@ -2481,6 +2508,9 @@ final class ReviewUITests: XCTestCase {
         let threeMonths = app.buttons["近3月"]
         XCTAssertTrue(threeMonths.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["本周"].isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
+        XCTAssertTrue(app.staticTexts["出行与运动"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["时间与节奏"].exists)
 
         let workouts = app.descendants(matching: .any)["analytics-workouts"].firstMatch
         scrollTo(workouts, in: app)

@@ -169,6 +169,7 @@ private struct RootView: View {
         let monitoringSince: Date?
         let latestFinished: Bool?
         let visitVersions: [RouteReviewCache.VisitVersion]
+        let summaryAttempt: Int
     }
 
     @Environment(\.calendar) private var calendar
@@ -195,6 +196,8 @@ private struct RootView: View {
     @State private var reviewCache = RouteReviewCache()
     @State private var summary: RouteSummary?
     @State private var summaryRevision: RouteReviewRevision?
+    @State private var summaryFailed = false
+    @State private var summaryAttempt = 0
     let index: RouteSummaryIndex
 
     var body: some View {
@@ -205,7 +208,8 @@ private struct RootView: View {
             placesRevision: placeNames.snapshot.revision,
             activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
             monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished,
-            visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init)
+            visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init),
+            summaryAttempt: summaryAttempt
         ) : nil
         let archiveRequest = request.map { ArchiveRequest(routes: $0.revision, visits: $0.visitVersions) }
         let retry: () -> Void = {
@@ -223,6 +227,7 @@ private struct RootView: View {
 
         let prefetchRoutes = recentFinishedRoutesForPrefetch
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
+        let manualRetry: () -> Void = { summaryAttempt += 1 }
         TabView(selection: $selection) {
             NavigationStack {
                 RecordView(date: midnight, recorder: recorder, day: currentDay,
@@ -257,7 +262,7 @@ private struct RootView: View {
         }
         .environment(\.archiveRequest, archiveRequest)
         .environment(\.archiveSummary, displayedSummary)
-        .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? retry : nil)
+        .environment(\.retryFailedArchive, automatic ? (archiveLoader.failed ? retry : nil) : (summaryFailed ? manualRetry : nil))
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
         .environment(\.todayPlaceStays, currentStays.filter { !$0.isSystemOnly })
@@ -302,17 +307,22 @@ private struct RootView: View {
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayStays = []
                 if request.tab != .record { review = reviewCache.review(routes: routes, calendar: calendar) }
-                if summary == nil || summaryRevision != request.revision {
-                    summary = nil
+                if summary == nil || summaryFailed || summaryRevision != request.revision {
                     let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index)
                     guard !Task.isCancelled else { return }
-                    if let value { summary = value }
-                    else if request.tab != .record, let review {
+                    if let value {
+                        summary = value
+                        summaryFailed = false
+                        summaryRevision = request.revision
+                    } else if request.tab != .record, let review {
                         let fallback = await Task.detached(priority: .utility) { RouteSummary(review: review) }.value
                         guard !Task.isCancelled else { return }
                         summary = fallback
-                    } else { return }
-                    summaryRevision = request.revision
+                        summaryFailed = false
+                        summaryRevision = request.revision
+                    } else {
+                        summaryFailed = true
+                    }
                 }
             } else {
                 guard request.tab == .record,
@@ -883,7 +893,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "journal-home-alias", "long-share-day", "day", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "journal-home-alias", "long-share-day", "day", "insights-no-work", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -945,8 +955,10 @@ enum ReviewTestFixture {
             names.reload()
         } else {
             try names.save("测试之家", category: .home, for: origin)
-            try names.save("测试办公室", category: .work,
-                           for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
+            if scenario != "insights-no-work" {
+                try names.save("测试办公室", category: .work,
+                               for: .init(latitude: origin.latitude, longitude: origin.longitude + officeOffset))
+            }
         }
         try context.save()
         if scenario == "journal-home-alias" {

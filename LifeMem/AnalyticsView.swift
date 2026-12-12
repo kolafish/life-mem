@@ -386,46 +386,65 @@ struct AnalyticsView: View {
 
     private func workPlacePromptBanner(_ candidate: RoutePlace) -> some View {
         let placeName = resolvedPlaceName(for: candidate)
-        return HStack(spacing: 10) {
-            Image(systemName: PlaceCategory.work.symbol)
-                .font(.subheadline)
-                .foregroundStyle(DesignSystem.Colors.work)
-                .accessibilityHidden(true)
-            Text("常在「\(placeName)」停留，设为工作地点？")
-                .font(.caption)
-                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button("标注") {
-                namingTarget = PlaceNamingTarget(
-                    title: "标注工作地点",
-                    coordinate: candidate.coordinate,
-                    suggestedCategory: .work
-                )
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(DesignSystem.Colors.brand)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(DesignSystem.Colors.brandSoft, in: Capsule())
-            .buttonStyle(.plain)
+        let labelButton = Button("标注") {
+            namingTarget = PlaceNamingTarget(
+                title: "标注工作地点",
+                coordinate: candidate.coordinate,
+                suggestedCategory: .work
+            )
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(DesignSystem.Colors.brand)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(DesignSystem.Colors.brandSoft, in: Capsule())
+        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("insights-work-prompt-label")
 
-            Button {
-                dismissedWorkPrompt = true
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+        let dismissButton = Button {
+            dismissedWorkPrompt = true
+        } label: {
+            Image(systemName: "xmark")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("暂时关闭工作地点提示")
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("insights-work-prompt-dismiss")
+
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+
+        return layout {
+            HStack(spacing: 8) {
+                Image(systemName: PlaceCategory.work.symbol)
+                    .font(.subheadline)
+                    .foregroundStyle(DesignSystem.Colors.work)
+                    .accessibilityHidden(true)
+                Text("常在「\(placeName)」停留，设为工作地点？")
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .accessibilityLabel("暂时关闭工作地点提示")
-            .buttonStyle(.plain)
+            if !textSize.isAccessibilitySize {
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 4) {
+                labelButton
+                dismissButton
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DesignSystem.Colors.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("insights-work-prompt")
         .modifier(ItineraryPlaceNames(additional: candidate.visitName == nil ? [StoredCoordinate(candidate.coordinate)] : []))
     }
@@ -1297,6 +1316,7 @@ struct AnalyticsView: View {
         }
         .monospacedDigit()
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Advanced Analysis

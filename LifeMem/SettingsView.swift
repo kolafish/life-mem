@@ -163,6 +163,17 @@ struct SettingsView: View {
     }
 }
 
+private actor CoverageCalculator {
+    func analytics(
+        summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar, now: Date, places: RoutePlaceSnapshot
+    ) -> RouteAnalytics? {
+        guard !Task.isCancelled else { return nil }
+        let result = RouteAnalytics(summary: summary, range: range, calendar: calendar, now: now, category: places.category(for:))
+        guard !Task.isCancelled else { return nil }
+        return result
+    }
+}
+
 private struct RecordCoverageView: View {
     private enum Window: String, CaseIterable, Identifiable {
         case sevenDays = "近 7 天"
@@ -178,9 +189,15 @@ private struct RecordCoverageView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(RoutePlaceNames.self) private var names
 
+    @State private var now = Date.now
     @State private var window = Window.sevenDays
-    @State private var analytics: RouteAnalytics?
-    @State private var computedKey: RequestKey?
+    @State private var calculator = CoverageCalculator()
+    @State private var computed: ComputedCoverage?
+
+    private struct ComputedCoverage {
+        let window: Window
+        let analytics: RouteAnalytics
+    }
 
     private struct RequestKey: Equatable {
         let summaryID: UUID
@@ -192,7 +209,7 @@ private struct RecordCoverageView: View {
     var body: some View {
         Group {
             if let archiveSummary {
-                let today = calendar.startOfDay(for: .now)
+                let today = calendar.startOfDay(for: now)
                 let places = names.snapshot
                 let key = RequestKey(summaryID: archiveSummary.id, placesRevision: places.revision, window: window, day: today)
                 List {
@@ -207,7 +224,8 @@ private struct RecordCoverageView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
 
-                    if let analytics, computedKey == key {
+                    if let computed, computed.window == window {
+                        let analytics = computed.analytics
                         if analytics.sensorDuration > 0 || analytics.trackedDuration > 0, analytics.elapsedDuration > 0 {
                             let share = RouteAnalytics.coverageLabel(tracked: analytics.sensorDuration, elapsed: analytics.elapsedDuration)
                             Section {
@@ -253,15 +271,14 @@ private struct RecordCoverageView: View {
                 .background(RouteStyle.page)
                 .task(id: scenePhase == .active ? key : nil) {
                     guard scenePhase == .active else { return }
-                    let now = Date.now
-                    let range = dateRange(for: window, summary: archiveSummary, today: today)
+                    let current = Date.now
+                    let currentDay = calendar.startOfDay(for: current)
+                    let range = dateRange(for: window, summary: archiveSummary, today: currentDay)
                     let cal = calendar
-                    let computed = await Task.detached(priority: .utility) {
-                        RouteAnalytics(summary: archiveSummary, range: range, calendar: cal, now: now, category: places.category(for:))
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    analytics = computed
-                    computedKey = key
+                    guard let result = await calculator.analytics(
+                        summary: archiveSummary, range: range, calendar: cal, now: current, places: places
+                    ), !Task.isCancelled else { return }
+                    computed = ComputedCoverage(window: window, analytics: result)
                 }
             } else if let retryFailedArchive {
                 ContentUnavailableView {
@@ -277,8 +294,33 @@ private struct RecordCoverageView: View {
                     .background(RouteStyle.page)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if archiveSummary != nil, let retryFailedArchive {
+                ArchiveRetryBanner(retry: retryFailedArchive)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            now = .now
+        }
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
+            await updateDayClock()
+        }
         .navigationTitle("记录覆盖")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func updateDayClock() async {
+        let current = Date.now
+        if !calendar.isDate(now, inSameDayAs: current) { now = current }
+        while !Task.isCancelled {
+            let time = Date.now
+            guard let nextMidnight = calendar.dateInterval(of: .day, for: time)?.end else { return }
+            do { try await Task.sleep(for: .seconds(max(1, nextMidnight.timeIntervalSince(time)))) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            now = .now
+        }
     }
 
     private func dateRange(for window: Window, summary: RouteSummary, today: Date) -> ClosedRange<Date> {
