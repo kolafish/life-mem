@@ -1720,6 +1720,103 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkSteadyTravel(at date: Date) throws {
+        let start = Calendar.current.startOfDay(for: date).addingTimeInterval(3600)
+        func fix(_ second: Int, speed: Double = 1.5, course: Double = 90, accuracy: Double = 5,
+                 courseAccuracy: Double = 5, speedAccuracy: Double = 0.3, meters: Double? = nil) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 0, longitude: (meters ?? Double(second) * speed) / 111_319.49),
+                       altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 5,
+                       course: course, courseAccuracy: courseAccuracy, speed: speed, speedAccuracy: speedAccuracy,
+                       timestamp: start.addingTimeInterval(Double(second)))
+        }
+        func observe(_ travel: inout SteadyTravel, _ point: CLLocation, mode: TravelMode? = .walking,
+                     age: Double = 0) -> Double? {
+            travel.observe(point, mode: mode, receivedAt: point.timestamp.addingTimeInterval(age))
+        }
+        var walking = SteadyTravel()
+        for t in 0..<30 { precondition(observe(&walking, fix(t)) == nil) }
+        precondition(observe(&walking, fix(30)) == 8)
+        for change in [fix(31, speed: 0.4), fix(31, speed: 2.1), fix(31, course: 110), fix(31, accuracy: 25),
+                       fix(31, courseAccuracy: -1), fix(31, speedAccuracy: 2), fix(31, meters: 0), fix(45)] {
+            var travel = walking
+            precondition(observe(&travel, change) == nil)
+            precondition(observe(&travel, fix(46)) == nil)
+        }
+        for mode: TravelMode? in [.cycling, .automotive, .unknown, .stationary, nil] {
+            var travel = walking
+            precondition(observe(&travel, fix(31), mode: mode) == nil)
+        }
+        precondition(observe(&walking, fix(31), age: 10) == nil)
+        var north = SteadyTravel()
+        for t in 0...29 { _ = observe(&north, fix(t, course: 358)) }
+        precondition(observe(&north, fix(30, course: 2)) == 8)
+        // Successive small changes accumulate to a bend even if every adjacent pair looks straight.
+        for t in 31...35 { _ = observe(&north, fix(t, course: Double(t - 30) * 2)) }
+        precondition(observe(&north, fix(36, course: 15)) == nil)
+
+        // Run every raw fix through the same filter as the system stream.
+        // Count forwards to the recorder, not system wakeups or GPS duty cycle.
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        for (mode, speed, expected) in [(TravelMode.walking, 1.5, 8.0), (.cycling, 5.5, 15), (.automotive, 16, 60)] {
+            var filter = AutomaticUpdateFilter()
+            let trips = AutomaticTrips(context: ModelContext(store))
+            trips.sessionStart = start
+            trips.receiveMotion(mode, since: start)
+            var deliveries = 0
+            for t in 0...180 {
+                let point = fix(t, speed: speed)
+                guard filter.shouldForward(point, stationary: false, receivedAt: point.timestamp) else { continue }
+                try trips.receive(point, stationary: false, receivedAt: point.timestamp)
+                filter.movement = trips.latestMovement
+                deliveries += 1
+            }
+            precondition(deliveries < 100)
+            var turn = filter
+            let changed = fix(181, speed: speed, course: 135)
+            precondition(turn.shouldForward(changed, stationary: false, receivedAt: changed.timestamp))
+            var drop = filter
+            let slow = fix(181, speed: 0.4, meters: 180 * speed)
+            precondition(drop.shouldForward(slow, stationary: false, receivedAt: slow.timestamp))
+            let route = trips.route!
+            precondition(abs(route.distanceMeters - speed * 180) <= expected + speed)
+            precondition(route.points.filter { $0.startsRecordingRun == true }.count == 1)
+            let stop = start.addingTimeInterval(181)
+            precondition(filter.shouldForward(nil, stationary: true, receivedAt: stop))
+            try trips.receive(nil, stationary: true, receivedAt: stop)
+            precondition(trips.latestMovement == nil && route.isFinished)
+            let departure = fix(200, speed: speed)
+            precondition(filter.shouldForward(departure, stationary: false, receivedAt: departure.timestamp))
+            try trips.receive(departure, stationary: false, receivedAt: departure.timestamp)
+            precondition(trips.latestMovement == nil && !route.isFinished)
+            precondition(route.points.contains { $0.timestamp == departure.timestamp && $0.startsRecordingRun == true })
+        }
+
+        // Without motion permission, two isolated spikes must not look like consecutive driving fixes.
+        let cycling = AutomaticTrips(context: ModelContext(store))
+        cycling.sessionStart = start
+        var filter = AutomaticUpdateFilter()
+        for t in 0...110 {
+            let speed = (t == 84 || t == 86) ? 7.65 : 7.4
+            let point = fix(t, speed: speed, meters: Double(t) * 7.52)
+            let forward = filter.shouldForward(point, stationary: false, receivedAt: point.timestamp)
+            if (84...86).contains(t) { precondition(forward) }
+            guard forward else { continue }
+            try cycling.receive(point, stationary: false, receivedAt: point.timestamp)
+            filter.movement = cycling.latestMovement
+        }
+        precondition(cycling.latestMovement?.mode == .cycling)
+        precondition(cycling.route?.points.contains { $0.mode == .automotive } == false)
+
+        var ride = SteadyTravel()
+        for t in 0..<30 { _ = observe(&ride, fix(t, speed: 5), mode: .cycling) }
+        precondition(observe(&ride, fix(30, speed: 5), mode: .cycling) == 15)
+        precondition(observe(&ride, fix(31, speed: 5, speedAccuracy: 1.6), mode: .cycling) == nil)
+        precondition(observe(&ride, fix(32, speed: 5), mode: .cycling) == nil)
+    }
+
+    @MainActor
     private static func checkLongAutomaticRecording(at date: Date) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2378,6 +2475,7 @@ struct RouteChecks {
         try checkRevisedArrivalDeparture(at: start)
         try checkWalkingThroughVisits(at: start)
         try checkArchiveEvidence(at: start)
+        try checkSteadyTravel(at: start)
         try await checkLongAutomaticRecording(at: start)
         try await checkIncrementalHistory(at: start)
         try await checkArchiveReader(at: start)
@@ -7168,7 +7266,10 @@ struct RouteChecks {
             let entries = review.days.flatMap(\.entries)
             let hasVisit = shop && !inVehicle && !distantSignalLoss
             let expected = hasVisit ? 2 : 1
-            precondition(routes.count == 1 && review.journeys.count == expected && index.journeys.count == expected,
+            let chunks = routes.sorted { $0.startedAt < $1.startedAt }
+            precondition(chunks.first?.continuationOf == nil && chunks.dropFirst().allSatisfy { $0.continuationOf == chunks.first?.id })
+            precondition(chunks.dropLast().allSatisfy { $0.pointCount == AutomaticTrips.chunkLimit })
+            precondition(Set(routes.map(\.recordingID)).count == 1 && review.journeys.count == expected && index.journeys.count == expected,
                          "shop=\(shop) paused=\(paused) latePause=\(latePause) restore=\(restore) raw=\(routes.count) cards=\(entries.map(\.kind))")
             precondition(entries.map(\.kind) == (hasVisit ? [.trip, .visit, .trip] : [.trip]))
             if hasVisit {

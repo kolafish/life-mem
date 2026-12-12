@@ -10,7 +10,7 @@ final class AutomaticTrips {
     nonisolated static let shortStop: TimeInterval = 8 * 60
 
     // Bound SwiftData inverse relationship maintenance without delaying a single save.
-    nonisolated static let chunkLimit = 300
+    nonisolated static let chunkLimit = 100
     private var priorPointCount = 0
     var recordedPointCount: Int { route.map { priorPointCount + $0.pointCount } ?? 0 }
 
@@ -20,6 +20,11 @@ final class AutomaticTrips {
     var sessionStart: Date?
     private(set) var motionActivity: (mode: TravelMode, since: Date)?
     var showsMovement: Bool { route?.isFinished == false && waitingSince == nil }
+    var latestMovement: (fix: CLLocation, mode: TravelMode)? {
+        guard showsMovement, let lastFix, lastMeasuredMovementAt == lastFix.timestamp else { return nil }
+        return (lastFix, lastMode)
+    }
+
     private var expiredPause: RecordedRoute?
     private var waitingSince: Date?
     private var departureProbe: CLLocation?
