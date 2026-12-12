@@ -2299,6 +2299,25 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["通行效率"].exists)
     }
 
+    func testOptionalHealthFindings() {
+        let app = launch(fixture: "health-insights-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let sleep = app.switches["睡眠回顾"]
+        let daylight = app.switches["日照回顾"]
+        scrollTo(daylight, in: app)
+        XCTAssertEqual(daylight.value as? String, "0")
+        daylight.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(daylight.value as? String, "1")
+        XCTAssertEqual(sleep.value as? String, "0")
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["洞察"].tap()
+        app.buttons["近3月"].tap()
+        let finding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "日照比此前多了20分钟")).firstMatch
+        XCTAssertTrue(finding.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testInsightsDefaultPeriodAndWorkouts() {
         let app = launch(fixture: "health-insights-court")
         openHealth(app)

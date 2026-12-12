@@ -30,6 +30,27 @@ struct RouteChecks {
         precondition(!current.canContinue(active: true, matches: [edited]))
     }
 
+    private static func checkHealthPeriod() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let today = calendar.startOfDay(for: Date.now)
+        func day(_ i: Int) -> Date { calendar.date(byAdding: .day, value: i, to: today)! }
+        let period = HealthPeriod(range: day(-7)...today, now: today, calendar: calendar)!
+        precondition(period.count == 7 && period.previous == day(-14))
+        let night = DateInterval(start: day(-1).addingTimeInterval(-3600), duration: 7 * 3600)
+        let later = DateInterval(start: night.end.addingTimeInterval(900), duration: 1800)
+        let nap = DateInterval(start: day(-1).addingTimeInterval(14 * 3600), duration: 3600)
+        let nights = period.nights([night, nap, later, night])
+        precondition(nights == [day(-1): 27000])
+        var values: [Date: TimeInterval] = [:]
+        for i in -14 ... -8 { values[day(i)] = 3600 }
+        for i in -7 ... -4 { values[day(i)] = 1800 }
+        precondition(period.finding(sleep: [:], daylight: values) == nil)
+        values[day(-3)] = 1800
+        precondition(period.finding(sleep: [:], daylight: values)?.contains("少了30分钟") == true)
+        precondition(period.finding(sleep: nights, daylight: [:]) == nil)
+    }
+
     private static func checkWeeklyMemory() {
         let calendar = Calendar.current
         let week = calendar.dateInterval(of: .weekOfYear, for: Date.now)!
@@ -2048,6 +2069,7 @@ struct RouteChecks {
         precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
         checkWeeklyMemory()
+        checkHealthPeriod()
         checkPhotoSelection()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()

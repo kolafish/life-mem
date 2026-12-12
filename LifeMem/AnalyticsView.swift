@@ -48,6 +48,17 @@ struct AnalyticsView: View {
     @AppStorage("dismissedWorkPlacePrompt") private var dismissedWorkPrompt = false
     @State private var now = Date.now
     @State private var period = Period.week
+    private struct HealthRequest: Hashable {
+        let period: HealthPeriod
+        let revision: UUID
+    }
+    @State private var healthResult: (HealthRequest, String)?
+
+    private var healthRequest: HealthRequest? {
+        guard scenePhase == .active, !health.enabledDetails.isDisjoint(with: [.sleep, .daylight]),
+              let window = HealthPeriod(range: dateRange(at: now), now: now, calendar: calendar) else { return nil }
+        return HealthRequest(period: window, revision: health.detailRevision)
+    }
     @State private var hasAppliedDefaultPeriod = false
     @State private var start = Date.now
     @State private var end = Date.now
@@ -202,6 +213,13 @@ struct AnalyticsView: View {
             period = Period(defaultPeriod: preferred)
         }
         .onChange(of: range) { advanced = false }
+        .task(id: healthRequest) {
+            healthResult = nil
+            guard let request = healthRequest,
+                  let text = await health.periodFinding(request.period),
+                  !Task.isCancelled, request == healthRequest else { return }
+            healthResult = (request, text)
+        }
         .sheet(item: $namingTarget) { target in
             PlaceNamingView(
                 target: target,
@@ -295,9 +313,11 @@ struct AnalyticsView: View {
             WeeklyMemory.make(anchor: dateRange(at: now).lowerBound, days: review.days, places: $0.places,
                               health: health, calendar: calendar, names: names, resolver: resolver, now: now)
         } : nil
-        let findings = memory == nil ? report.periodInsights.findings : Array(report.periodInsights.findings.prefix(3))
+        let activity = healthResult.flatMap { $0.0 == healthRequest ? $0.1 : nil }
+        let limit = 4 - (memory == nil ? 0 : 1) - (activity == nil ? 0 : 1)
+        let findings = Array(report.periodInsights.findings.prefix(limit))
         let hasData = report.analytics.trackedDuration > 0 || (report.periodInsights.workouts?.hasAnyActivity == true)
-        if memory != nil || !findings.isEmpty {
+        if memory != nil || activity != nil || !findings.isEmpty {
             let unnamed = findings.flatMap(\.unnamedCoordinates)
             analyticsCard("本期发现") {
                 VStack(alignment: .leading, spacing: 0) {
@@ -314,6 +334,13 @@ struct AnalyticsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("weekly-memory")
+                        if activity != nil || !findings.isEmpty { Divider().padding(.vertical, 8) }
+                    }
+                    if let activity {
+                        Text(activity)
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("activity-finding")
                         if !findings.isEmpty { Divider().padding(.vertical, 8) }
                     }
                     ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
