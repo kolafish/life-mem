@@ -18,8 +18,10 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开�
 | `LifeMem/DayPhotoLibrary.swift`、`LifeMem/MemoryPhotos.swift`、`LifeMem/PhotoVoiceMemo.swift`、`LifeMem/EntryMemoryView.swift` | 本机照片匹配、附件操作、照片语音及留言编辑 |
 | `LifeMem/DailyJournal.swift`、`LifeMem/JournalEdition.swift`、`LifeMem/JournalShare.swift`、`LifeMem/JournalMovie.swift` | 日记排版、收录范围与图文、视频导出 |
 | `LifeMem/HealthWorkouts.swift`、`LifeMem/WorkoutTiming.swift`、`LifeMem/WorkoutTimeline.swift`、`LifeMem/WorkoutLinks.swift` | 健康授权、训练时间计算、时间线与手动关联 |
-| `LifeMem/RouteSummary.swift`、`LifeMem/RouteAnalytics.swift`、`LifeMem/RouteBehavior.swift`、`LifeMem/RouteInsights.swift`、`LifeMem/AnalyticsView.swift` | 每日摘要、时间覆盖与出行规律、周报和月报 |
+| `LifeMem/RouteSummary.swift`、`LifeMem/RouteAnalytics.swift`、`LifeMem/RouteBehavior.swift`、`LifeMem/RouteInsights.swift`、`LifeMem/AnalyticsView.swift` | 每日摘要、时间覆盖与出行规律、多周期洞察、训练统计和同期对比 |
 | `tests/RouteChecks.swift` | 可在 Mac 上运行的路线逻辑与持久化回归检查 |
+| `tests/ReviewUITests.swift`、`tests/JournalMovieTests.swift` | 模拟器界面流程与日记图文、视频导出回归 |
+| `tests/replay/TripReplay.swift`、`tests/upgrade/AnchorUpgradeChecks.swift` | 行程分段回放评分与旧版合成数据库升级检查 |
 
 - 视图调用记录器执行采集操作。采样和分段由 `LocationPoint.swift` 与 `SegmentBuilder.swift` 提供，按日投影和地点分组集中在 `Routes.swift`，保证界面和检查程序使用同一套逻辑。
 - Swift 沿用现有风格。使用四空格缩进，类型用 `UpperCamelCase`，方法和属性用 `lowerCamelCase`。将仅供内部使用的成员和辅助类型标为 `private`。采样阈值变更时同步更新 README 所链接的[采样与分段规则](docs/route-rules.md)。
@@ -27,8 +29,8 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开�
 
 ## 记录状态和本机数据
 
-- 由用户主动开始采集。暂停、定位权限撤销或写入失败时，沿用记录器的状态转换和停止采集路径。调整异步回调时，检查回调是否仍属于当前记录会话。
-- 将路线点和对应的点数、距离一起保存。保存失败时回滚本次写入，保留之前已保存的轨迹，并给用户可操作的提示。用户重开 App 后应能找到中断的记录并从暂停状态继续。
+- 自动记录默认开启，首次定位须由用户授权。已有定位权限且自动记录开启时，启动后可自动接续。保留用户关闭自动记录的选择，手动模式由用户点按开始。暂停、定位权限撤销或写入失败时，沿用记录器的状态转换和停止采集路径。调整异步回调时，检查回调是否仍属于当前记录会话。
+- 将路线点和对应的点数、距离一起保存。保存失败时回滚本次写入，保留之前已保存的轨迹，并给用户可操作的提示。重开 App 时，未结束的手动路线以暂停状态恢复，优先于自动记录。自动记录仍开启且有权限时，按本次开启时间查找最近的自动路线，恢复采集或等待出发。
 - 修改 SwiftData 模型、路线关系或存储位置时，用旧版本生成的合成数据验证升级。确认历史路线仍可回看、未完成路线可恢复、删除路线会关联删除定位点。打开存储失败时保留原数据库。
 - 路线原始数据保存在本机，维持现有的 iOS 文件保护、云备份排除和禁用 CloudKit 同步配置。新增数据传输或权限时，先确认用途和用户预期。测试和演示使用合成轨迹。分享日志、截图或提交 PR 前，移除真实坐标、行程时间和签名凭证。
 
@@ -38,9 +40,11 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开�
 | --- | --- |
 | Swift 或 Xcode 工程配置 | 运行 README 中的模拟器构建命令 |
 | 采样、活动分类、分段、分组或持久化 | 运行 README 中的路线回归检查，并为变化的行为补充针对性断言 |
+| 行程分段或停留识别 | 另运行[合成轨迹回放](tests/replay/README.md#合成基准集)，核对评分变化 |
+| 留言、附件或自选日记的存储与迁移 | 另运行[旧版数据升级检查](README.md#旧版数据升级检查)，为新增迁移场景补充合成样本 |
 | 定位、运动权限、后台采集或记录状态 | 在 iPhone 上验证受影响的路径，例如权限拒绝或撤销、锁屏续录、暂停后停止采集、恢复后新开分段、重开后恢复未完成记录 |
 | 记录、历史或地图界面 | 在模拟器或真机走一遍受影响的操作，用合成轨迹检查正常与空状态，按需检查失败提示 |
-| 文档 | 检查链接，并核对描述和示例命令是否与当前项目一致 |
+| 文档 | 检查链接，并核对描述和示例命令是否与当前项目一致。统计和记忆规则见[洞察统计](docs/insights-rules.md)与[记忆和日记](docs/memory-rules.md) |
 
 变更说明记录实际运行过的检查、结果和待验证场景。涉及后台定位或系统传感器的行为以真机结果为准。
 
