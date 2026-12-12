@@ -11,6 +11,7 @@ struct HealthWorkout: Identifiable {
     let meters: Double?
     let source: String
     let indoor: Bool?
+    var ascent: Double? = nil
     var transitions: [(time: Date, paused: Bool)] = []
 
     var timing: WorkoutTiming {
@@ -157,12 +158,18 @@ struct HealthWorkout: Identifiable {
 
 enum HealthDetail: String, CaseIterable, Identifiable {
     case routes = "训练路线"
+    case steps = "时段步数"
+    case heartRate = "训练心率"
+    case energy = "训练活动能量"
 
     var id: Self { self }
     var key: String { "healthDetail." + rawValue }
     var type: HKObjectType {
         switch self {
         case .routes: HKSeriesType.workoutRoute()
+        case .steps: HKQuantityType(.stepCount)
+        case .heartRate: HKQuantityType(.heartRate)
+        case .energy: HKQuantityType(.activeEnergyBurned)
         }
     }
 }
@@ -251,6 +258,52 @@ final class HealthWorkouts {
         }
         defaults.set(enabled, forKey: detail.key)
         detailRevision = UUID()
+    }
+
+    func trainingDetails(for id: UUID) async throws -> [String] {
+        let selected = enabledDetails.intersection([.heartRate, .energy])
+        guard !selected.isEmpty, visibleWorkouts.contains(where: { $0.id == id }) else { return [] }
+        let token = detailRevision
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture {
+            var values = [String]()
+            if selected.contains(.heartRate) { values.append("平均心率 138 次/分") }
+            if selected.contains(.energy) { values.append("活动能量 200 千卡") }
+            return values
+        }
+        #endif
+        let query = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))],
+                                            sortDescriptors: [], limit: 1)
+        guard let sample = try await query.result(for: store).first, token == detailRevision else { return [] }
+        var values = [String]()
+        if selected.contains(.heartRate),
+           let rate = sample.statistics(for: HKQuantityType(.heartRate))?.averageQuantity()?
+               .doubleValue(for: HKUnit.count().unitDivided(by: .minute())), rate > 0, rate.isFinite {
+            values.append("平均心率 \(Int(rate.rounded())) 次/分")
+        }
+        if selected.contains(.energy),
+           let kcal = sample.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?
+               .doubleValue(for: .kilocalorie()), kcal > 0, kcal.isFinite {
+            values.append("活动能量 \(Int(kcal.rounded())) 千卡")
+        }
+        return values
+    }
+
+    func steps(in window: DateInterval) async throws -> Int? {
+        guard connected, enabledDetails.contains(.steps), window.duration > 0 else { return nil }
+        let token = detailRevision
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture { return ReviewTestFixture.scenario == "health-links" ? 376 : nil }
+        #endif
+        // Keep samples inside the interval. HealthKit merges overlapping sources for the sum.
+        let filter = HKQuery.predicateForSamples(withStart: window.start, end: window.end,
+                                                 options: [.strictStartDate, .strictEndDate])
+        let query = HKStatisticsQueryDescriptor(predicate: .quantitySample(type: HKQuantityType(.stepCount),
+                                                                           predicate: filter),
+                                                options: .cumulativeSum)
+        let count = try await query.result(for: store)?.sumQuantity()?.doubleValue(for: .count())
+        guard token == detailRevision, let count, count > 0, count.isFinite else { return nil }
+        return Int(count.rounded())
     }
 
     func routeLines(for id: UUID) async throws -> [[CLLocationCoordinate2D]] {
@@ -378,6 +431,7 @@ final class HealthWorkouts {
             return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
                                  end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
                                  source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
+                                 ascent: (sample.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()),
                                  transitions: Self.transitions(of: sample))
         }
         return (workouts, Set(result.deletedObjects.map(\.uuid)))

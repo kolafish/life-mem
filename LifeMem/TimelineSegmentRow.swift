@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct TimelineSegmentRow: View {
+    @Environment(HealthWorkouts.self) private var health
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var photoActions
     @Environment(\.dayLibrary) private var libraryContext
@@ -75,6 +76,23 @@ struct TimelineSegmentRow: View {
         .alert("未能保存到访", isPresented: $saveError) {
             Button("好", role: .cancel) {}
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
+    }
+
+    private var stepWindow: DateInterval? {
+        let start = entry.startedAt
+        let end = entry.endedAt
+        guard start < end, end <= Date.now else { return nil }
+        if let stay = entry.stay {
+            guard stay.isCandidate != true, end.timeIntervalSince(start) >= 900 else { return nil }
+        } else {
+            let moves = entry.moves
+            guard !moves.isEmpty, moves.allSatisfy({ $0.mode == .walking }),
+                  moves.reduce(0, { $0 + $1.duration }) >= end.timeIntervalSince(start) - 1 else { return nil }
+        }
+        guard !day.entries.contains(where: { other in
+            other.id != entry.id && other.startedAt < end && start < other.endedAt
+        }) else { return nil }
+        return DateInterval(start: start, end: end)
     }
 
     private func stopCard(category: PlaceCategory?, moves: [MoveEvent], color: Color) -> some View {
@@ -309,6 +327,9 @@ struct TimelineSegmentRow: View {
         }
 
         if selected || showMemoryActions {
+            if health.enabledDetails.contains(.steps), let window = stepWindow {
+                StepTotal(window: window).id(window)
+            }
             Divider()
                 .overlay(DesignSystem.Colors.hairline)
                 .padding(.vertical, 8)
@@ -555,6 +576,29 @@ private extension RouteReviewEntry {
         case .trip: modes.count == 1 ? modes[0].symbol : "point.topleft.down.to.point.bottomright.curvepath"
         case .visit: "mappin.circle.fill"
         case .fragment: "location.circle"
+        }
+    }
+}
+
+private struct StepTotal: View {
+    let window: DateInterval
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.scenePhase) private var phase
+    @State private var value: Int?
+
+    var body: some View {
+        Group {
+            if let value, phase == .active {
+                Label("这段时间约 \(value.formatted()) 步", systemImage: "figure.walk")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("interval-steps")
+            } else { Color.clear.frame(height: 0) }
+        }
+        .task(id: phase == .active ? health.detailRevision : nil) {
+            value = nil
+            guard phase == .active else { return }
+            let total = try? await health.steps(in: window)
+            if !Task.isCancelled { value = total }
         }
     }
 }
