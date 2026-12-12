@@ -100,6 +100,7 @@ private struct HistoryFeedView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var context
     @AppStorage("matchDayPhotos") private var matchPhotos = false
+    @AppStorage("reviewVision") private var reviewVision = false
     @State private var photoChanges = PhotoLibraryChanges()
     @State private var photoCache = HistoryPhotoCache()
     @State private var photoVersion = 0
@@ -280,6 +281,7 @@ private struct HistoryFeedView: View {
                             date: date,
                             calendar: calendar,
                             enabled: matchPhotos,
+                            analyze: reviewVision,
                             version: photoVersion,
                             libraryVersion: photoChanges.revision
                         ),
@@ -674,6 +676,7 @@ private struct HistoryPhotoRequest: Hashable {
     let date: Date
     let calendar: Calendar
     let enabled: Bool
+    let analyze: Bool
     let version: Int
     let libraryVersion: Int
 }
@@ -701,7 +704,8 @@ private struct HistoryPhotoSummary {
 @MainActor private final class HistoryPhotoCache {
     private var recent: [(request: HistoryPhotoRequest, summary: HistoryPhotoSummary)] = []
 
-    func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, in container: ModelContainer) async throws -> HistoryPhotoSummary {
+    func read(_ request: HistoryPhotoRequest, day: RouteReviewDay, in container: ModelContainer,
+              preview: (HistoryPhotoSummary) -> Void) async throws -> HistoryPhotoSummary {
         if let entry = recent.first(where: { $0.request == request }) { return entry.summary }
         let keys = day.photoKeys.sorted { $0.value < $1.value }
         let memories = try DayMemories.load(keys: keys.map(\.value), in: container)
@@ -720,7 +724,13 @@ private struct HistoryPhotoSummary {
         }
         try Task.checkCancellation()
         var seen: Set<String> = []
-        var previews: [HistoryPhotoPreview] = []
+        var available: [String: GalleryPhoto] = [:]
+        var candidates: [ReviewPhotoCandidate] = []
+        var owners: [RouteMemoryKey: String] = [:]
+        for entry in day.entries {
+            guard let first = entry.memoryKeys.first else { continue }
+            for key in entry.memoryKeys { owners[key] = first.value }
+        }
         for key in keys {
             let photos = GalleryPhoto.visible(
                 attachments: memories.photos[key.value] ?? [],
@@ -729,10 +739,17 @@ private struct HistoryPhotoSummary {
                 on: day,
                 calendar: request.calendar
             )
-            for photo in photos {
-                if seen.insert(photo.id).inserted && previews.count < 3 {
-                    previews.append(.init(id: photo.id, asset: photo.asset, thumbnail: photo.saved?.thumbnail ?? photo.saved?.image))
-                }
+            for photo in photos where seen.insert(photo.id).inserted {
+                guard photo.asset != nil || photo.saved?.thumbnail != nil || photo.saved?.image != nil else { continue }
+                available[photo.id] = photo
+                let picks = photo.asset?.burstSelectionTypes ?? []
+                candidates.append(ReviewPhotoCandidate(
+                    id: photo.id, event: owners[key] ?? key.value, taken: photo.taken,
+                    burst: photo.asset?.burstIdentifier, manual: photo.saved != nil,
+                    voiced: photo.saved?.voiceDuration != nil, favorite: photo.asset?.isFavorite == true,
+                    userPick: picks.contains(.userPick), noted: memories.notes[key.value]?.text.isEmpty == false,
+                    autoPick: picks.contains(.autoPick)
+                ))
             }
         }
         let entryKeys = day.entries.flatMap(\.memoryKeys)
@@ -747,7 +764,27 @@ private struct HistoryPhotoSummary {
         }
         let transcript = recordings.lazy.compactMap(\.voiceTranscript).first { !$0.isEmpty }
         let recording = transcript ?? (recordings.isEmpty ? nil : "\(recordings.count) 段停留原声")
-        let result = HistoryPhotoSummary(count: seen.count, previews: previews, note: note, recording: recording)
+        func summary(_ selection: [String]) -> HistoryPhotoSummary {
+            let previews: [HistoryPhotoPreview] = selection.compactMap { id in
+                guard let photo = available[id] else { return nil }
+                return HistoryPhotoPreview(id: id, asset: photo.asset, thumbnail: photo.saved?.thumbnail ?? photo.saved?.image)
+            }
+            return HistoryPhotoSummary(count: seen.count, previews: previews, note: note, recording: recording)
+        }
+        let shortlist = ReviewPhotoCandidate.shortlist(candidates)
+        var result = summary(ReviewPhotoCandidate.select(shortlist))
+        if request.analyze, shortlist.count > 1 {
+            preview(result)
+            try await Task.sleep(for: .milliseconds(350))
+            let inputs = shortlist.map { item in
+                let photo = available[item.id]
+                return ReviewPhotoAnalysis.Input(candidate: item, saved: photo?.saved?.thumbnail ?? photo?.saved?.image,
+                                                 asset: photo?.asset)
+            }
+            let selected = try await ReviewPhotoAnalysis.shared.select(inputs)
+            try Task.checkCancellation()
+            result = summary(selected)
+        }
         recent.append((request, result))
         if recent.count > 24 { recent.removeFirst() }
         return result
@@ -873,7 +910,9 @@ private struct HistoryStoryCard: View {
         .task(id: active ? request : nil) {
             guard active else { return }
             do {
-                let result = try await cache.read(request, day: day, in: context.container)
+                let result = try await cache.read(request, day: day, in: context.container) { preview in
+                    if !Task.isCancelled { loaded = (request, preview) }
+                }
                 if !Task.isCancelled { loaded = (request, result) }
             } catch {
                 if !Task.isCancelled { readFailed = true }

@@ -9,7 +9,7 @@
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>开启手动或自动记录后，Life Mem 会在锁屏时继续使用位置，将路线保存在这台 iPhone 上。</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>允许后，Life Mem 在本机按拍摄时间和位置把可见照片关联到当天的停留与行程。</string>
+    <string>允许后，Life Mem 在本机按拍摄时间和位置把可见照片和可选的视频关联到当天的停留与行程。</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>点语音输入可听写文字；在停留记录或照片上开始录音，可将原声和转写保存在这台 iPhone 上。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
