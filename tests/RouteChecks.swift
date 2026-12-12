@@ -1574,6 +1574,10 @@ struct RouteChecks {
         precondition(points.enumerated().allSatisfy { i, point in
             point.longitude == Double(i) * 0.00012 && point.timestamp == start.addingTimeInterval(Double(i * 10))
         })
+        let tail = chunks.last!
+        let clock = ManualRecordingClock.recover(routeID: tail.id, storedRouteID: nil, storedAccumulated: 0,
+                                                 storedRunStart: nil, points: try tail.pointsForRecovery(in: reader))
+        precondition(clock.accumulated == Double((saves - 1) * 10))
         let distance = points.last!.locationPoint.fix.distance(from: points.first!.locationPoint.fix)
         precondition(abs(chunks.reduce(0) { $0 + $1.distanceMeters } - distance) < 1)
         let revision = RouteReviewRevision(calendar: .current, routes: chunks.reversed())

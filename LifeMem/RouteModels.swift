@@ -49,6 +49,11 @@ final class RecordedRoute {
         points = []
     }
 
+    func pointsForRecovery(in context: ModelContext) throws -> [LocationPoint<PersistentIdentifier>] {
+        let members = try continuationOf.map { try Self.chunks(of: $0, in: context) } ?? [self]
+        return members.flatMap { $0.points.map(\.locationPoint) }
+    }
+
     func belongsToAutomaticSession(_ session: Date) -> Bool {
         isAutomatic == true && (automaticSessionStart == session || (automaticSessionStart == nil && startedAt >= session))
     }

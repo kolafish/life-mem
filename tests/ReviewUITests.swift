@@ -621,16 +621,32 @@ final class ReviewUITests: XCTestCase {
 
     func testManagedChunksDeleteAsOneRoute() {
         let app = launch(fixture: "auto-chunks")
-        openSettings(app)
-        scrollTo(app.buttons["管理记录"], in: app)
-        app.buttons["管理记录"].tap()
+        let resume = app.buttons["继续记录"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        XCTAssertTrue(app.buttons["暂停记录"].waitForExistence(timeout: 5))
         let rows = app.buttons.matching(identifier: "managed-route")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        func openManagement() {
+            openSettings(app)
+            scrollTo(app.buttons["管理记录"], in: app)
+            app.buttons["管理记录"].tap()
+            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        }
+        openManagement()
+        rows.firstMatch.swipeLeft()
+        XCTAssertFalse(app.buttons["删除"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        openManagement()
         XCTAssertEqual(rows.count, 1)
         rows.firstMatch.swipeLeft()
         app.buttons["删除"].tap()
         app.buttons["删除路线"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
     }
 
     func testManagedRouteLoadsScopedHistory() {
