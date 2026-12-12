@@ -256,10 +256,17 @@ final class HealthWorkouts {
     func routeLines(for id: UUID) async throws -> [[CLLocationCoordinate2D]] {
         guard enabledDetails.contains(.routes), visibleWorkouts.contains(where: { $0.id == id }) else { return [] }
         let token = detailRevision
+        var result = WorkoutRouteLines()
         #if DEBUG && targetEnvironment(simulator)
         if usesFixture {
-            return ReviewTestFixture.scenario == "health-links" ?
-                [[.init(latitude: 0, longitude: 0), .init(latitude: 0, longitude: 0.002)]] : []
+            guard ReviewTestFixture.scenario == "health-links" else { return [] }
+            for offset in [0, 20, 200, 220] {
+                result.append(CLLocation(coordinate: .init(latitude: 0, longitude: Double(offset) / 100_000),
+                                         altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                         timestamp: Date(timeIntervalSinceReferenceDate: Double(offset))))
+            }
+            result.finishSample()
+            return result.lines
         }
         #endif
         let workouts = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))],
@@ -267,27 +274,17 @@ final class HealthWorkouts {
         guard let sample = try await workouts.result(for: store).first, token == detailRevision else { return [] }
         let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: sample))],
                                              sortDescriptors: [SortDescriptor(\.startDate)])
-        var lines: [[CLLocationCoordinate2D]] = []
         for route in try await routes.result(for: store) {
             try Task.checkCancellation()
             guard token == detailRevision else { return [] }
-            var line: [CLLocationCoordinate2D] = []
-            var previous: Date?
             for try await point in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
                 try Task.checkCancellation()
                 guard token == detailRevision else { return [] }
-                guard point.horizontalAccuracy >= 0, point.horizontalAccuracy <= LocationSampling.accuracyLimit,
-                      CLLocationCoordinate2DIsValid(point.coordinate) else { continue }
-                if let previous, point.timestamp.timeIntervalSince(previous) > LocationSampling.maximumGap {
-                    if line.count > 1 { lines.append(line) }
-                    line = []
-                }
-                line.append(RouteMapProjection.standard.coordinate(for: point.coordinate))
-                previous = point.timestamp
+                result.append(point)
             }
-            if line.count > 1 { lines.append(line) }
+            result.finishSample()
         }
-        return lines
+        return result.lines
     }
 
     func connect() async {
