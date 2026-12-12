@@ -256,6 +256,7 @@ private struct RootView: View {
             .tag(Tab.insights)
         }
         .environment(\.archiveRequest, archiveRequest)
+        .environment(\.archiveSummary, displayedSummary)
         .environment(\.retryFailedArchive, automatic && archiveLoader.failed ? retry : nil)
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
         .environment(\.liveRouteStart, liveRouteStart)
