@@ -405,15 +405,15 @@ struct WorkoutRouteInsights: Sendable {
         let today = calendar.startOfDay(for: now)
         let dates = Set(analytics.days.map(\.date))
         var seen = Set<UUID>()
-        let relevant = samples.filter {
+        // A duplicate may end just before the selected period, while its twin crosses midnight.
+        let completed = samples.filter {
             $0.timing.duration > 0 && $0.timing.end <= now && seen.insert($0.id).inserted
-                && !dates.isDisjoint(with: $0.timing.days(in: calendar))
         }.sorted { $0.timing.start < $1.timing.start }
 
         // Different devices may report the same session. Keep the day, skip both venue claims.
         var overlapping = Set<UUID>()
         var latest: [String: WorkoutInsightSample] = [:]
-        for sample in relevant {
+        for sample in completed {
             if let other = latest[sample.title], sample.timing.start < other.timing.end {
                 overlapping.insert(other.id)
                 overlapping.insert(sample.id)
@@ -425,7 +425,9 @@ struct WorkoutRouteInsights: Sendable {
         var trained = Set<Date>()
         var uncertain = Set<Date>()
         var byVisit: [RouteVisit.ID: [UUID: TimeInterval]] = [:]
-        for sample in relevant {
+        let start = dates.min() ?? now
+        let end = dates.max().flatMap { calendar.dateInterval(of: .day, for: $0)?.end } ?? now
+        for sample in completed where sample.timing.end > start && sample.timing.start < end {
             for date in sample.timing.days(in: calendar) where dates.contains(date) {
                 guard let day = calendar.dateInterval(of: .day, for: date),
                       let seconds = sample.timing.duration(on: day) else {
@@ -440,21 +442,26 @@ struct WorkoutRouteInsights: Sendable {
             }
         }
 
+        func eligible(_ visit: RouteVisit) -> Bool {
+            guard let places else { return true }
+            let category = places.category(for: visit.coordinate)
+            return category != .work && category != .home && !places.isJournalHome(near: visit.coordinate, visitName: visit.visitName)
+        }
         let ranked: [Venue] = analytics.places.compactMap { rank in
             let place = rank.place
             var sessions: [UUID: TimeInterval] = [:]
             for visit in place.visits {
-                if let durations = byVisit[visit.id] { sessions.merge(durations, uniquingKeysWith: +) }
+                guard let durations = byVisit[visit.id], eligible(visit) else { continue }
+                sessions.merge(durations, uniquingKeysWith: +)
             }
-            guard !sessions.isEmpty, places?.category(for: place.coordinate) != .work,
-                  places?.isJournalHome(near: place.coordinate, visitName: place.visitName) != true else { return nil }
+            guard !sessions.isEmpty, eligible(place.visits[0]) else { return nil }
             return Venue(place: place, count: sessions.count, duration: sessions.values.reduce(0, +))
         }
         venues = Array(ranked.sorted {
             $0.count == $1.count ? $0.duration > $1.duration : $0.count > $1.count
         }.prefix(3))
 
-        let distances = Dictionary(uniqueKeysWithValues: metrics.map { ($0.date, $0.movingDistanceMeters) })
+        let distances = Dictionary(metrics.map { ($0.date, $0.movingDistanceMeters) }, uniquingKeysWith: +)
         var groups: [Bool: [(meters: Double, away: TimeInterval)]] = [:]
         for day in analytics.days where day.date < today && !uncertain.contains(day.date) {
             guard let meters = distances[day.date] else { continue }

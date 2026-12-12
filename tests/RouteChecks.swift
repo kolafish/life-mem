@@ -4929,6 +4929,17 @@ struct RouteChecks {
         precondition(result.comparison?.withoutWorkout.count == 2 && result.comparison?.withoutWorkout.meters == 2500)
         precondition(result.comparison?.withoutWorkout.away == 0)
         precondition(report([first, workout(night)]).venues.isEmpty)
+
+        // One of two sources ends exactly at the start of the selected day.
+        let tuesday = RouteAnalytics(summary: summary, range: date(1)...date(1), calendar: calendar,
+                                     now: now, category: names.snapshot.category(for:))
+        let overlapping = [first, workout(night, 600), second]
+        let full = report(overlapping)
+        precondition(full.venues.first?.count == 1 && full.venues.first?.duration == 1200)
+        precondition(full.comparison?.withWorkout.count == 2)
+        let crossing = WorkoutRouteInsights(samples: overlapping, analytics: tuesday, metrics: metrics,
+                                            calendar: calendar, now: now, places: names.snapshot)
+        precondition(crossing.venues.first?.count == 1 && crossing.venues.first?.duration == 1200)
         precondition(report([workout(date(2))]).venues.isEmpty)
         precondition(report([second]).comparison == nil)
         let uncertain = workout(night, active: 800)
@@ -4938,6 +4949,23 @@ struct RouteChecks {
         precondition(report([workout(night, choice: choice)]).venues.first?.duration == 600)
         entries[base]?[0].stay?.isCandidate = true
         precondition(report([workout(night, choice: choice)]).venues.isEmpty)
+        // Within the same 60 m group, only the second visit falls inside the saved place.
+        let edge = CLLocationCoordinate2D(latitude: 0, longitude: 0.0007)
+        let inside = CLLocationCoordinate2D(latitude: 0, longitude: 0.0004)
+        let nearby = zip(visits.prefix(2), [edge, inside]).map { visit, coordinate in
+            RouteVisit(id: visit.id, date: visit.date, startedAt: visit.startedAt,
+                       endedAt: visit.endedAt, coordinate: coordinate)
+        }
+        let grouped = RouteSummary(records: [.init(days: Array(days.prefix(2)), visits: nearby, journeys: [])], calendar: calendar)
+        let groupedData = RouteAnalytics(summary: grouped, range: base...date(1), calendar: calendar, now: now,
+                                         category: names.snapshot.category(for:))
+        precondition(groupedData.places.count == 1 && groupedData.places.first?.visits == 2)
+        for category in [PlaceCategory.home, .work] {
+            try names.save("测试地点", category: category, for: home)
+            let result = WorkoutRouteInsights(samples: [first, second], analytics: groupedData, metrics: metrics,
+                                              calendar: calendar, now: now, places: names.snapshot)
+            precondition(result.venues.first?.count == 1 && result.venues.first?.duration == 600)
+        }
         try names.save("办公室", category: .work, for: gym)
         precondition(report([first]).venues.isEmpty)
     }

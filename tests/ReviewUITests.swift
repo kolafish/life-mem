@@ -2548,6 +2548,8 @@ final class ReviewUITests: XCTestCase {
         }
         venue.tap()
         XCTAssertTrue(app.navigationBars["星河羽毛球馆"].waitForExistence(timeout: 8), app.debugDescription)
+        let visits = app.descendants(matching: .any).matching(identifier: "place-visit")
+        XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testInsightsDefaultPeriodAndWorkouts() {
