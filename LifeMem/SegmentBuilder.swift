@@ -1228,6 +1228,38 @@ extension SegmentBuilder {
         return adjusted
     }
 
+    // Use the reported window, before the boundary adjustment removes the approach and exit.
+    private static func walksThrough<ID>(_ visit: StayEvidence<ID>, points: [LocationPoint<ID>]) -> Bool {
+        let samples = points.filter { visit.start <= $0.timestamp && $0.timestamp <= visit.end }
+        guard samples.count >= 8, let first = samples.first, let last = samples.last,
+              first.timestamp.timeIntervalSince(visit.start) <= LocationSampling.maximumGap,
+              visit.end.timeIntervalSince(last.timestamp) <= LocationSampling.maximumGap,
+              first.fix.distance(from: last.fix) > 2 * stayRadius,
+              samples.filter({ $0.mode == .walking }).count * 2 > samples.count,
+              !samples.contains(where: { $0.mode == .automotive }) else { return false }
+
+        let accuracy = LocationSampling(mode: .walking).maximumAccuracy
+        var walked = 0.0
+        for (a, b) in zip(samples, samples.dropFirst()) {
+            guard b.continuesObservation(after: a), !b.excludesPreviousDistance else { return false }
+            guard a.mode == .walking, b.mode == .walking, a.accuracy <= accuracy, b.accuracy <= accuracy else { continue }
+            let meters = measuredDistance(from: a, to: b)
+            if meters <= 3 * b.timestamp.timeIntervalSince(a.timestamp) { walked += meters }
+        }
+        guard walked > 2 * stayRadius, first.accuracy <= accuracy, last.accuracy <= accuracy else { return false }
+
+        // A real break anywhere along the path still wins, even with walking motion labels.
+        for (index, anchor) in samples.enumerated() {
+            guard last.timestamp.timeIntervalSince(anchor.timestamp) >= minimumVisitDuration else { break }
+            let site = anchor.fix
+            for point in samples[(index + 1)...] {
+                if point.fix.distance(from: site) > stayRadius { break }
+                if point.timestamp.timeIntervalSince(anchor.timestamp) >= minimumVisitDuration { return false }
+            }
+        }
+        return true
+    }
+
     static func segment<ID>(cleaned points: [LocationPoint<ID>], visits: [StayEvidence<ID>],
                             events: [ResumeEvent<ID>], keepsShortStay: (StayEvidence<ID>) -> Bool,
                             recordedVisits: [ID: StayEvidence<ID>] = [:],
@@ -1314,6 +1346,8 @@ extension SegmentBuilder {
             }
             var original = recordedVisits[visit.id] ?? visit
             original.systemIDs = system.systemIDs
+            if matches.isEmpty, original.end.timeIntervalSince(original.start) >= minimumVisitDuration,
+               walksThrough(original, points: points), !keepsShortStay(original) { return nil }
             if matches.isEmpty, original.end.timeIntervalSince(original.start) < minimumVisitDuration,
                !keepsShortStay(original),
                let before = points.last(where: { $0.timestamp < original.start }),

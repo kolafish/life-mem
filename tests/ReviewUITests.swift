@@ -822,11 +822,19 @@ final class ReviewUITests: XCTestCase {
         let alert = app.alerts["只改这次地点"]
         alert.textFields.firstMatch.tap()
         alert.textFields.firstMatch.typeText("Test venue")
-        alert.buttons["保存"].tap()
+        XCTAssertEqual(alert.textFields.firstMatch.value as? String, "Test venue", app.debugDescription)
+        let save = alert.buttons["保存"]
+        save.tap()
+        // Simulator keyboard transitions can swallow the first tap. Only retry in the same alert.
+        if !alert.waitForNonExistence(timeout: 2), save.isHittable {
+            save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        let named = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "label CONTAINS %@", "Test venue")).firstMatch
+        XCTAssertTrue(named.waitForExistence(timeout: 8), app.debugDescription)
         app.terminate()
         app.launch()
         openDay()
-        let named = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "label CONTAINS %@", "Test venue")).firstMatch
         XCTAssertTrue(revealTimelineControl(named, in: app))
     }
 
