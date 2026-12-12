@@ -850,3 +850,65 @@ struct VisitRecallIndex: Sendable {
 
     subscript(id: RouteVisit.ID) -> Memory? { byVisit[id] }
 }
+
+/// Presentation only. Entries retain their original memory, journal and map identities.
+struct ReviewWalk: Identifiable {
+    let entries: [RouteReviewEntry]
+    let meters: Double
+    let interval: DateInterval
+    var id: RouteReviewEntry.ID { entries[0].id }
+    var breaks: [StayEvent] { entries.compactMap(\.stay) }
+    var isLoop: Bool {
+        guard let start = entries.first?.endpoints?.start, let end = entries.last?.endpoints?.end else { return false }
+        return start.location.distance(from: end.location) <= 150
+    }
+
+    private init?(_ slice: ArraySlice<RouteReviewEntry>) {
+        guard let first = slice.first, let last = slice.last,
+              last.endedAt.timeIntervalSince(first.startedAt) >= 45 * 60 else { return nil }
+        let moves = slice.flatMap(\.moves)
+        let walking = moves.filter { $0.mode == .walking }
+        let meters = walking.reduce(0.0) { $0 + $1.distanceMeters }
+        guard meters >= 3000, walking.reduce(0.0, { $0 + $1.duration }) >= 30 * 60,
+              moves.filter({ $0.mode != .walking }).reduce(0.0, { $0 + $1.distanceMeters }) <= 80 else { return nil }
+        self.meters = meters
+        entries = Array(slice)
+        interval = DateInterval(start: first.startedAt, end: last.endedAt)
+    }
+
+    static func groups(in day: RouteReviewDay) -> [Self] {
+        let rows = day.entries
+        var walks: [Self] = []
+        var start: Int?
+        var lastLeg: Int?
+        func finish() {
+            if let start, let lastLeg, let walk = Self(rows[start...lastLeg]),
+               !day.gaps.contains(where: { $0.interval.start < walk.interval.end && walk.interval.start < $0.interval.end }) {
+                walks.append(walk)
+            }
+            start = nil
+            lastLeg = nil
+        }
+        for (i, row) in rows.enumerated() {
+            if start != nil, row.followsGap || !(0...LocationSampling.maximumGap).contains(row.startedAt.timeIntervalSince(rows[i - 1].endedAt)) {
+                finish()
+            }
+            if let stay = row.stay {
+                if stay.isCandidate == true || stay.isInferred == true || row.endedAt.timeIntervalSince(row.startedAt) > 20 * 60 ||
+                    (i > 0 && rows[i - 1].stay != nil) { finish() }
+                continue
+            }
+            let moves = row.moves
+            guard row.kind == .trip, moves.contains(where: { $0.mode == .walking }),
+                  !moves.contains(where: { $0.mode == .automotive || ($0.mode == .cycling && $0.duration > 30) }),
+                  !zip(row.segments, row.segments.dropFirst()).contains(where: {
+                      $1.movementStartedAt.timeIntervalSince($0.endedAt) > LocationSampling.maximumGap
+                  }) else { finish(); continue }
+            if let lastLeg, row.sourceRoutes.isDisjoint(with: rows[lastLeg].sourceRoutes) { finish() }
+            if start == nil { start = i }
+            lastLeg = i
+        }
+        finish()
+        return walks
+    }
+}

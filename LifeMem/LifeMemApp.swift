@@ -593,6 +593,25 @@ enum ReviewTestFixture {
             }
             return
         }
+        if scenario == "long-walk" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
+            let route = RecordedRoute(startedAt: start)
+            route.isAutomatic = true
+            route.automaticSessionStart = start
+            route.isFinished = true
+            context.insert(route)
+            for i in 0...180 {
+                let x = Double(min(i, 180 - i, 80)) * 0.00025
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x), altitude: 0,
+                                     horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(i * 30)))
+                context.insert(RoutePoint(location: fix, mode: (80...100).contains(i) ? .stationary : .walking,
+                                          startsNewSegment: i == 0, startsRecordingRun: i == 0, route: route))
+                route.pointCount += 1
+            }
+            try names.save("合成观景台", for: .init(latitude: 0, longitude: 0.02))
+            try context.save()
+            return
+        }
         if scenario == "system-only-visit" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
             let end = start.addingTimeInterval(2700)

@@ -144,7 +144,8 @@ struct RouteDayReviewView: View {
                             .listRowSeparator(.hidden)
 
                             DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
-                                            includeWorkouts: currentReview != nil, focusedEntry: selection.id) { entry in
+                                            includeWorkouts: currentReview != nil, walks: ReviewWalk.groups(in: day),
+                                            focusedEntry: selection.id, focusRequest: selection.request) { entry in
                                 TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
                                     withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) { selection.focus(entry.id) }
                                 } nameTarget: { namingTarget = $0 }
@@ -413,7 +414,8 @@ struct RouteDayReviewView: View {
 
     private func scrollToSelection(using proxy: ScrollViewProxy) {
         guard let id = selection.id else { return }
-        let target = day.timelineGroups.first { $0.count > 1 && $0.contains { $0.id == id } }?.first?.id ?? id
+        let walk = ReviewWalk.groups(in: day).first { $0.entries.contains { $0.id == id } }
+        let target = walk?.id ?? day.timelineGroups.first { $0.count > 1 && $0.contains { $0.id == id } }?.first?.id ?? id
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .top) }
     }
 
