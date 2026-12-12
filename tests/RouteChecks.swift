@@ -51,6 +51,21 @@ struct RouteChecks {
         precondition(period.finding(sleep: nights, daylight: [:]) == nil)
     }
 
+    private static func checkCalendarMatch() {
+        let window = DateInterval(start: .now, duration: 3600)
+        func matches(_ events: [CalendarMatch]) -> Bool {
+            CalendarMatch.suggestion(for: window, place: "展馆", events: events) != nil
+        }
+        func event(_ distance: Double?, start: TimeInterval = 0, excluded: Bool = false) -> CalendarMatch {
+            CalendarMatch(identifier: "1", title: "展览", time: DateInterval(start: window.start.addingTimeInterval(start), duration: 3600),
+                          distance: distance, location: "展馆", excluded: excluded)
+        }
+        precondition(matches([event(nil)]) && matches([event(120)]))
+        precondition(!matches([event(250)]) && !matches([event(0, start: 1800)]))
+        precondition(!matches([event(0, excluded: true)]) && !matches([event(10), event(40)]))
+        precondition(!matches([]))
+    }
+
     private static func checkWeeklyMemory() {
         let calendar = Calendar.current
         let week = calendar.dateInterval(of: .weekOfYear, for: Date.now)!
@@ -2069,6 +2084,7 @@ struct RouteChecks {
         precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
         checkWeeklyMemory()
+        checkCalendarMatch()
         checkHealthPeriod()
         checkPhotoSelection()
         checkNoteTranscripts()

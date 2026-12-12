@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TimelineSegmentRow: View {
     @AppStorage("matchDayVideos") private var includeVideos = false
+    @Environment(ActivityCalendar.self) private var activityCalendar
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var photoActions
@@ -79,7 +80,7 @@ struct TimelineSegmentRow: View {
         } message: { Text("请重新打开当天的记录，检查可用空间后再试。") }
     }
 
-    private var stepWindow: DateInterval? {
+    private var activityWindow: DateInterval? {
         guard let window = entry.continuousStepWindow, window.end <= Date.now else { return nil }
         guard !day.entries.contains(where: { other in
             other.id != entry.id && other.startedAt < window.end && window.start < other.endedAt
@@ -320,7 +321,12 @@ struct TimelineSegmentRow: View {
 
         if selected || showMemoryActions {
             if includeVideos { EntryVideos(day: day, entry: entry).id(entry.id) }
-            if health.enabledDetails.contains(.steps), let window = stepWindow {
+            if activityCalendar.enabled, let stay = entry.stay, let key = entry.memoryKey, let window = activityWindow {
+                CalendarActivity(key: key, stay: stay, window: window,
+                                 place: stay.visitName ?? placeNames.name(for: stay.coordinate))
+                    .id(CalendarActivity.ID(key: key, window: window, place: stay.visitName ?? placeNames.name(for: stay.coordinate)))
+            }
+            if health.enabledDetails.contains(.steps), let window = activityWindow {
                 StepTotal(window: window).id(window)
             }
             Divider()

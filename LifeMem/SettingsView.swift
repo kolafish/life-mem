@@ -69,6 +69,9 @@ struct SettingsView: View {
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
+            CalendarActivitySettings()
+                .listRowBackground(DesignSystem.Colors.surface)
+
             Section("洞察") {
                 Picker("默认统计周期", selection: $defaultInsightsPeriod) {
                     ForEach(InsightsDefaultPeriod.allCases) { item in

@@ -419,6 +419,8 @@ final class RouteMemory {
     var systemVisit: RecordedVisit?
     var stayDecision: String?
     var customName: String?
+    var calendarDigest: String?
+    var privateActivity: String?
 
     var anchor: MemoryAnchor? {
         get {

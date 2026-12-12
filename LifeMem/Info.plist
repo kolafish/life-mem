@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>开启后，只读你选定日历的时间、地点和标题，为已记录的停留建议私人活动名称，不会改写日历。</string>
     <key>NSHealthShareUsageDescription</key>
     <string>读取体能训练和距离。可另行开启训练路线、步数、训练心率、活动能量、睡眠和日照，在本机回顾训练与活动变化。</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
