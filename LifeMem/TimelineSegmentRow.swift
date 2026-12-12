@@ -23,6 +23,7 @@ struct TimelineSegmentRow: View {
     let day: RouteReviewDay
     let entry: RouteReviewEntry
     let selected: Bool
+    var walk: ReviewWalk?
     var photosReady = true
     var showMemoryActions = false
     var openVisitRecall: ((RouteVisit) -> Void)?
@@ -134,6 +135,7 @@ struct TimelineSegmentRow: View {
             }
             .buttonStyle(RouteRowButtonStyle())
             .accessibilityIdentifier(rowIdentifier)
+            .accessibilityLabel(stopAccessibilityLabel ?? "", isEnabled: stopAccessibilityLabel != nil)
             .accessibilityAddTraits(selected ? .isSelected : [])
 
             attachmentsAndActions(moves: moves)
@@ -279,6 +281,7 @@ struct TimelineSegmentRow: View {
             }
             .buttonStyle(RouteRowButtonStyle())
             .accessibilityIdentifier(rowIdentifier)
+            .accessibilityLabel(stopAccessibilityLabel ?? "", isEnabled: stopAccessibilityLabel != nil)
             .accessibilityAddTraits(selected ? .isSelected : [])
 
             attachmentsAndActions(moves: moves)
@@ -491,7 +494,27 @@ struct TimelineSegmentRow: View {
         nameTarget(PlaceNamingTarget(title: title, coordinate: coordinate))
     }
 
+    // Keep the same reading order in the list and in the full-screen map.
+    private var stopAccessibilityLabel: String? {
+        guard let stay = entry.stay else { return nil }
+        let duration = stay.duration == 0 && stay.endedAt > stay.startedAt
+            ? (stay.continuesFromPreviousDay(day.date) ? "从昨天延续，今天缺少连续定位" : "此时段缺少连续定位")
+            : routeDuration(stay.duration)
+        let status = stay.isCandidate == true ? "，待确认" : ""
+        return "\(title(for: entry))，\(clockRange(entry.startedAt, entry.endedAt))，\(duration)\(status)"
+    }
+
     private func title(for entry: RouteReviewEntry) -> String {
+        if let walk {
+            if let stay = entry.stay {
+                return placeResolver.walkStopLabel(stay, names: placeNames)
+            }
+            let legs = walk.entries.filter { $0.kind == .trip }
+            if legs.count > 1, let index = legs.firstIndex(where: { $0.id == entry.id }) {
+                return "第 \(index + 1) 段步行"
+            }
+            return "步行路线"
+        }
         if let coordinate = entry.visitCoordinate {
             let name = entry.stay?.visitName ?? placeResolver.label(near: coordinate, names: placeNames)
             if entry.stay?.isCandidate == true { return name ?? "可能停留" }

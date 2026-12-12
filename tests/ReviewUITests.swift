@@ -583,6 +583,27 @@ final class ReviewUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testWalkMapShowsRealBreakAndLinkedPhoto() {
+        let app = launch(fixture: "walk-map")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let walk = app.buttons["review-walk"]
+        XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
+        XCTAssertTrue(walk.label.contains("合成观景台"), walk.label)
+        walk.tap()
+        XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
+        let pin = app.buttons["walk-photo"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["stay-marker"].firstMatch.label.contains("合成观景台"))
+        app.buttons["展开地图"].tap()
+        XCTAssertTrue(app.navigationBars["当天地图"].waitForExistence(timeout: 8))
+        XCTAssertTrue(pin.waitForExistence(timeout: 8))
+        pin.tap()
+        XCTAssertTrue(app.buttons["在地图上看拍摄位置"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testLongWalkKeepsStopsAndEditing() {
         let app = launch(fixture: "long-walk")
         app.tabBars.buttons["回顾"].tap()
@@ -591,7 +612,7 @@ final class ReviewUITests: XCTestCase {
         day.tap()
         let walk = app.buttons["review-walk"]
         XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
-        XCTAssertTrue(walk.label.contains("环线步行") && walk.label.contains("停留 1 次"), walk.label)
+        XCTAssertTrue(walk.label.contains("回到起点附近") && walk.label.contains("停留 1 次"), walk.label)
         XCTAssertEqual(app.buttons.matching(identifier: "timeline-entry").count, 0)
         walk.tap()
         let stop = app.buttons.matching(identifier: "timeline-entry")

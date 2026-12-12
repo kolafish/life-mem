@@ -10,6 +10,7 @@ struct DayTimelineList<EntryRow: View>: View {
     var includeWorkouts = true
     var showsGaps = true
     var walks: [ReviewWalk] = []
+    var showWalk: ((RouteReviewEntry.ID?) -> Void)?
     var focusedEntry: RouteReviewEntry.ID?
     var focusRequest: UUID?
     @State private var expandedWalks: Set<RouteReviewEntry.ID> = []
@@ -178,7 +179,8 @@ struct DayTimelineList<EntryRow: View>: View {
     private func walkRow(_ walk: ReviewWalk, placements: DayWorkoutPlacements?,
                          gaps: [RouteReviewEntry.ID: [TimelineGap]]) -> some View {
         let expanded = expandedWalks.contains(walk.id)
-        let title = walk.isLoop ? "环线步行" : "长距离步行"
+        let place = walk.locationLabel(names: names, resolver: resolver)
+        let title = "长距离步行"
         let detail = [routeDistance(walk.meters), routeDuration(walk.interval.duration),
                       walk.breaks.isEmpty ? nil : "途中停留 \(walk.breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
@@ -187,13 +189,15 @@ struct DayTimelineList<EntryRow: View>: View {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                     if expanded { expandedWalks.remove(walk.id) }
                     else { expandedWalks.insert(walk.id) }
+                    showWalk?(expanded ? nil : walk.id)
                 }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "figure.walk").foregroundStyle(TravelMode.walking.mapColor)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.body.weight(.semibold))
+                        Text(place.map { "\($0) · \(title)" } ?? title).font(.body.weight(.semibold))
                         Text(detail).font(.subheadline.monospacedDigit())
+                        if walk.returnsNearStart { Text("回到起点附近").font(.caption).foregroundStyle(.secondary) }
                         if !expanded, let media = mediaSummary(walk) {
                             Text(media).font(.caption).foregroundStyle(DesignSystem.Colors.brand)
                         }
@@ -215,6 +219,11 @@ struct DayTimelineList<EntryRow: View>: View {
             .accessibilityIdentifier("review-walk")
             .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded {
+                if focusedEntry != nil {
+                    Button { showWalk?(walk.id) } label: {
+                        Label("显示整段步行", systemImage: "map").frame(minHeight: 44)
+                    }
+                }
                 ForEach(walk.entries) { entry in
                     entryRow(entry, placements: placements, gaps: entry.id == walk.id ? [] : gaps[entry.id] ?? [])
                 }

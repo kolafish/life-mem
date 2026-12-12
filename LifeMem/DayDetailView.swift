@@ -56,9 +56,11 @@ struct RouteDayReviewView: View {
 
     private struct Selection {
         var id: RouteReviewEntry.ID?
+        var walkID: RouteReviewEntry.ID?
         private(set) var request = UUID()
 
-        mutating func focus(_ id: RouteReviewEntry.ID?) {
+        mutating func focus(_ id: RouteReviewEntry.ID?, walkID: RouteReviewEntry.ID? = nil) {
+            self.walkID = walkID
             self.id = id
             request = UUID()
         }
@@ -74,6 +76,8 @@ struct RouteDayReviewView: View {
     }
 
     var body: some View {
+        let walks = ReviewWalk.groups(in: day)
+        let focusedWalk = walks.first { $0.id == selection.walkID }
         let selected = day.entries.first { $0.id == selection.id }
         let photoActions = DayPhotoActions(destinations: day.photoDestinations(at:), name: { entry in
             day.title(for: entry) { placeResolver.label(near: $0, names: placeNames) }
@@ -87,7 +91,9 @@ struct RouteDayReviewView: View {
             GeometryReader { area in
                 VStack(spacing: 0) {
                     if !day.entries.isEmpty && detailTab != .journal {
-                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request, overview: .dayDetail,
+                        RouteMapContainer(entries: focusedWalk?.entries ?? day.entries, selected: selected,
+                                          focusRequest: selection.request, overview: .dayDetail,
+                                          walk: focusedWalk, walkDay: focusedWalk == nil ? nil : day,
                                           preview: true) { id in
                             selection.focus(id)
                             detailTab = .timeline
@@ -102,7 +108,7 @@ struct RouteDayReviewView: View {
                             }
                         }
                         .overlay(alignment: .topLeading) {
-                            if selected != nil {
+                            if selected != nil || focusedWalk != nil {
                                 MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { selection.focus(nil) }
                             }
                         }
@@ -144,9 +150,11 @@ struct RouteDayReviewView: View {
                             .listRowSeparator(.hidden)
 
                             DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
-                                            includeWorkouts: currentReview != nil, walks: ReviewWalk.groups(in: day),
+                                            includeWorkouts: currentReview != nil, walks: walks,
+                                            showWalk: { selection.focus(nil, walkID: $0) },
                                             focusedEntry: selection.id, focusRequest: selection.request) { entry in
-                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id) {
+                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id,
+                                                   walk: walks.first { $0.entries.contains { $0.id == entry.id } }) {
                                     withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) { selection.focus(entry.id) }
                                 } nameTarget: { namingTarget = $0 }
                             }
@@ -181,7 +189,9 @@ struct RouteDayReviewView: View {
             }) {
                 NavigationStack {
                     GeometryReader { area in
-                        RouteMapContainer(entries: day.entries, selected: selected, focusRequest: selection.request, overview: .dayDetail,
+                        RouteMapContainer(entries: focusedWalk?.entries ?? day.entries, selected: selected,
+                                          focusRequest: selection.request, overview: .dayDetail,
+                                          walk: focusedWalk, walkDay: focusedWalk == nil ? nil : day,
                                           photo: photoRequest?.coordinate) { id in
                             photoRequest = nil
                             selection.focus(id)
@@ -272,7 +282,7 @@ struct RouteDayReviewView: View {
             if let recalledVisit { RecordedVisitDestination(visit: recalledVisit) }
         }
         .onChange(of: day.entries.map(\.id)) {
-            if selection.id != nil && !day.entries.contains(where: { $0.id == selection.id }) {
+            if (selection.id != nil && selected == nil) || (selection.walkID != nil && focusedWalk == nil) {
                 photoRequest = nil
                 selection.focus(nil)
             }
@@ -428,7 +438,9 @@ struct RouteDayReviewView: View {
     }
 
     private func mapCard(_ entry: RouteReviewEntry) -> some View {
-        TimelineSegmentRow(day: day, entry: entry, selected: true, showMemoryActions: true, openVisitRecall: { visit in
+        TimelineSegmentRow(day: day, entry: entry, selected: true,
+                           walk: ReviewWalk.groups(in: day).first { $0.entries.contains { $0.id == entry.id } },
+                           showMemoryActions: true, openVisitRecall: { visit in
             recallAfterMap = visit
             dismissMap()
         }) {

@@ -593,7 +593,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        if scenario == "long-walk" {
+        if scenario == "long-walk" || scenario == "walk-map" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -610,6 +610,17 @@ enum ReviewTestFixture {
             }
             try names.save("合成观景台", for: .init(latitude: 0, longitude: 0.02))
             try context.save()
+            if scenario == "walk-map" {
+                let rows = RouteReview(archive: [route], visits: [], calendar: .current).days[0].entries
+                let key = rows[0].memoryKey!
+                let memory = try key.memory(in: context)
+                let photo = try memory.attachment(for: nil, in: context)
+                photo.taken = start.addingTimeInterval(1200)
+                photo.retainLocation(.init(latitude: 0, longitude: 0.01))
+                photo.image = UIImage(systemName: "leaf.fill")?.pngData()
+                photo.thumbnail = photo.image
+                try context.save()
+            }
             return
         }
         if scenario == "system-only-visit" {

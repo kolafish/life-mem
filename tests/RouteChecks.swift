@@ -1017,7 +1017,7 @@ struct RouteChecks {
         precondition((9900...10100).contains(meters))
         let original = RouteReviewDay(date: start, entries: walk)
         let full = ReviewWalk.groups(in: original)
-        precondition(full.count == 1 && full[0].meters == meters && !full[0].isLoop)
+        precondition(full.count == 1 && full[0].meters == meters && !full[0].returnsNearStart)
         precondition(ReviewWalk.groups(in: RouteReviewDay(date: start, entries: [])).isEmpty)
         var interrupted = original
         interrupted.gaps = [TimelineGap(key: walk[0].memoryKey!, interval: DateInterval(start: start, duration: 600), endpointDistance: nil)]
@@ -4103,6 +4103,9 @@ struct RouteChecks {
 
     private static func checkRankedPlaceNames() throws {
         typealias Point = MapPlaceSuggestion.NearbyPoint
+        precondition(ReviewWalk.routeLabel(["示例市（城市范围）"]) == nil)
+        precondition(ReviewWalk.routeLabel(["合成区附近", "合成区附近", "示例公园附近"]) == "示例公园附近")
+        precondition(ReviewWalk.routeLabel(["合成区附近", "公园路便利店附近"]) == "合成区附近")
         let cafe = Point(name: "合成咖啡店", distance: 21, isLandmark: false)
         let competitor = Point(name: "合成便利店", distance: 29, isLandmark: false)
         let fartherStore = Point(name: "远处的商店", distance: 80, isLandmark: false)
