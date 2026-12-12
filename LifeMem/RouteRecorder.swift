@@ -225,10 +225,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private static func systemLocations(_ receive: @MainActor (CLLocation?, Bool) throws -> Void) async throws {
         for try await update in CLLocationUpdate.liveUpdates() {
             try Task.checkCancellation()
-            let stationary: Bool
-            if #available(iOS 18, *) { stationary = update.stationary }
-            else { stationary = update.isStationary }
-            try receive(update.location, stationary)
+            try receive(update.location, update.stationary)
         }
     }
 

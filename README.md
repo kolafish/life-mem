@@ -7,7 +7,7 @@ Life Mem 是一个 iPhone 路线记录工具，默认采用自动记录模式。
 ## 在 iPhone 上测试
 
 1. 用 Xcode 打开 `LifeMem.xcodeproj`。在 **Signing & Capabilities** 为 `LifeMem` 目标选择自己的团队，并启用自动签名。需要时设置唯一的 Bundle ID。
-2. 选中已配对且启用了开发者模式的 iPhone，运行 `LifeMem`。App 目标支持 iOS 17 或更新版本。
+2. 选中已配对且启用了开发者模式的 iPhone，运行 `LifeMem`。App 目标支持 iOS 27.0 或更新版本。新版本将使用系统的本机视频分析能力，旧系统设备无法安装新版。升级沿用原有本机数据库。
 3. 打开「今天」，点「允许定位」授予使用期间的定位权限并保留精确位置，此时会显示「等待出发」或「正在自动记录」。允许「运动与健身」可以更好地识别步行、骑行和乘车。
 4. 锁屏步行一段并中途停留，再解锁查看今天的路线和停留。如需测试手动记录，可在「今天 → 设置」关闭「自动记录」，再使用「开始记录」「暂停记录」和「继续记录」，关掉 App 再打开应能查到已保存的轨迹。
 
@@ -95,7 +95,7 @@ Life Mem 是一个 iPhone 路线记录工具，默认采用自动记录模式。
 
 在装有完整 Xcode 的 Mac 上，从仓库根目录运行以下命令。如果当前开发者目录指向 Command Line Tools，可以先在当前终端运行 `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，并按实际安装位置调整路径。
 
-停留检测复用 [TripLibre 的 HHTCore](https://github.com/hhtdiary/TripLibre/tree/9e8442141735fd4629976cca36c2f3128847a5b6/Packages/HHTCore)，仓库内固定了检测器及所需的值类型，按 Apache 2.0 许可分发。它直接读取本机已保存的路线点，保持 iOS 17 兼容。升级后会根据原始路线自动重建所有历史摘要。
+停留检测复用 [TripLibre 的 HHTCore](https://github.com/hhtdiary/TripLibre/tree/9e8442141735fd4629976cca36c2f3128847a5b6/Packages/HHTCore)，仓库内固定了检测器及所需的值类型，按 Apache 2.0 许可分发。它直接读取本机已保存的路线点。升级后会根据原始路线自动重建所有历史摘要。
 
 ### 路线回归检查
 

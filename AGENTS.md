@@ -1,6 +1,6 @@
 # Life Mem 工程规范
 
-Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 17。日常开发使用仓库共享的 `LifeMem` scheme。本地构建、路线回归和真机配置见 [README](README.md)。
+Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 27.0。日常开发使用仓库共享的 `LifeMem` scheme。本地构建、路线回归和真机配置见 [README](README.md)。
 
 ## 代码职责
 
