@@ -23,6 +23,64 @@ struct JournalPaper: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    // Built only from this edition's visible passages. Export never receives a private highlight.
+    private struct Highlight {
+        let target: String
+        let text: String
+        let rank: Int
+        let time: Date
+    }
+
+    private func highlight(_ layout: JournalLayout, attached: [[DayWorkout]]) -> Highlight? {
+        var options: [Highlight] = []
+        func training(_ item: DayWorkout, at place: String?, target: String, bonus: Int) {
+            guard item.workout.duration > 0, item.workout.timing.duration(on: item.day) != 0 else { return }
+            let name = item.workout.title
+            let prefix = place.map { "在" + $0 } ?? ""
+            let duration = item.workout.timing.duration(on: item.day)
+            let detail: String
+            if item.fullWorkout {
+                detail = routeDuration(item.workout.duration)
+            } else if let duration, duration > 0 {
+                detail = "当天" + routeDuration(duration)
+            } else {
+                detail = "跨日训练"
+            }
+            let text: String
+            if item.workout.courtSport != nil && item.fullWorkout {
+                text = prefix + "打了" + detail + name + "。"
+            } else {
+                text = prefix + "记录了" + name + "（" + detail + "）。"
+            }
+            options.append(Highlight(target: target, text: text, rank: 25 + bonus, time: item.interval.start))
+        }
+        for (index, section) in layout.sections.enumerated() {
+            let target = JournalLayout.Passage.section(index, section).id
+            let confirmed = section.entry.stay.map { $0.isCandidate != true } ?? false
+            let place = confirmed && !section.home && section.title != "途中一站" ? section.title : nil
+            let hasVoice = !section.recordings.isEmpty || section.photos.contains(where: { $0.voiced })
+            let hasNote = section.notes.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let intent = hasVoice ? 50 : (hasNote ? 40 : 0)
+            let bonus = intent + (section.photos.isEmpty ? 0 : 10)
+            if intent > 0 {
+                let prefix = place.map { "在" + $0 } ?? (section.entry.stay == nil ? "途中" : "这一天")
+                let text = prefix + (hasVoice ? "留下了一段原声。" : "写下了一条留言。")
+                options.append(Highlight(target: target, text: text, rank: bonus, time: section.entry.startedAt))
+            }
+            for item in attached[index] {
+                training(item, at: place, target: target, bonus: bonus)
+            }
+        }
+        for item in independent {
+            training(item, at: nil, target: item.id.uuidString, bonus: 0)
+        }
+        return options.sorted {
+            if $0.rank != $1.rank { return $0.rank > $1.rank }
+            if $0.time != $1.time { return $0.time < $1.time }
+            return $0.target < $1.target
+        }.first
+    }
+
     var body: some View {
         let layout = JournalLayout(source: source, picked: day, title: title, dates: dates, memories: memories,
                                    library: library, names: names, resolver: resolver, calendar: calendar)
@@ -31,56 +89,74 @@ struct JournalPaper: View {
         let included = attached.flatMap { $0 } + independent
         let training = JournalMetric(label: "运动训练", value: "\(Set(included.map(\.id)).count) 次")
         let metrics = layout.routeMetrics + (included.isEmpty ? [] : [training]) + layout.mediaMetrics
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { dateline.fixedSize(); Spacer(); span(layout, included).fixedSize() }
-                        VStack(alignment: .leading) { dateline; span(layout, included) }
-                    }
-                    Text(layout.coverTitle)
-                        .modifier(JournalHeading(.largeTitle, size: 34))
-                        .accessibilityAddTraits(.isHeader)
-                    if !layout.summary.isEmpty {
-                        Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
-                    }
-                    if !day.entries.isEmpty || !metrics.isEmpty {
-                        VStack(spacing: 0) {
-                            if !day.entries.isEmpty {
-                                RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
-                                    .labelStyle(.iconOnly).allowsHitTesting(false).accessibilityHidden(true)
-                                    .frame(height: 128).photoFrame(radius: 12)
+        let pick = highlight(layout, attached: attached)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack { dateline.fixedSize(); Spacer(); span(layout, included).fixedSize() }
+                            VStack(alignment: .leading) { dateline; span(layout, included) }
+                        }
+                        Text(layout.coverTitle)
+                            .modifier(JournalHeading(.largeTitle, size: 34))
+                            .accessibilityAddTraits(.isHeader)
+                        if let pick {
+                            Button {
+                                withAnimation { proxy.scrollTo(pick.target, anchor: .top) }
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                    Text(pick.text).multilineTextAlignment(.leading).lineSpacing(3)
+                                    Image(systemName: "arrow.down").font(.caption2).accessibilityHidden(true)
+                                }
+                                .font(.subheadline)
+                                .foregroundStyle(journalAccent)
+                                .frame(minHeight: 44, alignment: .leading)
                             }
-                            if !metrics.isEmpty {
-                                metricRows(metrics).padding(.vertical, 10)
-                            }
-                        }.padding(6).background(journalSheet, in: .rect(cornerRadius: 18))
-                            .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
-                            .padding(.top, 4)
-                    }
-                }.padding(.bottom, 22)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("journal-highlight")
+                            .accessibilityHint("跳到对应记录")
+                        } else if !layout.summary.isEmpty {
+                            Text(layout.summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
+                        }
+                        if !day.entries.isEmpty || !metrics.isEmpty {
+                            VStack(spacing: 0) {
+                                if !day.entries.isEmpty {
+                                    RouteMapContainer(entries: day.entries, selected: nil, focusRequest: mapFocus) { _ in }
+                                        .labelStyle(.iconOnly).allowsHitTesting(false).accessibilityHidden(true)
+                                        .frame(height: 128).photoFrame(radius: 12)
+                                }
+                                if !metrics.isEmpty {
+                                    metricRows(metrics).padding(.vertical, 10)
+                                }
+                            }.padding(6).background(journalSheet, in: .rect(cornerRadius: 18))
+                                .shadow(color: .black.opacity(0.07), radius: 4, y: 2)
+                                .padding(.top, 4)
+                        }
+                    }.padding(.bottom, 22)
 
-                ForEach(Array(passages.enumerated()), id: \.element.id) { index, passage in
-                    ForEach(independent.filter { $0.interval.start < passage.start &&
-                        (index == 0 || $0.interval.start >= passages[index - 1].start) }) { item in
-                        JournalWorkoutTicket(item: item).padding(.bottom, 14)
+                    ForEach(Array(passages.enumerated()), id: \.element.id) { index, passage in
+                        ForEach(independent.filter { $0.interval.start < passage.start &&
+                            (index == 0 || $0.interval.start >= passages[index - 1].start) }) { item in
+                            JournalWorkoutTicket(item: item).padding(.bottom, 14).id(item.id.uuidString)
+                        }
+                        switch passage {
+                        case let .gap(note):
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("手动补记 · " + note.time).font(.caption).foregroundStyle(.secondary)
+                                Text(note.words)
+                            }.padding(.bottom, 12)
+                        case let .section(index, section):
+                            sectionView(section, attached: attached[index]).id(passage.id)
+                        }
                     }
-                    switch passage {
-                    case let .gap(note):
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("手动补记 · " + note.time).font(.caption).foregroundStyle(.secondary)
-                            Text(note.words)
-                        }.padding(.bottom, 12)
-                    case let .section(index, section):
-                        sectionView(section, attached: attached[index])
+                    ForEach(independent.filter { item in passages.last.map { item.interval.start >= $0.start } ?? true }) { item in
+                        JournalWorkoutTicket(item: item).padding(.bottom, 14).id(item.id.uuidString)
                     }
                 }
-                ForEach(independent.filter { item in passages.last.map { item.interval.start >= $0.start } ?? true }) { item in
-                    JournalWorkoutTicket(item: item).padding(.bottom, 14)
-                }
+                .padding(.horizontal, 20).padding(.vertical, 18)
+                .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 20).padding(.vertical, 18)
-            .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: JournalPalette.readingPaper))
     }
