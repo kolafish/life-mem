@@ -1,5 +1,6 @@
 import notify
 import CoreLocation
+import HealthKit
 import XCTest
 
 final class ReviewUITests: XCTestCase {
@@ -250,6 +251,15 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         XCTAssertTrue(detail.label.contains("138"))
         XCTAssertFalse(detail.label.contains("千卡"))
+    }
+
+    func testHealthDetailReadTypes() {
+        XCTAssertEqual(HealthDetail.routes.readTypes, [HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
+        XCTAssertEqual(HealthDetail.steps.readTypes, [HKQuantityType(.stepCount)])
+        XCTAssertEqual(HealthDetail.heartRate.readTypes, [HKQuantityType(.heartRate)])
+        XCTAssertEqual(HealthDetail.energy.readTypes, [HKQuantityType(.activeEnergyBurned)])
+        XCTAssertEqual(HealthDetail.sleep.readTypes, [HKCategoryType(.sleepAnalysis)])
+        XCTAssertEqual(HealthDetail.daylight.readTypes, [HKQuantityType(.timeInDaylight)])
     }
 
     func testWorkoutRouteOptIn() {

@@ -156,28 +156,6 @@ struct HealthWorkout: Identifiable {
     }
 }
 
-enum HealthDetail: String, CaseIterable, Identifiable {
-    case routes = "训练路线"
-    case steps = "时段步数"
-    case heartRate = "训练心率"
-    case energy = "训练活动能量"
-    case sleep = "睡眠回顾"
-    case daylight = "日照回顾"
-
-    var id: Self { self }
-    var key: String { "healthDetail." + rawValue }
-    var type: HKObjectType {
-        switch self {
-        case .routes: HKSeriesType.workoutRoute()
-        case .steps: HKQuantityType(.stepCount)
-        case .heartRate: HKQuantityType(.heartRate)
-        case .energy: HKQuantityType(.activeEnergyBurned)
-        case .sleep: HKCategoryType(.sleepAnalysis)
-        case .daylight: HKQuantityType(.timeInDaylight)
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class HealthWorkouts {
@@ -243,11 +221,7 @@ final class HealthWorkouts {
             authorizing = detail
             defer { if token == detailRevision { authorizing = nil } }
             do {
-                #if DEBUG && targetEnvironment(simulator)
-                if !usesFixture { try await store.requestAuthorization(toShare: [], read: [detail.type]) }
-                #else
-                try await store.requestAuthorization(toShare: [], read: [detail.type])
-                #endif
+                try await requestReadAccess(to: detail.readTypes)
                 guard token == detailRevision, connected else { return }
                 enabledDetails.insert(detail)
                 authorizing = nil
@@ -398,11 +372,9 @@ final class HealthWorkouts {
         message = nil
         defer { if request == token { busy = false } }
         do {
-            #if DEBUG && targetEnvironment(simulator)
-            if !usesFixture { try await authorize() }
-            #else
-            try await authorize()
-            #endif
+            var types: Set<HKObjectType> = [HKObjectType.workoutType()]
+            for distance in Self.distances { types.insert(HKQuantityType(distance)) }
+            try await requestReadAccess(to: types)
             guard request == token else { return }
             connected = true
             defaults.set(true, forKey: connectionKey)
@@ -413,10 +385,11 @@ final class HealthWorkouts {
         }
     }
 
-    private func authorize() async throws {
+    private func requestReadAccess(to types: Set<HKObjectType>) async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture { return }
+        #endif
         guard HKHealthStore.isHealthDataAvailable() else { throw HKError(.errorHealthDataUnavailable) }
-        var types: Set<HKObjectType> = [HKObjectType.workoutType()]
-        for distance in Self.distances { types.insert(HKQuantityType(distance)) }
         try await store.requestAuthorization(toShare: [], read: types)
     }
 
