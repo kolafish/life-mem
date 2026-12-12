@@ -2434,6 +2434,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons["自定义"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
         app.buttons["当月"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
+        app.buttons["近3月"].tap()
 
         let newPlacesButton = app.buttons["analytics-new-places-button"]
         XCTAssertTrue(newPlacesButton.waitForExistence(timeout: 5), app.debugDescription)

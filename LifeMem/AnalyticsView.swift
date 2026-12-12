@@ -386,20 +386,22 @@ struct AnalyticsView: View {
 
     private func workPlacePromptBanner(_ candidate: RoutePlace) -> some View {
         let placeName = resolvedPlaceName(for: candidate)
-        let labelButton = Button("标注") {
+        let labelButton = Button {
             namingTarget = PlaceNamingTarget(
                 title: "标注工作地点",
                 coordinate: candidate.coordinate,
                 suggestedCategory: .work
             )
+        } label: {
+            Text("标注")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignSystem.Colors.brand)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(DesignSystem.Colors.brandSoft, in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(DesignSystem.Colors.brand)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
-        .background(DesignSystem.Colors.brandSoft, in: Capsule())
-        .contentShape(Rectangle())
         .buttonStyle(.plain)
         .accessibilityIdentifier("insights-work-prompt-label")
 
