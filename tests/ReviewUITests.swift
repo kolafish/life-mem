@@ -2410,6 +2410,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(app.tabBars.buttons.count, 4)
         app.tabBars.buttons["洞察"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["analytics-empty-state"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["analytics-footprint-row"].exists)
         XCTAssertFalse(app.buttons["更多分析"].exists)
         XCTAssertFalse(app.staticTexts["出行趋势"].exists)
 
@@ -2440,8 +2441,19 @@ final class ReviewUITests: XCTestCase {
         let newPlacesButton = app.buttons["analytics-new-places-button"]
         XCTAssertTrue(newPlacesButton.waitForExistence(timeout: 5), app.debugDescription)
         newPlacesButton.tap()
-        XCTAssertTrue(app.navigationBars["新去的地点"].waitForExistence(timeout: 5), app.debugDescription)
+        let newPlacesSheet = app.navigationBars["新去的地点"]
+        XCTAssertTrue(newPlacesSheet.waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["完成"].tap()
+        let sheetClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: newPlacesSheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [sheetClosed], timeout: 5), .completed, app.debugDescription)
+
+        let footprintRow = app.buttons["analytics-footprint-row"]
+        XCTAssertTrue(footprintRow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(footprintRow.label.contains("最远足迹距家") && footprintRow.label.contains("测试办公室"), app.debugDescription)
+        XCTAssertFalse(footprintRow.label.contains("九成"))
+        footprintRow.tap()
+        XCTAssertTrue(app.navigationBars["测试办公室"].waitForExistence(timeout: 5), app.debugDescription)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         app.tabBars.buttons["今天"].tap()
         openSettings(app)
@@ -2454,6 +2466,25 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
         app.buttons["全部"].tap()
         XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
+    }
+
+    func testInsightsFootprintAndFeaturedDay() {
+        let app = launch(fixture: "insights-discoveries", largeType: true)
+        app.tabBars.buttons["洞察"].tap()
+        app.buttons["近3月"].tap()
+        let footprint = app.buttons["analytics-footprint-row"]
+        XCTAssertTrue(footprint.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(footprint, in: app)
+        XCTAssertTrue(footprint.isHittable, app.debugDescription)
+        XCTAssertTrue(footprint.label.contains("九成") && footprint.label.contains("远郊公园"), app.debugDescription)
+
+        let day = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "最丰富的一天")).firstMatch
+        scrollTo(day, in: app)
+        XCTAssertTrue(day.isHittable, app.debugDescription)
+        day.tap()
+        let park = app.buttons.matching(identifier: "stay-marker")
+            .matching(NSPredicate(format: "label CONTAINS %@", "远郊公园")).firstMatch
+        XCTAssertTrue(park.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     func testInsightsWorkPlacePrompt() {
