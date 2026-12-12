@@ -1,4 +1,5 @@
 import HealthKit
+import CoreLocation
 import SwiftUI
 
 struct HealthWorkout: Identifiable {
@@ -154,6 +155,18 @@ struct HealthWorkout: Identifiable {
     }
 }
 
+enum HealthDetail: String, CaseIterable, Identifiable {
+    case routes = "训练路线"
+
+    var id: Self { self }
+    var key: String { "healthDetail." + rawValue }
+    var type: HKObjectType {
+        switch self {
+        case .routes: HKSeriesType.workoutRoute()
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class HealthWorkouts {
@@ -187,6 +200,9 @@ final class HealthWorkouts {
         self.defaults = defaults
         connected = defaults.bool(forKey: connectionKey)
         needsRemoval = defaults.bool(forKey: pendingRemovalKey)
+        if connected {
+            enabledDetails = Set(HealthDetail.allCases.filter { defaults.bool(forKey: $0.key) })
+        }
     }
 
     private static let distances: [HKQuantityTypeIdentifier] = [
@@ -200,6 +216,78 @@ final class HealthWorkouts {
             sample.statistics(for: HKQuantityType($0))?.sumQuantity()?.doubleValue(for: .meter())
         }
         return known.isEmpty ? sample.totalDistance?.doubleValue(for: .meter()) : known.reduce(0, +)
+    }
+
+    private(set) var enabledDetails: Set<HealthDetail> = []
+    private(set) var detailRevision = UUID()
+    private(set) var authorizing: HealthDetail?
+    private(set) var detailError: String?
+
+    func setDetail(_ detail: HealthDetail, enabled: Bool) async {
+        guard connected else { return }
+        detailError = nil
+        if enabled {
+            guard authorizing == nil else { return }
+            let token = detailRevision
+            authorizing = detail
+            defer { if token == detailRevision { authorizing = nil } }
+            do {
+                #if DEBUG && targetEnvironment(simulator)
+                if !usesFixture { try await store.requestAuthorization(toShare: [], read: [detail.type]) }
+                #else
+                try await store.requestAuthorization(toShare: [], read: [detail.type])
+                #endif
+                guard token == detailRevision, connected else { return }
+                enabledDetails.insert(detail)
+                authorizing = nil
+            } catch {
+                guard token == detailRevision else { return }
+                detailError = "无法请求读取权限，请稍后重试。"
+                return
+            }
+        } else {
+            enabledDetails.remove(detail)
+            authorizing = nil
+        }
+        defaults.set(enabled, forKey: detail.key)
+        detailRevision = UUID()
+    }
+
+    func routeLines(for id: UUID) async throws -> [[CLLocationCoordinate2D]] {
+        guard enabledDetails.contains(.routes), visibleWorkouts.contains(where: { $0.id == id }) else { return [] }
+        let token = detailRevision
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture {
+            return ReviewTestFixture.scenario == "health-links" ?
+                [[.init(latitude: 0, longitude: 0), .init(latitude: 0, longitude: 0.002)]] : []
+        }
+        #endif
+        let workouts = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))],
+                                               sortDescriptors: [], limit: 1)
+        guard let sample = try await workouts.result(for: store).first, token == detailRevision else { return [] }
+        let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: sample))],
+                                             sortDescriptors: [SortDescriptor(\.startDate)])
+        var lines: [[CLLocationCoordinate2D]] = []
+        for route in try await routes.result(for: store) {
+            try Task.checkCancellation()
+            guard token == detailRevision else { return [] }
+            var line: [CLLocationCoordinate2D] = []
+            var previous: Date?
+            for try await point in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
+                try Task.checkCancellation()
+                guard token == detailRevision else { return [] }
+                guard point.horizontalAccuracy >= 0, point.horizontalAccuracy <= LocationSampling.accuracyLimit,
+                      CLLocationCoordinate2DIsValid(point.coordinate) else { continue }
+                if let previous, point.timestamp.timeIntervalSince(previous) > LocationSampling.maximumGap {
+                    if line.count > 1 { lines.append(line) }
+                    line = []
+                }
+                line.append(RouteMapProjection.standard.coordinate(for: point.coordinate))
+                previous = point.timestamp
+            }
+            if line.count > 1 { lines.append(line) }
+        }
+        return lines
     }
 
     func connect() async {
@@ -257,6 +345,7 @@ final class HealthWorkouts {
                 choiceError = "暂时无法读取或更新运动关联，请稍后刷新。"
             }
             workouts = result.workouts
+            if authorizing == nil { detailRevision = UUID() }
             message = nil
             hasLoaded = choiceError == nil
             lastSuccess = hasLoaded ? .now : nil
@@ -311,6 +400,11 @@ final class HealthWorkouts {
     func disconnect() {
         request = UUID()
         lastSuccess = nil
+        detailRevision = UUID()
+        authorizing = nil
+        detailError = nil
+        enabledDetails.removeAll()
+        for detail in HealthDetail.allCases { defaults.removeObject(forKey: detail.key) }
         connected = false
         defaults.removeObject(forKey: connectionKey)
         workouts = []
@@ -431,6 +525,20 @@ struct HealthWorkoutSettings: View {
                 Text("在本机回顾训练类型、时间和距离。Apple Watch 完成的训练同步到 iPhone 后即可读取。可在系统「健康」中调整访问权限。")
             }
             if health.connected {
+                Section {
+                    ForEach(HealthDetail.allCases) { detail in
+                        Toggle(detail.rawValue, isOn: Binding(
+                            get: { health.enabledDetails.contains(detail) },
+                            set: { value in Task { await health.setDetail(detail, enabled: value) } }
+                        ))
+                        .disabled(health.authorizing != nil)
+                    }
+                    if let error = health.detailError { Text(error) }
+                } header: {
+                    Text("可选健康数据")
+                } footer: {
+                    Text("开启后尝试读取相应数据，仅在本机回顾。若没有可读内容，请检查系统健康权限。关闭后停止读取。")
+                }
                 Section("体能训练") {
                     if health.workouts.isEmpty && !health.busy && health.message == nil {
                         Text("暂无可读取的训练")
