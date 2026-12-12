@@ -321,7 +321,8 @@ struct TimelineSegmentRow: View {
 
         if selected || showMemoryActions {
             if includeVideos { EntryVideos(day: day, entry: entry).id(entry.id) }
-            if activityCalendar.enabled, let stay = entry.stay, let key = entry.memoryKey, let window = activityWindow {
+            if activityCalendar.enabled, let stay = entry.stay, let key = entry.memoryKey, let window = activityWindow,
+               CalendarMatch.isSingleDay(key, stay: stay, day: day, calendar: calendar) {
                 CalendarActivity(key: key, stay: stay, window: window,
                                  place: stay.visitName ?? placeNames.name(for: stay.coordinate))
                     .id(CalendarActivity.ID(key: key, window: window, place: stay.visitName ?? placeNames.name(for: stay.coordinate)))

@@ -64,6 +64,25 @@ struct RouteChecks {
         precondition(!matches([event(250)]) && !matches([event(0, start: 1800)]))
         precondition(!matches([event(0, excluded: true)]) && !matches([event(10), event(40)]))
         precondition(!matches([]))
+
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: .now)
+        let earlier = midnight.addingTimeInterval(-3600)
+        let later = midnight.addingTimeInterval(3600)
+        let first = calendar.startOfDay(for: earlier)
+        let id = RecordedRoute(startedAt: earlier).persistentModelID
+        let key = RouteMemoryKey(owner: UUID(), start: earlier)
+        for (date, start, end) in [(first, earlier, midnight), (midnight, midnight, later)] {
+            var stay = StayEvent(id: id, visitID: id, coordinate: .init(latitude: 0, longitude: 0),
+                                 startedAt: start, endedAt: end)
+            var day = RouteReviewDay(date: date, entries: [])
+            precondition(CalendarMatch.isSingleDay(key, stay: stay, day: day, calendar: calendar))
+            day.photoContext.dates[key] = [first, midnight]
+            precondition(!CalendarMatch.isSingleDay(key, stay: stay, day: day, calendar: calendar))
+            day.photoContext.dates = [:]
+            stay.fullAnchor = MemoryAnchor(start: earlier, end: later, kind: .stay)
+            precondition(!CalendarMatch.isSingleDay(key, stay: stay, day: day, calendar: calendar))
+        }
     }
 
     private static func checkWeeklyMemory() {

@@ -8,6 +8,17 @@ struct CalendarMatch: Equatable {
     let location: String
     var excluded = false
 
+    // The two daily slices of an overnight stay can share one RouteMemory.
+    static func isSingleDay(_ key: RouteMemoryKey, stay: StayEvent, day: RouteReviewDay, calendar: Calendar) -> Bool {
+        guard let interval = calendar.dateInterval(of: .day, for: day.date),
+              stay.startedAt >= interval.start, stay.endedAt <= interval.end,
+              day.photoContext.dates[key]?.allSatisfy({ interval.start <= $0 && $0 < interval.end }) != false
+        else { return false }
+        return [stay.fullAnchor, key.anchor].compactMap { $0 }.allSatisfy {
+            $0.start >= interval.start && $0.end <= interval.end
+        }
+    }
+
     static func suggestion(for window: DateInterval, place: String?, events: [Self]) -> Self? {
         let matches = events.filter { event in
             guard !event.excluded, !event.title.isEmpty, event.time.duration > 0,

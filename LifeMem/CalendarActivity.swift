@@ -181,6 +181,8 @@ struct CalendarActivity: View {
     @Environment(\.dayMemories) private var memories
     @State private var match: CalendarMatch?
     @State private var editing = false
+    @State private var originalDigest: String?
+    @State private var originalName: String?
     @State private var draft = ""
     @State private var failed = false
 
@@ -191,6 +193,8 @@ struct CalendarActivity: View {
                 let accepted = saved?.calendarDigest == digest(match)
                 let name = accepted ? saved?.privateActivity ?? match.title : match.title
                 Button {
+                    originalDigest = saved?.calendarDigest
+                    originalName = saved?.privateActivity
                     draft = name
                     editing = true
                 } label: {
@@ -200,16 +204,24 @@ struct CalendarActivity: View {
                 .accessibilityIdentifier("calendar-activity")
                 .alert("私人活动名称", isPresented: $editing) {
                     TextField("活动名称", text: $draft)
-                    Button("保存") { apply(match, remove: false) }
+                    Button(originalDigest != nil && !accepted ? "替换已有名称" : "保存") {
+                        apply(match, remove: false)
+                    }
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.count > 100)
                     if accepted { Button("移除名称", role: .destructive) { apply(match, remove: true) } }
                     Button("取消", role: .cancel) {}
-                } message: { Text("仅用于本机停留详情，不进入日记分享。") }
+                } message: {
+                    Text(originalDigest != nil && !accepted
+                         ? "此停留已有其他日程的私人名称。替换后无法恢复原名称。"
+                         : "仅用于本机停留详情，不进入日记分享。")
+                }
             } else { Color.clear.frame(height: 0) }
         }
         .task(id: phase == .active ? source.revision : nil) {
             editing = false
             draft = ""
+            originalDigest = nil
+            originalName = nil
             match = phase == .active ? source.suggestion(for: stay, window: window, place: place) : nil
         }
         .alert("活动已变化或保存失败，请重试", isPresented: $failed) { Button("好") {} }
@@ -229,6 +241,9 @@ struct CalendarActivity: View {
         let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try key.update(in: context.container) { memory, _ in
+                guard memory.calendarDigest == originalDigest, memory.privateActivity == originalName else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
                 memory.calendarDigest = remove ? nil : digest(event)
                 memory.privateActivity = remove || name == event.title ? nil : name
             }
