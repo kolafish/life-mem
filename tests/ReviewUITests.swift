@@ -102,7 +102,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(highlight.label.contains("35"), highlight.label)
         highlight.tap()
         let workout = app.descendants(matching: .any).matching(identifier: "journal-workout").firstMatch
-        scrollTo(workout, in: app)
+        XCTAssertTrue(workout.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertTrue(workout.label.contains("羽毛球"), app.debugDescription)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Synthetic court journal"
