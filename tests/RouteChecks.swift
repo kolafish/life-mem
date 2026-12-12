@@ -1653,6 +1653,52 @@ struct RouteChecks {
         route.points.first(where: { $0.timestamp == midnight.addingTimeInterval(30) })!.excludesPreviousDistance = true
         compare()
         precondition(cache.reusedRuns == 2)
+
+        // Use a long window so structural changes and a resume must bypass the delay.
+        let throttled = AutomaticHistoryLoader(reader: AutomaticArchiveReader(), interval: .seconds(60))
+        func waitForSnapshot(_ expected: ArchiveRequest) async throws {
+            for _ in 0..<300 where throttled.snapshot?.request != expected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(throttled.snapshot?.request == expected && !throttled.failed)
+        }
+        func append(_ index: Int) throws -> ArchiveRequest {
+            let fix = location(longitude: 0.0035 + Double(index) * 0.0002,
+                               at: midnight.addingTimeInterval(195 + Double(index * 15)))
+            writer.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: false, route: route))
+            route.pointCount += 1
+            try writer.save()
+            return request()
+        }
+        route.isFinished = false
+        try writer.save()
+        let initial = request()
+        throttled.submit(initial, in: store)
+        try await waitForSnapshot(initial)
+        let first = try append(1)
+        let second = try append(2)
+        precondition(initial.onlyAppendsAutomaticPoints(to: first) && first.onlyAppendsAutomaticPoints(to: second))
+        throttled.submit(first, in: store)
+        throttled.submit(second, in: store)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(throttled.snapshot?.request == initial)
+        route.visitRevision = UUID()
+        try writer.save()
+        let edited = request()
+        precondition(!initial.onlyAppendsAutomaticPoints(to: edited))
+        throttled.submit(edited, in: store)
+        try await waitForSnapshot(edited)
+        let newest = try append(3)
+        throttled.submit(newest, in: store)
+        await Task.yield()
+        throttled.suspend()
+        throttled.submit(newest, in: store)
+        try await waitForSnapshot(newest)
+        route.isFinished = true
+        try writer.save()
+        precondition(!newest.onlyAppendsAutomaticPoints(to: request()))
+        throttled.submit(request(), in: store)
+        try await waitForSnapshot(request())
     }
 
     @MainActor

@@ -2205,8 +2205,12 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.navigationBars.buttons["今天"].tap()
 
-        // Switching to Insights triggers a second HealthKit refresh which fails in the health-insights-retry fixture.
+        // Only the second read fails. Switching tabs reuses the connected snapshot,
+        // then returning to the foreground must read HealthKit again.
         app.tabBars.buttons["洞察"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 8), app.debugDescription)
+        XCUIDevice.shared.press(.home)
+        app.activate()
         let errorText = app.staticTexts["暂时无法读取训练，请稍后再刷新。"]
         XCTAssertTrue(errorText.waitForExistence(timeout: 8), app.debugDescription)
         let retry = app.buttons["重试"]

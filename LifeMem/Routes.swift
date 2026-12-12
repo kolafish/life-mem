@@ -2383,6 +2383,17 @@ struct ArchiveRequest: Equatable, Sendable {
     let routes: RouteReviewRevision
     let visits: [RouteReviewCache.VisitVersion]
 
+    func onlyAppendsAutomaticPoints(to next: Self) -> Bool {
+        guard routes.calendar == next.routes.calendar, visits == next.visits,
+              routes.routes.count == next.routes.routes.count else { return false }
+        var appended = false
+        for (old, new) in zip(routes.routes, next.routes.routes) where old != new {
+            guard old.isAutomatic == true, !old.isFinished, old.canDisplay(whileAppending: new) else { return false }
+            appended = true
+        }
+        return appended
+    }
+
     func canDisplay(whileAppending next: Self) -> Bool {
         guard routes.calendar == next.routes.calendar, Set(visits).isSubset(of: Set(next.visits)) else { return false }
         let latest = Dictionary(uniqueKeysWithValues: next.routes.routes.map { ($0.id, $0) })
@@ -2402,11 +2413,20 @@ struct ArchiveRequest: Equatable, Sendable {
     @ObservationIgnored private var latest: ArchiveRequest?
     @ObservationIgnored private var pending: ArchiveRequest?
     @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var delay: Task<Void, Never>?
+    @ObservationIgnored private var lastStart: ContinuousClock.Instant?
     private let reader: AutomaticArchiveReader
+    private let interval: Duration
 
-    init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
+    init(reader: AutomaticArchiveReader = .shared, interval: Duration = .seconds(10)) {
+        self.reader = reader
+        self.interval = interval
+    }
 
     func suspend() {
+        delay?.cancel()
+        delay = nil
+        lastStart = nil
         worker?.cancel()
         worker = nil
         latest = nil
@@ -2414,6 +2434,7 @@ struct ArchiveRequest: Equatable, Sendable {
     }
 
     func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
+        if failed { lastStart = nil }
         failed = false
         guard let request else {
             suspend()
@@ -2427,11 +2448,28 @@ struct ArchiveRequest: Equatable, Sendable {
         latest = request
         pending = request
         if let snapshot, !snapshot.request.canDisplay(whileAppending: request) { self.snapshot = nil }
+        if delay != nil, snapshot?.request.onlyAppendsAutomaticPoints(to: request) != true {
+            delay?.cancel()
+        }
         guard worker == nil else { return }
         worker = Task {
             defer { if !Task.isCancelled { worker = nil } }
-            while !Task.isCancelled, let request = pending {
+            while !Task.isCancelled, let next = pending {
+                // A fixed deadline keeps the archive moving even on a continuous
+                // stream. Today's independent preview still gets every new point.
+                if let lastStart, snapshot?.request.onlyAppendsAutomaticPoints(to: next) == true {
+                    let deadline = lastStart.advanced(by: interval)
+                    if deadline > .now {
+                        let wait = Task<Void, Never> { try? await Task.sleep(until: deadline, clock: .continuous) }
+                        delay = wait
+                        await wait.value
+                        guard !Task.isCancelled else { return }
+                        delay = nil
+                    }
+                }
+                guard let request = pending else { break }
                 pending = nil
+                lastStart = .now
                 do {
                     let review = try await reader.load(request.routes, visits: request.visits, scope: .all, in: store)
                     try Task.checkCancellation()
