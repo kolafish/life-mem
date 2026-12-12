@@ -1230,3 +1230,62 @@ struct PeriodInsights: Sendable {
         }.first
     }
 }
+
+struct WeeklyMemory {
+    struct Session {
+        let id: UUID
+        let start: Date
+        let end: Date
+        let sport: String
+        let visit: RouteVisit.ID?
+    }
+
+    let place: RoutePlace
+    let dates: [Date]
+    let sport: String?
+
+    func title(at name: String) -> String {
+        if let sport { return "这周有 \(dates.count) 次\(sport)训练在\(name)。" }
+        return "这周又去了\(name)。"
+    }
+
+    static func choose(week: DateInterval, now: Date, places: [RoutePlace], sessions: [Session],
+                       calendar: Calendar, eligible: (RoutePlace) -> Bool) -> Self? {
+        let end = min(now, week.end)
+        guard week.start < end else { return nil }
+        var seen = Set<UUID>()
+        let sorted = sessions.filter {
+            $0.start >= week.start && $0.start < end && $0.end > $0.start && $0.end <= now && seen.insert($0.id).inserted
+        }.sorted { $0.start < $1.start }
+        // Two sources can record the same workout with slightly different start and end times.
+        let unique = sorted.filter { item in
+            !sorted.contains { other in
+                item.id != other.id && item.sport == other.sport && item.start < other.end && other.start < item.end
+            }
+        }
+        let byVisit = Dictionary(grouping: unique.compactMap { item in item.visit.map { ($0, item) } }, by: { $0.0 })
+        var best: WeeklyMemory?
+        var revisit: WeeklyMemory?
+        for place in places where eligible(place) {
+            if !byVisit.isEmpty {
+                let atPlace = place.visits.flatMap { byVisit[$0.id] ?? [] }.map { $0.1 }
+                let groups = Dictionary(grouping: atPlace, by: { $0.sport })
+                for sport in groups.keys.sorted() {
+                    let dates = groups[sport, default: []].map(\.start).sorted()
+                    guard Set(dates.map { calendar.startOfDay(for: $0) }).count >= 2,
+                          dates.count > (best?.dates.count ?? 0) else { continue }
+                    best = Self(place: place, dates: dates, sport: sport)
+                }
+            }
+            guard revisit == nil, let first = place.visits.firstIndex(where: { $0.startedAt >= week.start }),
+                  first > 0, place.visits[first].startedAt < end else { continue }
+            let previous = place.visits[first - 1]
+            let current = place.visits[first]
+            if let threshold = calendar.date(byAdding: .day, value: -90, to: current.startedAt),
+               previous.endedAt <= threshold {
+                revisit = Self(place: place, dates: [previous.startedAt, current.startedAt], sport: nil)
+            }
+        }
+        return best ?? revisit
+    }
+}

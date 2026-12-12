@@ -210,3 +210,30 @@ struct WorkoutOnlyDay: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { JournalLink(day: nil, date: date) } }
     }
 }
+
+extension WeeklyMemory {
+    @MainActor
+    static func make(anchor: Date, days: [RouteReviewDay], places: [RoutePlace], health: HealthWorkouts,
+                     calendar: Calendar, names: RoutePlaceNames, resolver: PlaceResolver, now: Date) -> Self? {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: anchor) else { return nil }
+        let sessions: [Session] = health.isReady ? health.visibleWorkouts.compactMap { workout in
+            guard week.start <= workout.start, workout.start < week.end,
+                  let day = calendar.dateInterval(of: .day, for: workout.start),
+                  let interval = workout.timing.interval(on: day),
+                  let active = workout.timing.duration(on: day), active > 0 else { return nil }
+            let entries = days.first { $0.date == day.start }?.entries ?? []
+            let placement = WorkoutPlacement.resolve(timing: workout.timing, day: day,
+                motion: workout.motion, entries: entries, choice: health.choices[workout.id]?.link(during: interval),
+                placeName: { $0.visitName ?? resolver.label(near: $0.coordinate, names: names) })
+            let stay = placement?.entry.stay
+            return Session(id: workout.id, start: workout.start, end: workout.end, sport: workout.title,
+                           visit: stay?.isCandidate == true ? nil : stay?.visitID)
+        } : []
+        return choose(week: week, now: now, places: places, sessions: sessions, calendar: calendar) { place in
+            guard place.visits.contains(where: { $0.endedAt >= week.start && $0.startedAt < week.end }) else { return false }
+            let name = place.visitName ?? resolver.label(near: place.coordinate, names: names)
+            return name != nil && !names.snapshot.isJournalHome(near: place.coordinate, visitName: place.visitName)
+                && names.category(for: place.coordinate) != .work
+        }
+    }
+}

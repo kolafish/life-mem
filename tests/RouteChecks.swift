@@ -4,6 +4,33 @@ import SwiftData
 
 @main
 struct RouteChecks {
+    private static func checkWeeklyMemory() {
+        let calendar = Calendar.current
+        let week = calendar.dateInterval(of: .weekOfYear, for: Date.now)!
+        let next = calendar.date(byAdding: .day, value: 1, to: week.start)!
+        let previous = calendar.date(byAdding: .day, value: -95, to: week.start)!
+        let visits = [previous, week.start, next].map { date in
+            RouteVisit(id: RecordedRoute(startedAt: date).persistentModelID, date: date, startedAt: date,
+                       endedAt: date.addingTimeInterval(3600), coordinate: .init(latitude: 0, longitude: 0))
+        }
+        let place = RoutePlace.group(visits, within: 100)
+        let sessions = visits.dropFirst().map { visit in
+            WeeklyMemory.Session(id: UUID(), start: visit.startedAt, end: visit.endedAt,
+                                 sport: "羽毛球", visit: visit.id)
+        }
+        func pick(_ items: [WeeklyMemory.Session], eligible: Bool = true) -> WeeklyMemory? {
+            WeeklyMemory.choose(week: week, now: week.end, places: place, sessions: items,
+                                calendar: calendar, eligible: { _ in eligible })
+        }
+        precondition(pick([])?.dates == [previous, week.start])
+        precondition(pick(sessions)?.sport == "羽毛球")
+        precondition(pick(sessions + sessions)?.dates == [week.start, next])
+        precondition(pick(sessions, eligible: false) == nil)
+        let duplicate = WeeklyMemory.Session(id: UUID(), start: next, end: next.addingTimeInterval(600),
+                                             sport: "羽毛球", visit: visits[2].id)
+        precondition(pick(sessions + [duplicate])?.sport == nil)
+    }
+
     private static func checkLocationSources() {
         let sampler = LocationSampling(mode: .walking)
         for simulated in [false, true] {
@@ -1994,6 +2021,7 @@ struct RouteChecks {
         precondition(PlaceCategory.suggestion(for: "合成饭店") == .dining)
         precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
+        checkWeeklyMemory()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()
