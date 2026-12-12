@@ -555,6 +555,32 @@ enum ReviewTestFixture {
             }
             return
         }
+        if scenario == "insights-rhythm" || scenario == "insights-rhythm-day" {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: .now)
+            let dayCount = scenario == "insights-rhythm" ? 28 : 1
+            let session = calendar.date(byAdding: .day, value: -dayCount, to: today)!
+            let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+            let office = CLLocationCoordinate2D(latitude: 0, longitude: 0.03)
+            let park = CLLocationCoordinate2D(latitude: 0, longitude: 0.08)
+            try names.save("测试之家", category: .home, for: home)
+            try names.save("测试办公室", category: .work, for: office)
+            try names.save("测试公园", category: .leisure, for: park)
+            for offset in 0..<dayCount {
+                let day = calendar.date(byAdding: .day, value: offset, to: session)!
+                let weekend = calendar.isDateInWeekend(day)
+                let startHour = weekend ? 11 : 9
+                let schedule = [(0, startHour - 1, home), (startHour, weekend ? 15 : 17, weekend ? park : office),
+                                (18 + offset % 3, 23, home)]
+                for (from, to, site) in schedule {
+                    let start = calendar.date(bySettingHour: from, minute: 0, second: 0, of: day)!
+                    let end = calendar.date(bySettingHour: to, minute: 0, second: 0, of: day)!
+                    _ = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site, accuracy: 8,
+                                                  receivedAt: end, sessionStart: session, recordingSessionStart: session, in: context)
+                }
+            }
+            return
+        }
         if scenario == "insights-discoveries" {
             let calendar = Calendar.current
             let today = calendar.startOfDay(for: .now)

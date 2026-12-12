@@ -1335,139 +1335,50 @@ struct AnalyticsView: View {
         routineRegularity: RoutineRegularity?,
         weekdayWeekend: WeekdayWeekendComparison?
     ) -> some View {
-        let slices = analytics.allocation
-        let total = slices.reduce(0.0) { $0 + $1.seconds }
-        let completedRoutine = routine.filter { $0.time <= now }
-        let departures = completedRoutine.filter { $0.kind == .departure }.map(\.clockHour)
-        let returns = completedRoutine.filter { $0.kind == .arrival }.map(\.clockHour)
-        let hasRoutine = !departures.isEmpty || !returns.isEmpty
-
-        if total > 0 || hasRoutine || weekdayWeekend != nil {
-            analyticsCard("时间与节奏") {
-                if total > 0 || hasRoutine {
-                    let topLayout = textSize.isAccessibilitySize || !hasRoutine || total == 0
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                        : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-                    topLayout {
-                        if total > 0 {
-                            let hasHome = names.snapshot.hasCategory(.home)
-                            let awayShare = hasHome ? analytics.awayFromHomeShare : nil
-                            let totalParts = routeDurationParts(total)
-                            let centerValue = awayShare.map { $0.formatted(.percent.precision(.fractionLength(0))) }
-                                ?? "\(totalParts.value)\(totalParts.unit)"
-                            let centerCaption = awayShare != nil
-                                ? "不在家"
-                                : (analytics.awayFromHomeShare == nil ? "已观测" : "已记录")
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("时间分配")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-
-                                ZStack {
-                                    Chart(slices) { slice in
-                                        SectorMark(
-                                            angle: .value("时长", slice.seconds),
-                                            innerRadius: .ratio(0.62),
-                                            angularInset: 1.5
-                                        )
-                                        .foregroundStyle(allocationColor(for: slice.group))
-                                        .cornerRadius(3)
-                                    }
-                                    .frame(height: 112)
-                                    .accessibilityHidden(true)
-
-                                    VStack(spacing: 1) {
-                                        Text(centerValue)
-                                            .font(DesignSystem.Typography.numeric(.headline, weight: .bold))
-                                            .foregroundStyle(DesignSystem.Colors.ink)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-                                        Text(centerCaption)
-                                            .font(.caption2)
-                                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                    }
-                                    .accessibilityElement(children: .combine)
-                                }
-
-                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
-                                    ForEach(slices) { slice in
-                                        HStack(spacing: 5) {
-                                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                                .fill(allocationColor(for: slice.group))
-                                                .frame(width: 8, height: 8)
-                                                .accessibilityHidden(true)
-                                            Text("\(slice.group.rawValue) \((slice.seconds / total).formatted(.percent.precision(.fractionLength(0))))")
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.8)
-                                        }
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                        }
-
-                        if hasRoutine {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("离家与回家")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                if let avg = PeriodInsights.circularMeanHour(departures) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("平均出门")
-                                            .font(.caption2)
-                                            .foregroundStyle(DesignSystem.Colors.inkTertiary)
-                                        Text(formattedClockHour(avg))
-                                            .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
-                                            .foregroundStyle(DesignSystem.Colors.ink)
-                                        if let iqr = routineRegularity?.departureIQRMinutes {
-                                            Text(regularityCaption(iqrMinutes: iqr))
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                        }
-                                    }
-                                    .accessibilityElement(children: .combine)
-                                }
-                                if let avg = PeriodInsights.circularMeanHour(returns) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("平均到家")
-                                            .font(.caption2)
-                                            .foregroundStyle(DesignSystem.Colors.inkTertiary)
-                                        Text(formattedClockHour(avg))
-                                            .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
-                                            .foregroundStyle(DesignSystem.Colors.ink)
-                                        if let iqr = routineRegularity?.arrivalIQRMinutes {
-                                            Text(regularityCaption(iqrMinutes: iqr))
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                        }
-                                    }
-                                    .accessibilityElement(children: .combine)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                        }
-                    }
+        let points = routine.filter { $0.time <= now }
+        let departure = PeriodInsights.circularMeanHour(points.filter { $0.kind == .departure }.map(\.clockHour))
+        let arrival = PeriodInsights.circularMeanHour(points.filter { $0.kind == .arrival }.map(\.clockHour))
+        let timing = [
+            routineSummary("出门", hour: departure, spread: routineRegularity?.departureIQRMinutes),
+            routineSummary("到家", hour: arrival, spread: routineRegularity?.arrivalIQRMinutes)
+        ].compactMap { $0 }.joined(separator: "，")
+        let contrast = weekdayWeekend.flatMap(weekdaySummary)
+        if !analytics.rhythm.recordedDays.isEmpty || !timing.isEmpty || contrast != nil {
+            analyticsCard("生活节奏") {
+                if !analytics.rhythm.recordedDays.isEmpty {
+                    WeeklyRhythmView(rhythm: analytics.rhythm, allocation: analytics.allocation,
+                                     awayShare: names.snapshot.hasCategory(.home) ? analytics.awayFromHomeShare : nil)
                 }
-
-                if let weekdayWeekend {
-                    if total > 0 || hasRoutine {
-                        Divider().overlay(DesignSystem.Colors.hairline)
+                if contrast != nil || !timing.isEmpty {
+                    Divider()
+                    if let contrast {
+                        Text(contrast).font(.subheadline.monospacedDigit())
                     }
-                    let compareLayout = textSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                        : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                    compareLayout {
-                        rhythmColumn(title: "工作日", bucket: weekdayWeekend.weekday, tint: DesignSystem.Colors.work)
-                        if !textSize.isAccessibilitySize {
-                            Divider().overlay(DesignSystem.Colors.hairline)
-                        }
-                        rhythmColumn(title: "周末", bucket: weekdayWeekend.weekend, tint: DesignSystem.Colors.leisure)
+                    if !timing.isEmpty {
+                        Text("平均\(timing)。").font(.subheadline.monospacedDigit())
                     }
                 }
             }
         }
+    }
+
+    private func weekdaySummary(_ comparison: WeekdayWeekendComparison) -> String? {
+        let week = comparison.weekday
+        let weekend = comparison.weekend
+        if let first = week.averageDepartureHour, let second = weekend.averageDepartureHour {
+            return "平均出门 · 工作日 \(formattedClockHour(first))，周末 \(formattedClockHour(second))。"
+        }
+        if let first = week.averageReturnHour, let second = weekend.averageReturnHour {
+            return "平均到家 · 工作日 \(formattedClockHour(first))，周末 \(formattedClockHour(second))。"
+        }
+        guard week.averageDistanceMeters > 0 || weekend.averageDistanceMeters > 0 else { return nil }
+        return "日均移动 · 工作日 \(routeDistance(week.averageDistanceMeters))，周末 \(routeDistance(weekend.averageDistanceMeters))。"
+    }
+
+    private func routineSummary(_ title: String, hour: Double?, spread: Int?) -> String? {
+        guard let hour else { return nil }
+        let caption = spread.map { "（\(regularityCaption(iqrMinutes: $0))）" } ?? ""
+        return "\(formattedClockHour(hour)) \(title)\(caption)"
     }
 
     private func regularityCaption(iqrMinutes: Int) -> String {
@@ -1475,45 +1386,6 @@ struct AnalyticsView: View {
         if iqrMinutes <= 35 { return "波动 \(span) · 较规律" }
         if iqrMinutes >= 90 { return "波动 \(span) · 变化较大" }
         return "波动 \(span)"
-    }
-
-    private func rhythmColumn(title: String, bucket: WeekdayWeekendComparison.Bucket, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Circle().fill(tint).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text("\(title) · \(bucket.observedDays) 天")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            }
-            Text("日均 \(routeDistance(bucket.averageDistanceMeters))")
-                .font(DesignSystem.Typography.numeric(.headline, weight: .bold))
-                .foregroundStyle(DesignSystem.Colors.ink)
-            Text("移动 \(routeDuration(bucket.averageMovingDuration))")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            if let dep = bucket.averageDepartureHour {
-                Text("出门约 \(formattedClockHour(dep))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            }
-            if let ret = bucket.averageReturnHour {
-                Text("到家约 \(formattedClockHour(ret))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func allocationColor(for group: RouteAnalytics.AllocationGroup) -> Color {
-        switch group {
-        case .home: DesignSystem.Colors.home
-        case .work: DesignSystem.Colors.work
-        case .away: DesignSystem.Colors.leisure
-        case .moving: DesignSystem.Colors.drive
-        case .unclassified: DesignSystem.Colors.unknown
-        }
     }
 
     private func formattedClockHour(_ hours: Double) -> String {
@@ -1550,11 +1422,10 @@ struct AnalyticsView: View {
     @ViewBuilder
     private func advancedAnalysis(_ report: RouteAnalysisReport, range: ClosedRange<Date>) -> some View {
         let comparable = report.behavior?.patterns.filter { $0.shorterDepartureWindow != nil } ?? []
-        let routine = report.behavior?.routine ?? []
         let frequentRoutes = report.insights.routes
         let departureCounts = summary.map { RouteAnalytics.departureHours(in: $0, range: range, calendar: calendar, now: now) } ?? []
         let totalDepartures = departureCounts.reduce(0, +)
-        if !frequentRoutes.isEmpty || totalDepartures >= 5 || !comparable.isEmpty || !routine.isEmpty {
+        if !frequentRoutes.isEmpty || totalDepartures >= 5 || !comparable.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Button {
                     advanced.toggle()
@@ -1573,7 +1444,6 @@ struct AnalyticsView: View {
                     if !frequentRoutes.isEmpty { frequentRoutesSection(frequentRoutes) }
                     if totalDepartures >= 5 { departureHeatmapSection(counts: departureCounts) }
                     if !comparable.isEmpty { travelEfficiency(comparable) }
-                    if !routine.isEmpty { homeRoutine(routine) }
                 }
             }
             .routeCard()
@@ -1693,38 +1563,6 @@ struct AnalyticsView: View {
         }
     }
 
-    private func homeRoutine(_ routine: [RouteBehavior.RoutinePoint]) -> some View {
-        analyticsSection("离家与回家") {
-            Chart(routine) { item in
-                PointMark(
-                    x: .value("日期", item.day, unit: .day),
-                    y: .value("时刻", item.clockHour)
-                )
-                .foregroundStyle(by: .value("记录", item.kind.rawValue))
-                .symbol(by: .value("记录", item.kind.rawValue))
-                .accessibilityLabel("\(item.day.formatted(date: .abbreviated, time: .omitted))，\(item.kind.rawValue)")
-                .accessibilityValue(item.time.formatted(date: .omitted, time: .shortened))
-            }
-            .chartForegroundStyleScale(["首次离家": RouteStyle.stay, "末次回家": RouteStyle.accent])
-            .chartYScale(domain: 0...24)
-            .chartYAxis {
-                AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 24.0]) { value in
-                    AxisGridLine()
-                    AxisValueLabel {
-                        if let hour = value.as(Double.self) { Text(clockHour(Int(hour))) }
-                    }
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month().day())
-                }
-            }
-            .frame(height: 200)
-        }
-    }
-
     private func clockHour(_ hour: Int) -> String {
         "\(hour.formatted(.number.precision(.integerLength(2)))):00"
     }
@@ -1734,6 +1572,158 @@ struct AnalyticsView: View {
         let end = pattern.endName ?? resolver.label(near: pattern.end, names: names)
         if start == nil, end == nil { return "路线 \(index + 1) · \(pattern.mode.recordedTitle)" }
         return "\(start ?? "起点") → \(end ?? "终点") · \(pattern.mode.recordedTitle)"
+    }
+}
+
+private struct WeeklyRhythmView: View {
+    let rhythm: RouteAnalytics.WeeklyRhythm
+    let allocation: [RouteAnalytics.AllocationBucket]
+    let awayShare: Double?
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var showHours = false
+
+    private static let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+
+    private var recordedRows: [Int] {
+        Self.weekdays.indices.filter { row in
+            (0..<24).contains { !rhythm[row, $0].seconds.isEmpty }
+        }
+    }
+
+    var body: some View {
+        let sparse = rhythm.recordedDays.count < 3
+        Button {
+            showHours = true
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(sparse ? "有记录的时段" : "一周的形状")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                matrix(rows: sparse ? recordedRows : Array(Self.weekdays.indices))
+                Text("\(rhythm.recordedDays.count) 天有记录 · 每格取累计最久的活动，浅灰为无记录。")
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("按小时查看生活节奏，\(rhythm.recordedDays.count) 天有记录")
+        .accessibilityIdentifier("analytics-weekly-rhythm")
+        .sheet(isPresented: $showHours) {
+            NavigationStack {
+                hourlyList
+                    .navigationTitle("各时段活动")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showHours = false }
+                        }
+                    }
+            }
+        }
+        let columns = Array(repeating: GridItem(.flexible(), alignment: .leading), count: textSize.isAccessibilitySize ? 1 : 3)
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            ForEach(allocation) { slice in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Circle().fill(color(slice.group)).frame(width: 8, height: 8)
+                        Text(slice.group.rawValue)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                    Text(routeDuration(slice.seconds))
+                        .font(.caption.weight(.medium).monospacedDigit())
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private func matrix(rows: [Int]) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                Text("一").hidden().padding(.trailing, 8)
+                ForEach([0, 6, 12, 18], id: \.self) { tick in
+                    Text("\(tick)时").frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: 0) {
+                    Text(Self.weekdays[row]).padding(.trailing, 8)
+                    HStack(spacing: 2) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            let groups = rhythm[row, hour].leaders
+                            HStack(spacing: 0) {
+                                if groups.isEmpty {
+                                    DesignSystem.Colors.hairline
+                                } else {
+                                    ForEach(groups) { group in color(group) }
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .clipShape(.rect(cornerRadius: 2.5))
+                        }
+                    }
+                    .frame(height: 17)
+                }
+            }
+        }
+        .font(.caption2.monospacedDigit())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+        .accessibilityHidden(true)
+    }
+
+    private var hourlyList: some View {
+        List {
+            Section {
+                if let awayShare {
+                    Text("在有明确分类的时间里，\(awayShare.formatted(.percent.precision(.fractionLength(0)))) 不在家。")
+                }
+                Text("按星期和小时累计本期活动，仅列出有记录的时段。外出指家和工作地点以外的停留。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(recordedRows, id: \.self) { row in
+                Section("周\(Self.weekdays[row])") {
+                    ForEach(0..<24, id: \.self) { hour in
+                        let seconds = rhythm[row, hour].seconds
+                        if !seconds.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(String(format: "%02d:00 – %02d:00", hour, hour + 1))
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                ForEach(RouteAnalytics.AllocationGroup.allCases) { group in
+                                    if let duration = seconds[group] {
+                                        Label {
+                                            Text("\(group.rawValue) · \(routeDuration(duration))")
+                                        } icon: {
+                                            Circle().fill(color(group)).frame(width: 9, height: 9)
+                                        }
+                                        .font(.subheadline.monospacedDigit())
+                                    }
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func color(_ group: RouteAnalytics.AllocationGroup) -> Color {
+        switch group {
+        case .home: DesignSystem.Colors.home
+        case .work: DesignSystem.Colors.work
+        case .away: DesignSystem.Colors.leisure
+        case .moving: DesignSystem.Colors.drive
+        case .unclassified: DesignSystem.Colors.unknown
+        }
     }
 }
 

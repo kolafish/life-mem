@@ -19,6 +19,17 @@ enum RouteTimeUse: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var allocationGroup: RouteAnalytics.AllocationGroup? {
+        switch self {
+        case .home: .home
+        case .work: .work
+        case .moving: .moving
+        case .leisure, .exercise, .other: .away
+        case .observed: .unclassified
+        case .untracked: nil
+        }
+    }
+
     init(category: PlaceCategory?) {
         switch category {
         case .home: self = .home
@@ -74,7 +85,8 @@ actor RouteAnalysisWorker {
         if let previous, previous.request == request { return previous.report }
 
         let scope = request.scope
-        let data = RouteAnalytics(summary: summary, range: scope.range, calendar: scope.calendar, now: request.now, category: places.category(for:))
+        let data = RouteAnalytics(summary: summary, range: scope.range, calendar: scope.calendar,
+                                  now: request.now, includeRhythm: true, category: places.category(for:))
         var behavior: RouteBehavior?
         if data.trackedDuration > 0 {
             if let period, period.scope == scope {
@@ -178,6 +190,35 @@ struct RouteAnalytics: Sendable {
         var id: AllocationGroup { group }
     }
 
+    struct WeeklyRhythm: Sendable {
+        struct Hour: Sendable {
+            var seconds: [AllocationGroup: TimeInterval] = [:]
+
+            var leaders: [AllocationGroup] {
+                guard let maximum = seconds.values.max() else { return [] }
+                return AllocationGroup.allCases.filter { seconds[$0] == maximum }
+            }
+        }
+
+        // Rows start on Monday regardless of the locale's first day of the week.
+        private(set) var hours = Array(repeating: Hour(), count: 7 * 24)
+        private(set) var recordedDays = Set<Date>()
+
+        subscript(weekday: Int, hour: Int) -> Hour { hours[weekday * 24 + hour] }
+
+        mutating func record(_ group: AllocationGroup, from start: Date, to end: Date, calendar: Calendar) {
+            var cursor = start
+            while cursor < end, let hour = calendar.dateInterval(of: .hour, for: cursor), cursor < hour.end {
+                let next = min(end, hour.end)
+                let weekday = (calendar.component(.weekday, from: cursor) + 5) % 7
+                let column = calendar.component(.hour, from: cursor)
+                hours[weekday * 24 + column].seconds[group, default: 0] += next.timeIntervalSince(cursor)
+                recordedDays.insert(calendar.startOfDay(for: cursor))
+                cursor = next
+            }
+        }
+    }
+
     struct TimeBucket: Identifiable, Sendable {
         let use: RouteTimeUse
         let seconds: TimeInterval
@@ -201,6 +242,7 @@ struct RouteAnalytics: Sendable {
     }
 
     let days: [Day]
+    let rhythm: WeeklyRhythm
     let time: [TimeBucket]
     let places: [PlaceRank]
     let sensorDuration: TimeInterval
@@ -214,15 +256,8 @@ struct RouteAnalytics: Sendable {
 
     var allocation: [AllocationBucket] {
         var totals: [AllocationGroup: TimeInterval] = [:]
-        for bucket in time where bucket.use != .untracked {
-            switch bucket.use {
-            case .home: totals[.home, default: 0] += bucket.seconds
-            case .work: totals[.work, default: 0] += bucket.seconds
-            case .moving: totals[.moving, default: 0] += bucket.seconds
-            case .leisure, .exercise, .other: totals[.away, default: 0] += bucket.seconds
-            case .observed: totals[.unclassified, default: 0] += bucket.seconds
-            case .untracked: break
-            }
+        for bucket in time {
+            if let group = bucket.use.allocationGroup { totals[group, default: 0] += bucket.seconds }
         }
         return AllocationGroup.allCases.compactMap { group in
             guard let seconds = totals[group], seconds > 0 else { return nil }
@@ -291,8 +326,9 @@ struct RouteAnalytics: Sendable {
 
     init(
         summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar,
-        now: Date = .now, category: (CLLocationCoordinate2D) -> PlaceCategory?
+        now: Date = .now, includeRhythm: Bool = false, category: (CLLocationCoordinate2D) -> PlaceCategory?
     ) {
+        var rhythm = WeeklyRhythm()
         let summariesByDate = Dictionary(uniqueKeysWithValues: summary.days.map { ($0.date, $0) })
         var sensorSeconds: TimeInterval = 0
         var additionalSeconds: TimeInterval = 0
@@ -313,7 +349,11 @@ struct RouteAnalytics: Sendable {
                     additionalSeconds += max(0, accounted - measured)
                 }
             }
-            var seconds = Self.coverage(summariesByDate[day], during: elapsed, category: category) { visit, duration in
+            var seconds = Self.coverage(summariesByDate[day], during: elapsed, category: category, onUse: { use, start, end in
+                if includeRhythm, let group = use.allocationGroup {
+                    rhythm.record(group, from: start, to: end, calendar: calendar)
+                }
+            }) { visit, duration in
                 durationByVisit[visit.visitID, default: 0] += duration
             }
             seconds[.untracked] = max(0, elapsed.duration - seconds.values.reduce(0, +))
@@ -324,6 +364,7 @@ struct RouteAnalytics: Sendable {
         sensorDuration = sensorSeconds
         confirmedAdditionalDuration = additionalSeconds
         self.days = days
+        self.rhythm = rhythm
         time = Self.buckets(totals)
         places = summary.places.compactMap { place in
             let visitDurations = place.visits.compactMap { durationByVisit[$0.id] }
@@ -386,6 +427,7 @@ struct RouteAnalytics: Sendable {
 
     private static func coverage(_ summary: DailySummary?, during elapsed: DateInterval,
                                  category: (CLLocationCoordinate2D) -> PlaceCategory?,
+                                 onUse: (RouteTimeUse, Date, Date) -> Void = { _, _, _ in },
                                  onStay: (StayEvent, TimeInterval) -> Void) -> [RouteTimeUse: TimeInterval] {
         guard let summary else { return [:] }
         var observations = summary.movement.compactMap { item in
@@ -399,7 +441,7 @@ struct RouteAnalytics: Sendable {
             }
         }
         observations += observedIntervals(summary, during: elapsed).map { Observation(use: .observed, interval: $0) }
-        return observedTime(observations)
+        return observedTime(observations, onUse: onUse)
     }
 
     private static func clip(_ interval: DateInterval, to window: DateInterval) -> DateInterval? {
@@ -409,7 +451,8 @@ struct RouteAnalytics: Sendable {
         return DateInterval(start: start, end: end)
     }
 
-    private static func observedTime(_ observations: [Observation]) -> [RouteTimeUse: TimeInterval] {
+    private static func observedTime(_ observations: [Observation],
+                                     onUse: (RouteTimeUse, Date, Date) -> Void) -> [RouteTimeUse: TimeInterval] {
         let boundaries = observations.enumerated().flatMap { index, item in
             [Boundary(time: item.interval.start, observation: index, starts: true),
              Boundary(time: item.interval.end, observation: index, starts: false)]
@@ -419,8 +462,10 @@ struct RouteAnalytics: Sendable {
         var previous = boundaries.first?.time
         for boundary in boundaries {
             // Movement precedes stays. Overlapping stays prefer the first observation.
-            if let previous, let assigned = active.min() {
-                totals[observations[assigned].use, default: 0] += boundary.time.timeIntervalSince(previous)
+            if let previous, previous < boundary.time, let assigned = active.min() {
+                let use = observations[assigned].use
+                totals[use, default: 0] += boundary.time.timeIntervalSince(previous)
+                onUse(use, previous, boundary.time)
             }
             if boundary.starts {
                 active.insert(boundary.observation)

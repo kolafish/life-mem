@@ -1237,7 +1237,9 @@ struct RouteChecks {
             stationaryFixes.isAutomatic = automatic
             let projected = archive([stationaryFixes])
             let date = projected.days[0].date
-            let report = RouteAnalytics(review: projected, range: date...date, calendar: .current, now: start.addingTimeInterval(3600), category: { _ in nil })
+            let report = RouteAnalytics(summary: RouteSummary(review: projected), range: date...date, calendar: .current,
+                                        now: start.addingTimeInterval(3600), includeRhythm: true) { _ in nil }
+            precondition(report.rhythm.hours.reduce(0) { $0 + ($1.seconds[.unclassified] ?? 0) } == 240)
             precondition(report.sensorDuration == 240 && report.trackedDuration == 240)
             precondition(report.time.first { $0.use == .observed }?.seconds == 240)
             precondition(report.time.first { $0.use == .untracked }?.seconds == report.elapsedDuration - 240)
@@ -3381,6 +3383,13 @@ struct RouteChecks {
         precondition(bothDays.places.count == 1 && bothDays.places[0].visits == 1 && bothDays.places[0].seconds == 480)
         precondition(bothDays.allocation == [.init(group: .home, seconds: 420), .init(group: .moving, seconds: 60)])
         let midnightSummary = RouteSummary(review: midnightReview)
+        let matrix = RouteAnalytics(summary: midnightSummary, range: day...nextDay, calendar: calendar,
+                                    now: nextDay.addingTimeInterval(86_400), includeRhythm: true) { _ in .home }.rhythm
+        let row = (calendar.component(.weekday, from: day) + 5) % 7
+        precondition(matrix.recordedDays == [day, nextDay])
+        precondition(matrix[row, 23].seconds[.moving] == 30 && matrix[(row + 1) % 7, 0].seconds[.moving] == 30)
+        precondition(matrix.hours.reduce(0) { $0 + ($1.seconds[.home] ?? 0) } == 420)
+        precondition(matrix.hours.filter { !$0.seconds.isEmpty }.count == 2)
         let twoDayDepartures = RouteAnalytics.departureHours(in: midnightSummary, range: day...nextDay, calendar: calendar, now: nextDay.addingTimeInterval(86_400))
         precondition(twoDayDepartures[23] == 1 && twoDayDepartures[0] == 0 && twoDayDepartures.reduce(0, +) == 1)
         let nextDayDepartures = RouteAnalytics.departureHours(in: midnightSummary, range: nextDay...nextDay, calendar: calendar, now: nextDay.addingTimeInterval(86_400))
@@ -3673,7 +3682,25 @@ struct RouteChecks {
             let analytics = RouteAnalytics(summary: empty, range: date...date, calendar: calendar, now: next) { _ in nil }
             precondition(analytics.days.count == 1 && analytics.elapsedDuration == Double(length * 3_600))
             precondition(analytics.time.count == 1 && analytics.time[0].use == .untracked)
+            var rhythm = RouteAnalytics.WeeklyRhythm()
+            rhythm.record(.home, from: date, to: next, calendar: calendar)
+            precondition(rhythm.hours.count == 168 && rhythm.recordedDays == [date])
+            precondition(rhythm.hours.reduce(0) { $0 + ($1.seconds[.home] ?? 0) } == analytics.elapsedDuration)
+            if length == 23 {
+                precondition(rhythm[6, 2].seconds.isEmpty && rhythm[6, 3].seconds[.home] == 3600)
+            } else {
+                precondition(rhythm[6, 1].seconds[.home] == 7200 && rhythm[6, 2].seconds[.home] == 3600)
+            }
         }
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
+        var multiWeek = RouteAnalytics.WeeklyRhythm()
+        for offset in [0, 7, 14] {
+            let start = calendar.date(byAdding: .day, value: offset, to: monday)!
+            multiWeek.record(offset == 0 ? .work : .away, from: start, to: start.addingTimeInterval(1200), calendar: calendar)
+            if offset == 7 { precondition(multiWeek[0, 0].leaders == [.work, .away]) }
+        }
+        precondition(multiWeek.recordedDays.count == 3 && multiWeek[0, 0].leaders == [.away])
+        precondition(multiWeek[0, 0].seconds[.away] == 2400 && multiWeek[0, 1].leaders.isEmpty)
         let today = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10))!
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
         let now = today.addingTimeInterval(4_321)
