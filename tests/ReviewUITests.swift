@@ -2143,6 +2143,26 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(app.buttons["today-drawer"].value as? String, "收起")
     }
 
+    func testReviewAnalysisIsOptional() {
+        let app = launch(fixture: "photo-day")
+        openSettings(app)
+        let analysis = app.switches["用图像分析精选回顾照片"]
+        scrollTo(analysis, in: app)
+        XCTAssertEqual(analysis.value as? String, "0")
+        analysis.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(analysis.value as? String, "1")
+        XCTAssertEqual(app.switches["自动关联当天照片"].value as? String, "0")
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let card = app.buttons.matching(identifier: "review-day").matching(NSPredicate(format: "label CONTAINS %@", "3 张照片")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        openSettings(app)
+        scrollTo(analysis, in: app)
+        XCTAssertEqual(analysis.value as? String, "1")
+    }
+
     func testPhotoConsentAndReturn() {
         let app = launch(fixture: "day")
         openSettings(app)
@@ -2153,6 +2173,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.alerts["关联当天拍摄的照片？"].waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
         XCTAssertTrue(enable.isHittable)
+        XCTAssertFalse(app.switches["选中行程时关联当天视频"].exists)
     }
 
     func testEmptyHistory() {

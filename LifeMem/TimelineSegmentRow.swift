@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct TimelineSegmentRow: View {
+    @AppStorage("matchDayVideos") private var includeVideos = false
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.modelContext) private var context
     @Environment(\.dayPhotoActions) private var photoActions
@@ -318,6 +319,7 @@ struct TimelineSegmentRow: View {
         }
 
         if selected || showMemoryActions {
+            if includeVideos { EntryVideos(day: day, entry: entry).id(entry.id) }
             if health.enabledDetails.contains(.steps), let window = stepWindow {
                 StepTotal(window: window).id(window)
             }

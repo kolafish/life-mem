@@ -4,6 +4,32 @@ import SwiftData
 
 @main
 struct RouteChecks {
+    private static func checkPhotoSelection() {
+        typealias Photo = ReviewPhotoCandidate
+        let now = Date.now
+        let park = (0..<52).map { Photo(id: "park-\($0)", event: "park", taken: now, burst: "burst") }
+        let meal = Photo(id: "meal", event: "meal", taken: now, favorite: true)
+        let work = Photo(id: "work", event: "work", taken: now, noted: true)
+        let voice = Photo(id: "voice", event: "park", taken: now, burst: "burst", manual: true, voiced: true)
+        let list = Photo.shortlist(park + [meal, work, voice])
+        precondition(list.count == 12 && Photo.select(list) == ["voice", "meal", "work"])
+        precondition(Photo.select(Array(list.reversed())) == ["voice", "meal", "work"])
+        let blurred = Photo(id: "blur", event: "park", taken: now, aesthetic: -0.6)
+        let clear = Photo(id: "clear", event: "park", taken: now, aesthetic: 0.7)
+        let later = Photo(id: "later", event: "park", taken: now.addingTimeInterval(60))
+        precondition(Photo.select([blurred, clear, later]) == ["clear", "later"])
+        precondition(Photo.select([blurred, clear, later], similar: { _, _ in true }) == ["clear"])
+        precondition(Photo.select([]).isEmpty)
+        precondition(Photo.select(Photo.shortlist(park + [later])).contains("later"))
+        let current = ReviewVideoRevision(id: "playing", modified: now)
+        let other = ReviewVideoRevision(id: "other", modified: now)
+        let edited = ReviewVideoRevision(id: "playing", modified: now.addingTimeInterval(1))
+        precondition(current.canContinue(active: true, matches: [other, current]))
+        precondition(!current.canContinue(active: true, matches: [other]))
+        precondition(!current.canContinue(active: false, matches: [current]))
+        precondition(!current.canContinue(active: true, matches: [edited]))
+    }
+
     private static func checkWeeklyMemory() {
         let calendar = Calendar.current
         let week = calendar.dateInterval(of: .weekOfYear, for: Date.now)!
@@ -2022,6 +2048,7 @@ struct RouteChecks {
         precondition(PlaceCategory.suggestion(for: "合成大厦") == nil)
         checkLocationSources()
         checkWeeklyMemory()
+        checkPhotoSelection()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()

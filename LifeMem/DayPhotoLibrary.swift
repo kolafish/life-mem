@@ -152,6 +152,7 @@ private struct LibraryContextKey: EnvironmentKey {
 }
 
 struct DayLibraryContext {
+    var fullPhotoDay: RouteReviewDay?
     var assets = DayPhotoAssets()
     var excluded: Set<String> = []
 
@@ -196,6 +197,8 @@ struct PhotoAssociationSettings: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("matchDayPhotos") private var enabled = false
+    @AppStorage("reviewVision") private var reviewVision = false
+    @AppStorage("matchDayVideos") private var includeVideos = false
     @State private var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var permission = false
     @State private var denied = false
@@ -207,6 +210,14 @@ struct PhotoAssociationSettings: View {
             }, set: { value in
                 if value { permission = true } else { enabled = false }
             }))
+            Toggle("用图像分析精选回顾照片", isOn: $reviewVision)
+            if reviewVision {
+                Text("只在本机比较可见照片的相似度和画面质量。不会修改照片或分享内容。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if enabled && (status == .authorized || status == .limited) {
+                Toggle("选中行程时关联当天视频", isOn: $includeVideos)
+            }
             if status == .limited {
                 Button("管理可见照片") { settings() }
             }
@@ -409,7 +420,7 @@ struct DayPhotoSource: ViewModifier {
         let excluded = decisions.flatMap { $0.request == decisionRequest ? $0.excluded : nil } ?? Set(candidateIDs)
         content
             .environment(\.dayMemories, contents)
-            .environment(\.dayLibrary, DayLibraryContext(assets: assets, excluded: excluded))
+            .environment(\.dayLibrary, DayLibraryContext(fullPhotoDay: fullPhotoDay, assets: assets, excluded: excluded))
             .task(id: DayContentsRequest(date: day.date, request: Request(values: keys, version: version))) {
                 do {
                     #if DEBUG && targetEnvironment(simulator)
