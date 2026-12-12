@@ -860,7 +860,7 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.navigationBars.buttons["今天"].tap()
         app.tabBars.buttons["洞察"].tap()
-        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["analytics-empty-state"].waitForExistence(timeout: 8), app.debugDescription)
         app.terminate()
         app.launch()
         app.tabBars.buttons["回顾"].tap()
@@ -2329,7 +2329,7 @@ final class ReviewUITests: XCTestCase {
         app.alerts.buttons["取消"].tap()
         app.navigationBars.buttons["今天"].tap()
         app.tabBars.buttons["洞察"].tap()
-        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["analytics-empty-state"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
     }
 
@@ -2409,9 +2409,16 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "empty")
         XCTAssertEqual(app.tabBars.buttons.count, 4)
         app.tabBars.buttons["洞察"].tap()
-        XCTAssertTrue(app.staticTexts["本期没有新地点"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["analytics-empty-state"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["更多分析"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
+        XCTAssertFalse(app.staticTexts["出行趋势"].exists)
+
+        app.tabBars.buttons["今天"].tap()
+        openSettings(app)
+        scrollTo(app.buttons["记录覆盖"], in: app)
+        app.buttons["记录覆盖"].tap()
+        XCTAssertTrue(app.staticTexts["暂无记录覆盖数据"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["settings-coverage"].exists)
     }
 
     func testReportPeriodAndRanking() {
@@ -2420,23 +2427,56 @@ final class ReviewUITests: XCTestCase {
         let report = app.buttons["history-week-report"].firstMatch
         scrollTo(report, in: app)
         report.tap()
-        XCTAssertTrue(app.staticTexts["里程与移动时长"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["出行趋势"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["analytics-ranking"].exists)
+        XCTAssertFalse(app.staticTexts["常去地点"].exists)
+
         app.buttons["自定义"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
         app.buttons["当月"].tap()
-        let selector = app.buttons["analytics-ranking"]
-        scrollTo(selector, in: app)
-        selector.tap()
-        app.buttons["停留时长"].tap()
-        XCTAssertTrue(selector.label.contains("停留时长") || (selector.value as? String) == "停留时长")
-        let more = app.buttons["更多分析"]
-        scrollTo(more, in: app)
-        XCTAssertFalse(app.descendants(matching: .any)["analytics-coverage"].exists)
-        more.tap()
-        let coverage = app.descendants(matching: .any)["analytics-coverage"].firstMatch
-        scrollTo(coverage, in: app)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
+        app.buttons["近3月"].tap()
+
+        let newPlacesButton = app.buttons["analytics-new-places-button"]
+        XCTAssertTrue(newPlacesButton.waitForExistence(timeout: 5), app.debugDescription)
+        newPlacesButton.tap()
+        XCTAssertTrue(app.navigationBars["新去的地点"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["完成"].tap()
+
+        app.tabBars.buttons["今天"].tap()
+        openSettings(app)
+        scrollTo(app.buttons["记录覆盖"], in: app)
+        app.buttons["记录覆盖"].tap()
+        let coverage = app.descendants(matching: .any)["settings-coverage"].firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(coverage.isHittable)
-        XCTAssertFalse(app.staticTexts["通行效率"].exists)
+        app.buttons["近 30 天"].tap()
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
+        app.buttons["全部"].tap()
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5) && coverage.isHittable, app.debugDescription)
+    }
+
+    func testInsightsWorkPlacePrompt() {
+        let app = launch(fixture: "insights-no-work")
+        app.tabBars.buttons["洞察"].tap()
+
+        let workPrompt = app.descendants(matching: .any)["insights-work-prompt"].firstMatch
+        XCTAssertTrue(workPrompt.waitForExistence(timeout: 8), app.debugDescription)
+        let labelButton = app.buttons["insights-work-prompt-label"]
+        let dismissButton = app.buttons["insights-work-prompt-dismiss"]
+        XCTAssertTrue(labelButton.isHittable, app.debugDescription)
+        XCTAssertTrue(dismissButton.isHittable, app.debugDescription)
+
+        labelButton.tap()
+        let namingSheet = app.navigationBars["标注工作地点"]
+        XCTAssertTrue(namingSheet.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["取消"].tap()
+        let sheetDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: namingSheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [sheetDismissed], timeout: 5), .completed, app.debugDescription)
+
+        dismissButton.tap()
+        let promptDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: workPrompt)
+        XCTAssertEqual(XCTWaiter.wait(for: [promptDismissed], timeout: 5), .completed, app.debugDescription)
     }
 
     func testOptionalHealthFindings() {
@@ -2470,6 +2510,9 @@ final class ReviewUITests: XCTestCase {
         let threeMonths = app.buttons["近3月"]
         XCTAssertTrue(threeMonths.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["本周"].isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
+        XCTAssertTrue(app.staticTexts["出行与运动"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["时间与节奏"].exists)
 
         let workouts = app.descendants(matching: .any)["analytics-workouts"].firstMatch
         scrollTo(workouts, in: app)

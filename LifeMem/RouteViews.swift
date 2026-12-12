@@ -17,10 +17,19 @@ private struct ArchiveRequestKey: EnvironmentKey {
     static let defaultValue: ArchiveRequest? = nil
 }
 
+private struct ArchiveSummaryKey: EnvironmentKey {
+    static let defaultValue: RouteSummary? = nil
+}
+
 extension EnvironmentValues {
     var archiveRequest: ArchiveRequest? {
         get { self[ArchiveRequestKey.self] }
         set { self[ArchiveRequestKey.self] = newValue }
+    }
+
+    var archiveSummary: RouteSummary? {
+        get { self[ArchiveSummaryKey.self] }
+        set { self[ArchiveSummaryKey.self] = newValue }
     }
 }
 

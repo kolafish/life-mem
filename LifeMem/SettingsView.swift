@@ -89,6 +89,13 @@ struct SettingsView: View {
                     settingsRowLabel("管理记录", symbol: "internaldrive", tint: DesignSystem.Colors.brandFill)
                 }
                 .accessibilityLabel("管理记录")
+
+                NavigationLink {
+                    RecordCoverageView()
+                } label: {
+                    settingsRowLabel("记录覆盖", symbol: "chart.pie.fill", tint: DesignSystem.Colors.stay, showsChevron: false)
+                }
+                .accessibilityLabel("记录覆盖")
             } header: {
                 Text("数据与隐私")
             } footer: {
@@ -132,7 +139,7 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsRowLabel(_ title: String, symbol: String, tint: Color) -> some View {
+    private func settingsRowLabel(_ title: String, symbol: String, tint: Color, showsChevron: Bool = true) -> some View {
         let size = min(badgeSize, 40)
         return HStack(spacing: 12) {
             Image(systemName: symbol)
@@ -143,14 +150,191 @@ struct SettingsView: View {
                 .accessibilityHidden(true)
             Text(title)
                 .foregroundStyle(DesignSystem.Colors.ink)
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DesignSystem.Colors.inkTertiary)
-                .accessibilityHidden(true)
+            if showsChevron {
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(minHeight: 36)
         .contentShape(Rectangle())
+    }
+}
+
+private actor CoverageCalculator {
+    func analytics(
+        summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar, now: Date, places: RoutePlaceSnapshot
+    ) -> RouteAnalytics? {
+        guard !Task.isCancelled else { return nil }
+        let result = RouteAnalytics(summary: summary, range: range, calendar: calendar, now: now, category: places.category(for:))
+        guard !Task.isCancelled else { return nil }
+        return result
+    }
+}
+
+private struct RecordCoverageView: View {
+    private enum Window: String, CaseIterable, Identifiable {
+        case sevenDays = "近 7 天"
+        case thirtyDays = "近 30 天"
+        case all = "全部"
+
+        var id: Self { self }
+    }
+
+    @Environment(\.archiveSummary) private var archiveSummary
+    @Environment(\.retryFailedArchive) private var retryFailedArchive
+    @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(RoutePlaceNames.self) private var names
+
+    @State private var now = Date.now
+    @State private var window = Window.sevenDays
+    @State private var calculator = CoverageCalculator()
+    @State private var computed: ComputedCoverage?
+
+    private struct ComputedCoverage {
+        let window: Window
+        let analytics: RouteAnalytics
+    }
+
+    private struct RequestKey: Equatable {
+        let summaryID: UUID
+        let placesRevision: UUID
+        let window: Window
+        let day: Date
+    }
+
+    var body: some View {
+        Group {
+            if let archiveSummary {
+                let today = calendar.startOfDay(for: now)
+                let places = names.snapshot
+                let key = RequestKey(summaryID: archiveSummary.id, placesRevision: places.revision, window: window, day: today)
+                List {
+                    Section {
+                        Picker("统计范围", selection: $window) {
+                            ForEach(Window.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+
+                    if let computed, computed.window == window {
+                        let analytics = computed.analytics
+                        if analytics.sensorDuration > 0 || analytics.trackedDuration > 0, analytics.elapsedDuration > 0 {
+                            let share = RouteAnalytics.coverageLabel(tracked: analytics.sensorDuration, elapsed: analytics.elapsedDuration)
+                            Section {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    LabeledContent("已观测时间占比", value: share)
+                                    Text("定位和系统记录覆盖了 " + routeDuration(analytics.sensorDuration) + "，所选范围已过去 " + routeDuration(analytics.elapsedDuration) + "。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text("手机静止或系统未交付定位的时段也计入总时长。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if analytics.confirmedAdditionalDuration > 0 {
+                                        Text("手动确认补足 " + routeDuration(analytics.confirmedAdditionalDuration))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .monospacedDigit()
+                                .padding(.vertical, 4)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("settings-coverage")
+                            }
+                            .listRowBackground(DesignSystem.Colors.surface)
+                        } else {
+                            Section {
+                                ContentUnavailableView(
+                                    "暂无记录覆盖数据",
+                                    systemImage: "chart.pie",
+                                    description: Text("有定位或停留记录后，这里会显示各时段的时间覆盖比例。")
+                                )
+                            }
+                            .listRowBackground(Color.clear)
+                        }
+                    } else {
+                        Section {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                        }
+                        .listRowBackground(Color.clear)
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .background(RouteStyle.page)
+                .task(id: scenePhase == .active ? key : nil) {
+                    guard scenePhase == .active else { return }
+                    let current = Date.now
+                    let currentDay = calendar.startOfDay(for: current)
+                    let range = dateRange(for: window, summary: archiveSummary, today: currentDay)
+                    let cal = calendar
+                    guard let result = await calculator.analytics(
+                        summary: archiveSummary, range: range, calendar: cal, now: current, places: places
+                    ), !Task.isCancelled else { return }
+                    computed = ComputedCoverage(window: window, analytics: result)
+                }
+            } else if let retryFailedArchive {
+                ContentUnavailableView {
+                    Label("暂时无法读取记录覆盖", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重试", action: retryFailedArchive)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RouteStyle.page)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RouteStyle.page)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if archiveSummary != nil, let retryFailedArchive {
+                ArchiveRetryBanner(retry: retryFailedArchive)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            now = .now
+        }
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
+            await updateDayClock()
+        }
+        .navigationTitle("记录覆盖")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func updateDayClock() async {
+        let current = Date.now
+        if !calendar.isDate(now, inSameDayAs: current) { now = current }
+        while !Task.isCancelled {
+            let time = Date.now
+            guard let nextMidnight = calendar.dateInterval(of: .day, for: time)?.end else { return }
+            do { try await Task.sleep(for: .seconds(max(1, nextMidnight.timeIntervalSince(time)))) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            now = .now
+        }
+    }
+
+    private func dateRange(for window: Window, summary: RouteSummary, today: Date) -> ClosedRange<Date> {
+        switch window {
+        case .sevenDays:
+            let start = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+            return start...today
+        case .thirtyDays:
+            let start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+            return start...today
+        case .all:
+            let earliest = summary.days.map(\.date).min() ?? today
+            return min(earliest, today)...today
+        }
     }
 }
 
