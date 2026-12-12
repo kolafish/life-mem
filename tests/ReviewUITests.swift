@@ -191,6 +191,33 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["分享日记"].exists)
     }
 
+    func testWorkoutRouteOptIn() {
+        let app = launch(fixture: "health-links")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        let toggle = app.switches["训练路线"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        let card = app.buttons["workout-card"].firstMatch
+        scrollTo(card, in: app)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["全程训练路线"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        openHealth(app)
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        scrollTo(card, in: app)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["全程训练路线"].waitForNonExistence(timeout: 3))
+    }
+
     func testWorkoutAssociationAndManualOverride() {
         let app = launch(fixture: "health-links")
         openHealth(app)

@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import MapKit
 
 struct DayWorkout: Identifiable {
     let workout: HealthWorkout
@@ -115,6 +116,7 @@ struct WorkoutTimelineCard: View {
                 if let nearby = item.nearbyStay {
                     Text(nearby.name.map { "同期可能停留 · \($0)" } ?? "同期可能停留")
                 }
+                if health.enabledDetails.contains(.routes) { WorkoutRoutePreview(id: item.id) }
                 Text("来源 · \(item.workout.source)")
                 Text("全程 · \(item.workout.metrics)")
                 Text(item.workout.start..<item.workout.end, format: .interval.month().day().hour().minute())
@@ -235,5 +237,62 @@ extension WeeklyMemory {
             return name != nil && !names.snapshot.isJournalHome(near: place.coordinate, visitName: place.visitName)
                 && names.category(for: place.coordinate) != .work
         }
+    }
+}
+
+private struct WorkoutRoutePreview: View {
+    let id: UUID
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.scenePhase) private var phase
+    @State private var result: Result<[[CLLocationCoordinate2D]], Error>?
+    @State private var retry = UUID()
+
+    private struct Load: Hashable {
+        let id: UUID
+        let revision: UUID
+        let retry: UUID
+        let active: Bool
+    }
+
+    var body: some View {
+        let load = Load(id: id, revision: health.detailRevision, retry: retry, active: phase == .active)
+        VStack(alignment: .leading, spacing: 6) {
+            if load.active {
+                switch result {
+                case let .success(lines) where !lines.isEmpty:
+                    Text("全程训练路线").font(.caption.weight(.medium))
+                    Map {
+                        ForEach(lines.indices, id: \.self) { index in
+                            MapPolyline(coordinates: lines[index]).stroke(.teal, lineWidth: 4)
+                        }
+                    }
+                    .id(load)
+                    .frame(height: 195)
+                    .clipShape(.rect(cornerRadius: 10))
+                    .accessibilityIdentifier("health-route-map")
+                case .success, .failure:
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Button("重新读取路线") { retry = UUID() }
+                case nil: ProgressView("正在读取训练路线")
+                }
+            }
+        }
+        .task(id: load) {
+            result = nil
+            guard load.active else { return }
+            do {
+                let lines = try await health.routeLines(for: id)
+                guard !Task.isCancelled, health.detailRevision == load.revision else { return }
+                result = .success(lines)
+            } catch {
+                guard !Task.isCancelled else { return }
+                result = .failure(error)
+            }
+        }
+    }
+
+    private var message: String {
+        if case .failure = result { return "暂时无法读取路线，请解锁后重试。" }
+        return "暂无可读取的训练路线。可在同步完成后重试。"
     }
 }

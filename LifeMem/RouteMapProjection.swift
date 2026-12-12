@@ -180,3 +180,33 @@ struct RouteMapBounds {
         return .init(x: midX - fittedWidth / 2, y: (top + bottom - height) / 2, width: fittedWidth, height: height)
     }
 }
+
+// A HealthKit route belongs to one sample. Never connect independent samples or GPS gaps.
+struct WorkoutRouteLines {
+    private let projection: RouteMapProjection
+    private(set) var lines: [[CLLocationCoordinate2D]] = []
+    private var current: [CLLocationCoordinate2D] = []
+    private var previous: Date?
+
+    init(projection: RouteMapProjection = .standard) {
+        self.projection = projection
+    }
+
+    mutating func append(_ point: CLLocation) {
+        guard point.horizontalAccuracy >= 0, point.horizontalAccuracy <= LocationSampling.accuracyLimit,
+              CLLocationCoordinate2DIsValid(point.coordinate) else { return }
+        if let previous {
+            let elapsed = point.timestamp.timeIntervalSince(previous)
+            guard elapsed > 0 else { return }
+            if elapsed > LocationSampling.maximumGap { finishSample() }
+        }
+        current.append(projection.coordinate(for: point.coordinate))
+        previous = point.timestamp
+    }
+
+    mutating func finishSample() {
+        if current.count > 1 { lines.append(current) }
+        current = []
+        previous = nil
+    }
+}

@@ -2846,6 +2846,25 @@ struct RouteChecks {
             precondition(abs(projected.longitude - expectedLongitude) < 1e-9)
         }
 
+        var training = WorkoutRouteLines(projection: projection)
+        func fix(_ seconds: Double, accuracy: Double = 5) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 39.9, longitude: 116.3 + seconds / 100_000),
+                       altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 5,
+                       timestamp: Date(timeIntervalSinceReferenceDate: seconds))
+        }
+        training.append(fix(0))
+        training.append(fix(90))
+        training.append(fix(120, accuracy: -1))
+        training.append(fix(140, accuracy: 51))
+        training.append(fix(181))
+        training.append(fix(182))
+        training.finishSample()
+        training.append(fix(183))
+        training.append(fix(184))
+        training.finishSample()
+        precondition(training.lines.map(\.count) == [2, 2, 2])
+        precondition(abs(training.lines[0][0].longitude - mainlandExamples[0].3) < 1e-9)
+
         let haikou = CLLocationCoordinate2D(latitude: 20.02, longitude: 110.33)
         precondition(projection.coordinate(for: haikou).longitude != haikou.longitude)
         let outsideCoverage = [
