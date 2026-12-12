@@ -291,12 +291,31 @@ struct AnalyticsView: View {
 
     @ViewBuilder
     private func findingsSection(_ report: RouteAnalysisReport) -> some View {
-        let findings = report.periodInsights.findings
+        let memory = period == .week ? summary.flatMap {
+            WeeklyMemory.make(anchor: dateRange(at: now).lowerBound, days: review.days, places: $0.places,
+                              health: health, calendar: calendar, names: names, resolver: resolver, now: now)
+        } : nil
+        let findings = memory == nil ? report.periodInsights.findings : Array(report.periodInsights.findings.prefix(3))
         let hasData = report.analytics.trackedDuration > 0 || (report.periodInsights.workouts?.hasAnyActivity == true)
-        if !findings.isEmpty {
+        if memory != nil || !findings.isEmpty {
             let unnamed = findings.flatMap(\.unnamedCoordinates)
             analyticsCard("本期发现") {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let memory {
+                        NavigationLink {
+                            RoutePlaceReviewView(place: memory.place, days: review.days)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(memory.title(at: resolvedPlaceName(for: memory.place)))
+                                    .font(.subheadline.weight(.semibold))
+                                Text(memory.dates.map { $0.formatted(.dateTime.month().day()) }.joined(separator: " · "))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("weekly-memory")
+                        if !findings.isEmpty { Divider().padding(.vertical, 8) }
+                    }
                     ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
                         findingRow(finding)
                         if index < findings.count - 1 {

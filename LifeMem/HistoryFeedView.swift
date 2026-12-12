@@ -613,6 +613,9 @@ private struct HistoryWeekHeader: View {
     let summary: RouteSummary?
 
     @Environment(\.calendar) private var calendar
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
     @State private var newCount: Int?
 
     var body: some View {
@@ -631,6 +634,14 @@ private struct HistoryWeekHeader: View {
                 Text(subtitle)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                if let summary, let memory = WeeklyMemory.make(anchor: start, days: days, places: summary.places,
+                                                               health: health, calendar: calendar, names: names,
+                                                               resolver: resolver, now: .now),
+                   let name = memory.place.visitName ?? resolver.label(near: memory.place.coordinate, names: names) {
+                    Text(memory.title(at: name))
+                        .font(.subheadline).foregroundStyle(DesignSystem.Colors.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
             HStack(spacing: 3) {
