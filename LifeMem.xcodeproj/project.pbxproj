@@ -36,6 +36,8 @@
 		AA0000000000000000000A73 /* WorkoutTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A72 /* WorkoutTiming.swift */; };
 		AA0000000000000000000A75 /* WorkoutTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A74 /* WorkoutTimeline.swift */; };
 		AA0000000000000000000A71 /* HealthWorkouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A70 /* HealthWorkouts.swift */; };
+		AA000000000000000000E261 /* HealthDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E260 /* HealthDetail.swift */; };
+		AA000000000000000000E262 /* HealthDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000E260 /* HealthDetail.swift */; };
 		AA0000000000000000000458 /* JournalEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000358 /* JournalEdition.swift */; };
 		AA0000000000000000000459 /* JournalEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000359 /* JournalEditor.swift */; };
 		AA0000000000000000000460 /* JournalShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000360 /* JournalShare.swift */; };
@@ -124,6 +126,7 @@
 		AA0000000000000000000A72 /* WorkoutTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTiming.swift; sourceTree = "<group>"; };
 		AA0000000000000000000A74 /* WorkoutTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTimeline.swift; sourceTree = "<group>"; };
 		AA0000000000000000000A70 /* HealthWorkouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWorkouts.swift; sourceTree = "<group>"; };
+		AA000000000000000000E260 /* HealthDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthDetail.swift; sourceTree = "<group>"; };
 		AA0000000000000000000358 /* JournalEdition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalEdition.swift; sourceTree = "<group>"; };
 		AA0000000000000000000359 /* JournalEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000360 /* JournalShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalShare.swift; sourceTree = "<group>"; };
@@ -238,6 +241,7 @@
 				AA0000000000000000000A72 /* WorkoutTiming.swift */,
 				AA0000000000000000000A74 /* WorkoutTimeline.swift */,
 				AA0000000000000000000A70 /* HealthWorkouts.swift */,
+				AA000000000000000000E260 /* HealthDetail.swift */,
 				AA0000000000000000000358 /* JournalEdition.swift */,
 				AA0000000000000000000359 /* JournalEditor.swift */,
 				AA0000000000000000000360 /* JournalShare.swift */,
@@ -384,6 +388,7 @@
 				AA0000000000000000000A73 /* WorkoutTiming.swift in Sources */,
 				AA0000000000000000000A75 /* WorkoutTimeline.swift in Sources */,
 				AA0000000000000000000A71 /* HealthWorkouts.swift in Sources */,
+				AA000000000000000000E261 /* HealthDetail.swift in Sources */,
 				AA0000000000000000000458 /* JournalEdition.swift in Sources */,
 				AA0000000000000000000459 /* JournalEditor.swift in Sources */,
 				AA0000000000000000000460 /* JournalShare.swift in Sources */,
@@ -426,6 +431,7 @@
 			files = (
 				AA0000000000000000000081 /* ReviewUITests.swift in Sources */,
 				AA0000000000000000000463 /* JournalMovieTests.swift in Sources */,
+				AA000000000000000000E262 /* HealthDetail.swift in Sources */,
 				AA0000000000000000000464 /* JournalMovie.swift in Sources */,
 				AA00000000000000000004D4 /* JournalCaptions.swift in Sources */,
 				AA000000000000000000049E /* JournalTypography.swift in Sources */,
