@@ -1,5 +1,7 @@
 # 自动行程守护真机原型
 
+本工程仅用于独立实验和真机诊断。Life Mem 主应用的权限要求与记录行为见[自动记录](../README.md#自动记录)和[采样与分段规则](../docs/route-rules.md)。
+
 打开 `TripProbe.xcodeproj`，选中配对的 iPhone，使用你在 Xcode 中配置的开发团队构建 `TripProbe`。最低系统为 iOS 17。测试使用独立的 App「Life Mem 守护测试」，Bundle ID 为 `dev.kolafish.lifemem.tripprobe`，与 Life Mem 正式路线存储隔离。低功耗监听记录事件计数、相对延迟和采样时长。静止恢复测试另存本机轨迹。
 
 ## 开始和停止
