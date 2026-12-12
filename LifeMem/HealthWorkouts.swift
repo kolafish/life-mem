@@ -517,6 +517,16 @@ final class HealthWorkouts {
         }
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
+        if ReviewTestFixture.scenario == "health-insights-places" {
+            let calendar = Calendar.current
+            return [2, 4, 6].map { offset in
+                let day = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: .now))!
+                let start = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: day)!
+                return HealthWorkout(id: UUID(uuidString: "AC600000-0000-0000-0000-00000000000\(offset)")!,
+                                     activity: .badminton, start: start, end: start.addingTimeInterval(1800),
+                                     duration: 1800, meters: nil, source: "测试手表", indoor: nil)
+            }
+        }
         if ["health-insights-court", "health-insights-retry"].contains(ReviewTestFixture.scenario) {
             let now = Date.now
             let weekStart = Calendar.current.dateInterval(of: .weekOfYear, for: now)?.start ?? Calendar.current.startOfDay(for: now)

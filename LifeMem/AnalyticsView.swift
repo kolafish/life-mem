@@ -132,7 +132,7 @@ struct AnalyticsView: View {
         let range = dateRange(at: now)
         let places = names.snapshot
         let dayMetrics = review.days.map(InsightDayMetric.init(day:))
-        let workoutSamples = health.isReady ? health.visibleWorkouts.map(\.insightSample) : []
+        let workoutSamples = workoutSamples(in: range)
         let scope = summary.map {
             RouteAnalysisRequest.Scope(
                 summaryID: $0.id,
@@ -1065,10 +1065,83 @@ struct AnalyticsView: View {
         }
     }
 
+    private func workoutSamples(in range: ClosedRange<Date>) -> [WorkoutInsightSample] {
+        guard health.isReady else { return [] }
+        let entries = Dictionary(uniqueKeysWithValues: review.days.compactMap { day in
+            range.contains(day.date) ? (day.date, day.entries) : nil
+        })
+        return health.visibleWorkouts.map { workout in
+            var sample = workout.insightSample
+            if workout.end > range.lowerBound && calendar.startOfDay(for: workout.start) <= range.upperBound {
+                sample.matchVenues(motion: workout.motion, choice: health.choices[workout.id],
+                                   entries: entries, calendar: calendar) { stay in
+                    stay.visitName ?? resolver.label(near: stay.coordinate, names: names)
+                }
+            }
+            return sample
+        }
+    }
+
+    @ViewBuilder
+    private func workoutRoutes(_ routes: WorkoutRouteInsights) -> some View {
+        if !routes.venues.isEmpty {
+            Divider()
+            Text("运动场馆").font(.subheadline.weight(.semibold))
+            ForEach(routes.venues) { venue in
+                NavigationLink {
+                    RoutePlaceReviewView(place: venue.place, days: review.days)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .foregroundStyle(DesignSystem.Colors.exercise)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(resolvedPlaceName(for: venue.place))
+                                .font(.subheadline.weight(.medium))
+                            Text("\(venue.count) 次训练 · \(routeDuration(venue.duration))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("analytics-workout-venue")
+            }
+        }
+        if let comparison = routes.comparison {
+            Divider()
+            Text("运动日对比").font(.subheadline.weight(.semibold))
+            dailyTravel("有训练记录", average: comparison.withWorkout)
+            dailyTravel("无训练记录", average: comparison.withoutWorkout)
+            Text("仅比较已结束且有至少 2 小时活动记录的日期。")
+                .font(.caption)
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+        }
+    }
+
+    private func dailyTravel(_ title: String, average: WorkoutRouteInsights.DailyAverage) -> some View {
+        let label = "\(title) · \(average.count) 天"
+        let distance = "日均移动 \(routeDistance(average.meters))"
+        let detail = average.away.map { "\(distance) · 外出 \(routeDuration($0))" } ?? distance
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(DesignSystem.Colors.inkSecondary)
+            Text(detail).font(.subheadline.monospacedDigit())
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private func workoutBlock(_ periodInsights: PeriodInsights) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("运动与活跃")
+                .accessibilityIdentifier("analytics-workouts")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(DesignSystem.Colors.inkSecondary)
             if let error = health.readError {
@@ -1161,6 +1234,9 @@ struct AnalyticsView: View {
                             }
                         }
                     }
+                    if let routes = periodInsights.workoutRoutes {
+                        workoutRoutes(routes)
+                    }
                 } else {
                     Text("本期暂无体能训练")
                         .font(.subheadline)
@@ -1184,7 +1260,6 @@ struct AnalyticsView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .accessibilityIdentifier("analytics-workouts")
     }
 
     private func workoutActivityDetail(_ item: WorkoutPeriodSummary.ActivityStat) -> String {
