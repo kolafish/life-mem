@@ -1,6 +1,6 @@
 import Foundation
 
-struct WorkoutTiming {
+struct WorkoutTiming: Hashable, Sendable {
     let start: Date
     let end: Date
     let duration: TimeInterval

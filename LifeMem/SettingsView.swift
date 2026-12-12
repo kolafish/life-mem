@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var confirmsAutomaticLookup = false
     @State private var confirmsCacheRemoval = false
     @State private var cacheRemovalFailed = false
+    @AppStorage(InsightsDefaultPeriod.storageKey) private var defaultInsightsPeriod = InsightsDefaultPeriod.week.rawValue
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 28
 
     var body: some View {
@@ -65,6 +66,16 @@ struct SettingsView: View {
                     settingsRowLabel("健康与运动", symbol: "heart.fill", tint: DesignSystem.Colors.record)
                 }
                 .accessibilityLabel("健康与运动")
+            }
+            .listRowBackground(DesignSystem.Colors.surface)
+
+            Section("洞察") {
+                Picker("默认统计周期", selection: $defaultInsightsPeriod) {
+                    ForEach(InsightsDefaultPeriod.allCases) { item in
+                        Text(item.title).tag(item.rawValue)
+                    }
+                }
+                .accessibilityIdentifier("settings-insights-period")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 

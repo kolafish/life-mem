@@ -148,6 +148,10 @@ struct HealthWorkout: Identifiable {
         }
         return text
     }
+
+    var insightSample: WorkoutInsightSample {
+        WorkoutInsightSample(id: id, title: title, symbol: symbol, timing: timing, distanceMeters: meters)
+    }
 }
 
 @MainActor
@@ -160,6 +164,7 @@ final class HealthWorkouts {
     private var request = UUID()
     private(set) var connected: Bool
     private(set) var busy = false
+    private(set) var hasLoaded = false
     private(set) var message: String?
     private(set) var workouts: [HealthWorkout] = []
 
@@ -167,6 +172,9 @@ final class HealthWorkouts {
     private(set) var choices: [UUID: WorkoutChoice] = [:]
     private(set) var choiceError: String?
     private(set) var needsRemoval: Bool
+
+    var readError: String? { message ?? choiceError }
+    var isReady: Bool { connected && hasLoaded && readError == nil }
 
     var visibleWorkouts: [HealthWorkout] {
         guard choiceError == nil else { return [] }
@@ -244,9 +252,11 @@ final class HealthWorkouts {
             }
             workouts = result.workouts
             message = nil
+            hasLoaded = choiceError == nil
         } catch {
             guard request == token else { return }
             workouts = []
+            hasLoaded = false
             message = (error as? HKError)?.code == .errorDatabaseInaccessible
                 ? "请解锁 iPhone 后再刷新训练。"
                 : "暂时无法读取训练，请稍后再刷新。"
@@ -297,6 +307,7 @@ final class HealthWorkouts {
         defaults.removeObject(forKey: connectionKey)
         workouts = []
         choices = [:]
+        hasLoaded = false
         message = nil
         busy = false
         needsRemoval = true
@@ -325,11 +336,27 @@ final class HealthWorkouts {
 
     private func loadFixture() throws -> [HealthWorkout] {
         fixtureReads += 1
-        if ReviewTestFixture.scenario == "health-retry", fixtureReads == 2 {
+        if ["health-retry", "health-insights-retry"].contains(ReviewTestFixture.scenario), fixtureReads == 2 {
             throw HKError(.errorHealthDataUnavailable)
         }
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
+        if ["health-insights-court", "health-insights-retry"].contains(ReviewTestFixture.scenario) {
+            let now = Date.now
+            let weekStart = Calendar.current.dateInterval(of: .weekOfYear, for: now)?.start ?? Calendar.current.startOfDay(for: now)
+            let elapsed = max(1, now.timeIntervalSince(weekStart))
+            let end = now.addingTimeInterval(-min(60, elapsed / 2))
+            let duration = min(1800, max(1, end.timeIntervalSince(weekStart)))
+            let start = end.addingTimeInterval(-duration)
+            if ReviewTestFixture.scenario == "health-insights-court" {
+                return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000005")!, activity: .badminton,
+                                      start: start, end: end, duration: duration,
+                                      meters: nil, source: "测试手表", indoor: nil)]
+            }
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000006")!, activity: .running,
+                                  start: start, end: end, duration: duration, meters: 3_000,
+                                  source: "测试手表", indoor: false)]
+        }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
         if ["health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
             let end = ReviewTestFixture.scenario == "health-overnight-court"

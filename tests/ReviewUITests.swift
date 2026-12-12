@@ -2121,6 +2121,57 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["通行效率"].exists)
     }
 
+    func testInsightsDefaultPeriodAndWorkouts() {
+        let app = launch(fixture: "health-insights-court")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+
+        app.tabBars.buttons["洞察"].tap()
+        let threeMonths = app.buttons["近3月"]
+        XCTAssertTrue(threeMonths.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["本周"].isSelected)
+
+        let workouts = app.descendants(matching: .any)["analytics-workouts"].firstMatch
+        scrollTo(workouts, in: app)
+        XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5), app.debugDescription)
+
+        let menu = app.buttons["insights-period-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["近 3 个月"].tap()
+        XCTAssertTrue(threeMonths.isSelected)
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["洞察"].tap()
+        XCTAssertTrue(app.buttons["近3月"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["近3月"].isSelected)
+    }
+
+    func testInsightsShowsHealthReadErrorAndRetries() {
+        let app = launch(fixture: "health-insights-retry")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+
+        // Switching to Insights triggers a second HealthKit refresh which fails in the health-insights-retry fixture.
+        app.tabBars.buttons["洞察"].tap()
+        let errorText = app.staticTexts["暂时无法读取训练，请稍后再刷新。"]
+        XCTAssertTrue(errorText.waitForExistence(timeout: 8), app.debugDescription)
+        let retry = app.buttons["重试"]
+        scrollTo(retry, in: app)
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["本期暂无体能训练"].exists)
+
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testDiscardCurrentAndDeleteLegacyUnfinishedRecord() {
         let app = launch(fixture: "unfinished")
         let paused = app.staticTexts["已暂停"]
