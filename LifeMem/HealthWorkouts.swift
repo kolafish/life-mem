@@ -162,6 +162,7 @@ final class HealthWorkouts {
     private let connectionKey = "readsHealthWorkouts"
     private let pendingRemovalKey = "pendingWorkoutChoiceRemoval"
     private var request = UUID()
+    @ObservationIgnored private var lastSuccess: ContinuousClock.Instant?
     private(set) var connected: Bool
     private(set) var busy = false
     private(set) var hasLoaded = false
@@ -234,6 +235,14 @@ final class HealthWorkouts {
         try await store.requestAuthorization(toShare: [], read: types)
     }
 
+    // Page changes often fire several tasks together. A foreground return or an
+    // explicit refresh always takes a new snapshot, including permission changes.
+    func refreshIfNeeded() async {
+        guard !busy else { return }
+        if isReady, let lastSuccess, lastSuccess.duration(to: .now) < .seconds(30) { return }
+        await refresh()
+    }
+
     func refresh() async {
         if needsRemoval { clearChoices() }
         guard connected else { return }
@@ -253,6 +262,7 @@ final class HealthWorkouts {
             workouts = result.workouts
             message = nil
             hasLoaded = choiceError == nil
+            lastSuccess = hasLoaded ? .now : nil
         } catch {
             guard request == token else { return }
             workouts = []
@@ -303,6 +313,7 @@ final class HealthWorkouts {
 
     func disconnect() {
         request = UUID()
+        lastSuccess = nil
         connected = false
         defaults.removeObject(forKey: connectionKey)
         workouts = []

@@ -129,8 +129,8 @@ actor RouteSummaryIndex {
         }
     }
 
-    func prepareToDelete(routeID: UUID) throws {
-        excludedRoutes.insert(routeID)
+    func prepareToDelete(routeIDs: Set<UUID>) throws {
+        excludedRoutes.formUnion(routeIDs)
         do {
             if let current = index {
                 let retained = current.records.filter { !excludedRoutes.contains($0.key.id) }
@@ -142,13 +142,13 @@ actor RouteSummaryIndex {
                 }
             }
         } catch {
-            excludedRoutes.remove(routeID)
+            excludedRoutes.subtract(routeIDs)
             throw error
         }
     }
 
-    func cancelDeletion(routeID: UUID) {
-        excludedRoutes.remove(routeID)
+    func cancelDeletion(routeIDs: Set<UUID>) {
+        excludedRoutes.subtract(routeIDs)
     }
 
     private func write(_ updated: Index) throws {

@@ -1151,11 +1151,16 @@ struct RouteReview {
     }
 
     func days(forShard route: RecordedRoute) -> [RouteReviewDay] {
-        let times = Set(route.points.map(\.timestamp))
+        days(forChunks: [route])
+    }
+
+    fileprivate func days(forChunks chunks: [RecordedRoute]) -> [RouteReviewDay] {
+        let ids = Set(chunks.map(\.id))
+        let times = Set(chunks.flatMap { $0.points.map(\.timestamp) })
         guard let start = times.min(), let end = times.max() else { return [] }
         return days.compactMap { day in
             let rows = day.entries.compactMap { row -> RouteReviewEntry? in
-                guard row.sourceRoutes.contains(route.id) || (row.sourceRoutes.isEmpty && row.memoryKey?.owner == route.id),
+                guard !ids.isDisjoint(with: row.sourceRoutes) || (row.sourceRoutes.isEmpty && row.memoryKey.map { ids.contains($0.owner) } == true),
                       row.endedAt >= start, row.startedAt <= end else { return nil }
                 var part = row
                 if row.stay != nil {
@@ -1179,7 +1184,7 @@ struct RouteReview {
                 return part
             }
             guard !rows.isEmpty else { return nil }
-            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { $0.key.owner == route.id || $0.key.previous == route.id },
+            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
                                   photoContext: day.photoContext)
         }
     }
@@ -2185,9 +2190,11 @@ actor AutomaticArchiveReader {
         case .recent(let date), .day(let date): range = revision.calendar.dateInterval(of: .day, for: date)
         case .shard(let id):
             guard let target = routes.first(where: { $0.id == id }) else { throw CancellationError() }
-            let span = try window(target)
-            range = DateInterval(start: revision.calendar.startOfDay(for: span.start),
-                                 end: revision.calendar.dateInterval(of: .day, for: span.end)!.end)
+            let chunks = routes.filter { $0.recordingID == target.recordingID }
+            let first = try window(chunks.last ?? target)
+            let last = try window(chunks.first ?? target)
+            range = DateInterval(start: revision.calendar.startOfDay(for: first.start),
+                                 end: revision.calendar.dateInterval(of: .day, for: last.end)!.end)
         }
         let neighboringOwners: Set<UUID>
         if let range {
@@ -2314,7 +2321,10 @@ actor AutomaticArchiveReader {
         let context = ModelContext(store)
         var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })
         query.fetchLimit = 1
-        let days = try context.fetch(query).first.map { review.days(forShard: $0) } ?? []
+        let days: [RouteReviewDay] = try context.fetch(query).first.map { route in
+            let chunks = try RecordedRoute.chunks(of: route.recordingID, in: context)
+            return review.days(forChunks: chunks)
+        } ?? []
         return (days.map(ArchiveDayValues.init), ArchiveValues(review, ids: ids))
     }
 
@@ -2373,6 +2383,17 @@ struct ArchiveRequest: Equatable, Sendable {
     let routes: RouteReviewRevision
     let visits: [RouteReviewCache.VisitVersion]
 
+    func onlyAppendsAutomaticPoints(to next: Self) -> Bool {
+        guard routes.calendar == next.routes.calendar, visits == next.visits,
+              routes.routes.count == next.routes.routes.count else { return false }
+        var appended = false
+        for (old, new) in zip(routes.routes, next.routes.routes) where old != new {
+            guard old.isAutomatic == true, !old.isFinished, old.canDisplay(whileAppending: new) else { return false }
+            appended = true
+        }
+        return appended
+    }
+
     func canDisplay(whileAppending next: Self) -> Bool {
         guard routes.calendar == next.routes.calendar, Set(visits).isSubset(of: Set(next.visits)) else { return false }
         let latest = Dictionary(uniqueKeysWithValues: next.routes.routes.map { ($0.id, $0) })
@@ -2392,11 +2413,20 @@ struct ArchiveRequest: Equatable, Sendable {
     @ObservationIgnored private var latest: ArchiveRequest?
     @ObservationIgnored private var pending: ArchiveRequest?
     @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var delay: Task<Void, Never>?
+    @ObservationIgnored private var lastStart: ContinuousClock.Instant?
     private let reader: AutomaticArchiveReader
+    private let interval: Duration
 
-    init(reader: AutomaticArchiveReader = .shared) { self.reader = reader }
+    init(reader: AutomaticArchiveReader = .shared, interval: Duration = .seconds(10)) {
+        self.reader = reader
+        self.interval = interval
+    }
 
     func suspend() {
+        delay?.cancel()
+        delay = nil
+        lastStart = nil
         worker?.cancel()
         worker = nil
         latest = nil
@@ -2404,6 +2434,7 @@ struct ArchiveRequest: Equatable, Sendable {
     }
 
     func submit(_ request: ArchiveRequest?, in store: ModelContainer) {
+        if failed { lastStart = nil }
         failed = false
         guard let request else {
             suspend()
@@ -2417,11 +2448,28 @@ struct ArchiveRequest: Equatable, Sendable {
         latest = request
         pending = request
         if let snapshot, !snapshot.request.canDisplay(whileAppending: request) { self.snapshot = nil }
+        if delay != nil, snapshot?.request.onlyAppendsAutomaticPoints(to: request) != true {
+            delay?.cancel()
+        }
         guard worker == nil else { return }
         worker = Task {
             defer { if !Task.isCancelled { worker = nil } }
-            while !Task.isCancelled, let request = pending {
+            while !Task.isCancelled, let next = pending {
+                // A fixed deadline keeps the archive moving even on a continuous
+                // stream. Today's independent preview still gets every new point.
+                if let lastStart, snapshot?.request.onlyAppendsAutomaticPoints(to: next) == true {
+                    let deadline = lastStart.advanced(by: interval)
+                    if deadline > .now {
+                        let wait = Task<Void, Never> { try? await Task.sleep(until: deadline, clock: .continuous) }
+                        delay = wait
+                        await wait.value
+                        guard !Task.isCancelled else { return }
+                        delay = nil
+                    }
+                }
+                guard let request = pending else { break }
                 pending = nil
+                lastStart = .now
                 do {
                     let review = try await reader.load(request.routes, visits: request.visits, scope: .all, in: store)
                     try Task.checkCancellation()

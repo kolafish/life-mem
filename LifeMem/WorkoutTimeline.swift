@@ -204,7 +204,7 @@ struct WorkoutOnlyDay: View {
             .overlay {
                 if workouts.isEmpty { ContentUnavailableView("暂无可读取的训练", systemImage: "figure.run") }
             }
-            .task(id: date) { await health.refresh() }
+            .task(id: date) { await health.refreshIfNeeded() }
             .navigationTitle(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { JournalLink(day: nil, date: date) } }

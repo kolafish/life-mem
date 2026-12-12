@@ -225,7 +225,7 @@ struct RouteDayReviewView: View {
             }
         }
         .task {
-            if currentReview != nil { await health.refresh() }
+            if currentReview != nil { await health.refreshIfNeeded() }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

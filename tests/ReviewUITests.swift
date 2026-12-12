@@ -619,6 +619,36 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
+    func testManagedChunksDeleteAsOneRoute() {
+        let app = launch(fixture: "auto-chunks")
+        let resume = app.buttons["继续记录"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        XCTAssertTrue(app.buttons["暂停记录"].waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(identifier: "managed-route")
+        func openManagement() {
+            openSettings(app)
+            scrollTo(app.buttons["管理记录"], in: app)
+            app.buttons["管理记录"].tap()
+            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        }
+        openManagement()
+        rows.firstMatch.swipeLeft()
+        XCTAssertFalse(app.buttons["删除"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        openManagement()
+        XCTAssertEqual(rows.count, 1)
+        rows.firstMatch.swipeLeft()
+        app.buttons["删除"].tap()
+        app.buttons["删除路线"].tap()
+        XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+    }
+
     func testManagedRouteLoadsScopedHistory() {
         let app = launch(fixture: "auto-history-gap")
         openSettings(app)
@@ -2191,8 +2221,12 @@ final class ReviewUITests: XCTestCase {
         app.buttons["完成"].tap()
         app.navigationBars.buttons["今天"].tap()
 
-        // Switching to Insights triggers a second HealthKit refresh which fails in the health-insights-retry fixture.
+        // Only the second read fails. Switching tabs reuses the connected snapshot,
+        // then returning to the foreground must read HealthKit again.
         app.tabBars.buttons["洞察"].tap()
+        XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 8), app.debugDescription)
+        XCUIDevice.shared.press(.home)
+        app.activate()
         let errorText = app.staticTexts["暂时无法读取训练，请稍后再刷新。"]
         XCTAssertTrue(errorText.waitForExistence(timeout: 8), app.debugDescription)
         let retry = app.buttons["重试"]

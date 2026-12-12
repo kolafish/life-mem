@@ -202,11 +202,14 @@ private struct ManagedRecordList: View {
                 List {
                     if !routes.isEmpty {
                         Section("路线") {
-                            ForEach(routes) { route in
+                            let groups = Dictionary(grouping: routes, by: \.recordingID)
+                            ForEach(routes.filter { $0.continuationOf == nil }) { route in
+                                let chunks = groups[route.id] ?? [route]
+                                let distance = routeDistance(chunks.reduce(0) { $0 + $1.distanceMeters })
                                 NavigationLink(value: route.id) {
                                     ReviewTextRow(
                                         title: route.startedAt.formatted(date: .abbreviated, time: .shortened),
-                                        detail: route.isFinished ? route.formattedDistance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : route.formattedDistance)"
+                                        detail: chunks.first?.isFinished == true ? distance : "未结束 · \(route.pointCount == 0 ? "还没有定位点" : distance)"
                                     )
                                 }
                                 .accessibilityIdentifier("managed-route")

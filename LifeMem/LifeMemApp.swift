@@ -260,7 +260,7 @@ private struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .now }
         .onChange(of: selection) {
             if (selection == .record || selection == .insights) && scenePhase == .active {
-                Task { await health.refresh() }
+                Task { await health.refreshIfNeeded() }
             }
         }
         .task(id: scenePhase) {
@@ -332,9 +332,10 @@ private struct RootView: View {
     }
 
     private var liveRouteStart: Date? {
-        if recorder.state == .recording { return recorder.activeRoute?.startedAt }
-        guard let route = recorder.automaticTrips.route, !route.isFinished else { return nil }
-        return route.startedAt
+        let current = recorder.state == .recording ? recorder.activeRoute : recorder.automaticTrips.route
+        guard let route = current, !route.isFinished else { return nil }
+        guard let root = route.continuationOf else { return route.startedAt }
+        return routes.first { $0.id == root }?.startedAt ?? route.startedAt
     }
 
     private var recentFinishedRoutesForPrefetch: [RecordedRoute] {
@@ -657,6 +658,30 @@ enum ReviewTestFixture {
                 }
                 try context.save()
             }
+            return
+        }
+        if scenario == "auto-chunks" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-3600)
+            let head = RecordedRoute(startedAt: start)
+            let tail = RecordedRoute(startedAt: start.addingTimeInterval(120))
+            head.isFinished = true
+            tail.continuationOf = head.id
+            for route in [head, tail] {
+                route.isAutomatic = true
+                route.automaticSessionStart = start
+                context.insert(route)
+            }
+            for i in 0...2 {
+                let route = i < 2 ? head : tail
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(i) * 0.001),
+                                     altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                     timestamp: start.addingTimeInterval(Double(i * 60)))
+                context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0,
+                                          startsRecordingRun: i == 0, route: route))
+                route.pointCount += 1
+                if i > 0 { route.distanceMeters += 111 }
+            }
+            try context.save()
             return
         }
         if ["auto-history-gap", "auto-history-gap-only", "auto-history-unsaved-gap-only"].contains(scenario) {

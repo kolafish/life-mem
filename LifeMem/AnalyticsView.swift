@@ -223,7 +223,7 @@ struct AnalyticsView: View {
         }
         .task(id: health.connected) {
             if health.connected && !health.hasLoaded && !health.busy && health.readError == nil {
-                await health.refresh()
+                await health.refreshIfNeeded()
             }
         }
     }

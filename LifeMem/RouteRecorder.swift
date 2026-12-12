@@ -336,8 +336,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func canDelete(_ route: RecordedRoute) -> Bool {
         guard !isDeletingRoute, route.modelContext === context, !route.isDeleted else { return false }
-        if automaticTrips.route?.id == route.id && !route.isFinished { return false }
-        return activeRoute?.id != route.id || state == .paused
+        if let current = automaticTrips.route, current.recordingID == route.recordingID && !current.isFinished { return false }
+        return activeRoute?.recordingID != route.recordingID || state == .paused
     }
 
     func delete(_ route: RecordedRoute) async throws {
@@ -346,13 +346,15 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         defer { isDeletingRoute = false }
 
         let id = route.id
-        let wasActive = activeRoute?.id == id
-        try await summaryIndex.prepareToDelete(routeID: id)
-        let wasAutomatic = automaticTrips.ownsRecordingState(for: id)
+        let recordingID = route.recordingID
+        let wasActive = activeRoute?.recordingID == recordingID
+        let ids = Set(try RecordedRoute.chunks(of: recordingID, in: context).map(\.id))
+        try await summaryIndex.prepareToDelete(routeIDs: ids)
+        let wasAutomatic = automaticTrips.ownsRecordingState(for: recordingID)
         do {
             try RecordedRoute.deleteWithMemories(id: id, in: context.container)
         } catch {
-            await summaryIndex.cancelDeletion(routeID: id)
+            await summaryIndex.cancelDeletion(routeIDs: ids)
             throw error
         }
 
@@ -433,11 +435,11 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 location: location,
                 mode: mode,
                 startsNewSegment: step.startsNewSegment,
-                startsRecordingRun: lastPoint == nil,
-                route: route
+                startsRecordingRun: lastPoint == nil
             )
             if relocated { point.excludesPreviousDistance = true }
             context.insert(point)
+            point.route = route
             route.pointCount += 1
             route.distanceMeters += step.distance
             do {
@@ -474,8 +476,9 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let saved = try context.fetch(request).first
             if automaticEnabled && saved?.isAutomatic == true { return }
             if saved != nil && automaticEnabled { cancelAutomaticStream() }
-            activeRoute = saved
             if let saved {
+                let points = try saved.pointsForRecovery(in: context)
+                activeRoute = saved
                 let storedID = preferences.string(forKey: ClockStorageKey.routeID).flatMap(UUID.init(uuidString:))
                 let storedAccumulated = preferences.double(forKey: ClockStorageKey.accumulated)
                 let storedRunStart = preferences.object(forKey: ClockStorageKey.runStart) as? Date
@@ -484,12 +487,13 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                     storedRouteID: storedID,
                     storedAccumulated: storedAccumulated,
                     storedRunStart: storedRunStart,
-                    points: saved.points.map(\.locationPoint)
+                    points: points
                 )
                 persistManualClock()
                 state = .paused
                 recoveredUnfinishedRoute = true
             } else {
+                activeRoute = nil
                 manualClock.reset()
                 clearManualClockStorage()
             }
@@ -513,7 +517,9 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 return
             }
         }
-        if let activeRoute, activeRoute.isAutomatic == true {
+        // Manual controls can resume an interrupted automatic record. Keep a
+        // continuation in its original projection so its earlier run stays intact.
+        if let activeRoute, activeRoute.isAutomatic == true, activeRoute.continuationOf == nil {
             activeRoute.isAutomatic = nil
             activeRoute.automaticPauseAt = nil
             do { try context.save() }
