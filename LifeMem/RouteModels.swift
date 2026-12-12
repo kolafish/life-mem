@@ -13,6 +13,16 @@ final class RecordedRoute {
     var departureRestFixAt: Date?
     var departureProbeAt: Date?
     var automaticSessionStart: Date?
+    // Only continuation chunks store the original route ID. Existing routes remain independent.
+    var continuationOf: UUID?
+    var recordingID: UUID { continuationOf ?? id }
+
+    static func chunks(of recordingID: UUID, in context: ModelContext) throws -> [RecordedRoute] {
+        try context.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate {
+            $0.id == recordingID || $0.continuationOf == recordingID
+        }, sortBy: [SortDescriptor(\.startedAt)]))
+    }
+
     var previousAutomaticRouteID: UUID?
     var endedAtRest: Bool?
     var visitRevision: UUID?
@@ -49,10 +59,15 @@ final class RecordedRoute {
         context.autosaveEnabled = false
         let routes = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == routeID })
         guard let route = try context.fetch(routes).first else { throw VisitCorrection.Failure.sourceUnavailable }
-        let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate {
-            $0.owner?.id == routeID || $0.previous?.id == routeID
-        })
-        let memories = try context.fetch(descriptor)
+        let members = try chunks(of: route.recordingID, in: context)
+        var memories = Set<RouteMemory>()
+        for member in members {
+            let id = member.id
+            let descriptor = FetchDescriptor<RouteMemory>(predicate: #Predicate {
+                $0.owner?.id == id || $0.previous?.id == id
+            })
+            memories.formUnion(try context.fetch(descriptor))
+        }
         let keys = memories.map(\.key)
         for memory in memories {
             let key = memory.key
@@ -60,9 +75,12 @@ final class RecordedRoute {
             for photo in try context.fetch(photos) { context.delete(photo) }
             context.delete(memory)
         }
-        let points = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.route?.id == routeID })
-        for point in try context.fetch(points) { context.delete(point) }
-        context.delete(route)
+        for member in members {
+            let id = member.id
+            let points = FetchDescriptor<RoutePoint>(predicate: #Predicate { $0.route?.id == id })
+            for point in try context.fetch(points) { context.delete(point) }
+            context.delete(member)
+        }
         try RouteMemoryChange.save(context, including: keys)
     }
 
@@ -117,7 +135,7 @@ final class RoutePoint {
     var excludesPreviousDistance: Bool?
     var route: RecordedRoute?
 
-    init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute) {
+    init(location: CLLocation, mode: TravelMode, startsNewSegment: Bool, startsRecordingRun: Bool? = nil, route: RecordedRoute? = nil) {
         timestamp = location.timestamp
         latitude = location.coordinate.latitude
         longitude = location.coordinate.longitude

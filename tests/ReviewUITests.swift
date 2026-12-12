@@ -619,6 +619,20 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
+    func testManagedChunksDeleteAsOneRoute() {
+        let app = launch(fixture: "auto-chunks")
+        openSettings(app)
+        scrollTo(app.buttons["管理记录"], in: app)
+        app.buttons["管理记录"].tap()
+        let rows = app.buttons.matching(identifier: "managed-route")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(rows.count, 1)
+        rows.firstMatch.swipeLeft()
+        app.buttons["删除"].tap()
+        app.buttons["删除路线"].tap()
+        XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
+    }
+
     func testManagedRouteLoadsScopedHistory() {
         let app = launch(fixture: "auto-history-gap")
         openSettings(app)

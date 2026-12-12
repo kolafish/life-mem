@@ -334,7 +334,8 @@ private struct RootView: View {
     private var liveRouteStart: Date? {
         if recorder.state == .recording { return recorder.activeRoute?.startedAt }
         guard let route = recorder.automaticTrips.route, !route.isFinished else { return nil }
-        return route.startedAt
+        guard let root = route.continuationOf else { return route.startedAt }
+        return routes.first { $0.id == root }?.startedAt ?? route.startedAt
     }
 
     private var recentFinishedRoutesForPrefetch: [RecordedRoute] {
@@ -659,9 +660,9 @@ enum ReviewTestFixture {
             }
             return
         }
-        if ["auto-history-gap", "auto-history-gap-only", "auto-history-unsaved-gap-only"].contains(scenario) {
+        if ["auto-chunks", "auto-history-gap", "auto-history-gap-only", "auto-history-unsaved-gap-only"].contains(scenario) {
             let calendar = Calendar.current
-            let gapOnly = scenario != "auto-history-gap"
+            let gapOnly = scenario != "auto-history-gap" && scenario != "auto-chunks"
             let today = calendar.startOfDay(for: .now)
             let day = calendar.date(byAdding: .day, value: gapOnly ? -3 : -1, to: today)!
             let lastDay = gapOnly ? calendar.date(byAdding: .day, value: -1, to: today)! : day
@@ -673,7 +674,8 @@ enum ReviewTestFixture {
                 route.isFinished = true
                 route.endedAtRest = true
                 route.automaticSessionStart = day
-                route.previousAutomaticRouteID = previous?.id
+                if scenario == "auto-chunks" { route.continuationOf = previous?.id }
+                else { route.previousAutomaticRouteID = previous?.id }
                 context.insert(route)
                 for i in 0..<2 {
                     let fix = CLLocation(coordinate: .init(latitude: 0, longitude: x + Double(i) * 0.001),

@@ -9,6 +9,11 @@ import SwiftData
 final class AutomaticTrips {
     nonisolated static let shortStop: TimeInterval = 8 * 60
 
+    // Bound SwiftData inverse relationship maintenance without delaying a single save.
+    nonisolated static let chunkLimit = 300
+    private var priorPointCount = 0
+    var recordedPointCount: Int { route.map { priorPointCount + $0.pointCount } ?? 0 }
+
     private static let timestampTolerance: TimeInterval = 5
     private let context: ModelContext
     private(set) var route: RecordedRoute?
@@ -60,6 +65,10 @@ final class AutomaticTrips {
         if saved.isFinished {
             guard let pause = saved.automaticPauseAt, now.timeIntervalSince(pause) >= -Self.timestampTolerance else { return }
             if now.timeIntervalSince(pause) > ArrivalMotion.maximumResumption { expiredPause = saved }
+        }
+        if let root = saved.continuationOf {
+            priorPointCount = try RecordedRoute.chunks(of: root, in: context)
+                .filter { $0.id != saved.id }.reduce(0) { $0 + $1.pointCount }
         }
         route = expiredPause == nil ? saved : nil
         let last = saved.points.max { $0.timestamp < $1.timestamp }
@@ -116,7 +125,7 @@ final class AutomaticTrips {
     }
 
     func ownsRecordingState(for id: UUID) -> Bool {
-        route?.id == id || expiredPause?.id == id
+        route?.recordingID == id || expiredPause?.recordingID == id
     }
 
     func acceptsUpdate(at time: Date, receivedAt: Date) -> Bool {
@@ -275,11 +284,19 @@ final class AutomaticTrips {
     }
 
     private func shard(at time: Date) -> RecordedRoute {
-        if let route, Calendar.current.isDate(route.startedAt, inSameDayAs: time) { return route }
+        var root: UUID?
+        if let route, Calendar.current.isDate(route.startedAt, inSameDayAs: time) {
+            guard sessionStart != nil, route.pointCount >= Self.chunkLimit else { return route }
+            root = route.recordingID
+            priorPointCount += route.pointCount
+        } else {
+            priorPointCount = 0
+        }
         route?.isFinished = true
         route?.automaticPauseAt = nil
         expiredPause = nil
         let current = RecordedRoute(startedAt: time)
+        current.continuationOf = root
         current.isAutomatic = true
         current.automaticSessionStart = sessionStart
         context.insert(current)
@@ -304,6 +321,7 @@ final class AutomaticTrips {
             motionActivity = nil
         }
         route = nil
+        priorPointCount = 0
         expiredPause = nil
         waitingSince = nil
         restingFix = nil
@@ -334,10 +352,11 @@ final class AutomaticTrips {
     private func append(_ fix: CLLocation, mode: TravelMode, to route: RecordedRoute, step: RouteStep,
                         resumedAfterRest: Bool? = nil, excludesPreviousDistance: Bool = false) {
         let point = RoutePoint(location: fix, mode: mode, startsNewSegment: step.startsNewSegment,
-                               startsRecordingRun: lastFix == nil, route: route)
+                               startsRecordingRun: lastFix == nil)
         point.resumedAfterStationaryPause = resumedAfterRest
         point.excludesPreviousDistance = excludesPreviousDistance ? true : nil
         context.insert(point)
+        point.route = route
         route.pointCount += 1
         route.distanceMeters += step.distance
         if !excludesPreviousDistance, step.distance > 0, [.walking, .cycling, .automotive].contains(mode) {

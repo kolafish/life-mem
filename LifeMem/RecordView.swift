@@ -566,7 +566,7 @@ struct RecordView: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(DesignSystem.Colors.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.route?.pointCount ?? 0) 个定位点" : "")
+                    .accessibilityValue(recorder.automaticEnabled ? "已记录 \(recorder.automaticTrips.recordedPointCount) 个定位点" : "")
                 Text(statusDetail)
                     .font(.caption)
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)

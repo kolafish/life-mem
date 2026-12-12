@@ -1524,6 +1524,80 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkLongAutomaticRecording(at date: Date) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let start = Calendar.current.startOfDay(for: date).addingTimeInterval(3600)
+        let limit = AutomaticTrips.chunkLimit
+        var saves = 0
+        var simulateFailure = false
+        func recorder() -> AutomaticTrips {
+            let trips = AutomaticTrips(context: ModelContext(store)) { context in
+                if simulateFailure { throw CocoaError(.fileWriteOutOfSpace) }
+                try context.save()
+                saves += 1
+            }
+            trips.sessionStart = start
+            trips.receiveMotion(.walking, since: start)
+            return trips
+        }
+        func append(_ index: Int, to trips: AutomaticTrips) throws {
+            let fix = location(longitude: Double(index) * 0.00012, at: start.addingTimeInterval(Double(index * 10)))
+            try trips.receive(fix, stationary: false, receivedAt: fix.timestamp)
+        }
+        let first = recorder()
+        for i in 0..<limit { try append(i, to: first) }
+        let id = first.route!.id
+        precondition(saves == limit && first.recordedPointCount == limit)
+        simulateFailure = true
+        do {
+            try append(limit, to: first)
+            preconditionFailure("Expected a failed rollover")
+        } catch CocoaError.fileWriteOutOfSpace {}
+        simulateFailure = false
+        let resumed = recorder()
+        try resumed.restore(now: start.addingTimeInterval(Double(limit * 10)))
+        precondition(resumed.route?.id == id && resumed.recordedPointCount == limit)
+        for i in limit...limit * 2 { try append(i, to: resumed) }
+        let last = recorder()
+        try last.restore(now: start.addingTimeInterval(Double(limit * 20 + 1)))
+        precondition(last.recordedPointCount == 2 * limit + 1 && last.ownsRecordingState(for: id))
+        try append(limit * 2 + 1, to: last)
+        precondition(saves == 2 * limit + 2)
+        let reader = ModelContext(store)
+        let chunks = try RecordedRoute.chunks(of: id, in: reader)
+        precondition(chunks.map(\.pointCount) == [limit, limit, 2])
+        precondition(chunks.map(\.isFinished) == [true, true, false])
+        let points = chunks.flatMap(\.points).sorted { $0.timestamp < $1.timestamp }
+        precondition(points.count == saves && points.filter { $0.startsRecordingRun == true }.count == 1)
+        precondition(points.enumerated().allSatisfy { i, point in
+            point.longitude == Double(i) * 0.00012 && point.timestamp == start.addingTimeInterval(Double(i * 10))
+        })
+        let distance = points.last!.locationPoint.fix.distance(from: points.first!.locationPoint.fix)
+        precondition(abs(chunks.reduce(0) { $0 + $1.distanceMeters } - distance) < 1)
+        let revision = RouteReviewRevision(calendar: .current, routes: chunks.reversed())
+        let detail = try await AutomaticArchiveReader().detail(id, revision: revision, visits: [], in: store)
+        precondition(detail.days.count == 1 && detail.days[0].entries.count == 1)
+        precondition(abs(detail.days[0].movingDistanceMeters - distance) < 1)
+        let key = RouteMemoryKey(gapFrom: id, to: chunks[1].id, resumingAt: chunks[1].startedAt)
+        let note = try key.memory(in: reader)
+        note.text = "跨分片"
+        _ = try note.attachment(for: "test", in: reader)
+        let separate = RecordedRoute(startedAt: start.addingTimeInterval(24000))
+        separate.isAutomatic = true
+        separate.automaticSessionStart = start
+        reader.insert(separate)
+        try reader.save()
+        try RecordedRoute.deleteWithMemories(id: chunks[1].id, in: store)
+        let verification = ModelContext(store)
+        let remaining = try verification.fetch(FetchDescriptor<RecordedRoute>())
+        let related = try verification.fetchCount(FetchDescriptor<RoutePoint>()) +
+            verification.fetchCount(FetchDescriptor<RouteMemory>()) + verification.fetchCount(FetchDescriptor<MemoryPhoto>())
+        precondition(remaining.map(\.id) == [separate.id] && related == 0)
+    }
+
+    @MainActor
     private static func checkIncrementalHistory(at start: Date) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2052,6 +2126,7 @@ struct RouteChecks {
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkArchiveEvidence(at: start)
+        try await checkLongAutomaticRecording(at: start)
         try await checkIncrementalHistory(at: start)
         try await checkArchiveReader(at: start)
         try await checkArchiveGapDays(at: start)
@@ -3331,7 +3406,7 @@ struct RouteChecks {
         precondition(afterAppend.days.map(\.movingDuration) == [50, 30])
 
         let afterDeletion = RouteReviewRevision(calendar: calendar, routes: [stay])
-        try await reopened.prepareToDelete(routeID: walk.id)
+        try await reopened.prepareToDelete(routeIDs: [walk.id])
         await reopened.save(records, for: revision)
         let surviving = await reopened.records(for: afterDeletion)
         await reopened.save(surviving, for: afterDeletion)

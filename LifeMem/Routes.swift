@@ -1151,11 +1151,16 @@ struct RouteReview {
     }
 
     func days(forShard route: RecordedRoute) -> [RouteReviewDay] {
-        let times = Set(route.points.map(\.timestamp))
+        days(forChunks: [route])
+    }
+
+    fileprivate func days(forChunks chunks: [RecordedRoute]) -> [RouteReviewDay] {
+        let ids = Set(chunks.map(\.id))
+        let times = Set(chunks.flatMap { $0.points.map(\.timestamp) })
         guard let start = times.min(), let end = times.max() else { return [] }
         return days.compactMap { day in
             let rows = day.entries.compactMap { row -> RouteReviewEntry? in
-                guard row.sourceRoutes.contains(route.id) || (row.sourceRoutes.isEmpty && row.memoryKey?.owner == route.id),
+                guard !ids.isDisjoint(with: row.sourceRoutes) || (row.sourceRoutes.isEmpty && row.memoryKey.map { ids.contains($0.owner) } == true),
                       row.endedAt >= start, row.startedAt <= end else { return nil }
                 var part = row
                 if row.stay != nil {
@@ -1179,7 +1184,7 @@ struct RouteReview {
                 return part
             }
             guard !rows.isEmpty else { return nil }
-            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { $0.key.owner == route.id || $0.key.previous == route.id },
+            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
                                   photoContext: day.photoContext)
         }
     }
@@ -2185,9 +2190,11 @@ actor AutomaticArchiveReader {
         case .recent(let date), .day(let date): range = revision.calendar.dateInterval(of: .day, for: date)
         case .shard(let id):
             guard let target = routes.first(where: { $0.id == id }) else { throw CancellationError() }
-            let span = try window(target)
-            range = DateInterval(start: revision.calendar.startOfDay(for: span.start),
-                                 end: revision.calendar.dateInterval(of: .day, for: span.end)!.end)
+            let chunks = routes.filter { $0.recordingID == target.recordingID }
+            let first = try window(chunks.last ?? target)
+            let last = try window(chunks.first ?? target)
+            range = DateInterval(start: revision.calendar.startOfDay(for: first.start),
+                                 end: revision.calendar.dateInterval(of: .day, for: last.end)!.end)
         }
         let neighboringOwners: Set<UUID>
         if let range {
@@ -2314,7 +2321,10 @@ actor AutomaticArchiveReader {
         let context = ModelContext(store)
         var query = FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })
         query.fetchLimit = 1
-        let days = try context.fetch(query).first.map { review.days(forShard: $0) } ?? []
+        let days: [RouteReviewDay] = try context.fetch(query).first.map { route in
+            let chunks = try RecordedRoute.chunks(of: route.recordingID, in: context)
+            return review.days(forChunks: chunks)
+        } ?? []
         return (days.map(ArchiveDayValues.init), ArchiveValues(review, ids: ids))
     }
 
