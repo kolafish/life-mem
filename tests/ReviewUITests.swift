@@ -583,6 +583,27 @@ final class ReviewUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testLongWalkKeepsStopsAndEditing() {
+        let app = launch(fixture: "long-walk")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let walk = app.buttons["review-walk"]
+        XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
+        XCTAssertTrue(walk.label.contains("环线步行") && walk.label.contains("停留 1 次"), walk.label)
+        XCTAssertEqual(app.buttons.matching(identifier: "timeline-entry").count, 0)
+        walk.tap()
+        let stop = app.buttons.matching(identifier: "timeline-entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "合成观景台")).firstMatch
+        XCTAssertTrue(revealTimelineControl(stop, in: app), app.debugDescription)
+        stop.tap()
+        XCTAssertTrue(app.buttons["entry-more-actions"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(revealTimelineControl(walk, in: app))
+        walk.tap()
+        XCTAssertFalse(stop.exists)
+    }
+
     func testIntermediateStopAcrossTodayReviewAndJournal() {
         let app = launch(fixture: "intermediate-stop")
         let garden = NSPredicate(format: "label CONTAINS %@", "测试花园")

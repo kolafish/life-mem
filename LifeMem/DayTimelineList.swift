@@ -9,7 +9,10 @@ struct DayTimelineList<EntryRow: View>: View {
     var loading = false
     var includeWorkouts = true
     var showsGaps = true
+    var walks: [ReviewWalk] = []
     var focusedEntry: RouteReviewEntry.ID?
+    var focusRequest: UUID?
+    @State private var expandedWalks: Set<RouteReviewEntry.ID> = []
     @ViewBuilder let entryContent: (RouteReviewEntry) -> EntryRow
     @State private var expandedCandidates: Set<RouteReviewEntry.ID> = []
     @Environment(HealthWorkouts.self) private var health
@@ -51,6 +54,7 @@ struct DayTimelineList<EntryRow: View>: View {
         if !rows.isEmpty || !(buckets[entries.count] ?? []).isEmpty {
             ForEach(rows) { row in
                 switch row {
+                case let .walk(walk): walkRow(walk, placements: placements, gaps: gaps)
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
                     entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []).id(entry.id)
@@ -133,6 +137,10 @@ struct DayTimelineList<EntryRow: View>: View {
                     }
                 }
             }
+            .onChange(of: focusRequest, initial: true) {
+                guard let focusedEntry, let walk = walks.first(where: { $0.entries.contains { $0.id == focusedEntry } }) else { return }
+                expandedWalks.insert(walk.id)
+            }
             .onChange(of: focusedEntry, initial: true) {
                 guard let focusedEntry,
                       let group = day?.timelineGroups.first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
@@ -148,7 +156,80 @@ struct DayTimelineList<EntryRow: View>: View {
         }
     }
 
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+
+    private func mediaSummary(_ walk: ReviewWalk) -> String? {
+        guard let day else { return nil }
+        let keys = Set(walk.entries.flatMap(\.memoryKeys))
+        let photos = Set(keys.flatMap { key in
+            GalleryPhoto.visible(attachments: memories.photos[key.value] ?? [], key: key,
+                                 libraryContext: library, on: day, calendar: calendar).map(\.id)
+        })
+        let notes = keys.contains { key in
+            guard let note = memories.notes[key.value] else { return false }
+            return !note.text.isEmpty || note.draft != nil || note.voiceDuration != nil
+        }
+        let parts = [photos.isEmpty ? nil : "\(photos.count) 张照片", notes ? "有留言" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func walkRow(_ walk: ReviewWalk, placements: DayWorkoutPlacements?,
+                         gaps: [RouteReviewEntry.ID: [TimelineGap]]) -> some View {
+        let expanded = expandedWalks.contains(walk.id)
+        let title = walk.isLoop ? "环线步行" : "长距离步行"
+        let detail = [routeDistance(walk.meters), routeDuration(walk.interval.duration),
+                      walk.breaks.isEmpty ? nil : "途中停留 \(walk.breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(gaps[walk.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    if expanded { expandedWalks.remove(walk.id) }
+                    else { expandedWalks.insert(walk.id) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "figure.walk").foregroundStyle(TravelMode.walking.mapColor)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.body.weight(.semibold))
+                        Text(detail).font(.subheadline.monospacedDigit())
+                        if !expanded, let media = mediaSummary(walk) {
+                            Text(media).font(.caption).foregroundStyle(DesignSystem.Colors.brand)
+                        }
+                        Text(clockRange(walk.interval.start, walk.interval.end))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .padding(12)
+                .background(DesignSystem.Colors.surface, in: .rect(cornerRadius: RouteStyle.cardRadius))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RouteRowButtonStyle())
+            .accessibilityIdentifier("review-walk")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            if expanded {
+                ForEach(walk.entries) { entry in
+                    entryRow(entry, placements: placements, gaps: entry.id == walk.id ? [] : gaps[entry.id] ?? [])
+                }
+            } else {
+                ForEach(walk.entries.flatMap { placements?.attached[$0.id] ?? [] }) { item in
+                    WorkoutTimelineCard(item: item, routeDay: day)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .id(walk.id)
+    }
+
     private enum Row: Identifiable {
+        case walk(ReviewWalk)
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
         case stay(TodayPlaceStay, [RouteReviewEntry])
@@ -156,6 +237,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
         var id: AnyHashable {
             switch self {
+            case let .walk(walk): AnyHashable(walk.id)
             case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
             case let .stay(stay, _): AnyHashable(stay.id)
@@ -165,6 +247,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
         var start: Date {
             switch self {
+            case let .walk(walk): walk.interval.start
             case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
             case let .stay(stay, _): stay.startedAt
@@ -181,6 +264,9 @@ struct DayTimelineList<EntryRow: View>: View {
             guard let first = group.first, group.count > 1 else { return nil }
             return .candidate(first, group)
         }
+        let grouped = Set(walks.flatMap { $0.entries.map(\.id) })
+        entries.removeAll { grouped.contains($0.id) }
+        rows += walks.map(Row.walk)
         for stay in stays {
             let covered = entries.filter(stay.covers)
             let ids = Set(covered.map(\.id))

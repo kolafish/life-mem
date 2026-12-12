@@ -1015,9 +1015,24 @@ struct RouteChecks {
         precondition(walk.allSatisfy { $0.kind == .trip })
         let meters = walk.flatMap(\.moves).reduce(0.0) { $0 + $1.distanceMeters }
         precondition((9900...10100).contains(meters))
+        let original = RouteReviewDay(date: start, entries: walk)
+        let full = ReviewWalk.groups(in: original)
+        precondition(full.count == 1 && full[0].meters == meters && !full[0].isLoop)
+        precondition(ReviewWalk.groups(in: RouteReviewDay(date: start, entries: [])).isEmpty)
+        var interrupted = original
+        interrupted.gaps = [TimelineGap(key: walk[0].memoryKey!, interval: DateInterval(start: start, duration: 600), endpointDistance: nil)]
+        precondition(ReviewWalk.groups(in: interrupted).isEmpty)
+        var car = walk[0]
+        car.segments[0].mode = .automotive
+        precondition(ReviewWalk.groups(in: RouteReviewDay(date: start, entries: [car])).isEmpty)
         let prior = RouteReview(archive: [], visits: [visits[0]], calendar: .current).days[0].entries[0]
         try VisitCorrection.save(prior.stay!, name: "合成观景台", in: box)
         precondition(review().compactMap { $0.stay?.visitName } == ["合成观景台"])
+
+        let edited = RouteReviewDay(date: start, entries: review())
+        let grouped = ReviewWalk.groups(in: edited)
+        precondition(grouped.count == 1 && grouped[0].entries.map(\.id) == edited.entries.map(\.id))
+        precondition(grouped[0].breaks.first?.visitName == "合成观景台")
 
         func keepsVisit(pause: Bool = false, restart: Bool = false, accuracy: Double = 5, gap: Bool = false) -> Bool {
             let points = (0...40).compactMap { i -> LocationPoint<Int>? in
