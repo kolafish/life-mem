@@ -3692,6 +3692,19 @@ struct RouteChecks {
                 precondition(rhythm[6, 1].seconds[.home] == 7200 && rhythm[6, 2].seconds[.home] == 3600)
             }
         }
+        // Chatham changes at 03:45 in April and 02:45 in September. Split at the offset
+        // change itself, even if the next whole hour would otherwise be 15 minutes away.
+        var chatham = calendar
+        chatham.timeZone = TimeZone(identifier: "Pacific/Chatham")!
+        for (month, day, two, three) in [(4, 5, 75, 105), (9, 27, 45, 15)] {
+            let start = chatham.date(from: DateComponents(year: 2026, month: month, day: day))!
+            let end = chatham.date(byAdding: .day, value: 1, to: start)!
+            var rhythm = RouteAnalytics.WeeklyRhythm()
+            rhythm.record(.home, from: start, to: end, calendar: chatham)
+            precondition(rhythm[6, 2].seconds[.home] == Double(two * 60))
+            precondition(rhythm[6, 3].seconds[.home] == Double(three * 60))
+            precondition(rhythm.hours.reduce(0) { $0 + ($1.seconds[.home] ?? 0) } == end.timeIntervalSince(start))
+        }
         let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
         var multiWeek = RouteAnalytics.WeeklyRhythm()
         for offset in [0, 7, 14] {

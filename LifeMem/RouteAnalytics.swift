@@ -209,7 +209,12 @@ struct RouteAnalytics: Sendable {
         mutating func record(_ group: AllocationGroup, from start: Date, to end: Date, calendar: Calendar) {
             var cursor = start
             while cursor < end, let hour = calendar.dateInterval(of: .hour, for: cursor), cursor < hour.end {
-                let next = min(end, hour.end)
+                // Some zones change offset inside a clock hour (e.g. Chatham at :45).
+                var next = min(end, hour.end)
+                if let shift = calendar.timeZone.nextDaylightSavingTimeTransition(after: cursor),
+                   cursor < shift, shift < next {
+                    next = shift
+                }
                 let weekday = (calendar.component(.weekday, from: cursor) + 5) % 7
                 let column = calendar.component(.hour, from: cursor)
                 hours[weekday * 24 + column].seconds[group, default: 0] += next.timeIntervalSince(cursor)
