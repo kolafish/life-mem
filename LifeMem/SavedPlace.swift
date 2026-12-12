@@ -96,6 +96,11 @@ struct RoutePlaceSnapshot: Sendable {
         places.contains { $0.category == category }
     }
 
+    var uniqueHomeCoordinate: CLLocationCoordinate2D? {
+        let homes = places.filter { $0.category == .home }
+        return homes.count == 1 ? homes[0].location.coordinate : nil
+    }
+
     fileprivate func matchingIndex(for coordinate: CLLocationCoordinate2D) -> Int? {
         let location = coordinate.location
         let nearest = places.indices.lazy

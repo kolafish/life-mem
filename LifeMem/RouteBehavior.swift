@@ -111,8 +111,17 @@ struct RouteBehavior: Sendable {
     init(summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar,
          places: RoutePlaceSnapshot? = nil,
          category: (CLLocationCoordinate2D) -> PlaceCategory?) {
+        patterns = Self.routePatterns(
+            in: summary.journeys.filter { range.contains(calendar.startOfDay(for: $0.departedAt)) },
+            calendar: calendar, places: places, category: category
+        )
+        routine = Self.homeRoutine(in: summary.journeys, range: range, calendar: calendar, category: category)
+    }
+
+    static func homeRoutine(in journeys: [RouteJourney], range: ClosedRange<Date>, calendar: Calendar,
+                            category: (CLLocationCoordinate2D) -> PlaceCategory?) -> [RoutinePoint] {
         var homeTimes: [RoutinePoint.ID: Date] = [:]
-        for journey in summary.journeys {
+        for journey in journeys {
             for (kind, connection) in [(RoutineKind.departure, journey.departureStay), (.arrival, journey.arrivalStay)] {
                 guard let connection else { continue }
                 let date = calendar.startOfDay(for: connection.time)
@@ -122,11 +131,7 @@ struct RouteBehavior: Sendable {
                 homeTimes[key] = kind == .departure ? min(previous, connection.time) : max(previous, connection.time)
             }
         }
-        patterns = Self.routePatterns(
-            in: summary.journeys.filter { range.contains(calendar.startOfDay(for: $0.departedAt)) },
-            calendar: calendar, places: places, category: category
-        )
-        routine = homeTimes.map { key, time in
+        return homeTimes.map { key, time in
             let hour = Double(calendar.component(.hour, from: time)) + Double(calendar.component(.minute, from: time)) / 60
             return RoutinePoint(day: key.day, kind: key.kind, time: time, clockHour: hour)
         }.sorted { $0.time < $1.time }

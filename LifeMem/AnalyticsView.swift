@@ -199,6 +199,7 @@ struct AnalyticsView: View {
                             rhythmSection(
                                 analytics: data,
                                 routine: report.behavior?.routine ?? [],
+                                routineRegularity: report.periodInsights.routineRegularity,
                                 weekdayWeekend: report.periodInsights.weekdayWeekend
                             )
                             advancedAnalysis(report, range: range)
@@ -466,52 +467,116 @@ struct AnalyticsView: View {
             ? [GridItem(.flexible())]
             : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-            periodMetric(
-                "总里程",
-                value: routeDistance(totalDistance),
-                current: comparison.comparable.reduce(0) { $0 + $1.movingDistanceMeters },
-                previous: comparison.previous.reduce(0) { $0 + $1.movingDistanceMeters },
-                showChange: comparison.showChange
-            )
-            periodMetric(
-                "移动时长",
-                value: routeDuration(totalMovingDuration),
-                current: comparison.comparable.reduce(0) { $0 + $1.movingDuration },
-                previous: comparison.previous.reduce(0) { $0 + $1.movingDuration },
-                showChange: comparison.showChange
-            )
+        var footprintUnnamed: [StoredCoordinate] = []
+        if let footprint = periodInsights.footprint {
+            if footprint.farthestPlace.visitName == nil {
+                footprintUnnamed.append(StoredCoordinate(footprint.farthestPlace.coordinate))
+            }
+            if !footprint.usesHomeAnchor, let anchorPlace = footprint.anchorPlace, anchorPlace.visitName == nil {
+                footprintUnnamed.append(StoredCoordinate(anchorPlace.coordinate))
+            }
+        }
 
-            Group {
-                if newPlacesCount > 0 {
-                    Button {
-                        showsNewPlaces = true
-                    } label: {
-                        summaryCell(title: "新地点", value: "\(newPlacesCount) 个", detail: "查看清单", showsChevron: true)
+        return VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                periodMetric(
+                    "总里程",
+                    value: routeDistance(totalDistance),
+                    current: comparison.comparable.reduce(0) { $0 + $1.movingDistanceMeters },
+                    previous: comparison.previous.reduce(0) { $0 + $1.movingDistanceMeters },
+                    showChange: comparison.showChange
+                )
+                periodMetric(
+                    "移动时长",
+                    value: routeDuration(totalMovingDuration),
+                    current: comparison.comparable.reduce(0) { $0 + $1.movingDuration },
+                    previous: comparison.previous.reduce(0) { $0 + $1.movingDuration },
+                    showChange: comparison.showChange
+                )
+
+                Group {
+                    if newPlacesCount > 0 {
+                        Button {
+                            showsNewPlaces = true
+                        } label: {
+                            summaryCell(title: "新地点", value: "\(newPlacesCount) 个", detail: "查看清单", showsChevron: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("analytics-new-places-button")
+                    } else {
+                        summaryCell(title: "新地点", value: "0 个", detail: "本期暂无", showsChevron: false)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("analytics-new-places-button")
+                }
+
+                if health.connected {
+                    workoutSummaryCell(periodInsights.workouts)
                 } else {
-                    summaryCell(title: "新地点", value: "0 个", detail: "本期暂无", showsChevron: false)
+                    let outingDays = days.filter { day in
+                        day.movingDistanceMeters > 0 || day.entries.contains { entry in
+                            guard let stay = entry.stay else { return false }
+                            return places.category(for: stay.coordinate) != .home
+                        }
+                    }.count
+                    let avgDetail = outingDays > 0
+                        ? "日均 \(routeDistance(totalDistance / Double(outingDays)))"
+                        : "本期暂无外出"
+                    summaryCell(title: "外出天数", value: "\(outingDays) 天", detail: avgDetail, showsChevron: false)
                 }
             }
 
-            if health.connected {
-                workoutSummaryCell(periodInsights.workouts)
-            } else {
-                let outingDays = days.filter { day in
-                    day.movingDistanceMeters > 0 || day.entries.contains { entry in
-                        guard let stay = entry.stay else { return false }
-                        return places.category(for: stay.coordinate) != .home
-                    }
-                }.count
-                let avgDetail = outingDays > 0
-                    ? "日均 \(routeDistance(totalDistance / Double(outingDays)))"
-                    : "本期暂无外出"
-                summaryCell(title: "外出天数", value: "\(outingDays) 天", detail: avgDetail, showsChevron: false)
+            if let footprint = periodInsights.footprint {
+                Divider().overlay(DesignSystem.Colors.hairline)
+                footprintSummaryRow(footprint)
             }
         }
         .surfaceCard(padding: 16)
+        .modifier(ItineraryPlaceNames(additional: footprintUnnamed))
+    }
+
+    private func footprintSummaryRow(_ footprint: ActivityFootprint) -> some View {
+        let radiusText = routeDistance(footprint.p90RadiusMeters)
+        let farthestText = routeDistance(footprint.farthestMeters)
+        let farthestName = resolvedPlaceName(for: footprint.farthestPlace)
+        let center = footprint.usesHomeAnchor
+            ? "家"
+            : "「\(footprint.anchorPlace.map(resolvedPlaceName(for:)) ?? "主要停留点")」"
+        let enoughVisits = footprint.nonAnchorVisitCount >= 3 && footprint.nonAnchorPlaceCount > 1
+        let primaryText = enoughVisits
+            ? "九成到访在距\(center) \(radiusText) 内"
+            : "最远足迹距\(center) \(farthestText)"
+        let secondaryText = enoughVisits
+            ? "最远到「\(farthestName)」，相距 \(farthestText)"
+            : "\(shortDayLabel(footprint.farthestDay))到访「\(farthestName)」"
+
+        return NavigationLink {
+            RoutePlaceReviewView(place: footprint.farthestPlace, days: review.days)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "circle.dashed")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.brand)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(primaryText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                    Text(secondaryText)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.inkTertiary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(primaryText)，\(secondaryText)")
+        .accessibilityIdentifier("analytics-footprint-row")
     }
 
     @ViewBuilder
@@ -720,16 +785,28 @@ struct AnalyticsView: View {
 
     private func formattedFinding(_ finding: InsightFinding) -> (title: String, detail: String) {
         switch finding.payload {
-        case let .visitFrequency(place, currentDays, usualDays):
+        case let .visitFrequency(place, currentDays, usualDays, periodKind, referencePeriods, isFullPeriod):
             let name = resolvedPlaceName(for: place)
             let usualText = usualDays.formatted(.number.precision(.fractionLength(0...1)))
-            if Double(currentDays) > usualDays {
-                return ("本周去了 \(currentDays) 天「\(name)」", "过去四周同期通常约 \(usualText) 天。")
-            } else if currentDays == 0 {
-                return ("本周还没去「\(name)」", "过去四周同期通常约 \(usualText) 天。")
-            } else {
-                return ("本周只去了 \(currentDays) 天「\(name)」", "比过去四周同期（约 \(usualText) 天）少。")
+            let periodLabel = periodKind == .threeMonths ? "近 3 个月" : period.label(hasAnchor: anchor != nil)
+            let suffix = isFullPeriod ? "" : "同期"
+            let baseline: String
+            switch periodKind {
+            case .week where referencePeriods == 4:
+                baseline = "过去四周同期的中位数"
+            case .week:
+                baseline = referencePeriods == 2 ? "前两周的平均值" : "上周"
+            case .month:
+                baseline = referencePeriods == 2 ? "前两个月\(suffix)平均折合" : "上月\(suffix)折合"
+            case .threeMonths, .custom:
+                baseline = referencePeriods == 2 ? "前两期\(suffix)平均" : "上期\(suffix)"
             }
+            let detail = "\(baseline)约 \(usualText) 天。"
+            if currentDays == 0 {
+                return ("\(periodLabel)没有「\(name)」的到访记录", detail)
+            }
+            let change = Double(currentDays) > usualDays ? "去了" : "只去了"
+            return ("\(periodLabel)\(change) \(currentDays) 天「\(name)」", detail)
 
         case let .dormantPlace(place, weeksSinceLast, totalDays, lastVisitedAt):
             let name = resolvedPlaceName(for: place)
@@ -748,6 +825,24 @@ struct AnalyticsView: View {
                 let relation = deltaMinutes < 0 ? "早" : "晚"
                 return ("\(dayText) \(timeText) 出门", "比近期平时（约 \(baselineText)）\(relation)了约 \(diffText)。")
             }
+
+        case let .lateReturnStreak(startDay, endDay, days, baselineHour):
+            let spanText = "\(shortDayLabel(startDay))至\(shortDayLabel(endDay))"
+            let baselineText = formattedClockHour(baselineHour)
+            return ("连续 \(days) 天较晚到家", "\(spanText)均比近期平时（约 \(baselineText)）晚至少 1 小时。")
+
+        case let .routineRegularity(kind, iqrMinutes, previousIQRMinutes, sampleCount):
+            let kindName = kind == .departure ? "出门" : "到家"
+            let iqrText = routeDuration(TimeInterval(iqrMinutes * 60))
+            if let previous = previousIQRMinutes, previous != iqrMinutes {
+                let prevText = routeDuration(TimeInterval(previous * 60))
+                if iqrMinutes < previous {
+                    return ("本期\(kindName)时刻更规律", "这 \(sampleCount) 天里，中间一半的时刻相差 \(iqrText)，上期为 \(prevText)。")
+                } else {
+                    return ("本期\(kindName)时刻波动变大", "这 \(sampleCount) 天里，中间一半的时刻相差 \(iqrText)，上期为 \(prevText)。")
+                }
+            }
+            return ("近期\(kindName)时刻很规律", "这 \(sampleCount) 天里，中间一半的时刻相差 \(iqrText)。")
 
         case let .commuteChange(change):
             let faster = change.average < change.previousAverage
@@ -774,6 +869,22 @@ struct AnalyticsView: View {
                 return ("本期在家时间占 \(pct)", "比前 30 天多出 \(diff)。")
             } else {
                 return ("本期外出时间明显增多", "在家时间占 \(pct)，比前 30 天少了 \(diff)。")
+            }
+
+        case let .activityFootprint(footprint, kind):
+            let farthestName = resolvedPlaceName(for: footprint.farthestPlace)
+            let radiusText = routeDistance(footprint.p90RadiusMeters)
+            let farText = routeDistance(footprint.farthestMeters)
+            let dayText = shortDayLabel(footprint.farthestDay)
+            let anchorPrefix = footprint.usesHomeAnchor
+                ? ""
+                : "以「\(footprint.anchorPlace.map(resolvedPlaceName(for:)) ?? "主要停留点")」为中心，"
+            switch kind {
+            case .excursion:
+                return ("\(dayText)最远到了 \(farText) 外的「\(farthestName)」", "\(anchorPrefix)本期多在 \(radiusText) 内活动。")
+            case .radiusExpansion:
+                let prevText = footprint.previousP90RadiusMeters.map(routeDistance) ?? radiusText
+                return ("本期活动半径扩大到 \(radiusText)", "\(anchorPrefix)上期约 \(prevText)，最远到了 \(farText) 外的「\(farthestName)」。")
             }
 
         case let .workoutChange(currentCount, previousCount, currentDuration, hasUnallocatedBoundary, _):
@@ -803,9 +914,23 @@ struct AnalyticsView: View {
         case let .workoutDrought(priorFourWeekCount):
             return ("近两周还没有训练记录", "此前四周共完成了 \(priorFourWeekCount) 次训练。")
 
+        case let .workoutStreak(weeks, totalWorkouts):
+            return ("连续 \(weeks) 周保持运动习惯", "每周至少 2 次训练，累计完成 \(totalWorkouts) 次。")
+
         case let .distanceRecord(day, meters, movingDuration, _):
             let dayText = shortDayLabel(day)
             return ("\(dayText)是近 3 个月最远的一天", "累计移动 \(routeDistance(meters))，耗时 \(routeDuration(movingDuration))。")
+
+        case let .eventfulDay(day):
+            let dayText = shortDayLabel(day.date)
+            var parts: [String] = []
+            if day.departuresFromHome >= 2 { parts.append("出门 \(day.departuresFromHome) 次") }
+            if day.distinctNonHomePlaces > 0 { parts.append("到访 \(day.distinctNonHomePlaces) 处地点") }
+            if day.newPlaceCount > 0 { parts.append("新探索 \(day.newPlaceCount) 处") }
+            if day.movingDistanceMeters >= 500 { parts.append("移动 \(routeDistance(day.movingDistanceMeters))") }
+            if day.workoutCount > 0 { parts.append("训练 \(day.workoutCount) 次") }
+            let detail = parts.isEmpty ? "点按回看当天行程。" : parts.joined(separator: "，") + "。"
+            return ("\(dayText)是本期最丰富的一天", detail)
 
         case let .newPlaces(count, featured):
             let name = resolvedPlaceName(for: featured)
@@ -814,6 +939,11 @@ struct AnalyticsView: View {
             } else {
                 return ("本期去了 \(count) 个新地点", "包括首次到访的「\(name)」等，点按查看清单。")
             }
+
+        case let .activeTravelChange(currentMeters, previousMeters, share):
+            let diffText = routeDistance(max(0, currentMeters - previousMeters))
+            let shareSuffix = share >= 0.2 ? "，占同期总里程 \(share.formatted(.percent.precision(.fractionLength(0))))" : ""
+            return ("步行与骑行比上期多 \(diffText)", "可比时段主动出行 \(routeDistance(currentMeters))（上期 \(routeDistance(previousMeters))）\(shareSuffix)。")
 
         case let .activeTravelShare(share, activeMeters, totalMeters):
             let pct = share.formatted(.percent.precision(.fractionLength(0)))
@@ -1127,12 +1257,14 @@ struct AnalyticsView: View {
     private func rhythmSection(
         analytics: RouteAnalytics,
         routine: [RouteBehavior.RoutinePoint],
+        routineRegularity: RoutineRegularity?,
         weekdayWeekend: WeekdayWeekendComparison?
     ) -> some View {
         let slices = analytics.allocation
         let total = slices.reduce(0.0) { $0 + $1.seconds }
-        let departures = routine.filter { $0.kind == .departure }.map(\.clockHour)
-        let returns = routine.filter { $0.kind == .arrival }.map(\.clockHour)
+        let completedRoutine = routine.filter { $0.time <= now }
+        let departures = completedRoutine.filter { $0.kind == .departure }.map(\.clockHour)
+        let returns = completedRoutine.filter { $0.kind == .arrival }.map(\.clockHour)
         let hasRoutine = !departures.isEmpty || !returns.isEmpty
 
         if total > 0 || hasRoutine || weekdayWeekend != nil {
@@ -1214,6 +1346,11 @@ struct AnalyticsView: View {
                                         Text(formattedClockHour(avg))
                                             .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
                                             .foregroundStyle(DesignSystem.Colors.ink)
+                                        if let iqr = routineRegularity?.departureIQRMinutes {
+                                            Text(regularityCaption(iqrMinutes: iqr))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                        }
                                     }
                                     .accessibilityElement(children: .combine)
                                 }
@@ -1225,6 +1362,11 @@ struct AnalyticsView: View {
                                         Text(formattedClockHour(avg))
                                             .font(DesignSystem.Typography.numeric(.title2, weight: .bold))
                                             .foregroundStyle(DesignSystem.Colors.ink)
+                                        if let iqr = routineRegularity?.arrivalIQRMinutes {
+                                            Text(regularityCaption(iqrMinutes: iqr))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                                        }
                                     }
                                     .accessibilityElement(children: .combine)
                                 }
@@ -1251,6 +1393,13 @@ struct AnalyticsView: View {
                 }
             }
         }
+    }
+
+    private func regularityCaption(iqrMinutes: Int) -> String {
+        let span = routeDuration(TimeInterval(iqrMinutes * 60))
+        if iqrMinutes <= 35 { return "波动 \(span) · 较规律" }
+        if iqrMinutes >= 90 { return "波动 \(span) · 变化较大" }
+        return "波动 \(span)"
     }
 
     private func rhythmColumn(title: String, bucket: WeekdayWeekendComparison.Bucket, tint: Color) -> some View {

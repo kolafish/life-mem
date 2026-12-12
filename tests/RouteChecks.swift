@@ -5266,6 +5266,292 @@ struct RouteChecks {
             samples: [feb11Workout], range: laMar1...laMar31, calendar: laCalendar, now: laNow, periodKind: .month
         )
         precondition(laWorkoutSummary.previousCount == 1)
+
+        // A single unusual visit is inside P90 with six samples, but outside it with twelve.
+        let scenicSpot = CLLocationCoordinate2D(latitude: 31.42, longitude: 121.62)
+        let scenicStart = thu.addingTimeInterval(16 * 3600)
+        let scenicID = RecordedRoute(startedAt: scenicStart).persistentModelID
+        let scenicStay = StayEvent(id: scenicID, visitID: scenicID, coordinate: scenicSpot,
+                                   startedAt: scenicStart, endedAt: scenicStart.addingTimeInterval(7200))
+        var scenicVisit = RouteVisit(id: scenicID, date: thu, startedAt: scenicStay.startedAt,
+                                    endedAt: scenicStay.endedAt, coordinate: scenicSpot)
+        scenicVisit.visitName = "合成远郊公园"
+        let savedHome = await MainActor.run {
+            let file = URL.temporaryDirectory.appending(path: "insights-home-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let names = RoutePlaceNames(file: file)
+            try! names.save("我的家", category: .home, for: home)
+            return names.snapshot
+        }
+        func footprintReport(_ range: ClosedRange<Date>, withHome: Bool, awayOnly: Bool = false) -> PeriodInsights {
+            let record = RouteSummaryRecord(
+                days: (awayOnly ? [] : days) + [DailySummary(date: thu, inferredStay: scenicStay)],
+                visits: (awayOnly ? [] : visits) + [scenicVisit], journeys: []
+            )
+            let summary = RouteSummary(records: [record], calendar: calendar)
+            func category(_ coordinate: CLLocationCoordinate2D) -> PlaceCategory? {
+                withHome ? savedHome.category(for: coordinate) : nil
+            }
+            let data = RouteAnalytics(summary: summary, range: range, calendar: calendar, now: dec11, category: category)
+            let insights = RouteInsights(summary: summary, analytics: data, range: range, calendar: calendar,
+                                         now: dec11, patterns: [], hasHome: withHome, priorHomeShare: nil)
+            return PeriodInsights(
+                summary: summary, analytics: data, behavior: nil, weekly: nil, routeInsights: insights,
+                allPatterns: [], dayMetrics: [], workouts: [], healthConnected: false,
+                range: range, calendar: calendar, now: dec11, places: withHome ? savedHome : nil,
+                category: category, hasHome: withHome, hasWork: false
+            )
+        }
+        let small = footprintReport(weekRange, withHome: true)
+        precondition(small.footprint?.nonAnchorVisitCount == 6)
+        precondition(small.footprint?.p90RadiusMeters == small.footprint?.farthestMeters)
+        precondition(!small.findings.contains { if case .activityFootprint(_, .excursion) = $0.payload { return true }; return false })
+
+        let month = InsightsDefaultPeriod.month.dateRange(anchoredAt: nil, now: dec11, calendar: calendar)
+        let report = footprintReport(month, withHome: true)
+        precondition(report.footprint?.usesHomeAnchor == true)
+        precondition(report.footprint?.nonAnchorVisitCount == 12)
+        precondition((4_000...8_000).contains(report.footprint?.p90RadiusMeters ?? 0))
+        precondition((report.footprint?.farthestMeters ?? 0) > 25_000)
+        precondition(report.footprint?.farthestPlace.visitName == "合成远郊公园")
+        precondition(report.footprint?.farthestDay == thu)
+        precondition(report.findings.contains { if case .activityFootprint(_, .excursion) = $0.payload { return true }; return false })
+
+        let fallback = footprintReport(weekRange, withHome: false)
+        precondition(fallback.footprint?.usesHomeAnchor == false)
+        precondition((fallback.footprint?.anchorPlace?.coordinate.location.distance(from: office.location) ?? .infinity) < 10)
+        precondition((fallback.footprint?.farthestMeters ?? 0) > 20_000)
+        let awayOnly = footprintReport(weekRange, withHome: true, awayOnly: true)
+        precondition(awayOnly.footprint?.usesHomeAnchor == true)
+        precondition((awayOnly.footprint?.farthestMeters ?? 0) > 25_000)
+
+        // A change in the normal radius needs a comparable center and sufficient samples on both sides.
+        let nearHome = CLLocationCoordinate2D(latitude: 31.20, longitude: 121.42)
+        var radiusDays: [DailySummary] = []
+        var radiusVisits: [RouteVisit] = []
+        for base in [prevMon, mon] {
+            for index in 0..<4 {
+                let date = calendar.date(byAdding: .day, value: index, to: base)!
+                let start = date.addingTimeInterval(3600)
+                let id = RecordedRoute(startedAt: start).persistentModelID
+                let coordinate = base == mon ? office : nearHome
+                let stay = StayEvent(id: id, visitID: id, coordinate: coordinate, startedAt: start, endedAt: start.addingTimeInterval(3600))
+                radiusDays.append(DailySummary(date: date, inferredStay: stay))
+                radiusVisits.append(RouteVisit(id: id, date: date, startedAt: start, endedAt: stay.endedAt, coordinate: coordinate))
+            }
+        }
+        let radiusSummary = RouteSummary(records: [.init(days: radiusDays, visits: radiusVisits, journeys: [])], calendar: calendar)
+        let radiusRequest = RouteAnalysisRequest(
+            scope: .init(summaryID: radiusSummary.id, placesRevision: savedHome.revision, calendar: calendar,
+                         range: weekRange, periodKind: .week), now: dec11
+        )
+        let radiusReport = await RouteAnalysisWorker().report(for: radiusRequest, summary: radiusSummary, places: savedHome)
+        precondition(radiusReport?.periodInsights.findings.contains {
+            if case .activityFootprint(_, .radiusExpansion) = $0.payload { return true }
+            return false
+        } == true)
+
+        // Keep the same visits while varying observation coverage of either period.
+        let gym = CLLocationCoordinate2D(latitude: 31.21, longitude: 121.42)
+        func frequency(_ kind: InsightsPeriodKind, _ range: ClosedRange<Date>,
+                       observed: [Int], gymDays: [Int], asOf: Date) -> [InsightFinding] {
+            let end = calendar.dateInterval(of: .day, for: range.upperBound)!.end
+            let windows = RouteInsights.priorComparisonWindows(
+                for: range, periodKind: kind, end: end, fullEnd: end, maxCount: observed.count - 1, calendar: calendar
+            )
+            let starts = [range.lowerBound] + windows.map(\.start)
+            var samples: [DailySummary] = []
+            var visits: [RouteVisit] = []
+            for index in starts.indices {
+                for offset in 0..<observed[index] {
+                    let date = calendar.date(byAdding: .day, value: offset, to: starts[index])!
+                    let id = RecordedRoute(startedAt: date).persistentModelID
+                    let stay = StayEvent(id: id, visitID: id, coordinate: home, startedAt: date, endedAt: date.addingTimeInterval(14400))
+                    samples.append(DailySummary(date: date, inferredStay: stay))
+                    if offset >= gymDays[index] { continue }
+                    // Two visits on the first day must count as one visit day.
+                    for hour in (offset == 0 ? [9, 18] : [18]) {
+                        let start = date.addingTimeInterval(Double(hour * 3600))
+                        let gymID = RecordedRoute(startedAt: start).persistentModelID
+                        let gymStay = StayEvent(id: gymID, visitID: gymID, coordinate: gym,
+                                                startedAt: start, endedAt: start.addingTimeInterval(3600))
+                        samples.append(DailySummary(date: date, inferredStay: gymStay))
+                        visits.append(RouteVisit(id: gymID, date: date, startedAt: start, endedAt: gymStay.endedAt, coordinate: gym))
+                    }
+                }
+            }
+            let summary = RouteSummary(records: [.init(days: samples, visits: visits, journeys: [])], calendar: calendar)
+            let data = RouteAnalytics(summary: summary, range: range, calendar: calendar, now: asOf, category: homeOnlyCategory)
+            let insights = RouteInsights(summary: summary, analytics: data, range: range, calendar: calendar, now: asOf,
+                                         patterns: [], hasHome: true, priorHomeShare: nil, periodKind: kind)
+            return PeriodInsights(
+                summary: summary, analytics: data, behavior: nil, weekly: nil, routeInsights: insights,
+                allPatterns: [], dayMetrics: [], workouts: [], healthConnected: false,
+                range: range, calendar: calendar, now: asOf, category: homeOnlyCategory,
+                hasHome: true, hasWork: true, periodKind: kind
+            ).findings.filter { if case .visitFrequency = $0.payload { return true }; return false }
+        }
+        let monthly = frequency(.month, marchRange, observed: [22, 20], gymDays: [8, 2], asOf: apr2)
+        precondition(monthly.contains {
+            if case let .visitFrequency(_, current, usual, .month, 1, true) = $0.payload {
+                return current == 8 && abs(usual - 2.0 * 31 / 28) < 0.01
+            }
+            return false
+        })
+        precondition(!frequency(.month, marchRange, observed: [22, 20], gymDays: [0, 8], asOf: apr2).isEmpty)
+        precondition(frequency(.month, marchRange, observed: [3, 20], gymDays: [0, 8], asOf: apr2).isEmpty)
+        precondition(frequency(.month, marchRange, observed: [18, 28], gymDays: [0, 8], asOf: apr2).isEmpty)
+        let quarter = frequency(.threeMonths, threeMonthRange, observed: [70, 70, 70], gymDays: [12, 3, 5], asOf: dec11)
+        precondition(quarter.contains {
+            if case .visitFrequency(_, 12, 4, .threeMonths, 2, false) = $0.payload { return true }
+            return false
+        })
+        precondition(frequency(.threeMonths, threeMonthRange, observed: [70, 5, 70],
+                               gymDays: [12, 3, 5], asOf: dec11).isEmpty)
+        precondition(frequency(.threeMonths, threeMonthRange, observed: [70, 70],
+                               gymDays: [12, 0], asOf: dec11).isEmpty)
+
+        // Check the recurring and exceptional cases separately.
+        precondition(PeriodInsights.circularIQRMinutes([8, 8, 8]) == nil)
+        precondition(PeriodInsights.circularIQRMinutes([8, 8, 8, 8]) == 0)
+        precondition(periodInsights.findings.contains {
+            if case .routineRegularity(.departure, 0, nil, _) = $0.payload { return true }
+            return false
+        })
+        let midnightHours = [23.5, 23.8, 0.2, 0.5]
+        let midnightIQR = PeriodInsights.circularIQRMinutes(midnightHours)
+        precondition(midnightIQR == 33)
+        let uniformIQR = PeriodInsights.circularIQRMinutes([0.0, 6.0, 12.0, 18.0])
+        precondition(uniformIQR == 540)
+
+        var streakJourneys: [RouteJourney] = []
+        var streakDays: [DailySummary] = []
+        // Days -14...-1: erratic departures (07:00..10:30) and consistent 20:30 returns.
+        // Days 0...6 (completed week): tight departures around 08:30 (IQR <= 15 min -> regularity improved!)
+        // and 3 consecutive late returns at 22:30 on Wed/Thu/Fri (+120 min vs 20:30 baseline -> lateReturnStreak!).
+        let completedWeekEnd = weekRange.upperBound
+        let afterCompletedWeek = calendar.date(byAdding: .day, value: 4, to: dec11Day)!.addingTimeInterval(9 * 3600)
+        let completedWeekRange = mon...completedWeekEnd
+        for offset in -14...6 {
+            let d = calendar.date(byAdding: .day, value: offset, to: mon)!
+            let depHour: Double = offset < 0
+                ? [7.0, 10.5, 7.25, 10.25, 8.0, 9.75, 7.5][abs(offset) % 7]
+                : (8.5 + Double(offset % 2) * 0.1)
+            let isLateStreakDay = (2...4).contains(offset) // Wed, Thu, Fri
+            let retHour: Double = isLateStreakDay ? 22.5 : 20.5
+            let depTime = d.addingTimeInterval(depHour * 3600)
+            let retTime = d.addingTimeInterval(retHour * 3600)
+            let hID = RecordedRoute(startedAt: d).persistentModelID
+            streakDays.append(DailySummary(
+                date: d,
+                inferredStay: StayEvent(id: hID, visitID: hID, coordinate: home, startedAt: d, endedAt: depTime)
+            ))
+            streakJourneys.append(RouteJourney(
+                id: RecordedRoute(startedAt: depTime).persistentModelID,
+                endpoints: .init(start: home, end: office), departedAt: depTime, duration: 1500, mode: .automotive,
+                departureStay: .init(coordinate: home, time: depTime),
+                arrivalStay: .init(coordinate: office, time: depTime.addingTimeInterval(1500))
+            ))
+            streakJourneys.append(RouteJourney(
+                id: RecordedRoute(startedAt: retTime).persistentModelID,
+                endpoints: .init(start: office, end: home), departedAt: retTime.addingTimeInterval(-1500), duration: 1500, mode: .automotive,
+                departureStay: .init(coordinate: office, time: retTime.addingTimeInterval(-1500)),
+                arrivalStay: .init(coordinate: home, time: retTime)
+            ))
+        }
+        let streakSummary = RouteSummary(records: [RouteSummaryRecord(days: streakDays, visits: [], journeys: streakJourneys)], calendar: calendar)
+        let streakAnalytics = RouteAnalytics(summary: streakSummary, range: completedWeekRange, calendar: calendar, now: afterCompletedWeek, category: homeOnlyCategory)
+        let streakBehavior = RouteBehavior(summary: streakSummary, range: completedWeekRange, calendar: calendar, category: homeOnlyCategory)
+        let streakRouteInsights = RouteInsights(
+            summary: streakSummary, analytics: streakAnalytics, range: completedWeekRange, calendar: calendar,
+            now: afterCompletedWeek, patterns: [], hasHome: true, priorHomeShare: nil, periodKind: .week
+        )
+        let streakPeriod = PeriodInsights(
+            summary: streakSummary, analytics: streakAnalytics, behavior: streakBehavior, weekly: nil,
+            routeInsights: streakRouteInsights, allPatterns: [], dayMetrics: [],
+            workouts: [], healthConnected: false, range: completedWeekRange, calendar: calendar,
+            now: afterCompletedWeek, category: homeOnlyCategory, hasHome: true, hasWork: true, periodKind: .week
+        )
+        precondition((streakPeriod.routineRegularity?.departureIQRMinutes ?? 99) <= 10)
+        precondition((streakPeriod.routineRegularity?.previousDepartureIQRMinutes ?? 0) >= 120)
+        precondition(streakPeriod.findings.contains {
+            if case let .routineRegularity(kind, iqr, prev, _) = $0.payload {
+                return kind == .departure && iqr <= 10 && (prev ?? 0) >= 120
+            }
+            return false
+        })
+        precondition(streakPeriod.findings.contains {
+            if case let .lateReturnStreak(_, _, count, _) = $0.payload { return count == 3 }
+            return false
+        })
+        // Single-day arrival routineShift must be suppressed when lateReturnStreak already covers late arrivals.
+        precondition(!streakPeriod.findings.contains {
+            if case .routineShift(_, .arrival, _, _, _) = $0.payload { return true }
+            return false
+        })
+
+        // Multi-week workout streak, active-travel inflection, and most eventful day.
+        var multiWeekWorkouts: [WorkoutInsightSample] = []
+        for weekOffset in 0..<3 {
+            let wStart = calendar.date(byAdding: .weekOfYear, value: -weekOffset, to: mon)!
+            for dOffset in [1, 3] {
+                let s = calendar.date(byAdding: .day, value: dOffset, to: wStart)!.addingTimeInterval(19 * 3600)
+                multiWeekWorkouts.append(WorkoutInsightSample(
+                    id: UUID(), title: "室内骑行", symbol: "figure.indoor.cycle",
+                    timing: WorkoutTiming(start: s, end: s.addingTimeInterval(2400), duration: 2400),
+                    distanceMeters: 12_000
+                ))
+            }
+        }
+        var inflectionMetrics: [InsightDayMetric] = []
+        for offset in -7...3 {
+            let d = calendar.date(byAdding: .day, value: offset, to: mon)!
+            let active: Double = offset < 0 ? 400 : 1_800 // Prior week 4 days = 1.6 km, current 4 completed days = 7.2 km
+            inflectionMetrics.append(InsightDayMetric(date: d, movingDistanceMeters: 5_000, activeTravelMeters: active, movingDuration: 2400))
+        }
+        // Include a long car trip today. Neither the increase nor its share should use this incomplete day.
+        inflectionMetrics.append(InsightDayMetric(date: dec11Day, movingDistanceMeters: 60_000,
+                                                  activeTravelMeters: 0, movingDuration: 3600))
+        // Make Wednesday stand out with two new places, three non-home places and 5 km of travel,
+        // while the distance record belongs to another day.
+        let wed = calendar.date(byAdding: .day, value: 2, to: mon)!
+        let bookshop = CLLocationCoordinate2D(latitude: 31.215, longitude: 121.415)
+        let gallery = CLLocationCoordinate2D(latitude: 31.225, longitude: 121.435)
+        var eventfulVisits = visits
+        for (idx, coord) in [bookshop, gallery].enumerated() {
+            let vStart = wed.addingTimeInterval(Double(13 + idx * 2) * 3600)
+            let vID = RecordedRoute(startedAt: vStart).persistentModelID
+            eventfulVisits.append(RouteVisit(id: vID, date: wed, startedAt: vStart, endedAt: vStart.addingTimeInterval(3600), coordinate: coord))
+        }
+        let eventfulSummary = RouteSummary(records: [RouteSummaryRecord(days: days, visits: eventfulVisits, journeys: journeys)], calendar: calendar)
+        let eventfulAnalytics = RouteAnalytics(summary: eventfulSummary, range: weekRange, calendar: calendar, now: dec11, category: homeOnlyCategory)
+        let eventfulPeriod = PeriodInsights(
+            summary: eventfulSummary, analytics: eventfulAnalytics, behavior: nil, weekly: nil,
+            routeInsights: routeInsights, allPatterns: [], dayMetrics: inflectionMetrics,
+            workouts: multiWeekWorkouts, healthConnected: true, range: weekRange, calendar: calendar,
+            now: dec11, category: homeOnlyCategory, hasHome: true, hasWork: true, periodKind: .week
+        )
+        precondition(eventfulPeriod.findings.contains {
+            if case let .workoutStreak(weeks, total) = $0.payload { return weeks == 3 && total == 6 }
+            return false
+        })
+        precondition(eventfulPeriod.findings.contains {
+            if case let .activeTravelChange(cur, prev, share) = $0.payload {
+                return cur == 7_200 && prev == 1_600 && abs(share - 0.36) < 0.001
+            }
+            return false
+        })
+        precondition(!eventfulPeriod.findings.contains {
+            if case .activeTravelShare = $0.payload { return true }
+            return false
+        })
+        precondition(eventfulPeriod.featuredDay.map { calendar.isDate($0.date, inSameDayAs: wed) && $0.newPlaceCount == 2 } == true)
+        precondition(eventfulPeriod.findings.contains {
+            if case let .eventfulDay(featured) = $0.payload, case .day(wed) = $0.destination {
+                return featured.date == wed && featured.departuresFromHome == 1
+            }
+            return false
+        })
     }
 
     @MainActor
