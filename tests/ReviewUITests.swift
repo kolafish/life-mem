@@ -2314,9 +2314,8 @@ final class ReviewUITests: XCTestCase {
         app.navigationBars.buttons["今天"].tap()
         app.tabBars.buttons["洞察"].tap()
         app.buttons["近3月"].tap()
-        let finding = app.staticTexts["activity-finding"]
-        XCTAssertTrue(finding.waitForExistence(timeout: 8))
-        XCTAssertTrue(finding.label.contains("日照"))
+        let finding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "日照比此前多了20分钟")).firstMatch
+        XCTAssertTrue(finding.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     func testInsightsDefaultPeriodAndWorkouts() {
