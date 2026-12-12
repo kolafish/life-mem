@@ -1720,6 +1720,76 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkSteadyTravel(at date: Date) throws {
+        let start = Calendar.current.startOfDay(for: date).addingTimeInterval(3600)
+        func fix(_ second: Int, speed: Double = 1.5, course: Double = 90, accuracy: Double = 5,
+                 courseAccuracy: Double = 5, speedAccuracy: Double = 0.3, meters: Double? = nil) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 0, longitude: (meters ?? Double(second) * speed) / 111_319.49),
+                       altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 5,
+                       course: course, courseAccuracy: courseAccuracy, speed: speed, speedAccuracy: speedAccuracy,
+                       timestamp: start.addingTimeInterval(Double(second)))
+        }
+        func observe(_ travel: inout SteadyTravel, _ point: CLLocation, mode: TravelMode? = .walking,
+                     age: Double = 0) -> Double? {
+            travel.observe(point, mode: mode, receivedAt: point.timestamp.addingTimeInterval(age))
+        }
+        var walking = SteadyTravel()
+        for t in 0..<30 { precondition(observe(&walking, fix(t)) == nil) }
+        precondition(observe(&walking, fix(30)) == 8)
+        for change in [fix(31, speed: 0.4), fix(31, speed: 2.1), fix(31, course: 110), fix(31, accuracy: 25),
+                       fix(31, courseAccuracy: -1), fix(31, speedAccuracy: 2), fix(31, meters: 0), fix(45)] {
+            var travel = walking
+            precondition(observe(&travel, change) == nil)
+            precondition(observe(&travel, fix(46)) == nil)
+        }
+        for mode: TravelMode? in [.cycling, .automotive, .unknown, .stationary, nil] {
+            var travel = walking
+            precondition(observe(&travel, fix(31), mode: mode) == nil)
+        }
+        precondition(observe(&walking, fix(31), age: 10) == nil)
+        var north = SteadyTravel()
+        for t in 0...29 { _ = observe(&north, fix(t, course: 358)) }
+        precondition(observe(&north, fix(30, course: 2)) == 8)
+        // Successive small changes accumulate to a bend even if every adjacent pair looks straight.
+        for t in 31...35 { _ = observe(&north, fix(t, course: Double(t - 30) * 2)) }
+        precondition(observe(&north, fix(36, course: 15)) == nil)
+
+        // Model a distance-filtered provider on an ideal straight trace. Compare
+        // saved geometry and delivery counts, not device energy or GPS duty cycle.
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        for (mode, speed, expected) in [(TravelMode.walking, 1.5, 8.0), (.cycling, 5.5, 15), (.automotive, 16, 60)] {
+            var travel = SteadyTravel()
+            let trips = AutomaticTrips(context: ModelContext(store))
+            trips.sessionStart = start
+            trips.receiveMotion(mode, since: start)
+            var last: CLLocation?
+            var filter: Double?
+            var deliveries = 0
+            for t in 0...180 {
+                let point = fix(t, speed: speed)
+                if let last, let filter, point.distance(from: last) < filter { continue }
+                try trips.receive(point, stationary: false, receivedAt: point.timestamp)
+                last = point
+                deliveries += 1
+                filter = observe(&travel, point, mode: trips.movingMode(at: point.timestamp))
+            }
+            precondition(filter == expected && deliveries < 100)
+            let route = trips.route!
+            precondition(abs(route.distanceMeters - speed * 180) <= expected + speed)
+            precondition(route.points.filter { $0.startsRecordingRun == true }.count == 1)
+            let stop = start.addingTimeInterval(181)
+            try trips.receive(nil, stationary: true, receivedAt: stop)
+            precondition(trips.movingMode(at: stop) == nil && route.isFinished)
+            let departure = fix(200, speed: speed)
+            try trips.receive(departure, stationary: false, receivedAt: departure.timestamp)
+            precondition(trips.movingMode(at: departure.timestamp) == nil && !route.isFinished)
+            precondition(route.points.contains { $0.timestamp == departure.timestamp && $0.startsRecordingRun == true })
+        }
+    }
+
+    @MainActor
     private static func checkLongAutomaticRecording(at date: Date) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2377,6 +2447,7 @@ struct RouteChecks {
         try checkRevisedArrivalDeparture(at: start)
         try checkWalkingThroughVisits(at: start)
         try checkArchiveEvidence(at: start)
+        try checkSteadyTravel(at: start)
         try await checkLongAutomaticRecording(at: start)
         try await checkIncrementalHistory(at: start)
         try await checkArchiveReader(at: start)

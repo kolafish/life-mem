@@ -93,9 +93,9 @@ struct LifeMemApp: App {
                 let manager = ReviewTestFixture.ReplayLocationManager()
                 if ReviewTestFixture.scenario == "open-system-visit" { manager.access = .authorizedAlways }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
-                                             locationManager: manager) { _ in
+                                             locationManager: manager, liveLocations: { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
-                }
+                })
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
             if ["automatic-permission-needed", "automatic-permission-denied", "automatic-always-default"].contains(ReviewTestFixture.scenario) {
@@ -112,14 +112,18 @@ struct LifeMemApp: App {
                     }
                 }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
-                                             locationManager: manager) { _ in
+                                             locationManager: manager, liveLocations: { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
-                }
+                })
                 if ReviewTestFixture.scenario == "automatic-always-default" {
                     let recordingSince = preferences.object(forKey: "automaticRecordingSince") as? Date
                     let visitSince = preferences.object(forKey: "visitMonitoringSince") as? Date
                     precondition(recordingSince != nil && visitSince != nil && recordingSince! <= visitSince!)
                 }
+                return AppStorage(container: container, recorder: recorder, index: index)
+            }
+            if ReviewTestFixture.scenario == "automatic-adaptive" {
+                let recorder = ReviewTestFixture.replayAdaptiveRecording(context: container.mainContext, index: index, preferences: preferences)
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
             if ["automatic-revocation", "damaged-visit-key"].contains(ReviewTestFixture.scenario) {
@@ -391,6 +395,76 @@ enum ReviewTestFixture {
         }
     }
 
+    private final class DistanceReplay: CLLocationManager {
+        private(set) var running = false
+        override func startUpdatingLocation() { running = true }
+        override func stopUpdatingLocation() { running = false }
+    }
+
+    @MainActor static func replayAdaptiveRecording(context: ModelContext, index: RouteSummaryIndex,
+                                                    preferences: UserDefaults) -> RouteRecorder {
+        let manager = ReplayLocationManager()
+        let start = Date.now.addingTimeInterval(-300)
+        preferences.set(start, forKey: "automaticRecordingSince")
+        preferences.set(true, forKey: "automaticRecordingEnabled")
+        var now = start
+        var sources: [DistanceReplay] = []
+        var pass = 0
+        func fix(_ seconds: Int, course: Double = 90) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 0, longitude: Double(seconds) * 1.5 / 111_319.49),
+                       altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, course: course,
+                       courseAccuracy: 5, speed: 1.5, speedAccuracy: 0.2, timestamp: start.addingTimeInterval(Double(seconds)))
+        }
+        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences,
+                             locationManager: manager, automaticNow: { now }, makeDistanceManager: {
+            let source = DistanceReplay()
+            sources.append(source)
+            return source
+        }) { receive in
+            guard let recorder = manager.delegate as? RouteRecorder else { preconditionFailure() }
+            let trips = recorder.automaticTrips
+            trips.receiveMotion(.walking, since: now)
+            pass += 1
+            let offset = (pass - 1) * 60
+            if pass > 1 {
+                let old = sources.last!
+                precondition(!old.running && !old.allowsBackgroundLocationUpdates)
+                let count = trips.recordedPointCount
+                recorder.locationManager(old, didUpdateLocations: [fix(offset)])
+                precondition(trips.recordedPointCount == count && trips.showsMovement)
+            }
+            for t in stride(from: offset, through: offset + 36, by: 6) {
+                let sample = fix(t)
+                now = sample.timestamp
+                try receive(sample, false)
+            }
+            precondition(sources.count == pass && !Task.isCancelled)
+            let source = sources.last!
+            precondition(source.running && source.distanceFilter == 8 && source.desiredAccuracy == kCLLocationAccuracyBest)
+            let count = trips.recordedPointCount
+            now = fix(offset + 42).timestamp
+            recorder.locationManager(source, didUpdateLocations: [fix(offset + 36), fix(offset + 42)])
+            precondition(Task.isCancelled && trips.recordedPointCount == count + 1)
+            try receive(nil, true)
+            precondition(trips.showsMovement)
+            switch pass {
+            case 1:
+                now = fix(54).timestamp
+                recorder.locationManager(source, didUpdateLocations: [fix(48, course: 150), fix(54, course: 160)])
+                precondition(!source.running && trips.recordedPointCount == count + 3)
+            case 2:
+                // No more displacement. Only the timeout can bring liveUpdates back.
+                break
+            case 3:
+                manager.access = .denied
+                recorder.locationManagerDidChangeAuthorization(manager)
+                precondition(!source.running && !recorder.automaticEnabled)
+            default:
+                preconditionFailure()
+            }
+        }
+    }
+
     private final class SyntheticVisit: CLVisit {
         var start = Date.now
         override var arrivalDate: Date { start }
@@ -408,7 +482,7 @@ enum ReviewTestFixture {
             manager.access = .authorizedAlways
             preferences.set(start, forKey: "visitMonitoringSince")
         }
-        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager) { receive in
+        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager, liveLocations: { receive in
             for step in 0..<2 {
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(step) * 0.0004), altitude: 0,
                                      horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(step * 30)))
@@ -447,7 +521,7 @@ enum ReviewTestFixture {
             manager.delegate?.locationManagerDidChangeAuthorization?(manager)
             // An already-enqueued callback must not alter the completed recording.
             try receive(nil, true)
-        }
+        })
     }
 
     private static func sampleRecording(in directory: URL, seconds: Int = 4) throws -> Data {

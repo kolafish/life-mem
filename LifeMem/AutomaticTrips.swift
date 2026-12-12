@@ -20,6 +20,12 @@ final class AutomaticTrips {
     var sessionStart: Date?
     private(set) var motionActivity: (mode: TravelMode, since: Date)?
     var showsMovement: Bool { route?.isFinished == false && waitingSince == nil }
+    func movingMode(at time: Date) -> TravelMode? {
+        guard showsMovement, let lastMeasuredMovementAt,
+              (0..<SteadyTravel.timeout).contains(time.timeIntervalSince(lastMeasuredMovementAt)) else { return nil }
+        return lastMode
+    }
+
     private var expiredPause: RecordedRoute?
     private var waitingSince: Date?
     private var departureProbe: CLLocation?

@@ -162,6 +162,60 @@ struct LocationSampling {
     }
 }
 
+/// Distance filtering is only worthwhile on a sustained, well-observed straight stretch.
+/// Compare against the start of the stretch so a gradual bend or slowdown also ends it.
+struct SteadyTravel {
+    static let timeout: TimeInterval = 12
+
+    private var start: CLLocation?
+    private var last: Date?
+    private(set) var mode: TravelMode?
+
+    mutating func observe(_ fix: CLLocation, mode: TravelMode?, receivedAt: Date) -> CLLocationDistance? {
+        guard let mode, let minimum = Self.minimumSpeed(for: mode),
+              CLLocationCoordinate2DIsValid(fix.coordinate),
+              (0...5).contains(receivedAt.timeIntervalSince(fix.timestamp)),
+              (0...15).contains(fix.horizontalAccuracy),
+              (0..<360).contains(fix.course), (0...20).contains(fix.courseAccuracy),
+              (minimum...LocationSampling(mode: mode).maximumTravelSpeed).contains(fix.speed),
+              (0...min(2, fix.speed * 0.5)).contains(fix.speedAccuracy) else {
+            self = Self()
+            return nil
+        }
+        defer { last = fix.timestamp }
+        guard let start, let last, self.mode == mode,
+              fix.timestamp > last, fix.timestamp.timeIntervalSince(last) < Self.timeout,
+              abs(fix.speed - start.speed) <= start.speed * 0.2,
+              Self.courseDifference(fix.course, start.course) <= 15 else {
+            self.start = fix
+            self.mode = mode
+            return nil
+        }
+        let elapsed = fix.timestamp.timeIntervalSince(start.timestamp)
+        guard elapsed >= 30 else { return nil }
+        guard fix.distance(from: start) >= start.speed * elapsed * 0.7 else {
+            self = Self()
+            return nil
+        }
+        let distance = LocationSampling(mode: mode).distanceFilter
+        return mode == .automotive ? min(60, max(distance, 4 * start.speed)) : distance
+    }
+
+    private static func minimumSpeed(for mode: TravelMode) -> Double? {
+        switch mode {
+        case .walking: 1
+        case .cycling: 3
+        case .automotive: 8
+        case .stationary, .unknown: nil
+        }
+    }
+
+    private static func courseDifference(_ a: Double, _ b: Double) -> Double {
+        let difference = abs(a - b)
+        return min(difference, 360 - difference)
+    }
+}
+
 struct SpeedModeEstimate {
     static let maximumObservationInterval: TimeInterval = 15
     static let minimumCyclingDuration: TimeInterval = 30
