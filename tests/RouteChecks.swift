@@ -990,6 +990,57 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkWalkingThroughVisits(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let samples: [Sample] = (0...400).map { index in
+            (Double(index * 30), Double(index) * 0.000225, .walking, index == 0)
+        }
+        let route = insertRoute(context: context, start: start, samples: samples)
+        route.isAutomatic = true
+        route.automaticSessionStart = start
+        let visits = try (0..<10).map { i in
+            let middle = i * 40 + 20
+            let end = start.addingTimeInterval(samples[middle + 12].seconds)
+            return try RecordedVisit.receive(arrival: start.addingTimeInterval(samples[middle - 12].seconds),
+                departure: end, coordinate: .init(latitude: 0, longitude: samples[middle].longitude),
+                accuracy: 10, receivedAt: end, sessionStart: start, in: context)!
+        }
+        try context.save()
+        func review() -> [RouteReviewEntry] {
+            RouteReview(archive: [route], visits: visits, calendar: .current).days.flatMap(\.entries)
+        }
+        let walk = review()
+        precondition(walk.allSatisfy { $0.kind == .trip })
+        let meters = walk.flatMap(\.moves).reduce(0.0) { $0 + $1.distanceMeters }
+        precondition((9900...10100).contains(meters))
+        let prior = RouteReview(archive: [], visits: [visits[0]], calendar: .current).days[0].entries[0]
+        try VisitCorrection.save(prior.stay!, name: "合成观景台", in: box)
+        precondition(review().compactMap { $0.stay?.visitName } == ["合成观景台"])
+
+        func keepsVisit(pause: Bool = false, restart: Bool = false, accuracy: Double = 5, gap: Bool = false) -> Bool {
+            let points = (0...40).compactMap { i -> LocationPoint<Int>? in
+                if gap && (12...20).contains(i) { return nil }
+                let x = pause ? min(i, 10) + max(0, i - 30) : i
+                return .init(id: i, timestamp: start.addingTimeInterval(samples[i].seconds),
+                             coordinate: .init(latitude: 0, longitude: samples[x].longitude),
+                             accuracy: accuracy, mode: .walking, startsNewSegment: false, startsRecordingRun: restart && i == 20)
+            }
+            let visit = SegmentBuilder.StayEvidence(id: 100, start: start, end: points.last!.timestamp,
+                coordinate: points[10].coordinate, inferred: false)
+            return SegmentBuilder.segment(cleaned: points, visits: [visit], events: [], keepsShortStay: { _ in false },
+                                          ignore: { _, _ in false }).contains {
+                if case .stay = $0 { return true }
+                return false
+            }
+        }
+        precondition(!keepsVisit())
+        precondition(keepsVisit(pause: true) && keepsVisit(restart: true))
+        precondition(keepsVisit(accuracy: 45) && keepsVisit(gap: true))
+    }
+
+    @MainActor
     private static func checkArchiveEvidence(at start: Date) throws {
         let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -2287,6 +2338,7 @@ struct RouteChecks {
         try checkCorrectedStayLinks(at: start)
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
+        try checkWalkingThroughVisits(at: start)
         try checkArchiveEvidence(at: start)
         try await checkLongAutomaticRecording(at: start)
         try await checkIncrementalHistory(at: start)
