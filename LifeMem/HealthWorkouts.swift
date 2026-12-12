@@ -542,6 +542,13 @@ final class HealthWorkouts {
                                   start: end.addingTimeInterval(-180), end: end, duration: 180,
                                   meters: nil, source: "测试手表", indoor: false)]
         }
+        if ReviewTestFixture.scenario == "health-hike" {
+            let departure = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000007")!, activity: .hiking,
+                                  start: departure, end: departure.addingTimeInterval(5400), duration: 4800,
+                                  meters: 4600, source: "合成手表", indoor: false,
+                                  transitions: [(departure.addingTimeInterval(2400), true), (departure.addingTimeInterval(3000), false)])]
+        }
         if ReviewTestFixture.scenario == "health-court" {
             return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000003")!, activity: .badminton,
                                   start: start, end: start.addingTimeInterval(2400), duration: 2100,

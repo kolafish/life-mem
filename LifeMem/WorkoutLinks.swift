@@ -184,6 +184,18 @@ extension RouteReviewEntry {
     }
 }
 
+private func mergedWorkoutIntervals(_ intervals: [DateInterval]) -> [DateInterval] {
+    var merged: [DateInterval] = []
+    for span in intervals.sorted(by: { $0.start < $1.start }) {
+        if let last = merged.last, span.start <= last.end {
+            merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
+        } else {
+            merged.append(span)
+        }
+    }
+    return merged
+}
+
 struct WorkoutPlacement {
     let entry: RouteReviewEntry
     let observed: [DateInterval]
@@ -237,21 +249,46 @@ struct WorkoutPlacement {
         for entry in entries {
             let spans = entry.workoutSpans(for: motion)
             let overlap = local.flatMap { active in spans.compactMap { $0.intersection(with: active) } }
-                .filter { $0.duration > 0 }.sorted { $0.start < $1.start }
+                .filter { $0.duration > 0 }
             guard !overlap.isEmpty else { continue }
             // Two compatible observations make a single automatic destination ambiguous.
             if candidate != nil { return nil }
-            var merged: [DateInterval] = []
-            for span in overlap {
-                if let last = merged.last, span.start <= last.end {
-                    merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
-                } else {
-                    merged.append(span)
-                }
-            }
+            let merged = mergedWorkoutIntervals(overlap)
             candidate = Self(entry: entry, observed: merged)
         }
         guard let candidate, candidate.observed.reduce(0, { $0 + $1.duration }) >= duration * 0.8 else { return nil }
         return candidate
+    }
+}
+
+/// Day-detail association only. Journal selection still resolves against individual entries.
+struct WalkWorkoutMatch {
+    let walkID: RouteReviewEntry.ID
+    let legCount: Int
+
+    static func resolve(timing: WorkoutTiming, day: DateInterval, walks: [ReviewWalk],
+                        entries: [RouteReviewEntry], choice: WorkoutChoice.Link?) -> Self? {
+        guard choice == nil, !walks.isEmpty, timing.start >= day.start, timing.end <= day.end,
+              let active = timing.active, timing.duration > 0 else { return nil }
+        func overlap(_ span: DateInterval) -> TimeInterval {
+            active.reduce(0) { $0 + ($1.intersection(with: span)?.duration ?? 0) }
+        }
+        let observed = entries.filter { entry in
+            entry.workoutSpans(for: .onFoot).contains { overlap($0) > 0 }
+        }
+        guard !observed.isEmpty else { return nil }
+        let candidates = walks.filter { walk in
+            let ids = Set(walk.entries.map(\.id))
+            return observed.allSatisfy { ids.contains($0.id) }
+        }
+        guard candidates.count == 1, let walk = candidates.first else { return nil }
+
+        // Union overlapping phone samples before comparing coverage in both directions.
+        let spans = walk.entries.flatMap { $0.workoutSpans(for: .onFoot) }
+        let merged = mergedWorkoutIntervals(spans)
+        let covered = merged.reduce(0.0) { $0 + overlap($1) }
+        let walking = merged.reduce(0.0) { $0 + $1.duration }
+        guard covered >= 0.8 * timing.duration, covered >= 0.8 * walking else { return nil }
+        return Self(walkID: walk.id, legCount: observed.count)
     }
 }

@@ -1,4 +1,5 @@
 import CoreLocation
+import HealthKit
 import SwiftUI
 import MapKit
 
@@ -8,6 +9,7 @@ struct DayWorkout: Identifiable {
     let interval: DateInterval
     var id: UUID { workout.id }
     var placement: WorkoutPlacement?
+    var walkMatch: WalkWorkoutMatch?
     var nearbyStay: (id: Date, name: String?)?
 
     var fullWorkout: Bool { interval.start == workout.start && interval.end == workout.end }
@@ -32,6 +34,7 @@ struct DayWorkout: Identifiable {
 @MainActor
 struct DayWorkoutPlacements {
     var standalone: [DayWorkout] = []
+    var onWalk: [RouteReviewEntry.ID: DayWorkout] = [:]
     var attached: [RouteReviewEntry.ID: [DayWorkout]] = [:]
 
     // Match against the full day first. Editing a journal may hide its owner or select only one leg.
@@ -43,8 +46,21 @@ struct DayWorkoutPlacements {
     }
 
     init(date: Date, entries: [RouteReviewEntry], health: HealthWorkouts, calendar: Calendar,
-         todayStays: [TodayPlaceStay] = [], named: (CLLocationCoordinate2D) -> String?) {
-        for var item in DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar) {
+         todayStays: [TodayPlaceStay] = [], walks: [ReviewWalk] = [], named: (CLLocationCoordinate2D) -> String?) {
+        let workouts = DayWorkout.on(date, among: health.visibleWorkouts, calendar: calendar)
+        var proposals: [RouteReviewEntry.ID: [DayWorkout]] = [:]
+        if !walks.isEmpty {
+            for var item in workouts where item.workout.indoor != true &&
+                (item.workout.activity == .walking || item.workout.activity == .hiking) {
+                guard let match = WalkWorkoutMatch.resolve(timing: item.workout.timing, day: item.day, walks: walks,
+                    entries: entries, choice: health.choices[item.id]?.link(during: item.interval)) else { continue }
+                item.walkMatch = match
+                proposals[match.walkID, default: []].append(item)
+            }
+        }
+        onWalk = proposals.compactMapValues { $0.count == 1 ? $0.first : nil }
+        let placed = Set(onWalk.values.map(\.id))
+        for var item in workouts where !placed.contains(item.id) {
             let choice = health.choices[item.id]?.link(during: item.interval)
             if let match = WorkoutPlacement.resolve(timing: item.workout.timing, day: item.day,
                                                     motion: item.workout.motion, entries: entries, choice: choice,
@@ -91,7 +107,11 @@ struct WorkoutTimelineCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
                 HStack {
-                    WorkoutHeadline(item: item)
+                    if item.walkMatch != nil {
+                        Label("训练详情", systemImage: "heart.text.square")
+                    } else {
+                        WorkoutHeadline(item: item)
+                    }
                     Spacer(minLength: 4)
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -104,6 +124,10 @@ struct WorkoutTimelineCard: View {
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityIdentifier("workout-card")
             if expanded {
+                if let match = item.walkMatch {
+                    Text("已关联 · \(match.legCount) 段步行")
+                        .accessibilityIdentifier("walk-workout-link")
+                }
                 if let placement = item.placement, let routeDay {
                     let title = routeDay.title(for: placement.entry) { resolver.label(near: $0, names: names) }
                     Text("已关联 · \(title)")
@@ -128,7 +152,7 @@ struct WorkoutTimelineCard: View {
                 Text(item.workout.start..<item.workout.end, format: .interval.month().day().hour().minute())
                 if item.placement != nil || item.nearbyStay != nil || health.choices[item.id]?.link(during: item.interval) != nil ||
                     routeDay?.entries.contains(where: { $0.workoutTarget != nil }) == true {
-                    Button(item.placement == nil && item.nearbyStay == nil ? "关联到…" : "更改关联") { choosesEntry = true }
+                    Button(item.placement == nil && item.walkMatch == nil && item.nearbyStay == nil ? "关联到…" : "更改关联") { choosesEntry = true }
                         .frame(minHeight: 44)
                 }
             }

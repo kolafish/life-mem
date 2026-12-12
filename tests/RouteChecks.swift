@@ -1034,6 +1034,28 @@ struct RouteChecks {
         precondition(grouped.count == 1 && grouped[0].entries.map(\.id) == edited.entries.map(\.id))
         precondition(grouped[0].breaks.first?.visitName == "合成观景台")
 
+        let day = Calendar.current.dateInterval(of: .day, for: start)!
+        let hike = WorkoutTiming(start: start, end: start.addingTimeInterval(12000), duration: 12000)
+        func match(_ timing: WorkoutTiming, choice: WorkoutChoice.Link? = nil,
+                   groups: [ReviewWalk]? = nil, rows: [RouteReviewEntry]? = nil) -> WalkWorkoutMatch? {
+            WalkWorkoutMatch.resolve(timing: timing, day: day, walks: groups ?? grouped,
+                                     entries: rows ?? edited.entries, choice: choice)
+        }
+        precondition(match(hike)?.legCount == 2 && match(hike)?.walkID == grouped[0].id)
+        let pause = grouped[0].breaks[0]
+        let active = WorkoutTiming(start: start, end: hike.end,
+                                   duration: hike.duration - pause.endedAt.timeIntervalSince(pause.startedAt),
+                                   transitions: [(pause.startedAt, true), (pause.endedAt, false)])
+        precondition(match(active)?.legCount == 2)
+        precondition(match(hike, groups: []) == nil && match(hike, groups: grouped + grouped) == nil)
+        precondition(match(hike, choice: .independent) == nil)
+        precondition(match(hike, choice: .entry("manual", day)) == nil)
+        precondition(match(WorkoutTiming(start: start, end: hike.end, duration: 9000)) == nil)
+        precondition(match(WorkoutTiming(start: start, end: start.addingTimeInterval(1800), duration: 1800)) == nil)
+        precondition(match(WorkoutTiming(start: start, end: start.addingTimeInterval(16000), duration: 16000)) == nil)
+        precondition(match(WorkoutTiming(start: start, end: day.end.addingTimeInterval(60),
+                                          duration: day.end.timeIntervalSince(start) + 60)) == nil)
+
         func keepsVisit(pause: Bool = false, restart: Bool = false, accuracy: Double = 5, gap: Bool = false) -> Bool {
             let points = (0...40).compactMap { i -> LocationPoint<Int>? in
                 if gap && (12...20).contains(i) { return nil }
