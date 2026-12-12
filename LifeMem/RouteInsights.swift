@@ -363,6 +363,118 @@ struct WorkoutInsightSample: Identifiable, Hashable, Sendable {
     let symbol: String
     let timing: WorkoutTiming
     let distanceMeters: Double?
+    var linkedVisits: [Date: RouteVisit.ID] = [:]
+
+    mutating func matchVenues(
+        motion: WorkoutMotion, choice: WorkoutChoice?, entries: [Date: [RouteReviewEntry]],
+        calendar: Calendar, placeName: (StayEvent) -> String?
+    ) {
+        for date in timing.days(in: calendar) {
+            guard let rows = entries[date], let day = calendar.dateInterval(of: .day, for: date),
+                  let interval = timing.interval(on: day), let seconds = timing.duration(on: day), seconds > 0 else { continue }
+            let placement = WorkoutPlacement.resolve(
+                timing: timing, day: day, motion: motion, entries: rows,
+                choice: choice?.link(during: interval), placeName: placeName
+            )
+            if let stay = placement?.entry.stay, stay.isCandidate != true {
+                linkedVisits[date] = stay.visitID
+            }
+        }
+    }
+}
+
+struct WorkoutRouteInsights: Sendable {
+    struct Venue: Identifiable, Sendable {
+        let place: RoutePlace
+        let count: Int
+        let duration: TimeInterval
+        var id: RoutePlace.ID { place.id }
+    }
+
+    struct DailyAverage: Sendable {
+        let count: Int
+        let meters: Double
+        let away: TimeInterval?
+    }
+
+    let venues: [Venue]
+    let comparison: (withWorkout: DailyAverage, withoutWorkout: DailyAverage)?
+
+    init(samples: [WorkoutInsightSample], analytics: RouteAnalytics, metrics: [InsightDayMetric],
+         calendar: Calendar, now: Date, places: RoutePlaceSnapshot?) {
+        let today = calendar.startOfDay(for: now)
+        let dates = Set(analytics.days.map(\.date))
+        var seen = Set<UUID>()
+        let relevant = samples.filter {
+            $0.timing.duration > 0 && $0.timing.end <= now && seen.insert($0.id).inserted
+                && !dates.isDisjoint(with: $0.timing.days(in: calendar))
+        }.sorted { $0.timing.start < $1.timing.start }
+
+        // Different devices may report the same session. Keep the day, skip both venue claims.
+        var overlapping = Set<UUID>()
+        var latest: [String: WorkoutInsightSample] = [:]
+        for sample in relevant {
+            if let other = latest[sample.title], sample.timing.start < other.timing.end {
+                overlapping.insert(other.id)
+                overlapping.insert(sample.id)
+                if other.timing.end >= sample.timing.end { continue }
+            }
+            latest[sample.title] = sample
+        }
+
+        var trained = Set<Date>()
+        var uncertain = Set<Date>()
+        var byVisit: [RouteVisit.ID: [UUID: TimeInterval]] = [:]
+        for sample in relevant {
+            for date in sample.timing.days(in: calendar) where dates.contains(date) {
+                guard let day = calendar.dateInterval(of: .day, for: date),
+                      let seconds = sample.timing.duration(on: day) else {
+                    uncertain.insert(date)
+                    continue
+                }
+                guard seconds > 0 else { continue }
+                trained.insert(date)
+                if !overlapping.contains(sample.id), let visit = sample.linkedVisits[date] {
+                    byVisit[visit, default: [:]][sample.id, default: 0] += seconds
+                }
+            }
+        }
+
+        let ranked: [Venue] = analytics.places.compactMap { rank in
+            let place = rank.place
+            var sessions: [UUID: TimeInterval] = [:]
+            for visit in place.visits {
+                if let durations = byVisit[visit.id] { sessions.merge(durations, uniquingKeysWith: +) }
+            }
+            guard !sessions.isEmpty, places?.category(for: place.coordinate) != .work,
+                  places?.isJournalHome(near: place.coordinate, visitName: place.visitName) != true else { return nil }
+            return Venue(place: place, count: sessions.count, duration: sessions.values.reduce(0, +))
+        }
+        venues = Array(ranked.sorted {
+            $0.count == $1.count ? $0.duration > $1.duration : $0.count > $1.count
+        }.prefix(3))
+
+        let distances = Dictionary(uniqueKeysWithValues: metrics.map { ($0.date, $0.movingDistanceMeters) })
+        var groups: [Bool: [(meters: Double, away: TimeInterval)]] = [:]
+        for day in analytics.days where day.date < today && !uncertain.contains(day.date) {
+            guard let meters = distances[day.date] else { continue }
+            let known = day.time.filter { $0.use != .untracked && $0.use != .observed }
+            guard known.reduce(0, { $0 + $1.seconds }) >= 2 * 3600 else { continue }
+            let away = known.filter { $0.use != .home }.reduce(0) { $0 + $1.seconds }
+            groups[trained.contains(day.date), default: []].append((meters, away))
+        }
+        func average(_ trained: Bool) -> DailyAverage? {
+            guard let days = groups[trained], days.count >= 2 else { return nil }
+            let count = Double(days.count)
+            return DailyAverage(count: days.count, meters: days.reduce(0) { $0 + $1.meters } / count,
+                                away: places?.hasCategory(.home) == true ? days.reduce(0) { $0 + $1.away } / count : nil)
+        }
+        if let active = average(true), let rest = average(false) {
+            comparison = (active, rest)
+        } else {
+            comparison = nil
+        }
+    }
 }
 
 struct WorkoutPeriodSummary: Sendable {
@@ -700,6 +812,7 @@ struct InsightFinding: Identifiable, Sendable {
 struct PeriodInsights: Sendable {
     let findings: [InsightFinding]
     let workouts: WorkoutPeriodSummary?
+    let workoutRoutes: WorkoutRouteInsights?
     let weekdayWeekend: WeekdayWeekendComparison?
     let footprint: ActivityFootprint?
     let routineRegularity: RoutineRegularity?
@@ -740,6 +853,10 @@ struct PeriodInsights: Sendable {
             ? WorkoutPeriodSummary(samples: workouts, range: range, calendar: calendar, now: now, periodKind: periodKind)
             : nil
         self.workouts = workoutSummary
+        workoutRoutes = workoutSummary?.hasAnyActivity == true && analytics.trackedDuration > 0
+            ? WorkoutRouteInsights(samples: workouts, analytics: analytics, metrics: periodMetrics,
+                                   calendar: calendar, now: now, places: places)
+            : nil
 
         weekdayWeekend = Self.buildWeekdayWeekend(
             summary: summary, behavior: behavior, dayMetrics: dayMetrics,

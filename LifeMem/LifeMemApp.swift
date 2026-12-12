@@ -537,6 +537,24 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
+        if scenario == "health-insights-places" {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: .now)
+            let session = calendar.date(byAdding: .day, value: -6, to: today)!
+            let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+            let gym = CLLocationCoordinate2D(latitude: 0, longitude: 0.03)
+            try names.save("测试之家", category: .home, for: home)
+            try names.save("星河羽毛球馆", category: .exercise, for: gym)
+            for offset in 1...6 {
+                let day = calendar.date(byAdding: .day, value: -offset, to: today)!
+                let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)!
+                let end = start.addingTimeInterval(3 * 3600)
+                _ = try RecordedVisit.receive(arrival: start, departure: end, coordinate: offset.isMultiple(of: 2) ? gym : home,
+                                              accuracy: 8, receivedAt: end, sessionStart: session,
+                                              recordingSessionStart: session, in: context)
+            }
+            return
+        }
         if scenario == "insights-discoveries" {
             let calendar = Calendar.current
             let today = calendar.startOfDay(for: .now)

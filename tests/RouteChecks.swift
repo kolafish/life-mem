@@ -2222,6 +2222,7 @@ struct RouteChecks {
         checkWorkoutDays()
         try checkWorkoutLinks()
         checkWeeklyVisits()
+        try checkWorkoutRoutes()
         await checkPeriodInsights()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -4868,6 +4869,77 @@ struct RouteChecks {
         }
         records[1] = RouteSummaryRecord(days: evenings, visits: prior.visits, journeys: [])
         precondition(report(records)?.usualDays == nil)
+    }
+
+    @MainActor
+    private static func checkWorkoutRoutes() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let base = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        func date(_ offset: Int) -> Date { base.addingTimeInterval(Double(offset) * 86400) }
+        let gym = CLLocationCoordinate2D(latitude: 0, longitude: 0.01)
+        let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let file = URL.temporaryDirectory.appending(path: "workout-routes-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let names = RoutePlaceNames(file: file)
+        try names.save("家", category: .home, for: home)
+        try names.save("星河羽毛球馆", category: .exercise, for: gym)
+        var days: [DailySummary] = []
+        var visits: [RouteVisit] = []
+        var entries: [Date: [RouteReviewEntry]] = [:]
+        var metrics: [InsightDayMetric] = []
+        for offset in 0...5 {
+            let day = date(offset)
+            let site = offset < 2 ? gym : home
+            let start = offset == 0 ? date(1).addingTimeInterval(-10800) : day
+            let end = start.addingTimeInterval(offset == 4 ? 600 : 10800)
+            let id = RecordedRoute(startedAt: start).persistentModelID
+            let stay = StayEvent(id: id, visitID: id, coordinate: site, startedAt: start, endedAt: end)
+            visits.append(RouteVisit(id: id, date: day, startedAt: start, endedAt: end, coordinate: site))
+            days.append(DailySummary(date: day, inferredStay: stay))
+            entries[day] = [RouteReviewEntry(journalKey: "visit-\(offset)", kind: .visit, followsGap: false,
+                                             segments: [], stay: stay)]
+            metrics.append(.init(date: day, movingDistanceMeters: Double(offset * 1000), activeTravelMeters: 0,
+                                 movingDuration: 0))
+        }
+        let summary = RouteSummary(records: [.init(days: days, visits: visits, journeys: [])], calendar: calendar)
+        let now = date(5).addingTimeInterval(18000)
+        let analytics = RouteAnalytics(summary: summary, range: base...date(5), calendar: calendar, now: now,
+                                       category: names.snapshot.category(for:))
+        func workout(_ start: Date, _ duration: Double = 1200, active: Double? = nil,
+                     choice: WorkoutChoice? = nil) -> WorkoutInsightSample {
+            let timing = WorkoutTiming(start: start, end: start.addingTimeInterval(duration), duration: active ?? duration)
+            var sample = WorkoutInsightSample(id: UUID(), title: "羽毛球", symbol: "figure.badminton",
+                                              timing: timing, distanceMeters: nil)
+            sample.matchVenues(motion: .court(.badminton), choice: choice, entries: entries,
+                               calendar: calendar, placeName: { $0.visitName })
+            return sample
+        }
+        func report(_ samples: [WorkoutInsightSample]) -> WorkoutRouteInsights {
+            WorkoutRouteInsights(samples: samples, analytics: analytics, metrics: metrics,
+                                 calendar: calendar, now: now, places: names.snapshot)
+        }
+        let night = date(1).addingTimeInterval(-600)
+        let first = workout(night)
+        let second = workout(date(1).addingTimeInterval(1800))
+        let result = report([first, first, second])
+        precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
+        precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == 500)
+        precondition(result.comparison?.withWorkout.away == 10800)
+        precondition(result.comparison?.withoutWorkout.count == 2 && result.comparison?.withoutWorkout.meters == 2500)
+        precondition(result.comparison?.withoutWorkout.away == 0)
+        precondition(report([first, workout(night)]).venues.isEmpty)
+        precondition(report([workout(date(2))]).venues.isEmpty)
+        precondition(report([second]).comparison == nil)
+        let uncertain = workout(night, active: 800)
+        precondition(report([uncertain, second]).comparison == nil && uncertain.linkedVisits.isEmpty)
+        var choice = WorkoutChoice()
+        choice.setLink(.independent, during: DateInterval(start: date(1), duration: 600))
+        precondition(report([workout(night, choice: choice)]).venues.first?.duration == 600)
+        entries[base]?[0].stay?.isCandidate = true
+        precondition(report([workout(night, choice: choice)]).venues.isEmpty)
+        try names.save("办公室", category: .work, for: gym)
+        precondition(report([first]).venues.isEmpty)
     }
 
     private static func checkPeriodInsights() async {

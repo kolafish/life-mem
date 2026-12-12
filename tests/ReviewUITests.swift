@@ -2529,6 +2529,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(finding.waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    func testInsightsWorkoutVenuesAndDailyTravel() {
+        let app = launch(fixture: "health-insights-places")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "羽毛球").firstMatch.waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["洞察"].tap()
+        app.buttons["近3月"].tap()
+        let venue = app.buttons["analytics-workout-venue"]
+        XCTAssertTrue(venue.waitForExistence(timeout: 8), app.debugDescription)
+        scrollTo(venue, in: app)
+        XCTAssertTrue(venue.label.contains("星河羽毛球馆") && venue.label.contains("3 次训练"), app.debugDescription)
+        for title in ["有训练记录", "无训练记录"] {
+            let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            XCTAssertTrue(row.label.contains("3 天") && row.label.contains("日均移动") && row.label.contains("外出"))
+        }
+        venue.tap()
+        XCTAssertTrue(app.navigationBars["星河羽毛球馆"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testInsightsDefaultPeriodAndWorkouts() {
         let app = launch(fixture: "health-insights-court")
         openHealth(app)
@@ -2544,6 +2565,8 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
         XCTAssertTrue(app.staticTexts["出行与运动"].exists, app.debugDescription)
         XCTAssertFalse(app.staticTexts["时间与节奏"].exists)
+        XCTAssertFalse(app.staticTexts["运动日对比"].exists)
+        XCTAssertFalse(app.buttons["analytics-workout-venue"].exists)
 
         let workouts = app.descendants(matching: .any)["analytics-workouts"].firstMatch
         scrollTo(workouts, in: app)
