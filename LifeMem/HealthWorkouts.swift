@@ -336,11 +336,27 @@ final class HealthWorkouts {
 
     private func loadFixture() throws -> [HealthWorkout] {
         fixtureReads += 1
-        if ReviewTestFixture.scenario == "health-retry", fixtureReads == 2 {
+        if ["health-retry", "health-insights-retry"].contains(ReviewTestFixture.scenario), fixtureReads == 2 {
             throw HKError(.errorHealthDataUnavailable)
         }
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
+        if ["health-insights-court", "health-insights-retry"].contains(ReviewTestFixture.scenario) {
+            let now = Date.now
+            let weekStart = Calendar.current.dateInterval(of: .weekOfYear, for: now)?.start ?? Calendar.current.startOfDay(for: now)
+            let elapsed = max(1, now.timeIntervalSince(weekStart))
+            let end = now.addingTimeInterval(-min(60, elapsed / 2))
+            let duration = min(1800, max(1, end.timeIntervalSince(weekStart)))
+            let start = end.addingTimeInterval(-duration)
+            if ReviewTestFixture.scenario == "health-insights-court" {
+                return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000005")!, activity: .badminton,
+                                      start: start, end: end, duration: duration,
+                                      meters: nil, source: "测试手表", indoor: nil)]
+            }
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000006")!, activity: .running,
+                                  start: start, end: end, duration: duration, meters: 3_000,
+                                  source: "测试手表", indoor: false)]
+        }
         let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600 + 630)
         if ["health-live-court", "health-overnight-court"].contains(ReviewTestFixture.scenario) {
             let end = ReviewTestFixture.scenario == "health-overnight-court"

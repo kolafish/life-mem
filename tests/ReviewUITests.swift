@@ -2122,7 +2122,7 @@ final class ReviewUITests: XCTestCase {
     }
 
     func testInsightsDefaultPeriodAndWorkouts() {
-        let app = launch(fixture: "health-court")
+        let app = launch(fixture: "health-insights-court")
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5))
@@ -2152,14 +2152,14 @@ final class ReviewUITests: XCTestCase {
     }
 
     func testInsightsShowsHealthReadErrorAndRetries() {
-        let app = launch(fixture: "health-retry")
+        let app = launch(fixture: "health-insights-retry")
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         XCTAssertTrue(app.staticTexts["户外跑步"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         app.navigationBars.buttons["今天"].tap()
 
-        // Switching to Insights triggers a second HealthKit refresh which fails in the health-retry fixture.
+        // Switching to Insights triggers a second HealthKit refresh which fails in the health-insights-retry fixture.
         app.tabBars.buttons["洞察"].tap()
         let errorText = app.staticTexts["暂时无法读取训练，请稍后再刷新。"]
         XCTAssertTrue(errorText.waitForExistence(timeout: 8), app.debugDescription)
