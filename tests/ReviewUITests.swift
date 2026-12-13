@@ -111,6 +111,33 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(recovered.history.workouts.isEmpty)
     }
 
+    @MainActor
+    func testWorkoutHistoryRestoresNewlyReadableDistances() async throws {
+        let date = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        func row(_ activity: HKWorkoutActivityType, _ offset: Double, meters: Double?) -> HealthWorkout {
+            let start = date.addingTimeInterval(offset)
+            return HealthWorkout(id: UUID(), activity: activity, start: start, end: start.addingTimeInterval(60),
+                                 duration: 60, meters: meters, source: "合成手表", indoor: false)
+        }
+        var walk = row(.walking, 0, meters: 85)
+        walk.distances = [.distanceWalkingRunning: 85]
+        let missing = row(.cycling, 120, meters: nil)
+        let legacy = row(.cycling, 240, meters: 230)
+        let anchor = HKQueryAnchor(fromValue: 1)
+        let original = try await WorkoutHistory().updating(limits: [:]) { _ in
+            .init(anchor: anchor, added: [walk, missing, legacy], deleted: [])
+        } verify: { _ in [] }
+        let ride = HealthWorkout(id: missing.id, activity: .cycling, start: missing.start, end: missing.end,
+                                 duration: 60, meters: 280, source: "合成手表", indoor: false, distances: [.distanceCycling: 280])
+        let restored = try await original.history.updating(limits: [:]) { previous in
+            .init(anchor: anchor, added: previous == nil ? [walk, ride, legacy] : [], deleted: [])
+        } verify: { ids in
+            XCTAssertEqual(ids, [walk.id, ride.id, legacy.id])
+            return [walk, ride, legacy]
+        }
+        XCTAssertEqual(restored.history.workouts.compactMap(\.meters), [230, 280, 85])
+    }
+
     func testHealthConnectRefreshAndDisconnect() {
         let app = launch(fixture: "health-training")
         openHealth(app)

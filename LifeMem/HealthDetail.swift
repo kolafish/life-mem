@@ -68,8 +68,8 @@ struct WorkoutHistory {
         }
 
         var deletions = batch.deleted
-        // A successful empty delta can also mean read access was revoked. Check at
-        // most one surviving sample per distance type and one workout for visibility.
+        // An empty delta can also mean the app's read access changed. Compare
+        // a bounded set of surviving workouts before reusing the snapshot.
         if incremental {
             let surviving = batch.deleted.isDisjoint(with: checks.keys)
                 ? checks : Self.visibilityChecks(in: workouts, excluding: batch.deleted)
@@ -116,8 +116,15 @@ struct WorkoutHistory {
     private static func visibilityChecks(in workouts: [HealthWorkout], excluding deleted: Set<UUID> = []) -> [UUID: HealthWorkout] {
         var result: [UUID: HealthWorkout] = [:]
         var covered = Set<HKQuantityTypeIdentifier>()
+        var missing = Set<HKWorkoutActivityType>()
+        var legacy = Set<HKWorkoutActivityType>()
         for item in workouts.reversed() where !deleted.contains(item.id) {
-            if result.isEmpty || !covered.isSuperset(of: item.distances.keys) {
+            if item.distances.isEmpty {
+                // Full access and denial both lack a date limit. Check one sample
+                // per activity, separating legacy totals from missing distances.
+                let first = item.meters == nil ? missing.insert(item.activity).inserted : legacy.insert(item.activity).inserted
+                if first { result[item.id] = item }
+            } else if !covered.isSuperset(of: item.distances.keys) {
                 result[item.id] = item
                 covered.formUnion(item.distances.keys)
             }
