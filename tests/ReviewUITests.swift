@@ -458,9 +458,19 @@ final class ReviewUITests: XCTestCase {
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         app.buttons["从时间线隐藏"].tap()
-        app.buttons["刷新训练"].tap()
+        XCTAssertTrue(app.buttons["在时间线显示"].waitForExistence(timeout: 5))
+        // Scrolling to the hide button can leave refresh under the translucent navigation bar.
+        let refresh = app.buttons["刷新训练"]
+        let bar = app.navigationBars["健康与运动"]
+        if refresh.frame.midY <= bar.frame.maxY {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.60))
+            start.press(forDuration: 0.15, thenDragTo: end)
+        }
+        XCTAssertGreaterThan(refresh.frame.midY, bar.frame.maxY)
+        refresh.tap()
         XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
-        app.buttons["刷新训练"].tap()
+        refresh.tap()
         XCTAssertTrue(app.buttons["在时间线显示"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         app.navigationBars.buttons["今天"].tap()
