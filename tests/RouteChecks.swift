@@ -3727,6 +3727,11 @@ struct RouteChecks {
             multiWeek.record(offset == 0 ? .work : .away, from: start, to: start.addingTimeInterval(1200), calendar: calendar)
             if offset == 7 { precondition(multiWeek[0, 0].leaders == [.work, .away]) }
         }
+        precondition(multiWeek[0, 1].intensity == 0)
+        let minutes = RouteAnalytics.WeeklyRhythm.Hour(seconds: [.home: 300])
+        let repeated = RouteAnalytics.WeeklyRhythm.Hour(seconds: [.work: 4 * 3600])
+        precondition(minutes.intensity > 0 && minutes.intensity < multiWeek[0, 0].intensity)
+        precondition(multiWeek[0, 0].intensity < repeated.intensity && repeated.intensity == 1)
         precondition(multiWeek.recordedDays.count == 3 && multiWeek[0, 0].leaders == [.away])
         precondition(multiWeek[0, 0].seconds[.away] == 2400 && multiWeek[0, 1].leaders.isEmpty)
         let today = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10))!
@@ -5092,7 +5097,22 @@ struct RouteChecks {
         let result = report([first, first, second])
         precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
         precondition(analytics.outingDays == 2)
-        precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == 500)
+        let wholeUnits: (Double) -> String = { String(Int($0.rounded())) }
+        precondition(WorkoutRouteInsights.displayDifference(100.51, 100.49, format: wholeUnits) == nil)
+        precondition(WorkoutRouteInsights.displayDifference(59.49, 59.51, format: wholeUnits) == nil)
+        precondition(WorkoutRouteInsights.displayDifference(21, 23, format: wholeUnits) == -2)
+        precondition(WorkoutRouteInsights.displayDifference(3660, 1800, format: wholeUnits) == 1860)
+        precondition(WorkoutRouteInsights.displayDifference(1001, 1003, format: { _ in "1.00 公里" }) == nil)
+        precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == nil)
+        let noHome = WorkoutRouteInsights(samples: [first, second], analytics: analytics, metrics: metrics,
+                                          calendar: calendar, now: now, places: nil)
+        precondition(noHome.comparison == nil)
+        var complete = metrics
+        complete[0] = .init(date: base, movingDistanceMeters: 3000, activeTravelMeters: 0, movingDuration: 1200)
+        let distances = WorkoutRouteInsights(samples: [first, second], analytics: analytics, metrics: complete,
+                                             calendar: calendar, now: now, places: nil)
+        precondition(distances.comparison?.withWorkout.meters == 2000)
+        precondition(distances.comparison?.withoutWorkout.meters == 2500)
         precondition(result.comparison?.withWorkout.away == 10800)
         precondition(result.comparison?.withoutWorkout.count == 2 && result.comparison?.withoutWorkout.meters == 2500)
         precondition(result.comparison?.withoutWorkout.away == 0)
@@ -5164,6 +5184,29 @@ struct RouteChecks {
         precondition(!compare(15, now: day(3, 31)).comparable)
         let full = compare(23, now: day(4, 1))
         precondition(full.fullPeriod && full.comparable && full.current.days == 31 && full.previous.days == 28)
+        func departures(_ dates: [Int], _ hour: Double) -> [RouteBehavior.RoutinePoint] {
+            dates.map { .init(day: day(3, $0), kind: .departure, time: day(3, $0), clockHour: hour) }
+        }
+        let weekdays = departures([2, 3, 9, 10], 8)
+        let weekends = departures([7, 8, 14], 9.5)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: weekends, calendar: calendar) == 90)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: Array(weekends.prefix(2)), calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: departures([2, 3, 4], 8), weekends: weekends, calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: departures([2, 3, 9], 0.5),
+                                                           weekends: departures([7, 8, 14], 23.5), calendar: calendar) == -60)
+        let boundary = departures([2], 12) + departures([3], 14) + departures([9], 16)
+        let scattered = departures([2], 11.9) + departures([3], 14) + departures([9], 16.1)
+        let regular = departures([7, 8, 14], 15)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: boundary, weekends: regular, calendar: calendar) == 60)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: scattered, weekends: regular, calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: departures([7, 8, 14], 8.5),
+                                                           calendar: calendar) == 30)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: departures([7, 8, 14], 14),
+                                                           calendar: calendar) == 360)
+        let justBelow = departures([7, 8], 8.5) + departures([14], 8.5 - 1.0 / 60)
+        let justAbove = departures([7, 8], 14) + departures([14], 14 + 1.0 / 60)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: justBelow, calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: justAbove, calendar: calendar) == nil)
         let single = TravelComparison(metrics: [day(3, 7), day(3, 8)].map(metric),
                                       range: day(3, 8)...day(3, 8), kind: .custom, calendar: calendar, now: day(3, 9))
         precondition(!single.comparable && single.spanDays == 1)
@@ -5632,6 +5675,20 @@ struct RouteChecks {
         precondition(report.footprint?.farthestDay == thu)
         precondition(report.findings.contains { if case .activityFootprint(_, .excursion) = $0.payload { return true }; return false })
 
+        let excursion = report.findings.first {
+            if case .activityFootprint(_, .excursion) = $0.payload { return true }
+            return false
+        }!
+        let record = periodInsights.findings.first {
+            if case .distanceRecord = $0.payload { return true }
+            return false
+        }!
+        for pair in [[record, excursion], [excursion, record]] {
+            let stories = InsightStory.grouped(pair, calendar: calendar)
+            precondition(stories.count == 1 && stories.first?.main.id == record.id)
+            precondition(stories.first?.excursion?.id == excursion.id && stories.first?.includesFootprint == true)
+        }
+
         let fallback = footprintReport(weekRange, withHome: false)
         precondition(fallback.footprint?.usesHomeAnchor == false)
         precondition((fallback.footprint?.anchorPlace?.coordinate.location.distance(from: office.location) ?? .infinity) < 10)
@@ -5918,6 +5975,11 @@ struct RouteChecks {
             if case .activeTravelChange = $0.payload { return true }
             return false
         })
+        let featured = eventfulPeriod.findings.first {
+            if case .eventfulDay = $0.payload { return true }
+            return false
+        }!
+        precondition(InsightStory.grouped([featured, excursion], calendar: calendar).count == 2)
         precondition(eventfulPeriod.featuredDay.map { calendar.isDate($0.date, inSameDayAs: wed) && $0.newPlaceCount == 2 } == true)
         precondition(eventfulPeriod.findings.contains {
             if case let .eventfulDay(featured) = $0.payload, case .day(wed) = $0.destination {

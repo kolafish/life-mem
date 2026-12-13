@@ -70,6 +70,16 @@ struct RouteAnalysisReport: Sendable {
 }
 
 actor RouteAnalysisWorker {
+    func metrics(for days: [RouteReviewDay]) -> [InsightDayMetric]? {
+        var result: [InsightDayMetric] = []
+        result.reserveCapacity(days.count)
+        for day in days {
+            guard !Task.isCancelled else { return nil }
+            result.append(InsightDayMetric(day: day))
+        }
+        return result
+    }
+
     private struct PatternKey: Equatable {
         let summaryID: UUID
         let placesRevision: UUID
@@ -176,7 +186,7 @@ struct RouteAnalytics: Sendable {
     enum AllocationGroup: String, CaseIterable, Identifiable, Sendable {
         case home = "家"
         case work = "工作"
-        case away = "外出"
+        case away = "其他停留"
         case moving = "移动"
         case unclassified = "未分类"
 
@@ -193,6 +203,11 @@ struct RouteAnalytics: Sendable {
     struct WeeklyRhythm: Sendable {
         struct Hour: Sendable {
             var seconds: [AllocationGroup: TimeInterval] = [:]
+
+            // Cumulative time, not coverage. Keep a few minutes distinct from repeated full hours.
+            var intensity: Double {
+                sqrt(min(1, seconds.values.reduce(0, +) / (3 * 3600)))
+            }
 
             var leaders: [AllocationGroup] {
                 guard let maximum = seconds.values.max() else { return [] }

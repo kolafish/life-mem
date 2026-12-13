@@ -2633,15 +2633,22 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "insights-discoveries", largeType: true)
         app.tabBars.buttons["洞察"].tap()
         app.buttons["近3月"].tap()
-        let footprint = app.buttons["analytics-footprint-row"]
-        XCTAssertTrue(footprint.waitForExistence(timeout: 10), app.debugDescription)
-        scrollTo(footprint, in: app)
-        XCTAssertTrue(footprint.isHittable, app.debugDescription)
-        XCTAssertTrue(footprint.label.contains("九成") && footprint.label.contains("远郊公园"), app.debugDescription)
-
         let day = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "最丰富的一天")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.buttons["analytics-footprint-row"].exists)
         scrollTo(day, in: app)
-        XCTAssertTrue(day.isHittable, app.debugDescription)
+        XCTAssertTrue(day.label.contains("九成") && day.label.contains("远郊公园"), day.label)
+        XCTAssertTrue(day.label.contains("首次记录 2 处"), day.label)
+        let history = app.buttons["analytics-excursion-place"]
+        scrollTo(history, in: app)
+        let combined = XCTAttachment(screenshot: app.screenshot())
+        combined.name = "Excursion and featured day"
+        combined.lifetime = .keepAlways
+        add(combined)
+        history.tap()
+        XCTAssertTrue(app.navigationBars["远郊公园"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
         day.tap()
         let park = app.buttons.matching(identifier: "stay-marker")
             .matching(NSPredicate(format: "label CONTAINS %@", "远郊公园")).firstMatch
@@ -2711,16 +2718,37 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(matrix.waitForExistence(timeout: 12), app.debugDescription)
         scrollTo(matrix, in: app)
         XCTAssertTrue(matrix.label.contains("28 天有记录"), matrix.label)
-        app.swipeUp()
+        let sunday = app.buttons["analytics-rhythm-row-6"]
+        scrollTo(sunday, in: app)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Four weeks of synthetic observations"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        matrix.tap()
+        let monday = app.buttons["analytics-rhythm-row-0"]
+        XCTAssertTrue(monday.isHittable, app.debugDescription)
+        monday.tap()
         XCTAssertTrue(app.navigationBars["各时段活动"].waitForExistence(timeout: 5), app.debugDescription)
+        let filter = app.buttons["analytics-rhythm-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5), app.debugDescription)
+        let share = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "在有明确分类的时间里")).firstMatch
+        XCTAssertFalse(share.exists)
+        XCTAssertTrue(filter.label.contains("周一") || filter.value as? String == "周一", app.debugDescription)
+        XCTAssertFalse(app.staticTexts["周二"].exists)
+        let hourly = XCTAttachment(screenshot: app.screenshot())
+        hourly.name = "Monday detail"
+        hourly.lifetime = .keepAlways
+        add(hourly)
         let work = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "工作 ·")).firstMatch
         scrollTo(work, in: app)
         XCTAssertTrue(work.isHittable && work.label.contains("09:00"), app.debugDescription)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(matrix.waitForExistence(timeout: 5))
+        if !matrix.isHittable { app.swipeDown() }
+        scrollTo(matrix, in: app)
+        matrix.tap()
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.label.contains("全部") || filter.value as? String == "全部", app.debugDescription)
         app.buttons["完成"].tap()
         XCTAssertTrue(matrix.waitForExistence(timeout: 5))
     }
@@ -2737,6 +2765,7 @@ final class ReviewUITests: XCTestCase {
                 .press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50)))
         }
         XCTAssertTrue(matrix.isHittable && matrix.label.contains("1 天有记录"), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "analytics-rhythm-row-")).count, 1)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Sparse observations at accessibility size"
         screenshot.lifetime = .keepAlways
@@ -2759,10 +2788,15 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(venue.waitForExistence(timeout: 8), app.debugDescription)
         scrollTo(venue, in: app)
         XCTAssertTrue(venue.label.contains("星河羽毛球馆") && venue.label.contains("3 次训练"), app.debugDescription)
-        for title in ["有训练记录", "无训练记录"] {
-            let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-            XCTAssertTrue(row.label.contains("3 天") && row.label.contains("日均移动") && row.label.contains("外出"))
-        }
+        XCTAssertTrue(app.staticTexts["有训练记录 3 天 · 无训练记录 3 天"].exists)
+        let difference = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "日均离家时长多")).firstMatch
+        XCTAssertTrue(difference.exists, app.debugDescription)
+        scrollTo(difference, in: app)
+        let comparison = XCTAttachment(screenshot: app.screenshot())
+        comparison.name = "Training comparison"
+        comparison.lifetime = .keepAlways
+        add(comparison)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "日均移动里程")).firstMatch.exists)
         venue.tap()
         XCTAssertTrue(app.navigationBars["星河羽毛球馆"].waitForExistence(timeout: 8), app.debugDescription)
         let visits = app.descendants(matching: .any).matching(identifier: "place-visit")
