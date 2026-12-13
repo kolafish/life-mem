@@ -47,7 +47,8 @@ struct WorkoutHistory {
 
     private var anchor: HKQueryAnchor?
     private var limits: [HKObjectType: Date] = [:]
-    private var checks: [UUID: HealthWorkout] = [:]
+    private var checkGroups: [[Int]] = []
+    private var checkIndex = 0
     private(set) var workouts: [HealthWorkout] = []
 
     init() {}
@@ -71,8 +72,12 @@ struct WorkoutHistory {
         // An empty delta can also mean the app's read access changed. Compare
         // a bounded set of surviving workouts before reusing the snapshot.
         if incremental {
-            let surviving = batch.deleted.isDisjoint(with: checks.keys)
-                ? checks : Self.visibilityChecks(in: workouts, excluding: batch.deleted)
+            let groups = batch.deleted.isEmpty ? checkGroups : Self.visibilityGroups(in: workouts, excluding: batch.deleted)
+            var surviving: [UUID: HealthWorkout] = [:]
+            for group in groups {
+                let item = workouts[group[checkIndex % group.count]]
+                surviving[item.id] = item
+            }
             if !surviving.isEmpty {
                 let visible = try await verify(Set(surviving.keys))
                 let matches = visible.allSatisfy { item in
@@ -91,6 +96,7 @@ struct WorkoutHistory {
         if incremental && batch.added.isEmpty && batch.deleted.isEmpty {
             next = self
             next.anchor = batch.anchor
+            next.checkIndex += 1
             return (next, [], false)
         }
         var additions = [UUID: HealthWorkout]()
@@ -108,27 +114,29 @@ struct WorkoutHistory {
         if !next.workouts.isEmpty {
             next.anchor = batch.anchor
             next.limits = limits
-            next.checks = Self.visibilityChecks(in: next.workouts)
+            next.checkGroups = Self.visibilityGroups(in: next.workouts)
+            if incremental { next.checkIndex = checkIndex + 1 }
         }
         return (next, deletions, true)
     }
 
-    private static func visibilityChecks(in workouts: [HealthWorkout], excluding deleted: Set<UUID> = []) -> [UUID: HealthWorkout] {
-        var result: [UUID: HealthWorkout] = [:]
-        var covered = Set<HKQuantityTypeIdentifier>()
-        var missing = Set<HKWorkoutActivityType>()
-        var legacy = Set<HKWorkoutActivityType>()
-        for item in workouts.reversed() where !deleted.contains(item.id) {
-            if item.distances.isEmpty {
-                // Full access and denial both lack a date limit. Check one sample
-                // per activity, separating legacy totals from missing distances.
-                let first = item.meters == nil ? missing.insert(item.activity).inserted : legacy.insert(item.activity).inserted
-                if first { result[item.id] = item }
-            } else if !covered.isSuperset(of: item.distances.keys) {
-                result[item.id] = item
-                covered.formUnion(item.distances.keys)
+    // Rotate witnesses even when the delta is empty. An indoor workout with no
+    // distance must not permanently mask newly readable outdoor workouts.
+    private static func visibilityGroups(in workouts: [HealthWorkout], excluding deleted: Set<UUID> = []) -> [[Int]] {
+        var known = [HKQuantityTypeIdentifier: [Int]]()
+        var missing = [HKWorkoutActivityType: [Int]]()
+        var legacy = [HKWorkoutActivityType: [Int]]()
+        for index in workouts.indices.reversed() {
+            let item = workouts[index]
+            guard !deleted.contains(item.id) else { continue }
+            if !item.distances.isEmpty {
+                for type in item.distances.keys { known[type, default: []].append(index) }
+            } else if item.meters == nil {
+                missing[item.activity, default: []].append(index)
+            } else {
+                legacy[item.activity, default: []].append(index)
             }
         }
-        return result
+        return Array(known.values) + Array(missing.values) + Array(legacy.values)
     }
 }

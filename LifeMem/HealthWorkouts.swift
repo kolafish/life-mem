@@ -396,10 +396,10 @@ final class HealthWorkouts {
     func refreshIfNeeded() async {
         guard !busy else { return }
         if isReady, let lastSuccess, lastSuccess.duration(to: .now) < .seconds(30) { return }
-        await refresh(reloadDetails: false)
+        await refresh(full: false)
     }
 
-    func refresh(reloadDetails: Bool = true) async {
+    func refresh(full: Bool = true) async {
         if needsRemoval { clearChoices() }
         guard connected else { return }
         let token = UUID()
@@ -409,7 +409,10 @@ final class HealthWorkouts {
         do {
             let limits = try await accessLimits()
             guard request == token else { return }
-            let result = try await history.updating(limits: limits) { anchor in
+            // Explicit refresh is also the recovery path for permissions or late
+            // statistics that don't generate a new workout change in HealthKit.
+            let base = full ? WorkoutHistory() : history
+            let result = try await base.updating(limits: limits) { anchor in
                 guard self.request == token else { throw CancellationError() }
                 return try await self.query(since: anchor)
             } verify: { ids in
@@ -429,7 +432,7 @@ final class HealthWorkouts {
                 choiceError = "暂时无法读取或更新运动关联，请稍后刷新。"
             }
             if result.changed { workouts = result.history.workouts }
-            if authorizing == nil, reloadDetails || result.changed { detailRevision = UUID() }
+            if authorizing == nil, result.changed { detailRevision = UUID() }
             message = nil
             hasLoaded = choiceError == nil
             lastSuccess = hasLoaded ? .now : nil
@@ -470,10 +473,7 @@ final class HealthWorkouts {
 
     private func checkVisibility(_ ids: Set<UUID>) async throws -> [HealthWorkout] {
         #if DEBUG && targetEnvironment(simulator)
-        if usesFixture {
-            if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
-            return workouts.filter { ids.contains($0.id) }
-        }
+        if usesFixture { return workouts.filter { ids.contains($0.id) } }
         #endif
         let predicate = HKQuery.predicateForObjects(with: ids)
         let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: ids.count)
@@ -549,7 +549,7 @@ final class HealthWorkouts {
         if ["health-retry", "health-insights-retry"].contains(ReviewTestFixture.scenario), fixtureReads == 2 {
             throw HKError(.errorHealthDataUnavailable)
         }
-        if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 3 { return [] }
+        if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
         guard ReviewTestFixture.scenario != "health-empty" else { return [] }
         if ReviewTestFixture.scenario == "health-insights-places" {
             let calendar = Calendar.current

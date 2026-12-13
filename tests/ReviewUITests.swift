@@ -53,7 +53,10 @@ final class ReviewUITests: XCTestCase {
         let next = try await unchanged.history.updating(limits: [:]) { anchor in
             XCTAssertTrue(anchor === second)
             return .init(anchor: HKQueryAnchor(fromValue: 3), added: [late, late, deleted], deleted: [deleted.id])
-        } verify: { _ in [original[0]] }
+        } verify: { ids in
+            XCTAssertEqual(ids, [original[1].id])
+            return [original[1]]
+        }
         XCTAssertEqual(next.deleted, [deleted.id])
         let kept = original.reversed().filter { $0.id != deleted.id }.map(\.id)
         XCTAssertEqual(next.history.workouts.map(\.id), kept + [late.id])
@@ -62,7 +65,7 @@ final class ReviewUITests: XCTestCase {
         let revoked = try await next.history.updating(limits: [:]) { anchor in
             .init(anchor: first, added: [], deleted: anchor == nil ? [] : [late.id])
         } verify: { ids in
-            XCTAssertEqual(ids, [original[0].id])
+            XCTAssertEqual(ids, [original[2].id])
             return []
         }
         XCTAssertEqual(revoked.deleted, [late.id])
@@ -121,16 +124,25 @@ final class ReviewUITests: XCTestCase {
         }
         var walk = row(.walking, 0, meters: 85)
         walk.distances = [.distanceWalkingRunning: 85]
+        let indoor = row(.cycling, 90, meters: nil)
         let missing = row(.cycling, 120, meters: nil)
         let legacy = row(.cycling, 240, meters: 230)
         let anchor = HKQueryAnchor(fromValue: 1)
         let original = try await WorkoutHistory().updating(limits: [:]) { _ in
-            .init(anchor: anchor, added: [walk, missing, legacy], deleted: [])
+            .init(anchor: anchor, added: [walk, indoor, missing, legacy], deleted: [])
         } verify: { _ in [] }
+        let unchanged = try await original.history.updating(limits: [:]) { previous in
+            XCTAssertTrue(previous === anchor)
+            return .init(anchor: anchor, added: [], deleted: [])
+        } verify: { ids in
+            XCTAssertEqual(ids, [walk.id, indoor.id, legacy.id])
+            return [walk, indoor, legacy]
+        }
+        XCTAssertFalse(unchanged.changed)
         let ride = HealthWorkout(id: missing.id, activity: .cycling, start: missing.start, end: missing.end,
                                  duration: 60, meters: 280, source: "合成手表", indoor: false, distances: [.distanceCycling: 280])
-        let restored = try await original.history.updating(limits: [:]) { previous in
-            .init(anchor: anchor, added: previous == nil ? [walk, ride, legacy] : [], deleted: [])
+        let restored = try await unchanged.history.updating(limits: [:]) { previous in
+            .init(anchor: anchor, added: previous == nil ? [walk, indoor, ride, legacy] : [], deleted: [])
         } verify: { ids in
             XCTAssertEqual(ids, [walk.id, ride.id, legacy.id])
             return [walk, ride, legacy]
