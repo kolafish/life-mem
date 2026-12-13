@@ -19,6 +19,98 @@ final class ReviewUITests: XCTestCase {
         app.buttons["健康与运动"].tap()
     }
 
+    @MainActor
+    func testWorkoutHistoryReadsOnlyChanges() async throws {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        func workout(_ offset: Int) -> HealthWorkout {
+            let date = start.addingTimeInterval(Double(offset))
+            return HealthWorkout(id: UUID(), activity: .hiking, start: date, end: date.addingTimeInterval(60),
+                                 duration: 60, meters: 85, source: "合成手表", indoor: false,
+                                 distances: [.distanceWalkingRunning: 85])
+        }
+        let original = (0..<1000).map(workout)
+        let first = HKQueryAnchor(fromValue: 1)
+        let second = HKQueryAnchor(fromValue: 2)
+        let initial = try await WorkoutHistory().updating(limits: [:]) { anchor in
+            XCTAssertNil(anchor)
+            return .init(anchor: first, added: original, deleted: [])
+        } verify: { _ in
+            XCTFail("首次读取无需抽查")
+            return []
+        }
+        let unchanged = try await initial.history.updating(limits: [:]) { anchor in
+            XCTAssertTrue(anchor === first)
+            return .init(anchor: second, added: [], deleted: [])
+        } verify: { ids in
+            XCTAssertEqual(ids, [original[0].id])
+            return [original[0]]
+        }
+        XCTAssertFalse(unchanged.changed)
+        XCTAssertEqual(unchanged.history.workouts.count, 1000)
+
+        let late = workout(-600)
+        let deleted = original[50]
+        let next = try await unchanged.history.updating(limits: [:]) { anchor in
+            XCTAssertTrue(anchor === second)
+            return .init(anchor: HKQueryAnchor(fromValue: 3), added: [late, late, deleted], deleted: [deleted.id])
+        } verify: { _ in [original[0]] }
+        XCTAssertEqual(next.deleted, [deleted.id])
+        let kept = original.reversed().filter { $0.id != deleted.id }.map(\.id)
+        XCTAssertEqual(next.history.workouts.map(\.id), kept + [late.id])
+
+        // A deleted check sample must not let an inaccessible remainder leak through.
+        let revoked = try await next.history.updating(limits: [:]) { anchor in
+            .init(anchor: first, added: [], deleted: anchor == nil ? [] : [late.id])
+        } verify: { ids in
+            XCTAssertEqual(ids, [original[0].id])
+            return []
+        }
+        XCTAssertEqual(revoked.deleted, [late.id])
+        XCTAssertTrue(revoked.history.workouts.isEmpty)
+    }
+
+    @MainActor
+    func testWorkoutHistoryRechecksVisibilityAndRecovers() async throws {
+        let date = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        let row = HealthWorkout(id: UUID(), activity: .cycling, start: date, end: date.addingTimeInterval(60),
+                                duration: 60, meters: 300, source: "合成手表", indoor: false,
+                                distances: [.distanceCycling: 300])
+        let first = HKQueryAnchor(fromValue: 1)
+        let initial = try await WorkoutHistory().updating(limits: [:]) { _ in
+            .init(anchor: first, added: [row], deleted: [])
+        } verify: { _ in [] }
+        var calls = 0
+        let hidden = try await initial.history.updating(limits: [:]) { anchor in
+            calls += 1
+            XCTAssertEqual(anchor == nil, calls == 2)
+            return .init(anchor: first, added: [], deleted: [])
+        } verify: { _ in [] }
+        XCTAssertEqual(calls, 2)
+        XCTAssertTrue(hidden.history.workouts.isEmpty)
+        XCTAssertTrue(hidden.deleted.isEmpty)
+        let restored = try await hidden.history.updating(limits: [:]) { anchor in
+            XCTAssertNil(anchor)
+            return .init(anchor: first, added: [row], deleted: [])
+        } verify: { _ in [] }
+        XCTAssertEqual(restored.history.workouts.first?.id, row.id)
+        let limited = try await restored.history.updating(limits: [HKObjectType.workoutType(): date]) { anchor in
+            XCTAssertNil(anchor)
+            return .init(anchor: first, added: [], deleted: [])
+        } verify: { _ in [] }
+        XCTAssertTrue(limited.history.workouts.isEmpty)
+        var redacted = row
+        redacted.distances = [:]
+        let reduced = try await initial.history.updating(limits: [:]) { anchor in
+            .init(anchor: first, added: anchor == nil ? [redacted] : [], deleted: [])
+        } verify: { _ in [redacted] }
+        XCTAssertTrue(reduced.history.workouts[0].distances.isEmpty)
+        let recovered = try await initial.history.updating(limits: [:]) { anchor in
+            if anchor != nil { throw HKError(.errorInvalidArgument) }
+            return .init(anchor: first, added: [], deleted: [])
+        } verify: { _ in [] }
+        XCTAssertTrue(recovered.history.workouts.isEmpty)
+    }
+
     func testHealthConnectRefreshAndDisconnect() {
         let app = launch(fixture: "health-training")
         openHealth(app)

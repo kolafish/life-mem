@@ -281,7 +281,7 @@ private struct RootView: View {
             if scenePhase == .active {
                 if activityCalendar.enabled { activityCalendar.refresh() }
                 today = .now
-                await health.refresh()
+                await health.refresh(reloadDetails: false)
             }
         }
         .onChange(of: archiveRequest, initial: true) { _, visible in
