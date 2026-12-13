@@ -259,6 +259,17 @@ struct RouteAnalytics: Sendable {
 
     var elapsedDuration: TimeInterval { time.reduce(0) { $0 + $1.seconds } }
 
+    var outingDays: Int {
+        days.filter { day in
+            day.time.contains { bucket in
+                switch bucket.use {
+                case .moving, .work, .leisure, .exercise, .other: true
+                case .home, .observed, .untracked: false
+                }
+            }
+        }.count
+    }
+
     var allocation: [AllocationBucket] {
         var totals: [AllocationGroup: TimeInterval] = [:]
         for bucket in time {

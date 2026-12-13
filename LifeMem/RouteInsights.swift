@@ -357,6 +357,53 @@ struct InsightDayMetric: Hashable, Sendable {
     }
 }
 
+/// Compare completed calendar days only. A stay alone cannot establish zero travel.
+struct TravelComparison: Sendable {
+    struct Window: Sendable {
+        let days: Int
+        let movingDays: Int
+        let activeMeters: Double
+        let meters: Double
+        let seconds: TimeInterval
+
+        init(_ metrics: [InsightDayMetric], from start: Date, until end: Date, calendar: Calendar) {
+            let entries = metrics.filter { start <= $0.date && $0.date < end && $0.movingDistanceMeters > 0 }
+            days = max(0, calendar.dateComponents([.day], from: start, to: end).day ?? 0)
+            movingDays = Set(entries.map(\.date)).count
+            activeMeters = entries.reduce(0) { $0 + $1.activeTravelMeters }
+            meters = entries.reduce(0) { $0 + $1.movingDistanceMeters }
+            seconds = entries.reduce(0) { $0 + $1.movingDuration }
+        }
+    }
+
+    let current: Window
+    let previous: Window
+    let fullPeriod: Bool
+    let spanDays: Int
+
+    var comparable: Bool {
+        guard current.movingDays >= 2, previous.movingDays >= 2,
+              current.movingDays * 2 >= current.days, previous.movingDays * 2 >= previous.days else { return false }
+        let lhs = current.movingDays * previous.days
+        let rhs = previous.movingDays * current.days
+        return min(lhs, rhs) * 5 >= max(lhs, rhs) * 4
+    }
+
+    init(metrics: [InsightDayMetric], range: ClosedRange<Date>, kind: InsightsPeriodKind, calendar: Calendar, now: Date) {
+        let start = calendar.startOfDay(for: range.lowerBound)
+        let end = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
+        spanDays = max(1, calendar.dateComponents([.day], from: start, to: end).day ?? 1)
+        let today = calendar.startOfDay(for: now)
+        fullPeriod = end <= today
+        let prior = RouteInsights.previousComparisonWindow(
+            for: range, periodKind: kind, end: min(today, end), fullEnd: end, calendar: calendar
+        )
+        previous = Window(metrics, from: prior?.start ?? start, until: prior?.end ?? start, calendar: calendar)
+        let currentEnd = fullPeriod ? end : calendar.date(byAdding: .day, value: previous.days, to: start) ?? start
+        current = Window(metrics, from: start, until: currentEnd, calendar: calendar)
+    }
+}
+
 struct WorkoutInsightSample: Identifiable, Hashable, Sendable {
     let id: UUID
     let title: String
@@ -772,7 +819,6 @@ struct InsightFinding: Identifiable, Sendable {
         case workoutDrought(priorFourWeekCount: Int)
         case distanceRecord(day: Date, meters: Double, movingDuration: TimeInterval, lookbackDays: Int)
         case eventfulDay(FeaturedDay)
-        case newPlaces(count: Int, featured: RoutePlace)
         case activeTravelChange(currentMeters: Double, previousMeters: Double, share: Double)
         case activeTravelShare(share: Double, activeMeters: Double, totalMeters: Double)
     }
@@ -786,7 +832,7 @@ struct InsightFinding: Identifiable, Sendable {
 
     var unnamedCoordinates: [StoredCoordinate] {
         switch payload {
-        case let .visitFrequency(place, _, _, _, _, _), let .dormantPlace(place, _, _, _), let .newPlaces(_, place):
+        case let .visitFrequency(place, _, _, _, _, _), let .dormantPlace(place, _, _, _):
             return place.visitName == nil ? [StoredCoordinate(place.coordinate)] : []
         case let .activityFootprint(footprint, _):
             var result: [StoredCoordinate] = []
@@ -826,6 +872,7 @@ struct PeriodInsights: Sendable {
     let featuredDay: FeaturedDay?
     let activeTravelMeters: Double
     let totalMovingMeters: Double
+    let travelComparison: TravelComparison
     let workPlaceCandidates: [RoutePlace]
 
     init(
@@ -852,6 +899,7 @@ struct PeriodInsights: Sendable {
         let end = min(fullEnd, now)
         let today = calendar.startOfDay(for: now)
 
+        travelComparison = TravelComparison(metrics: dayMetrics, range: range, kind: periodKind, calendar: calendar, now: now)
         let periodMetrics = dayMetrics.filter { $0.date >= start && $0.date < end }
         activeTravelMeters = periodMetrics.reduce(0) { $0 + $1.activeTravelMeters }
         totalMovingMeters = periodMetrics.reduce(0) { $0 + $1.movingDistanceMeters }
@@ -1123,10 +1171,7 @@ struct PeriodInsights: Sendable {
 
         // 8. Active travel inflection compared to previous period.
         var hasActiveTravelInflection = false
-        if let activeChange = Self.findActiveTravelChange(
-            dayMetrics: dayMetrics,
-            range: range, periodKind: periodKind, start: start, fullEnd: fullEnd, today: today, calendar: calendar
-        ) {
+        if let activeChange = Self.findActiveTravelChange(travelComparison) {
             hasActiveTravelInflection = true
             items.append(InsightFinding(
                 id: "active-travel-change-\(Int(activeChange.currentMeters.rounded()))",
@@ -1177,26 +1222,7 @@ struct PeriodInsights: Sendable {
             ))
         }
 
-        // 12. Newly discovered places in this period.
-        let newPlaces = summary.places.filter { place in
-            guard let first = place.visits.first else { return false }
-            return first.startedAt >= start && first.startedAt < end
-        }
-        if !newPlaces.isEmpty {
-            let durationsByPlace = Dictionary(uniqueKeysWithValues: analytics.places.map { ($0.id, $0.seconds) })
-            if let featured = newPlaces.max(by: { durationsByPlace[$0.id, default: 0] < durationsByPlace[$1.id, default: 0] }) {
-                items.append(InsightFinding(
-                    id: "new-places-\(newPlaces.count)-\(featured.id.hashValue)",
-                    priority: 68,
-                    symbol: "sparkles",
-                    tone: .positive,
-                    payload: .newPlaces(count: newPlaces.count, featured: featured),
-                    destination: .place(featured)
-                ))
-            }
-        }
-
-        // 13. Active travel (walking + cycling) share highlight when no inflection finding already fired.
+        // 12. Active travel (walking + cycling) share highlight when no inflection finding already fired.
         if !hasActiveTravelInflection, totalMovingMeters >= 5_000, activeTravelMeters >= 2_000 {
             let share = activeTravelMeters / totalMovingMeters
             if share >= 0.35 {
@@ -1971,43 +1997,19 @@ struct PeriodInsights: Sendable {
     }
 
     private static func findActiveTravelChange(
-        dayMetrics: [InsightDayMetric],
-        range: ClosedRange<Date>,
-        periodKind: InsightsPeriodKind,
-        start: Date,
-        fullEnd: Date,
-        today: Date,
-        calendar: Calendar
+        _ comparison: TravelComparison
     ) -> (currentMeters: Double, previousMeters: Double, share: Double)? {
-        let elapsedEnd = min(today, fullEnd)
-        guard let prior = RouteInsights.previousComparisonWindow(
-            for: range, periodKind: periodKind, end: elapsedEnd, fullEnd: fullEnd, calendar: calendar
-        ) else { return nil }
-        let previousStart = prior.start
-        let previousEnd = prior.end
-        let previousDays = calendar.dateComponents([.day], from: previousStart, to: previousEnd).day ?? 0
-        guard previousDays >= 2 else { return nil }
-        let isFullPeriod = elapsedEnd == fullEnd
-        let currentEnd = isFullPeriod ? fullEnd : calendar.date(byAdding: .day, value: previousDays, to: start) ?? start
-        let currentDays = calendar.dateComponents([.day], from: start, to: currentEnd).day ?? 0
-        let priorScale = Double(currentDays) / Double(previousDays)
-
-        let currentSlice = dayMetrics.filter { $0.date >= start && $0.date < currentEnd }
-        let previousSlice = dayMetrics.filter { $0.date >= previousStart && $0.date < previousEnd }
-        guard currentSlice.filter({ $0.movingDistanceMeters > 0 }).count >= 2,
-              previousSlice.filter({ $0.movingDistanceMeters > 0 }).count >= 2 else {
-            return nil
-        }
-
-        let currentActive = currentSlice.reduce(0.0) { $0 + $1.activeTravelMeters }
-        let previousActive = previousSlice.reduce(0.0) { $0 + $1.activeTravelMeters } * priorScale
+        guard comparison.comparable else { return nil }
+        let priorScale = Double(comparison.current.days) / Double(comparison.previous.days)
+        let currentActive = comparison.current.activeMeters
+        let previousActive = comparison.previous.activeMeters * priorScale
         guard currentActive >= 3_000,
               previousActive >= 500,
               currentActive - previousActive >= 2_000,
               currentActive >= previousActive * 1.4 else {
             return nil
         }
-        let moving = currentSlice.reduce(0.0) { $0 + $1.movingDistanceMeters }
+        let moving = comparison.current.meters
         let share = moving > 0 ? min(1, currentActive / moving) : 0
         return (currentActive, previousActive, share)
     }

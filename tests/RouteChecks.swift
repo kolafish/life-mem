@@ -2322,6 +2322,7 @@ struct RouteChecks {
         try checkWorkoutLinks()
         checkWeeklyVisits()
         try checkWorkoutRoutes()
+        checkTravelComparison()
         await checkPeriodInsights()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -5062,6 +5063,7 @@ struct RouteChecks {
         let second = workout(date(1).addingTimeInterval(1800))
         let result = report([first, first, second])
         precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
+        precondition(analytics.outingDays == 2)
         precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == 500)
         precondition(result.comparison?.withWorkout.away == 10800)
         precondition(result.comparison?.withoutWorkout.count == 2 && result.comparison?.withoutWorkout.meters == 2500)
@@ -5106,6 +5108,37 @@ struct RouteChecks {
         }
         try names.save("办公室", category: .work, for: gym)
         precondition(report([first]).venues.isEmpty)
+    }
+
+    private static func checkTravelComparison() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func day(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day))!
+        }
+        func metric(_ date: Date) -> InsightDayMetric {
+            .init(date: date, movingDistanceMeters: 1860, activeTravelMeters: 0, movingDuration: 600)
+        }
+        let month = day(3, 1)...day(3, 31)
+        let sparse = TravelComparison(metrics: [day(2, 10), day(2, 11), day(3, 12), day(3, 13)].map(metric),
+                                      range: month, kind: .month, calendar: calendar, now: day(3, 13))
+        precondition(!sparse.comparable && sparse.current.days == 12 && sparse.previous.days == 12)
+        precondition(sparse.current.meters == 1860 && sparse.previous.meters == 3720)
+        func compare(_ days: Int, now: Date) -> TravelComparison {
+            let current = (1...days).map { metric(day(3, $0)) }
+            let previous = (1...20).map { metric(day(2, $0)) }
+            return TravelComparison(metrics: current + previous, range: month, kind: .month,
+                                    calendar: calendar, now: now)
+        }
+        let aligned = compare(16, now: day(3, 31))
+        precondition(aligned.comparable && !aligned.fullPeriod && aligned.current.days == 28)
+        precondition(aligned.previous.days == 28 && aligned.current.seconds == 9600)
+        precondition(!compare(15, now: day(3, 31)).comparable)
+        let full = compare(23, now: day(4, 1))
+        precondition(full.fullPeriod && full.comparable && full.current.days == 31 && full.previous.days == 28)
+        let single = TravelComparison(metrics: [day(3, 7), day(3, 8)].map(metric),
+                                      range: day(3, 8)...day(3, 8), kind: .custom, calendar: calendar, now: day(3, 9))
+        precondition(!single.comparable && single.spanDays == 1)
     }
 
     private static func checkPeriodInsights() async {
@@ -5828,6 +5861,17 @@ struct RouteChecks {
         })
         precondition(!eventfulPeriod.findings.contains {
             if case .activeTravelShare = $0.payload { return true }
+            return false
+        })
+        let unevenPeriod = PeriodInsights(
+            summary: eventfulSummary, analytics: eventfulAnalytics, behavior: nil, weekly: nil,
+            routeInsights: routeInsights, allPatterns: [], dayMetrics: Array(inflectionMetrics.dropFirst(2)),
+            workouts: [], healthConnected: false, range: weekRange, calendar: calendar,
+            now: dec11, category: homeOnlyCategory, hasHome: true, hasWork: true, periodKind: .week
+        )
+        precondition(!unevenPeriod.travelComparison.comparable)
+        precondition(!unevenPeriod.findings.contains {
+            if case .activeTravelChange = $0.payload { return true }
             return false
         })
         precondition(eventfulPeriod.featuredDay.map { calendar.isDate($0.date, inSameDayAs: wed) && $0.newPlaceCount == 2 } == true)

@@ -255,7 +255,8 @@ private struct RootView: View {
 
             NavigationStack {
                 InsightsTabView(review: displayedReview, summary: displayedSummary,
-                                archiveFailed: automatic && archiveLoader.failed, retry: retry)
+                                archiveFailed: automatic && archiveLoader.failed, retry: retry,
+                                openToday: { selection = .record })
             }
             .tabItem { Label("洞察", systemImage: "chart.bar") }
             .tag(Tab.insights)
@@ -960,7 +961,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "journal-home-alias", "long-share-day", "day", "insights-no-work", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
+        guard ["health-links", "photo-day", "photo-composition", "journal-cover-order", "health-journal-cover", "voice-day", "voice-rebound", "stop-voice-only", "unreadable-stop-voice", "place-visit-previews", "arrival-photo", "journal-large", "journal-home-alias", "long-share-day", "day", "insights-no-work", "insights-past", "mainland-day", "damaged-names", "damaged-journal", "interrupted-day"].contains(scenario) else { return }
         let origin = scenario == "mainland-day"
             ? CLLocationCoordinate2D(latitude: 39.9, longitude: 116.3)
             : CLLocationCoordinate2D(latitude: 37.3317, longitude: -122.0307)
@@ -975,8 +976,17 @@ enum ReviewTestFixture {
             let journal = JournalEditionFile(directory: directory, day: today, calendar: calendar)
             try Data([0xff]).write(to: journal.url)
         }
-        for daysAgo in 0...1 {
-            let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
+        let offsets: [Int]
+        if scenario == "insights-past" {
+            let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)!.start
+            let first = (calendar.dateComponents([.day], from: weekStart, to: today).day ?? 0) + 8
+            offsets = Array(first..<(first + 14))
+        } else {
+            offsets = [0, 1]
+        }
+        for offset in offsets {
+            let daysAgo = offset % 2
+            let day = calendar.date(byAdding: .day, value: -offset, to: today)!
             let start = scenario == "journal-home-alias" && daysAgo == 0
                 ? calendar.dateInterval(of: .day, for: day)!.end.addingTimeInterval(-2_400)
                 : day.addingTimeInterval(Double(8 * 3_600 + daysAgo * 3_600))

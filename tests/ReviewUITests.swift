@@ -2555,13 +2555,30 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["更多分析"].exists)
         XCTAssertFalse(app.staticTexts["出行趋势"].exists)
         XCTAssertFalse(app.buttons["analytics-weekly-rhythm"].exists)
+        XCTAssertFalse(app.staticTexts["总里程"].exists)
+        app.buttons["前往今天"].tap()
+        XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 5))
 
-        app.tabBars.buttons["今天"].tap()
         openSettings(app)
         scrollTo(app.buttons["记录覆盖"], in: app)
         app.buttons["记录覆盖"].tap()
         XCTAssertTrue(app.staticTexts["暂无记录覆盖数据"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["settings-coverage"].exists)
+    }
+
+    func testInsightsReturnToRecordedWeek() {
+        let app = launch(fixture: "insights-past")
+        app.tabBars.buttons["洞察"].tap()
+        let latest = app.buttons["查看最近有记录的一周"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 10), app.debugDescription)
+        latest.tap()
+        XCTAssertTrue(app.staticTexts["每日里程"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["按移动时长"].exists)
+        XCTAssertTrue(app.buttons["自定义"].isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
+        app.buttons["近3月"].tap()
+        XCTAssertTrue(app.staticTexts["每周里程"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["analytics-sparse-comparison"].exists)
     }
 
     func testReportPeriodAndRanking() {
@@ -2580,10 +2597,12 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["analytics-start-date"].firstMatch.exists)
         app.buttons["近3月"].tap()
 
+        XCTAssertTrue(app.buttons.matching(identifier: "analytics-travel-day").firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["analytics-travel-bars"].exists)
         let newPlacesButton = app.buttons["analytics-new-places-button"]
         XCTAssertTrue(newPlacesButton.waitForExistence(timeout: 5), app.debugDescription)
         newPlacesButton.tap()
-        let newPlacesSheet = app.navigationBars["新去的地点"]
+        let newPlacesSheet = app.navigationBars["首次记录的地点"]
         XCTAssertTrue(newPlacesSheet.waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["完成"].tap()
         let sheetClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: newPlacesSheet)
@@ -2750,7 +2769,10 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(threeMonths.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["本周"].isSelected)
         XCTAssertFalse(app.descendants(matching: .any)["analytics-empty-state"].exists)
-        XCTAssertTrue(app.staticTexts["出行与运动"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["出行与运动"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["本期只有训练记录，暂无行程可供分析。"].exists)
+        XCTAssertFalse(app.staticTexts["总里程"].exists)
+        XCTAssertFalse(app.staticTexts["这段时间节奏平稳，没有明显偏离"].exists)
         XCTAssertFalse(app.staticTexts["生活节奏"].exists)
         XCTAssertFalse(app.buttons["analytics-weekly-rhythm"].exists)
         XCTAssertFalse(app.staticTexts["运动日对比"].exists)
