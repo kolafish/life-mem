@@ -68,6 +68,7 @@ struct AnalyticsView: View {
     @State private var namingTarget: PlaceNamingTarget?
     @State private var showsNewPlaces = false
     @State private var worker = RouteAnalysisWorker()
+    @State private var projected: (id: UUID, metrics: [InsightDayMetric])?
     @State private var report: RouteAnalysisReport?
     @State private var advanced = false
 
@@ -124,17 +125,16 @@ struct AnalyticsView: View {
     var body: some View {
         let range = dateRange(at: now)
         let places = names.snapshot
-        let dayMetrics = review.days.map(InsightDayMetric.init(day:))
-        let workoutSamples = workoutSamples(in: range)
-        let scope = summary.map {
-            RouteAnalysisRequest.Scope(
-                summaryID: $0.id,
+        let scope = summary.flatMap { summary -> RouteAnalysisRequest.Scope? in
+            guard let projected, projected.id == review.id else { return nil }
+            return RouteAnalysisRequest.Scope(
+                summaryID: summary.id,
                 placesRevision: places.revision,
                 calendar: calendar,
                 range: range,
                 periodKind: period.kind,
-                dayMetrics: dayMetrics,
-                workouts: workoutSamples,
+                dayMetrics: projected.metrics,
+                workouts: workoutSamples(in: range),
                 healthConnected: health.isReady
             )
         }
@@ -159,6 +159,7 @@ struct AnalyticsView: View {
                         let newPlaces = placesDiscovered(in: range)
                         let hasRoutes = data.trackedDuration > 0 || report.periodInsights.totalMovingMeters > 0
                         let workouts = report.periodInsights.workouts
+                        let highlights = highlights(for: report, range: range)
                         if hasRoutes {
                             if !places.hasCategory(.work), !dismissedWorkPrompt,
                                let candidate = report.periodInsights.workPlaceCandidates.first {
@@ -166,10 +167,11 @@ struct AnalyticsView: View {
                             }
                             summaryStrip(
                                 days: days, newPlacesCount: newPlaces.count, analytics: data,
-                                periodInsights: report.periodInsights, places: places
+                                periodInsights: report.periodInsights, places: places,
+                                showFootprint: !highlights.stories.contains(where: \.includesFootprint)
                             )
                         }
-                        findingsSection(report)
+                        findingsSection(highlights)
                         if !hasRoutes && workouts?.hasAnyActivity != true && (!health.connected || health.isReady) {
                             emptyPeriod(range: range, recent: report.periodInsights.recentRecordedDay)
                         } else {
@@ -253,6 +255,12 @@ struct AnalyticsView: View {
         }
         .sheet(isPresented: $showsNewPlaces) {
             NewPlacesSheet(places: placesDiscovered(in: range), days: review.days)
+        }
+        .task(id: review.id) {
+            let id = review.id
+            guard projected?.id != id,
+                  let metrics = await worker.metrics(for: review.days), !Task.isCancelled else { return }
+            projected = (id, metrics)
         }
         .task(id: request) {
             guard let request, let summary,
@@ -439,7 +447,8 @@ struct AnalyticsView: View {
         newPlacesCount: Int,
         analytics: RouteAnalytics,
         periodInsights: PeriodInsights,
-        places: RoutePlaceSnapshot
+        places: RoutePlaceSnapshot,
+        showFootprint: Bool
     ) -> some View {
         let totalDistance = days.reduce(0) { $0 + $1.movingDistanceMeters }
         let totalMovingDuration = days.reduce(0) { $0 + $1.movingDuration }
@@ -448,7 +457,7 @@ struct AnalyticsView: View {
             : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
         var footprintUnnamed: [StoredCoordinate] = []
-        if let footprint = periodInsights.footprint {
+        if showFootprint, let footprint = periodInsights.footprint {
             if footprint.farthestPlace.visitName == nil {
                 footprintUnnamed.append(StoredCoordinate(footprint.farthestPlace.coordinate))
             }
@@ -505,7 +514,7 @@ struct AnalyticsView: View {
                 comparisonDetails(periodInsights.travelComparison)
             }
 
-            if let footprint = periodInsights.footprint {
+            if showFootprint, let footprint = periodInsights.footprint {
                 Divider().overlay(DesignSystem.Colors.hairline)
                 footprintSummaryRow(footprint)
             }
@@ -604,18 +613,33 @@ struct AnalyticsView: View {
 
     // MARK: - Findings
 
-    @ViewBuilder
-    private func findingsSection(_ report: RouteAnalysisReport) -> some View {
+    private struct Highlights {
+        let memory: WeeklyMemory?
+        let activity: String?
+        let stories: [InsightStory]
+    }
+
+    private func highlights(for report: RouteAnalysisReport, range: ClosedRange<Date>) -> Highlights {
         let memory = period == .week ? summary.flatMap {
-            WeeklyMemory.make(anchor: dateRange(at: now).lowerBound, days: review.days, places: $0.places,
+            WeeklyMemory.make(anchor: range.lowerBound, days: review.days, places: $0.places,
                               health: health, calendar: calendar, names: names, resolver: resolver, now: now)
         } : nil
         let activity = healthResult.flatMap { $0.0 == healthRequest ? $0.1 : nil }
         let limit = max(0, 4 - (memory == nil ? 0 : 1) - (activity == nil ? 0 : 1))
-        let findings = Array(report.periodInsights.findings.prefix(limit))
+        let grouped = InsightStory.grouped(report.periodInsights.findings, calendar: calendar)
+        return Highlights(memory: memory, activity: activity, stories: Array(grouped.prefix(limit)))
+    }
+
+    @ViewBuilder
+    private func findingsSection(_ highlights: Highlights) -> some View {
+        let memory = highlights.memory
+        let activity = highlights.activity
+        let findings = highlights.stories
         if memory != nil || activity != nil || !findings.isEmpty {
             let memoryUnnamed = (memory?.place).flatMap { $0.visitName == nil ? StoredCoordinate($0.coordinate) : nil }
-            let unnamed = (memoryUnnamed.map { [$0] } ?? []) + findings.flatMap(\.unnamedCoordinates)
+            let unnamed = (memoryUnnamed.map { [$0] } ?? []) + findings.flatMap {
+                $0.main.unnamedCoordinates + ($0.excursion?.unnamedCoordinates ?? [])
+            }
             analyticsCard("本期值得注意") {
                 VStack(alignment: .leading, spacing: 0) {
                     if let memory {
@@ -654,7 +678,21 @@ struct AnalyticsView: View {
                         }
                     }
                     ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
-                        findingRow(finding)
+                        findingRow(finding.main, excursion: finding.excursion)
+                        if case let .place(place) = finding.excursion?.destination {
+                            NavigationLink {
+                                RoutePlaceReviewView(place: place, days: review.days)
+                            } label: {
+                                Label("查看最远地点的到访记录", systemImage: "mappin.and.ellipse")
+                                    .font(.footnote.weight(.medium))
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(DesignSystem.Colors.brand)
+                            .padding(.leading, 42)
+                            .accessibilityIdentifier("analytics-excursion-place")
+                        }
                         if index < findings.count - 1 {
                             Divider()
                                 .overlay(DesignSystem.Colors.hairline)
@@ -670,8 +708,9 @@ struct AnalyticsView: View {
     }
 
     @ViewBuilder
-    private func findingRow(_ finding: InsightFinding) -> some View {
+    private func findingRow(_ finding: InsightFinding, excursion: InsightFinding?) -> some View {
         let copy = formattedFinding(finding)
+        let detail = excursion.map { formattedFinding($0).detail + copy.detail } ?? copy.detail
         let rowContent = HStack(alignment: .top, spacing: 12) {
             Image(systemName: finding.symbol)
                 .font(.subheadline.weight(.semibold))
@@ -684,7 +723,7 @@ struct AnalyticsView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignSystem.Colors.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(copy.detail)
+                Text(detail)
                     .font(.footnote)
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -830,7 +869,8 @@ struct AnalyticsView: View {
                 : "以「\(footprint.anchorPlace.map(resolvedPlaceName(for:)) ?? "主要停留点")」为中心，"
             switch kind {
             case .excursion:
-                return ("\(dayText)最远到了 \(farText) 外的「\(farthestName)」", "\(anchorPrefix)本期多在 \(radiusText) 内活动。")
+                let center = footprint.usesHomeAnchor ? "家" : "「\(footprint.anchorPlace.map(resolvedPlaceName(for:)) ?? "主要停留点")」"
+                return ("\(dayText)走得比平时远", "本期九成到访在距\(center) \(radiusText) 内，这天去了 \(farText) 外的「\(farthestName)」。")
             case .radiusExpansion:
                 let prevText = footprint.previousP90RadiusMeters.map(routeDistance) ?? radiusText
                 return ("本期活动半径扩大到 \(radiusText)", "\(anchorPrefix)上期约 \(prevText)，最远到了 \(farText) 外的「\(farthestName)」。")
@@ -1032,10 +1072,12 @@ struct AnalyticsView: View {
 
     private func workoutSamples(in range: ClosedRange<Date>) -> [WorkoutInsightSample] {
         guard health.isReady else { return [] }
+        let workouts = health.visibleWorkouts
+        guard !workouts.isEmpty else { return [] }
         let entries = Dictionary(uniqueKeysWithValues: review.days.compactMap { day in
             range.contains(day.date) ? (day.date, day.entries) : nil
         })
-        return health.visibleWorkouts.map { workout in
+        return workouts.map { workout in
             var sample = workout.insightSample
             if workout.end > range.lowerBound && calendar.startOfDay(for: workout.start) <= range.upperBound {
                 sample.matchVenues(motion: workout.motion, choice: health.choices[workout.id],
@@ -1082,22 +1124,34 @@ struct AnalyticsView: View {
         }
         if let comparison = routes.comparison {
             Divider()
+            let active = comparison.withWorkout
+            let rest = comparison.withoutWorkout
             Text("运动日对比").font(.subheadline.weight(.semibold))
-            dailyTravel("有训练记录", average: comparison.withWorkout)
-            dailyTravel("无训练记录", average: comparison.withoutWorkout)
-            Text("仅比较已结束且有至少 2 小时活动记录的日期。")
+            Text("有训练记录 \(active.count) 天 · 无训练记录 \(rest.count) 天")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            if let with = active.away, let without = rest.away {
+                trainingDifference("日均离家时长", with, without, format: { routeDuration($0) })
+            }
+            if let with = active.meters, let without = rest.meters {
+                trainingDifference("日均移动里程", with, without, format: routeDistance)
+            }
+            Text("仅统计已结束、可分类时长至少 2 小时的日期。")
                 .font(.caption)
                 .foregroundStyle(DesignSystem.Colors.inkSecondary)
         }
     }
 
-    private func dailyTravel(_ title: String, average: WorkoutRouteInsights.DailyAverage) -> some View {
-        let label = "\(title) · \(average.count) 天"
-        let distance = "日均移动 \(routeDistance(average.meters))"
-        let detail = average.away.map { "\(distance) · 外出 \(routeDuration($0))" } ?? distance
+    private func trainingDifference(_ title: String, _ active: Double, _ rest: Double,
+                                    format: (Double) -> String) -> some View {
+        let difference = active - rest
+        let equal = format(active) == format(rest)
+        let change = equal ? "相近" : (difference > 0 ? "多 " : "少 ") + format(abs(difference))
         return VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(DesignSystem.Colors.inkSecondary)
-            Text(detail).font(.subheadline.monospacedDigit())
+            Text("有训练记录的日子，\(title)\(change)")
+                .font(.subheadline.weight(.medium).monospacedDigit())
+            Text("有训练记录 \(format(active)) · 无训练记录 \(format(rest))")
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -1183,7 +1237,7 @@ struct AnalyticsView: View {
                                                 .foregroundStyle(DesignSystem.Colors.inkSecondary)
                                         }
                                     }
-                                    if maxDuration > 0 && item.duration > 0 {
+                                    if workouts.activities.count > 1 && maxDuration > 0 && item.duration > 0 {
                                         GeometryReader { geometry in
                                             Capsule().fill(Color.primary.opacity(0.08))
                                                 .overlay(alignment: .leading) {
@@ -1277,6 +1331,10 @@ struct AnalyticsView: View {
     private func weekdaySummary(_ comparison: WeekdayWeekendComparison) -> String? {
         let week = comparison.weekday
         let weekend = comparison.weekend
+        if let minutes = comparison.departureGapMinutes {
+            let direction = minutes > 0 ? "晚" : "早"
+            return "周末平均比工作日\(direction)出门 \(routeDuration(TimeInterval(abs(minutes) * 60)))。"
+        }
         if let first = week.averageDepartureHour, let second = weekend.averageDepartureHour {
             return "平均出门 · 工作日 \(formattedClockHour(first))，周末 \(formattedClockHour(second))。"
         }
@@ -1501,7 +1559,12 @@ private struct WeeklyRhythmView: View {
     let allocation: [RouteAnalytics.AllocationBucket]
     let awayShare: Double?
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var showHours = false
+    private struct Detail: Identifiable {
+        let weekday: Int?
+        var id: Int { weekday ?? -1 }
+    }
+
+    @State private var detail: Detail?
 
     private static let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
 
@@ -1513,35 +1576,44 @@ private struct WeeklyRhythmView: View {
 
     var body: some View {
         let sparse = rhythm.recordedDays.count < 3
-        Button {
-            showHours = true
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(sparse ? "有记录的时段" : "一周的形状")
+        let recorded = recordedRows
+        let total = allocation.reduce(0.0) { $0 + $1.seconds }
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                detail = Detail(weekday: nil)
+            } label: {
+                let layout = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout())
+                layout {
+                    Text(sparse ? "有记录的时段" : "每周活动时段")
                         .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 4) }
+                    HStack(spacing: 5) {
+                        Text("全部明细").font(.caption)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(DesignSystem.Colors.brand)
                 }
-                matrix(rows: sparse ? recordedRows : Array(Self.weekdays.indices))
-                Text("\(rhythm.recordedDays.count) 天有记录 · 每格取累计最久的活动，浅灰为无记录。")
-                    .font(.caption)
-                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("按小时查看生活节奏，\(rhythm.recordedDays.count) 天有记录")
+            .accessibilityIdentifier("analytics-weekly-rhythm")
+            matrix(rows: sparse ? recorded : Array(Self.weekdays.indices))
+            Text("\(rhythm.recordedDays.count) 天有记录 · 每格显示累计最久的活动。颜色越深，记录越久，灰底表示无记录。")
+                .font(.caption)
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("按小时查看生活节奏，\(rhythm.recordedDays.count) 天有记录")
-        .accessibilityIdentifier("analytics-weekly-rhythm")
-        .sheet(isPresented: $showHours) {
+        .sheet(item: $detail) { target in
             NavigationStack {
-                hourlyList
+                HourlyList(rhythm: rhythm, rows: recorded, awayShare: awayShare, selectedWeekday: target.weekday)
                     .navigationTitle("各时段活动")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { showHours = false }
+                            Button("完成") { detail = nil }
                         }
                     }
             }
@@ -1551,13 +1623,15 @@ private struct WeeklyRhythmView: View {
             ForEach(allocation) { slice in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Circle().fill(color(slice.group)).frame(width: 8, height: 8)
+                        Circle().fill(Self.color(slice.group)).frame(width: 8, height: 8)
                         Text(slice.group.rawValue)
                     }
                     .font(.caption)
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                    Text(routeDuration(slice.seconds))
+                    let share = total > 0 ? slice.seconds / total : 0
+                    Text("\(routeDuration(slice.seconds)) · \(share.formatted(.percent.precision(.fractionLength(0))))")
                         .font(.caption.weight(.medium).monospacedDigit())
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -1565,71 +1639,102 @@ private struct WeeklyRhythmView: View {
     }
 
     private func matrix(rows: [Int]) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text("一").hidden().padding(.trailing, 8)
                 ForEach([0, 6, 12, 18], id: \.self) { tick in
                     Text("\(tick)时").frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .accessibilityHidden(true)
             ForEach(rows, id: \.self) { row in
-                HStack(spacing: 0) {
-                    Text(Self.weekdays[row]).padding(.trailing, 8)
-                    HStack(spacing: 2) {
-                        ForEach(0..<24, id: \.self) { hour in
-                            let groups = rhythm[row, hour].leaders
-                            HStack(spacing: 0) {
-                                if groups.isEmpty {
-                                    DesignSystem.Colors.hairline
-                                } else {
-                                    ForEach(groups) { group in color(group) }
-                                }
+                let recorded = (0..<24).contains { !rhythm[row, $0].seconds.isEmpty }
+                Button {
+                    detail = Detail(weekday: row)
+                } label: {
+                    HStack(spacing: 0) {
+                        Text(Self.weekdays[row]).padding(.trailing, 8)
+                        HStack(spacing: 2) {
+                            ForEach(0..<24, id: \.self) { hour in
+                                hourCell(rhythm[row, hour])
                             }
-                            .frame(maxWidth: .infinity)
-                            .clipShape(.rect(cornerRadius: 2.5))
                         }
+                        .frame(height: 39)
                     }
-                    .frame(height: 17)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(!recorded)
+                .accessibilityLabel("周\(Self.weekdays[row])" + (recorded ? "的时段明细" : "无记录"))
+                .accessibilityIdentifier("analytics-rhythm-row-\(row)")
             }
         }
         .font(.caption2.monospacedDigit())
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(DesignSystem.Colors.inkSecondary)
-        .accessibilityHidden(true)
     }
 
-    private var hourlyList: some View {
-        List {
-            Section {
-                if let awayShare {
-                    Text("在有明确分类的时间里，\(awayShare.formatted(.percent.precision(.fractionLength(0)))) 不在家。")
-                }
-                Text("按星期和小时累计本期活动，仅列出有记录的时段。外出指家和工作地点以外的停留。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    private func hourCell(_ hour: RouteAnalytics.WeeklyRhythm.Hour) -> some View {
+        let groups = hour.leaders
+        return HStack(spacing: 0) {
+            if groups.isEmpty {
+                DesignSystem.Colors.hairline
+            } else {
+                ForEach(groups) { group in Self.color(group).opacity(0.35 + 0.65 * hour.intensity) }
             }
-            ForEach(recordedRows, id: \.self) { row in
-                Section("周\(Self.weekdays[row])") {
-                    ForEach(0..<24, id: \.self) { hour in
-                        let seconds = rhythm[row, hour].seconds
-                        if !seconds.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(String(format: "%02d:00 – %02d:00", hour, hour + 1))
-                                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                                ForEach(RouteAnalytics.AllocationGroup.allCases) { group in
-                                    if let duration = seconds[group] {
-                                        Label {
-                                            Text("\(group.rawValue) · \(routeDuration(duration))")
-                                        } icon: {
-                                            Circle().fill(color(group)).frame(width: 9, height: 9)
+        }
+        .frame(maxWidth: .infinity)
+        .clipShape(.rect(cornerRadius: 3))
+    }
+
+    private struct HourlyList: View {
+        let rhythm: RouteAnalytics.WeeklyRhythm
+        let rows: [Int]
+        let awayShare: Double?
+        @State var selectedWeekday: Int?
+
+        var body: some View {
+            List {
+                Section {
+                    Picker("星期", selection: $selectedWeekday) {
+                        Text("全部").tag(Int?.none)
+                        ForEach(rows, id: \.self) { row in
+                            Text("周\(WeeklyRhythmView.weekdays[row])").tag(Optional(row))
+                        }
+                    }
+                    .accessibilityLabel("星期")
+                    .accessibilityValue(selectedWeekday.map { "周\(WeeklyRhythmView.weekdays[$0])" } ?? "全部")
+                    .accessibilityIdentifier("analytics-rhythm-filter")
+                    if selectedWeekday == nil, let awayShare {
+                        Text("在有明确分类的时间里，\(awayShare.formatted(.percent.precision(.fractionLength(0)))) 不在家。")
+                    }
+                    Text("同一小时的记录累计到 3 小时后颜色最深。其他停留指家和工作地点以外的停留。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(rows.filter { selectedWeekday == nil || selectedWeekday == $0 }, id: \.self) { row in
+                    Section("周\(WeeklyRhythmView.weekdays[row])") {
+                        ForEach(0..<24, id: \.self) { hour in
+                            let seconds = rhythm[row, hour].seconds
+                            if !seconds.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(String(format: "%02d:00 – %02d:00", hour, hour + 1))
+                                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    ForEach(RouteAnalytics.AllocationGroup.allCases) { group in
+                                        if let duration = seconds[group] {
+                                            Label {
+                                                Text("\(group.rawValue) · \(routeDuration(duration))")
+                                            } icon: {
+                                                Circle().fill(WeeklyRhythmView.color(group)).frame(width: 9, height: 9)
+                                            }
+                                            .font(.subheadline.monospacedDigit())
                                         }
-                                        .font(.subheadline.monospacedDigit())
                                     }
                                 }
+                                .accessibilityElement(children: .combine)
+                                .padding(.vertical, 4)
                             }
-                            .accessibilityElement(children: .combine)
-                            .padding(.vertical, 4)
                         }
                     }
                 }
@@ -1637,7 +1742,7 @@ private struct WeeklyRhythmView: View {
         }
     }
 
-    private func color(_ group: RouteAnalytics.AllocationGroup) -> Color {
+    private static func color(_ group: RouteAnalytics.AllocationGroup) -> Color {
         switch group {
         case .home: DesignSystem.Colors.home
         case .work: DesignSystem.Colors.work

@@ -385,11 +385,12 @@ struct InsightDayMetric: Hashable, Sendable {
 
     init(day: RouteReviewDay) {
         date = day.date
-        movingDistanceMeters = day.movingDistanceMeters
-        activeTravelMeters = day.moves
+        let moves = day.moves
+        movingDistanceMeters = moves.reduce(0) { $0 + $1.distanceMeters }
+        activeTravelMeters = moves
             .filter { $0.mode == .walking || $0.mode == .cycling }
             .reduce(0) { $0 + $1.distanceMeters }
-        movingDuration = day.movingDuration
+        movingDuration = moves.reduce(0) { $0 + $1.duration }
     }
 }
 
@@ -493,7 +494,7 @@ struct WorkoutRouteInsights: Sendable {
 
     struct DailyAverage: Sendable {
         let count: Int
-        let meters: Double
+        let meters: Double?
         let away: TimeInterval?
     }
 
@@ -573,10 +574,12 @@ struct WorkoutRouteInsights: Sendable {
         func average(_ trained: Bool) -> DailyAverage? {
             guard let days = groups[trained], days.count >= 2 else { return nil }
             let count = Double(days.count)
-            return DailyAverage(count: days.count, meters: days.reduce(0) { $0 + $1.meters } / count,
-                                away: places?.hasCategory(.home) == true ? days.reduce(0) { $0 + $1.away } / count : nil)
+            let meters = days.allSatisfy { $0.meters > 0 } ? days.reduce(0) { $0 + $1.meters } / count : nil
+            let away = places?.hasCategory(.home) == true ? days.reduce(0) { $0 + $1.away } / count : nil
+            return DailyAverage(count: days.count, meters: meters, away: away)
         }
-        if let active = average(true), let rest = average(false) {
+        if let active = average(true), let rest = average(false),
+           active.away != nil || (active.meters != nil && rest.meters != nil) {
             comparison = (active, rest)
         } else {
             comparison = nil
@@ -799,6 +802,26 @@ struct WeekdayWeekendComparison: Equatable, Sendable {
 
     let weekday: Bucket
     let weekend: Bucket
+    let departureGapMinutes: Int?
+
+    static func departureGap(
+        weekdays: [RouteBehavior.RoutinePoint], weekends: [RouteBehavior.RoutinePoint], calendar: Calendar
+    ) -> Int? {
+        func mean(_ points: [RouteBehavior.RoutinePoint]) -> Double? {
+            let departures = points.filter { $0.kind == .departure }
+            let dates = Set(departures.map(\.day))
+            let weeks = Set(dates.compactMap { calendar.dateInterval(of: .weekOfYear, for: $0)?.start })
+            guard dates.count >= 3, weeks.count >= 2,
+                  let center = PeriodInsights.circularMeanHour(departures.map(\.clockHour)) else { return nil }
+            let close = departures.filter {
+                abs(PeriodInsights.circularDeltaHours(from: center, to: $0.clockHour)) <= 2
+            }
+            return close.count * 4 >= departures.count * 3 ? center : nil
+        }
+        guard let weekday = mean(weekdays), let weekend = mean(weekends) else { return nil }
+        let minutes = Int((PeriodInsights.circularDeltaHours(from: weekday, to: weekend) * 60).rounded())
+        return (30...360).contains(abs(minutes)) ? minutes : nil
+    }
 }
 
 struct ActivityFootprint: Sendable {
@@ -911,6 +934,37 @@ struct InsightFinding: Identifiable, Sendable {
         var result: [StoredCoordinate] = []
         if pattern.startName == nil { result.append(StoredCoordinate(pattern.start)) }
         if pattern.endName == nil { result.append(StoredCoordinate(pattern.end)) }
+        return result
+    }
+}
+
+/// An excursion can explain a notable day. Keep the higher-ranked slot and both destinations.
+struct InsightStory: Identifiable, Sendable {
+    let main: InsightFinding
+    let excursion: InsightFinding?
+
+    var id: String { main.id }
+    var includesFootprint: Bool {
+        if case .activityFootprint = main.payload { return true }
+        return excursion != nil
+    }
+
+    static func grouped(_ ranked: [InsightFinding], calendar: Calendar) -> [Self] {
+        let separate = ranked.map { Self(main: $0, excursion: nil) }
+        guard let trip = ranked.firstIndex(where: {
+            if case .activityFootprint(_, .excursion) = $0.payload { return true }
+            return false
+        }), case let .activityFootprint(footprint, _) = ranked[trip].payload,
+        let day = ranked.firstIndex(where: {
+            switch $0.payload {
+            case let .eventfulDay(value): calendar.isDate(value.date, inSameDayAs: footprint.farthestDay)
+            case let .distanceRecord(date, _, _, _): calendar.isDate(date, inSameDayAs: footprint.farthestDay)
+            default: false
+            }
+        }) else { return separate }
+        var result = separate
+        result[min(day, trip)] = Self(main: ranked[day], excursion: ranked[trip])
+        result.remove(at: max(day, trip))
         return result
     }
 }
@@ -1414,7 +1468,13 @@ struct PeriodInsights: Sendable {
             )
         }
 
-        return WeekdayWeekendComparison(weekday: bucket(for: weekdayDays), weekend: bucket(for: weekendDays))
+        let gap = WeekdayWeekendComparison.departureGap(
+            weekdays: weekdayDays.filter { $0 < today }.flatMap { routineByDay[$0] ?? [] },
+            weekends: weekendDays.filter { $0 < today }.flatMap { routineByDay[$0] ?? [] },
+            calendar: calendar
+        )
+        return WeekdayWeekendComparison(weekday: bucket(for: weekdayDays), weekend: bucket(for: weekendDays),
+                                        departureGapMinutes: gap)
     }
 
     private static func buildWorkPlaceCandidates(
