@@ -498,6 +498,14 @@ struct WorkoutRouteInsights: Sendable {
         let away: TimeInterval?
     }
 
+    // Both metrics are measured in base units (metres or seconds). Sub-unit
+    // differences can straddle a rounding boundary in the displayed averages.
+    static func displayDifference(_ active: Double, _ rest: Double, format: (Double) -> String) -> Double? {
+        let difference = active - rest
+        guard abs(difference) >= 1, format(active) != format(rest) else { return nil }
+        return difference
+    }
+
     let venues: [Venue]
     let comparison: (withWorkout: DailyAverage, withoutWorkout: DailyAverage)?
 
@@ -814,13 +822,16 @@ struct WeekdayWeekendComparison: Equatable, Sendable {
             guard dates.count >= 3, weeks.count >= 2,
                   let center = PeriodInsights.circularMeanHour(departures.map(\.clockHour)) else { return nil }
             let close = departures.filter {
-                abs(PeriodInsights.circularDeltaHours(from: center, to: $0.clockHour)) <= 2
+                let delta = PeriodInsights.circularDeltaHours(from: center, to: $0.clockHour)
+                // Circular means can differ by a few ulps at the inclusive two-hour boundary.
+                return abs(delta) <= 2 + 1e-9
             }
             return close.count * 4 >= departures.count * 3 ? center : nil
         }
         guard let weekday = mean(weekdays), let weekend = mean(weekends) else { return nil }
-        let minutes = Int((PeriodInsights.circularDeltaHours(from: weekday, to: weekend) * 60).rounded())
-        return (30...360).contains(abs(minutes)) ? minutes : nil
+        let hours = PeriodInsights.circularDeltaHours(from: weekday, to: weekend)
+        guard abs(hours) >= 0.5 - 1e-9, abs(hours) <= 6 + 1e-9 else { return nil }
+        return Int((hours * 60).rounded())
     }
 }
 

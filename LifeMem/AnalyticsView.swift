@@ -1144,9 +1144,9 @@ struct AnalyticsView: View {
 
     private func trainingDifference(_ title: String, _ active: Double, _ rest: Double,
                                     format: (Double) -> String) -> some View {
-        let difference = active - rest
-        let equal = format(active) == format(rest)
-        let change = equal ? "相近" : (difference > 0 ? "多 " : "少 ") + format(abs(difference))
+        let change = WorkoutRouteInsights.displayDifference(active, rest, format: format).map {
+            ($0 > 0 ? "多 " : "少 ") + format(abs($0))
+        } ?? "相近"
         return VStack(alignment: .leading, spacing: 3) {
             Text("有训练记录的日子，\(title)\(change)")
                 .font(.subheadline.weight(.medium).monospacedDigit())

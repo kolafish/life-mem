@@ -5097,6 +5097,12 @@ struct RouteChecks {
         let result = report([first, first, second])
         precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
         precondition(analytics.outingDays == 2)
+        let wholeUnits: (Double) -> String = { String(Int($0.rounded())) }
+        precondition(WorkoutRouteInsights.displayDifference(100.51, 100.49, format: wholeUnits) == nil)
+        precondition(WorkoutRouteInsights.displayDifference(59.49, 59.51, format: wholeUnits) == nil)
+        precondition(WorkoutRouteInsights.displayDifference(21, 23, format: wholeUnits) == -2)
+        precondition(WorkoutRouteInsights.displayDifference(3660, 1800, format: wholeUnits) == 1860)
+        precondition(WorkoutRouteInsights.displayDifference(1001, 1003, format: { _ in "1.00 公里" }) == nil)
         precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == nil)
         let noHome = WorkoutRouteInsights(samples: [first, second], analytics: analytics, metrics: metrics,
                                           calendar: calendar, now: now, places: nil)
@@ -5188,6 +5194,19 @@ struct RouteChecks {
         precondition(WeekdayWeekendComparison.departureGap(weekdays: departures([2, 3, 4], 8), weekends: weekends, calendar: calendar) == nil)
         precondition(WeekdayWeekendComparison.departureGap(weekdays: departures([2, 3, 9], 0.5),
                                                            weekends: departures([7, 8, 14], 23.5), calendar: calendar) == -60)
+        let boundary = departures([2], 12) + departures([3], 14) + departures([9], 16)
+        let scattered = departures([2], 11.9) + departures([3], 14) + departures([9], 16.1)
+        let regular = departures([7, 8, 14], 15)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: boundary, weekends: regular, calendar: calendar) == 60)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: scattered, weekends: regular, calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: departures([7, 8, 14], 8.5),
+                                                           calendar: calendar) == 30)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: departures([7, 8, 14], 14),
+                                                           calendar: calendar) == 360)
+        let justBelow = departures([7, 8], 8.5) + departures([14], 8.5 - 1.0 / 60)
+        let justAbove = departures([7, 8], 14) + departures([14], 14 + 1.0 / 60)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: justBelow, calendar: calendar) == nil)
+        precondition(WeekdayWeekendComparison.departureGap(weekdays: weekdays, weekends: justAbove, calendar: calendar) == nil)
         let single = TravelComparison(metrics: [day(3, 7), day(3, 8)].map(metric),
                                       range: day(3, 8)...day(3, 8), kind: .custom, calendar: calendar, now: day(3, 9))
         precondition(!single.comparable && single.spanDays == 1)
