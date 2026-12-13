@@ -1015,6 +1015,18 @@ struct RouteChecks {
         precondition(walk.allSatisfy { $0.kind == .trip })
         let meters = walk.flatMap(\.moves).reduce(0.0) { $0 + $1.distanceMeters }
         precondition((9900...10100).contains(meters))
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        santiago.firstWeekday = 2
+        let dates = (6...12).map { santiago.date(from: DateComponents(year: 2026, month: 9, day: $0))! }
+        let days = dates.map { RouteReviewDay(date: $0, entries: walk) }
+        let daily = TravelModeBar.grouped(days: days, weekly: false, calendar: santiago)
+        let weekly = TravelModeBar.grouped(days: days, weekly: true, calendar: santiago)
+        precondition(Set(daily.map(\.date)) == Set(dates))
+        precondition(Set(weekly.map(\.date)).count == 2)
+        for bars in [daily, weekly] {
+            precondition(abs(bars.reduce(0.0) { $0 + $1.kilometers } * 1000 - Double(dates.count) * meters) < 0.01)
+        }
         let original = RouteReviewDay(date: start, entries: walk)
         let full = ReviewWalk.groups(in: original)
         precondition(full.count == 1 && full[0].meters == meters && !full[0].returnsNearStart)
@@ -1241,6 +1253,8 @@ struct RouteChecks {
                                         now: start.addingTimeInterval(3600), includeRhythm: true) { _ in nil }
             precondition(report.rhythm.hours.reduce(0) { $0 + ($1.seconds[.unclassified] ?? 0) } == 240)
             precondition(report.sensorDuration == 240 && report.trackedDuration == 240)
+            precondition(RouteAnalytics.latestTrackedDay(in: RouteSummary(review: projected), calendar: .current,
+                                                          now: start.addingTimeInterval(3600)) == date)
             precondition(report.time.first { $0.use == .observed }?.seconds == 240)
             precondition(report.time.first { $0.use == .untracked }?.seconds == report.elapsedDuration - 240)
             precondition(report.allocation == [.init(group: .unclassified, seconds: 240)])
@@ -2322,6 +2336,7 @@ struct RouteChecks {
         try checkWorkoutLinks()
         checkWeeklyVisits()
         try checkWorkoutRoutes()
+        checkTravelComparison()
         await checkPeriodInsights()
         try checkMemorySearch()
         try checkVisitCandidates()
@@ -5059,9 +5074,24 @@ struct RouteChecks {
         }
         let night = date(1).addingTimeInterval(-600)
         let first = workout(night)
+        precondition(first.latestDay(before: now, calendar: calendar) == date(1))
+        precondition(workout(night, 600).latestDay(before: now, calendar: calendar) == base)
+        precondition(workout(date(6)).latestDay(before: now, calendar: calendar) == nil)
+        let paused = WorkoutTiming(start: night, end: date(1).addingTimeInterval(600), duration: 600,
+                                   transitions: [(time: date(1), paused: true)])
+        let pausedSample = WorkoutInsightSample(id: UUID(), title: "步行", symbol: "figure.walk",
+                                                 timing: paused, distanceMeters: nil)
+        precondition(pausedSample.latestDay(before: now, calendar: calendar) == base)
+        var arrival = days[0].stays[0]
+        arrival.startedAt = now.addingTimeInterval(-600)
+        arrival.endedAt = arrival.startedAt
+        let arrivalOnly = DailySummary(date: date(5), inferredStay: arrival)
+        let mixed = RouteSummary(records: [.init(days: [arrivalOnly, days[0]], visits: [], journeys: [])], calendar: calendar)
+        precondition(RouteAnalytics.latestTrackedDay(in: mixed, calendar: calendar, now: now) == base)
         let second = workout(date(1).addingTimeInterval(1800))
         let result = report([first, first, second])
         precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
+        precondition(analytics.outingDays == 2)
         precondition(result.comparison?.withWorkout.count == 2 && result.comparison?.withWorkout.meters == 500)
         precondition(result.comparison?.withWorkout.away == 10800)
         precondition(result.comparison?.withoutWorkout.count == 2 && result.comparison?.withoutWorkout.meters == 2500)
@@ -5106,6 +5136,53 @@ struct RouteChecks {
         }
         try names.save("办公室", category: .work, for: gym)
         precondition(report([first]).venues.isEmpty)
+    }
+
+    private static func checkTravelComparison() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func day(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day))!
+        }
+        func metric(_ date: Date) -> InsightDayMetric {
+            .init(date: date, movingDistanceMeters: 1860, activeTravelMeters: 0, movingDuration: 600)
+        }
+        let month = day(3, 1)...day(3, 31)
+        let sparse = TravelComparison(metrics: [day(2, 10), day(2, 11), day(3, 12), day(3, 13)].map(metric),
+                                      range: month, kind: .month, calendar: calendar, now: day(3, 13))
+        precondition(!sparse.comparable && sparse.current.days == 12 && sparse.previous.days == 12)
+        precondition(sparse.current.meters == 1860 && sparse.previous.meters == 3720)
+        func compare(_ days: Int, now: Date) -> TravelComparison {
+            let current = (1...days).map { metric(day(3, $0)) }
+            let previous = (1...20).map { metric(day(2, $0)) }
+            return TravelComparison(metrics: current + previous, range: month, kind: .month,
+                                    calendar: calendar, now: now)
+        }
+        let aligned = compare(16, now: day(3, 31))
+        precondition(aligned.comparable && !aligned.fullPeriod && aligned.current.days == 28)
+        precondition(aligned.previous.days == 28 && aligned.current.seconds == 9600)
+        precondition(!compare(15, now: day(3, 31)).comparable)
+        let full = compare(23, now: day(4, 1))
+        precondition(full.fullPeriod && full.comparable && full.current.days == 31 && full.previous.days == 28)
+        let single = TravelComparison(metrics: [day(3, 7), day(3, 8)].map(metric),
+                                      range: day(3, 8)...day(3, 8), kind: .custom, calendar: calendar, now: day(3, 9))
+        precondition(!single.comparable && single.spanDays == 1)
+
+        // In Santiago, Sep 6 begins at 01:00. The previous Sunday and next Monday start at midnight.
+        calendar.timeZone = TimeZone(identifier: "America/Santiago")!
+        let spring = day(9, 6)...day(9, 12)
+        let entries = [day(8, 30), day(8, 31), day(9, 1), day(9, 6), day(9, 7), day(9, 8)].map(metric)
+        let skipped = TravelComparison(metrics: entries, range: spring, kind: .week, calendar: calendar, now: day(9, 8))
+        precondition(skipped.spanDays == 7 && skipped.current.days == 2 && skipped.previous.days == 2)
+        precondition(skipped.current.movingDays == 2 && skipped.previous.movingDays == 2 && skipped.comparable)
+        let completed = TravelComparison(metrics: entries, range: spring, kind: .custom, calendar: calendar, now: day(9, 13))
+        precondition(completed.spanDays == 7 && completed.current.days == 7 && completed.previous.days == 7)
+        let daily = (1...6).map { metric(day(8, $0)) } + (1...6).map { metric(day(9, $0)) }
+        let during = TravelComparison(metrics: daily, range: day(9, 1)...day(9, 30), kind: .month,
+                                      calendar: calendar, now: day(9, 6))
+        precondition(during.current.days == 5 && during.previous.days == 5 && during.comparable)
+        precondition(during.current.movingDays == 5 && during.previous.movingDays == 5)
+        precondition(during.current.meters == during.previous.meters)
     }
 
     private static func checkPeriodInsights() async {
@@ -5828,6 +5905,17 @@ struct RouteChecks {
         })
         precondition(!eventfulPeriod.findings.contains {
             if case .activeTravelShare = $0.payload { return true }
+            return false
+        })
+        let unevenPeriod = PeriodInsights(
+            summary: eventfulSummary, analytics: eventfulAnalytics, behavior: nil, weekly: nil,
+            routeInsights: routeInsights, allPatterns: [], dayMetrics: Array(inflectionMetrics.dropFirst(2)),
+            workouts: [], healthConnected: false, range: weekRange, calendar: calendar,
+            now: dec11, category: homeOnlyCategory, hasHome: true, hasWork: true, periodKind: .week
+        )
+        precondition(!unevenPeriod.travelComparison.comparable)
+        precondition(!unevenPeriod.findings.contains {
+            if case .activeTravelChange = $0.payload { return true }
             return false
         })
         precondition(eventfulPeriod.featuredDay.map { calendar.isDate($0.date, inSameDayAs: wed) && $0.newPlaceCount == 2 } == true)

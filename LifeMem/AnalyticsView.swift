@@ -8,11 +8,12 @@ struct InsightsTabView: View {
     let summary: RouteSummary?
     let archiveFailed: Bool
     let retry: () -> Void
+    let openToday: () -> Void
 
     var body: some View {
         Group {
             if let review {
-                AnalyticsView(summary: summary, review: review)
+                AnalyticsView(summary: summary, review: review, openToday: openToday)
             } else if archiveFailed {
                 ContentUnavailableView {
                     Label("暂时无法读取洞察", systemImage: "exclamationmark.circle")
@@ -38,6 +39,7 @@ struct AnalyticsView: View {
     let summary: RouteSummary?
     let review: RouteReview
     var anchor: Date? = nil
+    var openToday: (() -> Void)? = nil
 
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
@@ -72,15 +74,6 @@ struct AnalyticsView: View {
     private struct ClockRequest: Hashable {
         let calendar: Calendar
         let range: ClosedRange<Date>
-    }
-
-    private struct PeriodComparison {
-        let previous: [RouteReviewDay]
-        let comparable: [RouteReviewDay]
-        let showChange: Bool
-        let matchedDays: Int
-        let isFullPeriod: Bool
-        let spanDays: Int
     }
 
     private enum Period: String, CaseIterable, Identifiable {
@@ -151,7 +144,7 @@ struct AnalyticsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 periodSelector
-                Text(rangeLabel(range))
+                Text(rangeLabel(range) + (range.contains(calendar.startOfDay(for: now)) ? " · 截至今天" : ""))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let report, report.scope == scope {
                     let data = report.analytics
@@ -164,38 +157,31 @@ struct AnalyticsView: View {
                     } else {
                         let days = review.days.filter { range.contains($0.date) }
                         let newPlaces = placesDiscovered(in: range)
-                        let comparisonStats = periodComparison(days: days, range: range)
-                        let hasRouteActivity = data.trackedDuration > 0 || !days.isEmpty
-                        let hasWorkoutActivity = report.periodInsights.workouts?.hasAnyActivity == true
-
-                        if !places.hasCategory(.work), !dismissedWorkPrompt,
-                           let candidate = report.periodInsights.workPlaceCandidates.first {
-                            workPlacePromptBanner(candidate)
+                        let hasRoutes = data.trackedDuration > 0 || report.periodInsights.totalMovingMeters > 0
+                        let workouts = report.periodInsights.workouts
+                        if hasRoutes {
+                            if !places.hasCategory(.work), !dismissedWorkPrompt,
+                               let candidate = report.periodInsights.workPlaceCandidates.first {
+                                workPlacePromptBanner(candidate)
+                            }
+                            summaryStrip(
+                                days: days, newPlacesCount: newPlaces.count, analytics: data,
+                                periodInsights: report.periodInsights, places: places
+                            )
                         }
-
-                        summaryStrip(
-                            days: days,
-                            newPlacesCount: newPlaces.count,
-                            comparison: comparisonStats,
-                            periodInsights: report.periodInsights,
-                            places: places
-                        )
-
-                        if !hasRouteActivity && !hasWorkoutActivity && !health.connected {
-                            Text("开始记录后，这里会汇总你的出行变化与节奏")
-                                .font(.subheadline)
-                                .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .surfaceCard(padding: 14)
-                                .accessibilityIdentifier("analytics-empty-state")
+                        findingsSection(report)
+                        if !hasRoutes && workouts?.hasAnyActivity != true && (!health.connected || health.isReady) {
+                            emptyPeriod(range: range, recent: report.periodInsights.recentRecordedDay)
                         } else {
-                            findingsSection(report, newPlacesCount: newPlaces.count)
                             travelAndWorkoutSection(
-                                days: days,
-                                range: range,
-                                comparison: comparisonStats,
+                                days: days, range: range,
+                                comparison: report.periodInsights.travelComparison,
                                 periodInsights: report.periodInsights
                             )
+                            if !hasRoutes && workouts?.hasAnyActivity == true {
+                                Text("本期只有训练记录，暂无行程可供分析。")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                             rhythmSection(
                                 analytics: data,
                                 routine: report.behavior?.routine ?? [],
@@ -352,35 +338,29 @@ struct AnalyticsView: View {
         }
     }
 
-    private func periodComparison(days: [RouteReviewDay], range: ClosedRange<Date>) -> PeriodComparison {
-        let spanDays = max(1, (calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day ?? 0) + 1)
-        let previousStart: Date
-        switch period {
-        case .week: previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: range.lowerBound) ?? range.lowerBound
-        case .month: previousStart = calendar.date(byAdding: .month, value: -1, to: range.lowerBound) ?? range.lowerBound
-        case .threeMonths, .custom:
-            previousStart = calendar.date(byAdding: .day, value: -spanDays, to: range.lowerBound) ?? range.lowerBound
+    private func emptyPeriod(range: ClosedRange<Date>, recent: Date?) -> some View {
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(health.connected ? "这段时间暂无行程或训练记录" : "这段时间暂无行程记录", systemImage: "calendar")
+                .font(.headline)
+                .accessibilityIdentifier("analytics-empty-state")
+            if let recent, !range.contains(calendar.startOfDay(for: recent)),
+               let week = calendar.dateInterval(of: .weekOfYear, for: recent) {
+                Button("查看最近有记录的一周") {
+                    start = week.start
+                    end = calendar.startOfDay(for: week.end.addingTimeInterval(-1))
+                    period = .custom
+                }
+                .frame(minHeight: 44)
+            } else if let openToday {
+                Text("开始记录行程后，这里会展示你的出行变化。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("前往今天", action: openToday).frame(minHeight: 44)
+            } else {
+                Text("可以切换统计周期查看其他日期。").font(.subheadline).foregroundStyle(.secondary)
+            }
         }
-        let today = calendar.startOfDay(for: now)
-        let fullEnd = calendar.date(byAdding: .day, value: 1, to: range.upperBound) ?? range.upperBound
-        let elapsedEnd = min(today, fullEnd)
-        let elapsed = calendar.dateComponents([.day], from: range.lowerBound, to: elapsedEnd).day ?? 0
-        let previousLength = calendar.dateComponents([.day], from: previousStart, to: range.lowerBound).day ?? 0
-        let matchedDays = max(0, min(elapsed, previousLength))
-        let previousEnd = elapsedEnd == fullEnd ? range.lowerBound :
-            calendar.date(byAdding: .day, value: matchedDays, to: previousStart) ?? previousStart
-        let comparisonEnd = elapsedEnd == fullEnd ? fullEnd :
-            calendar.date(byAdding: .day, value: matchedDays, to: range.lowerBound) ?? range.lowerBound
-        let previous = review.days.filter { previousStart <= $0.date && $0.date < previousEnd }
-        let comparable = days.filter { $0.date < comparisonEnd }
-        return PeriodComparison(
-            previous: previous,
-            comparable: comparable,
-            showChange: !previous.isEmpty && !comparable.isEmpty,
-            matchedDays: matchedDays,
-            isFullPeriod: elapsedEnd == fullEnd,
-            spanDays: spanDays
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(padding: 16)
     }
 
     // MARK: - Work Place Prompt Banner
@@ -457,7 +437,7 @@ struct AnalyticsView: View {
     private func summaryStrip(
         days: [RouteReviewDay],
         newPlacesCount: Int,
-        comparison: PeriodComparison,
+        analytics: RouteAnalytics,
         periodInsights: PeriodInsights,
         places: RoutePlaceSnapshot
     ) -> some View {
@@ -479,49 +459,50 @@ struct AnalyticsView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                periodMetric(
-                    "总里程",
-                    value: routeDistance(totalDistance),
-                    current: comparison.comparable.reduce(0) { $0 + $1.movingDistanceMeters },
-                    previous: comparison.previous.reduce(0) { $0 + $1.movingDistanceMeters },
-                    showChange: comparison.showChange
-                )
-                periodMetric(
-                    "移动时长",
-                    value: routeDuration(totalMovingDuration),
-                    current: comparison.comparable.reduce(0) { $0 + $1.movingDuration },
-                    previous: comparison.previous.reduce(0) { $0 + $1.movingDuration },
-                    showChange: comparison.showChange
-                )
+                if totalDistance > 0 {
+                    summaryCell(title: "总里程", value: routeDistance(totalDistance),
+                                detail: "有移动记录 \(days.filter { $0.movingDistanceMeters > 0 }.count) 天", showsChevron: false)
+                    summaryCell(title: "移动时长", value: routeDuration(totalMovingDuration),
+                                detail: "按行程记录", showsChevron: false)
+                } else {
+                    summaryCell(title: "已记录时长", value: routeDuration(analytics.trackedDuration),
+                                detail: "含停留和未分类时段", showsChevron: false)
+                }
 
                 Group {
                     if newPlacesCount > 0 {
                         Button {
                             showsNewPlaces = true
                         } label: {
-                            summaryCell(title: "新地点", value: "\(newPlacesCount) 个", detail: "查看清单", showsChevron: true)
+                            summaryCell(title: "首次记录的地点", value: "\(newPlacesCount) 个", detail: "查看清单", showsChevron: true)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("analytics-new-places-button")
                     } else {
-                        summaryCell(title: "新地点", value: "0 个", detail: "本期暂无", showsChevron: false)
+                        summaryCell(title: "首次记录的地点", value: "0 个", detail: "本期暂无", showsChevron: false)
                     }
                 }
 
                 if health.connected {
                     workoutSummaryCell(periodInsights.workouts)
-                } else {
-                    let outingDays = days.filter { day in
-                        day.movingDistanceMeters > 0 || day.entries.contains { entry in
-                            guard let stay = entry.stay else { return false }
-                            return places.category(for: stay.coordinate) != .home
-                        }
-                    }.count
-                    let avgDetail = outingDays > 0
-                        ? "日均 \(routeDistance(totalDistance / Double(outingDays)))"
-                        : "本期暂无外出"
-                    summaryCell(title: "外出天数", value: "\(outingDays) 天", detail: avgDetail, showsChevron: false)
+                } else if places.hasCategory(.home) {
+                    let count = analytics.outingDays
+                    let detail = count > 0 && totalDistance > 0
+                        ? "外出日均 \(routeDistance(totalDistance / Double(count)))"
+                        : "按移动和家外停留统计"
+                    summaryCell(title: "外出天数", value: "\(count) 天", detail: detail, showsChevron: false)
+                } else if totalDistance > 0 {
+                    summaryCell(title: "有记录天数", value: "\(analytics.rhythm.recordedDays.count) 天",
+                                detail: "标注家后可看外出天数", showsChevron: false)
                 }
+                if totalDistance == 0 {
+                    summaryCell(title: "有记录天数", value: "\(analytics.rhythm.recordedDays.count) 天",
+                                detail: "暂无移动轨迹", showsChevron: false)
+                }
+            }
+
+            if totalDistance > 0 {
+                comparisonDetails(periodInsights.travelComparison)
             }
 
             if let footprint = periodInsights.footprint {
@@ -586,20 +567,10 @@ struct AnalyticsView: View {
         } else if !health.hasLoaded {
             summaryCell(title: "运动训练", value: "读取中…", detail: "正在同步健康数据", showsChevron: false)
         } else if let workouts {
-            if workouts.hasComparablePrevious {
-                periodMetric(
-                    "运动训练",
-                    value: "\(workouts.count) 次",
-                    current: Double(workouts.count),
-                    previous: Double(workouts.previousCount),
-                    showChange: true
-                )
-            } else {
-                let detail = workouts.duration > 0
-                    ? routeDuration(workouts.duration)
-                    : (workouts.unallocatedBoundaryCount > 0 ? "含跨期训练" : (workouts.activeDays > 0 ? "活跃 \(workouts.activeDays) 天" : "本期暂无"))
-                summaryCell(title: "运动训练", value: "\(workouts.count) 次", detail: detail, showsChevron: false)
-            }
+            let detail = workouts.duration > 0
+                ? routeDuration(workouts.duration)
+                : (workouts.unallocatedBoundaryCount > 0 ? "含跨期训练" : (workouts.activeDays > 0 ? "活跃 \(workouts.activeDays) 天" : "本期暂无"))
+            summaryCell(title: "运动训练", value: "\(workouts.count) 次", detail: detail, showsChevron: false)
         } else {
             summaryCell(title: "运动训练", value: "0 次", detail: "本期暂无", showsChevron: false)
         }
@@ -634,7 +605,7 @@ struct AnalyticsView: View {
     // MARK: - Findings
 
     @ViewBuilder
-    private func findingsSection(_ report: RouteAnalysisReport, newPlacesCount: Int) -> some View {
+    private func findingsSection(_ report: RouteAnalysisReport) -> some View {
         let memory = period == .week ? summary.flatMap {
             WeeklyMemory.make(anchor: dateRange(at: now).lowerBound, days: review.days, places: $0.places,
                               health: health, calendar: calendar, names: names, resolver: resolver, now: now)
@@ -642,7 +613,6 @@ struct AnalyticsView: View {
         let activity = healthResult.flatMap { $0.0 == healthRequest ? $0.1 : nil }
         let limit = max(0, 4 - (memory == nil ? 0 : 1) - (activity == nil ? 0 : 1))
         let findings = Array(report.periodInsights.findings.prefix(limit))
-        let hasData = report.analytics.trackedDuration > 0 || (report.periodInsights.workouts?.hasAnyActivity == true)
         if memory != nil || activity != nil || !findings.isEmpty {
             let memoryUnnamed = (memory?.place).flatMap { $0.visitName == nil ? StoredCoordinate($0.coordinate) : nil }
             let unnamed = (memoryUnnamed.map { [$0] } ?? []) + findings.flatMap(\.unnamedCoordinates)
@@ -684,7 +654,7 @@ struct AnalyticsView: View {
                         }
                     }
                     ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
-                        findingRow(finding, newPlacesCount: newPlacesCount)
+                        findingRow(finding)
                         if index < findings.count - 1 {
                             Divider()
                                 .overlay(DesignSystem.Colors.hairline)
@@ -696,23 +666,11 @@ struct AnalyticsView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("analytics-findings")
             .modifier(ItineraryPlaceNames(additional: unnamed))
-        } else if hasData {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.seal")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignSystem.Colors.brand)
-                    .accessibilityHidden(true)
-                Text("这段时间节奏平稳，没有明显偏离")
-                    .font(.subheadline)
-                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surfaceCard(padding: 14)
         }
     }
 
     @ViewBuilder
-    private func findingRow(_ finding: InsightFinding, newPlacesCount: Int) -> some View {
+    private func findingRow(_ finding: InsightFinding) -> some View {
         let copy = formattedFinding(finding)
         let rowContent = HStack(alignment: .top, spacing: 12) {
             Image(systemName: finding.symbol)
@@ -743,35 +701,26 @@ struct AnalyticsView: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
 
-        if case .newPlaces = finding.payload, newPlacesCount > 1 {
-            Button {
-                showsNewPlaces = true
+        switch finding.destination {
+        case let .place(place):
+            NavigationLink {
+                RoutePlaceReviewView(place: place, days: review.days)
             } label: {
                 rowContent
             }
             .buttonStyle(.plain)
-        } else {
-            switch finding.destination {
-            case let .place(place):
-                NavigationLink {
-                    RoutePlaceReviewView(place: place, days: review.days)
-                } label: {
-                    rowContent
-                }
-                .buttonStyle(.plain)
-            case let .day(date):
-                let day = review.days.first { calendar.isDate($0.date, inSameDayAs: date) }
-                    ?? RouteReviewDay(date: date, entries: [])
-                NavigationLink {
-                    RouteDayReviewView(day: day)
-                } label: {
-                    rowContent
-                }
-                .buttonStyle(.plain)
-            case nil:
+        case let .day(date):
+            let day = review.days.first { calendar.isDate($0.date, inSameDayAs: date) }
+                ?? RouteReviewDay(date: date, entries: [])
+            NavigationLink {
+                RouteDayReviewView(day: day)
+            } label: {
                 rowContent
-                    .accessibilityElement(children: .combine)
             }
+            .buttonStyle(.plain)
+        case nil:
+            rowContent
+                .accessibilityElement(children: .combine)
         }
     }
 
@@ -926,19 +875,11 @@ struct AnalyticsView: View {
             var parts: [String] = []
             if day.departuresFromHome >= 2 { parts.append("出门 \(day.departuresFromHome) 次") }
             if day.distinctNonHomePlaces > 0 { parts.append("到访 \(day.distinctNonHomePlaces) 处地点") }
-            if day.newPlaceCount > 0 { parts.append("新探索 \(day.newPlaceCount) 处") }
+            if day.newPlaceCount > 0 { parts.append("首次记录 \(day.newPlaceCount) 处") }
             if day.movingDistanceMeters >= 500 { parts.append("移动 \(routeDistance(day.movingDistanceMeters))") }
             if day.workoutCount > 0 { parts.append("训练 \(day.workoutCount) 次") }
             let detail = parts.isEmpty ? "点按回看当天行程。" : parts.joined(separator: "，") + "。"
             return ("\(dayText)是本期最丰富的一天", detail)
-
-        case let .newPlaces(count, featured):
-            let name = resolvedPlaceName(for: featured)
-            if count == 1 {
-                return ("首次去了「\(name)」", "本期新探索的地点。")
-            } else {
-                return ("本期去了 \(count) 个新地点", "包括首次到访的「\(name)」等，点按查看清单。")
-            }
 
         case let .activeTravelChange(currentMeters, previousMeters, share):
             let diffText = routeDistance(max(0, currentMeters - previousMeters))
@@ -977,13 +918,12 @@ struct AnalyticsView: View {
     private func travelAndWorkoutSection(
         days: [RouteReviewDay],
         range: ClosedRange<Date>,
-        comparison: PeriodComparison,
+        comparison: TravelComparison,
         periodInsights: PeriodInsights
     ) -> some View {
+        let movingDays = days.filter { $0.movingDistanceMeters > 0 }
         let useWeeklyBars = comparison.spanDays > 62
-        let stackedBars = useWeeklyBars
-            ? weeklyStackedBars(days: days, range: range)
-            : dailyStackedBars(days: days, range: range)
+        let stackedBars = TravelModeBar.grouped(days: movingDays, weekly: useWeeklyBars, calendar: calendar)
         let crossMonth = !calendar.isDate(range.lowerBound, equalTo: range.upperBound, toGranularity: .month)
         let maxBarKm = Dictionary(grouping: stackedBars, by: \.date).values
             .map { $0.reduce(0.0) { $0 + $1.kilometers } }
@@ -996,7 +936,29 @@ struct AnalyticsView: View {
         if hasTravelChart || health.connected {
             analyticsCard(health.connected ? "出行与运动" : "出行趋势") {
                 if hasTravelChart {
-                    if !stackedBars.isEmpty {
+                    if !movingDays.isEmpty && movingDays.count <= 2 {
+                        Text("本期有 \(movingDays.count) 天移动记录")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(movingDays) { day in
+                            NavigationLink {
+                                RouteDayReviewView(day: day)
+                            } label: {
+                                HStack {
+                                    Text(day.date.formatted(.dateTime.month().day()))
+                                    Spacer()
+                                    Text(routeDistance(day.movingDistanceMeters))
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.right").font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .font(.subheadline)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("analytics-travel-day")
+                        }
+                    } else if !stackedBars.isEmpty {
                         let xUnit: Calendar.Component = useWeeklyBars ? .weekOfYear : .day
                         let strideCount = useWeeklyBars
                             ? max(1, (comparison.spanDays / 7 + 3) / 4)
@@ -1004,6 +966,10 @@ struct AnalyticsView: View {
                         let xFormat: Date.FormatStyle = period == .week
                             ? .dateTime.weekday(.narrow)
                             : (crossMonth || useWeeklyBars ? .dateTime.month().day() : .dateTime.day())
+                        let from = calendar.dateInterval(of: xUnit, for: range.lowerBound)?.start ?? range.lowerBound
+                        let to = calendar.dateInterval(of: xUnit, for: range.upperBound)?.end ?? range.upperBound
+                        Text(useWeeklyBars ? "每周里程" : "每日里程")
+                            .font(.subheadline.weight(.semibold))
                         Chart(stackedBars) { item in
                             BarMark(
                                 x: .value("日期", item.date, unit: xUnit),
@@ -1018,6 +984,7 @@ struct AnalyticsView: View {
                             TravelMode.automotive.recordedTitle: DesignSystem.Colors.drive,
                             TravelMode.unknown.recordedTitle: DesignSystem.Colors.unknown
                         ])
+                        .chartXScale(domain: from...to)
                         .chartXAxis {
                             AxisMarks(values: .stride(by: xUnit, count: strideCount)) { _ in
                                 AxisValueLabel(format: xFormat)
@@ -1035,11 +1002,14 @@ struct AnalyticsView: View {
                                 }
                             }
                         }
-                        .chartLegend(position: .bottom, alignment: .leading, spacing: 12)
+                        .chartLegend(.hidden)
                         .frame(height: 150)
+                        .accessibilityIdentifier("analytics-travel-bars")
+                        Text("空白时段没有移动记录").font(.caption).foregroundStyle(.secondary)
                     }
                     if totalModeDuration > 0 {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)], alignment: .leading, spacing: 6) {
+                        Text("按移动时长").font(.caption).foregroundStyle(.secondary)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 180 : 90), alignment: .leading)], alignment: .leading, spacing: 6) {
                             ForEach(activeModes, id: \.self) { mode in
                                 let share = (modeTotals[mode, default: 0] / totalModeDuration).formatted(.percent.precision(.fractionLength(0)))
                                 Label("\(mode.recordedTitle) \(share)", systemImage: mode.symbol)
@@ -1047,11 +1017,6 @@ struct AnalyticsView: View {
                                     .foregroundStyle(mode.mapColor)
                             }
                         }
-                    }
-                    if comparison.showChange {
-                        Text(comparison.isFullPeriod ? "与上期相比" : "与上期前 \(comparison.matchedDays) 天相比")
-                            .font(.footnote)
-                            .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     }
                 }
 
@@ -1273,59 +1238,6 @@ struct AnalyticsView: View {
         return "\(prefix)\(routeDuration(item.duration))"
     }
 
-    private struct DailyModeBar: Identifiable {
-        let id: String
-        let date: Date
-        let mode: TravelMode
-        let kilometers: Double
-    }
-
-    private func dailyStackedBars(days: [RouteReviewDay], range: ClosedRange<Date>) -> [DailyModeBar] {
-        guard !days.isEmpty else { return [] }
-        let byDate = Dictionary(uniqueKeysWithValues: days.map { (calendar.startOfDay(for: $0.date), $0) })
-        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
-        var result: [DailyModeBar] = []
-        var cursor = calendar.startOfDay(for: range.lowerBound)
-        let last = calendar.startOfDay(for: range.upperBound)
-        var stepCount = 0
-        while cursor <= last && stepCount < 62 {
-            stepCount += 1
-            if let day = byDate[cursor] {
-                let moves = day.entries.flatMap(\.moves)
-                for mode in modes {
-                    let km = moves.filter { $0.mode == mode }.reduce(0.0) { $0 + $1.distanceMeters } / 1_000
-                    if km > 0 {
-                        result.append(DailyModeBar(id: "\(cursor.timeIntervalSince1970)-\(mode.rawValue)", date: cursor, mode: mode, kilometers: km))
-                    }
-                }
-            }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
-        return result
-    }
-
-    private func weeklyStackedBars(days: [RouteReviewDay], range: ClosedRange<Date>) -> [DailyModeBar] {
-        guard !days.isEmpty else { return [] }
-        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
-        var totals: [Date: [TravelMode: Double]] = [:]
-        for day in days where range.contains(day.date) {
-            let weekStart = calendar.dateInterval(of: .weekOfYear, for: day.date)?.start ?? calendar.startOfDay(for: day.date)
-            for move in day.entries.flatMap(\.moves) where move.distanceMeters > 0 {
-                totals[weekStart, default: [:]][move.mode, default: 0] += move.distanceMeters / 1_000
-            }
-        }
-        var result: [DailyModeBar] = []
-        for weekStart in totals.keys.sorted() {
-            for mode in modes {
-                if let km = totals[weekStart]?[mode], km > 0 {
-                    result.append(DailyModeBar(id: "w-\(weekStart.timeIntervalSince1970)-\(mode.rawValue)", date: weekStart, mode: mode, kilometers: km))
-                }
-            }
-        }
-        return result
-    }
-
     // MARK: - Rhythm (Time Allocation + Routine + Weekday/Weekend)
 
     @ViewBuilder
@@ -1394,27 +1306,36 @@ struct AnalyticsView: View {
         return String(format: "%02d:%02d", totalMinutes / 60, totalMinutes % 60)
     }
 
-    private func periodMetric(_ title: String, value: String, current: Double, previous: Double, showChange: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
-            Text(value).font(DesignSystem.Typography.numeric(.title2, weight: .bold))
-                .foregroundStyle(DesignSystem.Colors.ink)
-            if showChange, previous > 0 {
-                let change = ((current - previous) / previous * 100).rounded() / 100
-                Label(abs(change).formatted(.percent.precision(.fractionLength(0))),
-                      systemImage: change == 0 ? "minus" : change > 0 ? "arrow.up" : "arrow.down")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .foregroundStyle(RouteStyle.accent)
-                    .background(DesignSystem.Colors.brandSoft, in: .capsule)
-                    .accessibilityLabel(change == 0 ? "与上期持平" : (change > 0 ? "增加 " : "减少 ") + abs(change).formatted(.percent.precision(.fractionLength(0))))
-            } else if showChange, current > 0 {
-                Text("上期为零").font(.caption).foregroundStyle(DesignSystem.Colors.inkSecondary)
+    @ViewBuilder
+    private func comparisonDetails(_ comparison: TravelComparison) -> some View {
+        let current = comparison.current
+        let previous = comparison.previous
+        if current.days > 0 {
+            let scope = comparison.fullPeriod ? "本期与上期" : "本期与上期的前 \(current.days) 天"
+            if comparison.comparable {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(scope + " · 分别有 \(current.movingDays)、\(previous.movingDays) 天移动记录")
+                        .foregroundStyle(.secondary)
+                    comparisonLine("里程", current.meters, previous.meters, format: routeDistance)
+                    comparisonLine("移动时长", current.seconds, previous.seconds, format: { routeDuration($0) })
+                }
+                .font(.caption.monospacedDigit())
+                .accessibilityIdentifier("analytics-comparison")
+            } else {
+                Text("\(scope)分别有 \(current.movingDays) 天、\(previous.movingDays) 天移动记录，暂不比较。")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("analytics-sparse-comparison")
             }
         }
-        .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+    }
+
+    private func comparisonLine(_ title: String, _ current: Double, _ previous: Double,
+                                format: (Double) -> String) -> some View {
+        let delta = previous > 0 ? ((current / previous - 1) * 100).rounded() : 0
+        let change = previous == 0 ? "上期为零" : delta == 0 ? "持平"
+            : (delta > 0 ? "增加 " : "减少 ") + (abs(delta) / 100).formatted(.percent.precision(.fractionLength(0)))
+        return Text("\(title) \(format(current))，上期 \(format(previous))，\(change)")
     }
 
     // MARK: - Advanced Analysis
@@ -1739,7 +1660,7 @@ private struct NewPlacesSheet: View {
         NavigationStack {
             Group {
                 if places.isEmpty {
-                    ContentUnavailableView("本期没有新地点", systemImage: "mappin.circle")
+                    ContentUnavailableView("本期没有首次记录的地点", systemImage: "mappin.circle")
                 } else {
                     List(places) { place in
                         NavigationLink {
@@ -1747,13 +1668,13 @@ private struct NewPlacesSheet: View {
                         } label: {
                             let title = place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点"
                             let firstDate = place.visits.first?.startedAt.formatted(.dateTime.month().day().hour().minute())
-                            ReviewTextRow(title: title, detail: firstDate.map { "首次到访 \($0)" } ?? "")
+                            ReviewTextRow(title: title, detail: firstDate.map { "首次记录 \($0)" } ?? "")
                         }
                     }
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("新去的地点")
+            .navigationTitle("首次记录的地点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

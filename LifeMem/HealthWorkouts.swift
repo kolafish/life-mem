@@ -243,7 +243,7 @@ final class HealthWorkouts {
         guard connected, !enabledDetails.isDisjoint(with: [.sleep, .daylight]) else { return nil }
         #if DEBUG && targetEnvironment(simulator)
         if usesFixture {
-            guard ReviewTestFixture.scenario == "health-insights-court" else { return nil }
+            guard ["health-insights-court", "health-insights-daylight"].contains(ReviewTestFixture.scenario) else { return nil }
             return enabledDetails.contains(.sleep) ? "本期有记录的主要睡眠比此前多了35分钟。" : "本期有记录的日照比此前多了20分钟。"
         }
         #endif
@@ -550,7 +550,7 @@ final class HealthWorkouts {
             throw HKError(.errorHealthDataUnavailable)
         }
         if ReviewTestFixture.scenario == "health-visibility" && fixtureReads == 2 { return [] }
-        guard ReviewTestFixture.scenario != "health-empty" else { return [] }
+        if ["health-empty", "health-insights-daylight"].contains(ReviewTestFixture.scenario) { return [] }
         if ReviewTestFixture.scenario == "health-insights-places" {
             let calendar = Calendar.current
             return [2, 4, 6].map { offset in

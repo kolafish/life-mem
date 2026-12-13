@@ -259,6 +259,17 @@ struct RouteAnalytics: Sendable {
 
     var elapsedDuration: TimeInterval { time.reduce(0) { $0 + $1.seconds } }
 
+    var outingDays: Int {
+        days.filter { day in
+            day.time.contains { bucket in
+                switch bucket.use {
+                case .moving, .work, .leisure, .exercise, .other: true
+                case .home, .observed, .untracked: false
+                }
+            }
+        }.count
+    }
+
     var allocation: [AllocationBucket] {
         var totals: [AllocationGroup: TimeInterval] = [:]
         for bucket in time {
@@ -412,6 +423,17 @@ struct RouteAnalytics: Sendable {
         let time: Date
         let observation: Int
         let starts: Bool
+    }
+
+    static func latestTrackedDay(in summary: RouteSummary, calendar: Calendar, now: Date) -> Date? {
+        var latest: Date?
+        for day in summary.days where day.date < now && day.date > (latest ?? .distantPast) {
+            guard let interval = calendar.dateInterval(of: .day, for: day.date) else { continue }
+            let elapsed = DateInterval(start: interval.start, end: min(now, interval.end))
+            let time = coverage(day, during: elapsed, category: { _ in nil }) { _, _ in }
+            if !time.isEmpty { latest = day.date }
+        }
+        return latest
     }
 
     static func observedIntervals(_ day: DailySummary?, during interval: DateInterval) -> [DateInterval] {
