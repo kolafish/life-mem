@@ -345,6 +345,31 @@ enum InsightsDefaultPeriod: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+struct TravelModeBar: Identifiable, Sendable {
+    let date: Date
+    let mode: TravelMode
+    let kilometers: Double
+
+    var id: String { "\(date.timeIntervalSince1970)-\(mode.rawValue)" }
+
+    static func grouped(days: [RouteReviewDay], weekly: Bool, calendar: Calendar) -> [Self] {
+        var totals: [Date: [TravelMode: Double]] = [:]
+        for day in days {
+            let date = calendar.dateInterval(of: weekly ? .weekOfYear : .day, for: day.date)?.start ?? day.date
+            for move in day.moves where move.distanceMeters > 0 {
+                totals[date, default: [:]][move.mode, default: 0] += move.distanceMeters
+            }
+        }
+        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
+        return totals.keys.sorted().flatMap { date in
+            modes.compactMap { mode in
+                guard let meters = totals[date]?[mode] else { return nil }
+                return Self(date: date, mode: mode, kilometers: meters / 1_000)
+            }
+        }
+    }
+}
+
 struct InsightDayMetric: Hashable, Sendable {
     let date: Date
     let movingDistanceMeters: Double

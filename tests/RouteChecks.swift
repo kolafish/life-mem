@@ -1015,6 +1015,18 @@ struct RouteChecks {
         precondition(walk.allSatisfy { $0.kind == .trip })
         let meters = walk.flatMap(\.moves).reduce(0.0) { $0 + $1.distanceMeters }
         precondition((9900...10100).contains(meters))
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        santiago.firstWeekday = 2
+        let dates = (6...12).map { santiago.date(from: DateComponents(year: 2026, month: 9, day: $0))! }
+        let days = dates.map { RouteReviewDay(date: $0, entries: walk) }
+        let daily = TravelModeBar.grouped(days: days, weekly: false, calendar: santiago)
+        let weekly = TravelModeBar.grouped(days: days, weekly: true, calendar: santiago)
+        precondition(Set(daily.map(\.date)) == Set(dates))
+        precondition(Set(weekly.map(\.date)).count == 2)
+        for bars in [daily, weekly] {
+            precondition(abs(bars.reduce(0.0) { $0 + $1.kilometers } * 1000 - Double(dates.count) * meters) < 0.01)
+        }
         let original = RouteReviewDay(date: start, entries: walk)
         let full = ReviewWalk.groups(in: original)
         precondition(full.count == 1 && full[0].meters == meters && !full[0].returnsNearStart)

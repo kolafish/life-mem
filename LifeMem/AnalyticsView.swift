@@ -923,9 +923,7 @@ struct AnalyticsView: View {
     ) -> some View {
         let movingDays = days.filter { $0.movingDistanceMeters > 0 }
         let useWeeklyBars = comparison.spanDays > 62
-        let stackedBars = useWeeklyBars
-            ? weeklyStackedBars(days: days, range: range)
-            : dailyStackedBars(days: days, range: range)
+        let stackedBars = TravelModeBar.grouped(days: movingDays, weekly: useWeeklyBars, calendar: calendar)
         let crossMonth = !calendar.isDate(range.lowerBound, equalTo: range.upperBound, toGranularity: .month)
         let maxBarKm = Dictionary(grouping: stackedBars, by: \.date).values
             .map { $0.reduce(0.0) { $0 + $1.kilometers } }
@@ -1238,59 +1236,6 @@ struct AnalyticsView: View {
             return "\(prefix)跨期训练 · 全程 \(routeDuration(item.unallocatedBoundaryFullDuration))"
         }
         return "\(prefix)\(routeDuration(item.duration))"
-    }
-
-    private struct DailyModeBar: Identifiable {
-        let id: String
-        let date: Date
-        let mode: TravelMode
-        let kilometers: Double
-    }
-
-    private func dailyStackedBars(days: [RouteReviewDay], range: ClosedRange<Date>) -> [DailyModeBar] {
-        guard !days.isEmpty else { return [] }
-        let byDate = Dictionary(uniqueKeysWithValues: days.map { (calendar.startOfDay(for: $0.date), $0) })
-        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
-        var result: [DailyModeBar] = []
-        var cursor = calendar.startOfDay(for: range.lowerBound)
-        let last = calendar.startOfDay(for: range.upperBound)
-        var stepCount = 0
-        while cursor <= last && stepCount < 62 {
-            stepCount += 1
-            if let day = byDate[cursor] {
-                let moves = day.entries.flatMap(\.moves)
-                for mode in modes {
-                    let km = moves.filter { $0.mode == mode }.reduce(0.0) { $0 + $1.distanceMeters } / 1_000
-                    if km > 0 {
-                        result.append(DailyModeBar(id: "\(cursor.timeIntervalSince1970)-\(mode.rawValue)", date: cursor, mode: mode, kilometers: km))
-                    }
-                }
-            }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
-        return result
-    }
-
-    private func weeklyStackedBars(days: [RouteReviewDay], range: ClosedRange<Date>) -> [DailyModeBar] {
-        guard !days.isEmpty else { return [] }
-        let modes: [TravelMode] = [.walking, .cycling, .automotive, .unknown]
-        var totals: [Date: [TravelMode: Double]] = [:]
-        for day in days where range.contains(day.date) {
-            let weekStart = calendar.dateInterval(of: .weekOfYear, for: day.date)?.start ?? calendar.startOfDay(for: day.date)
-            for move in day.entries.flatMap(\.moves) where move.distanceMeters > 0 {
-                totals[weekStart, default: [:]][move.mode, default: 0] += move.distanceMeters / 1_000
-            }
-        }
-        var result: [DailyModeBar] = []
-        for weekStart in totals.keys.sorted() {
-            for mode in modes {
-                if let km = totals[weekStart]?[mode], km > 0 {
-                    result.append(DailyModeBar(id: "w-\(weekStart.timeIntervalSince1970)-\(mode.rawValue)", date: weekStart, mode: mode, kilometers: km))
-                }
-            }
-        }
-        return result
     }
 
     // MARK: - Rhythm (Time Allocation + Routine + Weekday/Weekend)
