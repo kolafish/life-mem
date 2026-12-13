@@ -425,6 +425,17 @@ struct RouteAnalytics: Sendable {
         let starts: Bool
     }
 
+    static func latestTrackedDay(in summary: RouteSummary, calendar: Calendar, now: Date) -> Date? {
+        var latest: Date?
+        for day in summary.days where day.date < now && day.date > (latest ?? .distantPast) {
+            guard let interval = calendar.dateInterval(of: .day, for: day.date) else { continue }
+            let elapsed = DateInterval(start: interval.start, end: min(now, interval.end))
+            let time = coverage(day, during: elapsed, category: { _ in nil }) { _, _ in }
+            if !time.isEmpty { latest = day.date }
+        }
+        return latest
+    }
+
     static func observedIntervals(_ day: DailySummary?, during interval: DateInterval) -> [DateInterval] {
         guard let day else { return [] }
         return mergedIntervals(day.sensorIntervals, during: interval)

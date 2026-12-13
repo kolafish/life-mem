@@ -1241,6 +1241,8 @@ struct RouteChecks {
                                         now: start.addingTimeInterval(3600), includeRhythm: true) { _ in nil }
             precondition(report.rhythm.hours.reduce(0) { $0 + ($1.seconds[.unclassified] ?? 0) } == 240)
             precondition(report.sensorDuration == 240 && report.trackedDuration == 240)
+            precondition(RouteAnalytics.latestTrackedDay(in: RouteSummary(review: projected), calendar: .current,
+                                                          now: start.addingTimeInterval(3600)) == date)
             precondition(report.time.first { $0.use == .observed }?.seconds == 240)
             precondition(report.time.first { $0.use == .untracked }?.seconds == report.elapsedDuration - 240)
             precondition(report.allocation == [.init(group: .unclassified, seconds: 240)])
@@ -5060,6 +5062,20 @@ struct RouteChecks {
         }
         let night = date(1).addingTimeInterval(-600)
         let first = workout(night)
+        precondition(first.latestDay(before: now, calendar: calendar) == date(1))
+        precondition(workout(night, 600).latestDay(before: now, calendar: calendar) == base)
+        precondition(workout(date(6)).latestDay(before: now, calendar: calendar) == nil)
+        let paused = WorkoutTiming(start: night, end: date(1).addingTimeInterval(600), duration: 600,
+                                   transitions: [(time: date(1), paused: true)])
+        let pausedSample = WorkoutInsightSample(id: UUID(), title: "步行", symbol: "figure.walk",
+                                                 timing: paused, distanceMeters: nil)
+        precondition(pausedSample.latestDay(before: now, calendar: calendar) == base)
+        var arrival = days[0].stays[0]
+        arrival.startedAt = now.addingTimeInterval(-600)
+        arrival.endedAt = arrival.startedAt
+        let arrivalOnly = DailySummary(date: date(5), inferredStay: arrival)
+        let mixed = RouteSummary(records: [.init(days: [arrivalOnly, days[0]], visits: [], journeys: [])], calendar: calendar)
+        precondition(RouteAnalytics.latestTrackedDay(in: mixed, calendar: calendar, now: now) == base)
         let second = workout(date(1).addingTimeInterval(1800))
         let result = report([first, first, second])
         precondition(result.venues.count == 1 && result.venues[0].count == 2 && result.venues[0].duration == 2400)
@@ -5139,6 +5155,22 @@ struct RouteChecks {
         let single = TravelComparison(metrics: [day(3, 7), day(3, 8)].map(metric),
                                       range: day(3, 8)...day(3, 8), kind: .custom, calendar: calendar, now: day(3, 9))
         precondition(!single.comparable && single.spanDays == 1)
+
+        // In Santiago, Sep 6 begins at 01:00. The previous Sunday and next Monday start at midnight.
+        calendar.timeZone = TimeZone(identifier: "America/Santiago")!
+        let spring = day(9, 6)...day(9, 12)
+        let entries = [day(8, 30), day(8, 31), day(9, 1), day(9, 6), day(9, 7), day(9, 8)].map(metric)
+        let skipped = TravelComparison(metrics: entries, range: spring, kind: .week, calendar: calendar, now: day(9, 8))
+        precondition(skipped.spanDays == 7 && skipped.current.days == 2 && skipped.previous.days == 2)
+        precondition(skipped.current.movingDays == 2 && skipped.previous.movingDays == 2 && skipped.comparable)
+        let completed = TravelComparison(metrics: entries, range: spring, kind: .custom, calendar: calendar, now: day(9, 13))
+        precondition(completed.spanDays == 7 && completed.current.days == 7 && completed.previous.days == 7)
+        let daily = (1...6).map { metric(day(8, $0)) } + (1...6).map { metric(day(9, $0)) }
+        let during = TravelComparison(metrics: daily, range: day(9, 1)...day(9, 30), kind: .month,
+                                      calendar: calendar, now: day(9, 6))
+        precondition(during.current.days == 5 && during.previous.days == 5 && during.comparable)
+        precondition(during.current.movingDays == 5 && during.previous.movingDays == 5)
+        precondition(during.current.meters == during.previous.meters)
     }
 
     private static func checkPeriodInsights() async {

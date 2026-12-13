@@ -105,6 +105,16 @@ struct RouteInsights: Sendable {
         return RouteBehavior.routePatterns(in: complete, calendar: calendar, places: places, category: category)
     }
 
+    // Midnight can be missing. Count calendar dates even if a day starts at 01:00.
+    fileprivate static func dayCount(from start: Date, to end: Date, calendar: Calendar) -> Int {
+        if calendar.component(.era, from: start) == calendar.component(.era, from: end),
+           let first = calendar.ordinality(of: .day, in: .era, for: start),
+           let last = calendar.ordinality(of: .day, in: .era, for: end) {
+            return max(0, last - first)
+        }
+        return max(0, calendar.dateComponents([.day], from: start, to: end).day ?? 0)
+    }
+
     static func previousComparisonWindow(
         for range: ClosedRange<Date>, periodKind: InsightsPeriodKind = .custom,
         end: Date, fullEnd: Date, calendar: Calendar
@@ -120,19 +130,20 @@ struct RouteInsights: Sendable {
     ) -> [DateInterval] {
         let start = calendar.startOfDay(for: range.lowerBound)
         guard end > start, maxCount > 0 else { return [] }
-        let spanDays = max(1, calendar.dateComponents([.day], from: start, to: fullEnd).day ?? 1)
+        let spanDays = max(1, dayCount(from: start, to: fullEnd, calendar: calendar))
         var windows: [DateInterval] = []
         var nextBoundary = start
         for step in 1...maxCount {
-            let windowStart: Date
+            let shifted: Date
             switch periodKind {
             case .week:
-                windowStart = calendar.date(byAdding: .weekOfYear, value: -step, to: start) ?? start
+                shifted = calendar.date(byAdding: .weekOfYear, value: -step, to: start) ?? start
             case .month:
-                windowStart = calendar.date(byAdding: .month, value: -step, to: start) ?? start
+                shifted = calendar.date(byAdding: .month, value: -step, to: start) ?? start
             case .threeMonths, .custom:
-                windowStart = calendar.date(byAdding: .day, value: -step * spanDays, to: start) ?? start
+                shifted = calendar.date(byAdding: .day, value: -step * spanDays, to: start) ?? start
             }
+            let windowStart = calendar.startOfDay(for: shifted)
             let windowEnd = end >= fullEnd
                 ? nextBoundary
                 : min(
@@ -150,7 +161,7 @@ struct RouteInsights: Sendable {
         from previousStart: Date, currentStart: Date, currentEnd: Date, calendar: Calendar
     ) -> Date {
         let endDay = calendar.startOfDay(for: currentEnd)
-        let elapsedDays = max(0, calendar.dateComponents([.day], from: currentStart, to: endDay).day ?? 0)
+        let elapsedDays = dayCount(from: currentStart, to: endDay, calendar: calendar)
         guard let targetDay = calendar.date(byAdding: .day, value: elapsedDays, to: previousStart) else {
             return previousStart.addingTimeInterval(currentEnd.timeIntervalSince(currentStart))
         }
@@ -329,7 +340,7 @@ enum InsightsDefaultPeriod: String, CaseIterable, Identifiable, Sendable {
         case .threeMonths:
             let shifted = calendar.date(byAdding: .month, value: -3, to: base) ?? base
             let start = calendar.date(byAdding: .day, value: 1, to: shifted) ?? shifted
-            return min(start, base)...base
+            return min(calendar.startOfDay(for: start), base)...base
         }
     }
 }
@@ -368,7 +379,7 @@ struct TravelComparison: Sendable {
 
         init(_ metrics: [InsightDayMetric], from start: Date, until end: Date, calendar: Calendar) {
             let entries = metrics.filter { start <= $0.date && $0.date < end && $0.movingDistanceMeters > 0 }
-            days = max(0, calendar.dateComponents([.day], from: start, to: end).day ?? 0)
+            days = RouteInsights.dayCount(from: start, to: end, calendar: calendar)
             movingDays = Set(entries.map(\.date)).count
             activeMeters = entries.reduce(0) { $0 + $1.activeTravelMeters }
             meters = entries.reduce(0) { $0 + $1.movingDistanceMeters }
@@ -392,15 +403,21 @@ struct TravelComparison: Sendable {
     init(metrics: [InsightDayMetric], range: ClosedRange<Date>, kind: InsightsPeriodKind, calendar: Calendar, now: Date) {
         let start = calendar.startOfDay(for: range.lowerBound)
         let end = calendar.dateInterval(of: .day, for: range.upperBound)?.end ?? range.upperBound
-        spanDays = max(1, calendar.dateComponents([.day], from: start, to: end).day ?? 1)
+        spanDays = max(1, RouteInsights.dayCount(from: start, to: end, calendar: calendar))
         let today = calendar.startOfDay(for: now)
         fullPeriod = end <= today
+        // Get the full previous period first. Align whole dates, not the local clock time
+        // used by training and journey comparisons.
         let prior = RouteInsights.previousComparisonWindow(
-            for: range, periodKind: kind, end: min(today, end), fullEnd: end, calendar: calendar
-        )
-        previous = Window(metrics, from: prior?.start ?? start, until: prior?.end ?? start, calendar: calendar)
-        let currentEnd = fullPeriod ? end : calendar.date(byAdding: .day, value: previous.days, to: start) ?? start
-        current = Window(metrics, from: start, until: currentEnd, calendar: calendar)
+            for: range, periodKind: kind, end: end, fullEnd: end, calendar: calendar
+        )?.start ?? start
+        let matched = min(RouteInsights.dayCount(from: start, to: today, calendar: calendar),
+                          RouteInsights.dayCount(from: prior, to: start, calendar: calendar))
+        func boundary(after date: Date) -> Date {
+            calendar.startOfDay(for: calendar.date(byAdding: .day, value: matched, to: date) ?? date)
+        }
+        previous = Window(metrics, from: prior, until: fullPeriod ? start : boundary(after: prior), calendar: calendar)
+        current = Window(metrics, from: start, until: fullPeriod ? end : boundary(after: start), calendar: calendar)
     }
 }
 
@@ -411,6 +428,17 @@ struct WorkoutInsightSample: Identifiable, Hashable, Sendable {
     let timing: WorkoutTiming
     let distanceMeters: Double?
     var linkedVisits: [Date: RouteVisit.ID] = [:]
+
+    func latestDay(before now: Date, calendar: Calendar) -> Date? {
+        guard timing.start < now else { return nil }
+        let startDay = calendar.startOfDay(for: timing.start)
+        return timing.days(in: calendar).last { date in
+            guard date > startDay, date < now,
+                  let day = calendar.dateInterval(of: .day, for: date) else { return false }
+            let window = DateInterval(start: day.start, end: min(day.end, now))
+            return (timing.duration(on: window) ?? timing.duration) > 0
+        } ?? startDay
+    }
 
     mutating func matchVenues(
         motion: WorkoutMotion, choice: WorkoutChoice?, entries: [Date: [RouteReviewEntry]],
@@ -873,6 +901,7 @@ struct PeriodInsights: Sendable {
     let activeTravelMeters: Double
     let totalMovingMeters: Double
     let travelComparison: TravelComparison
+    let recentRecordedDay: Date?
     let workPlaceCandidates: [RoutePlace]
 
     init(
@@ -908,6 +937,14 @@ struct PeriodInsights: Sendable {
             ? WorkoutPeriodSummary(samples: workouts, range: range, calendar: calendar, now: now, periodKind: periodKind)
             : nil
         self.workouts = workoutSummary
+        if analytics.trackedDuration == 0 && totalMovingMeters == 0 && workoutSummary?.hasAnyActivity != true {
+            let tracked = RouteAnalytics.latestTrackedDay(in: summary, calendar: calendar, now: now)
+            let moving = dayMetrics.lazy.filter { $0.date < now && $0.movingDistanceMeters > 0 }.map(\.date).max()
+            let training = healthConnected ? workouts.compactMap { $0.latestDay(before: now, calendar: calendar) }.max() : nil
+            recentRecordedDay = [tracked, moving, training].compactMap { $0 }.max()
+        } else {
+            recentRecordedDay = nil
+        }
         workoutRoutes = workoutSummary?.hasAnyActivity == true && analytics.trackedDuration > 0
             ? WorkoutRouteInsights(samples: workouts, analytics: analytics, metrics: periodMetrics,
                                    calendar: calendar, now: now, places: places)

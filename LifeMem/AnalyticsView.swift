@@ -171,7 +171,7 @@ struct AnalyticsView: View {
                         }
                         findingsSection(report)
                         if !hasRoutes && workouts?.hasAnyActivity != true && (!health.connected || health.isReady) {
-                            emptyPeriod(range: range)
+                            emptyPeriod(range: range, recent: report.periodInsights.recentRecordedDay)
                         } else {
                             travelAndWorkoutSection(
                                 days: days, range: range,
@@ -338,14 +338,9 @@ struct AnalyticsView: View {
         }
     }
 
-    private func emptyPeriod(range: ClosedRange<Date>) -> some View {
-        let routeDate = review.days.lazy.filter { day in
-            !day.stays.isEmpty || !day.moves.isEmpty
-        }.map(\.date).max()
-        let trainingDate = health.isReady ? health.visibleWorkouts.map(\.start).max() : nil
-        let recent = [routeDate, trainingDate].compactMap { $0 }.filter { $0 <= now }.max()
+    private func emptyPeriod(range: ClosedRange<Date>, recent: Date?) -> some View {
         return VStack(alignment: .leading, spacing: 8) {
-            Label("这段时间暂无记录", systemImage: "calendar")
+            Label(health.connected ? "这段时间暂无行程或训练记录" : "这段时间暂无行程记录", systemImage: "calendar")
                 .font(.headline)
                 .accessibilityIdentifier("analytics-empty-state")
             if let recent, !range.contains(calendar.startOfDay(for: recent)),

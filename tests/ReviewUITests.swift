@@ -2672,7 +2672,15 @@ final class ReviewUITests: XCTestCase {
     }
 
     func testOptionalHealthFindings() {
-        let app = launch(fixture: "health-insights-court")
+        checkDaylightFinding(fixture: "health-insights-court")
+    }
+
+    func testDaylightFindingWithoutTripsOrWorkouts() {
+        checkDaylightFinding(fixture: "health-insights-daylight")
+    }
+
+    private func checkDaylightFinding(fixture: String) {
+        let app = launch(fixture: fixture)
         openHealth(app)
         app.buttons["关联 Apple 健康"].tap()
         let sleep = app.switches["睡眠回顾"]
@@ -2688,6 +2696,11 @@ final class ReviewUITests: XCTestCase {
         app.buttons["近3月"].tap()
         let finding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "日照比此前多了20分钟")).firstMatch
         XCTAssertTrue(finding.waitForExistence(timeout: 8), app.debugDescription)
+        if fixture == "health-insights-daylight" {
+            let empty = app.descendants(matching: .any)["analytics-empty-state"].firstMatch
+            XCTAssertTrue(empty.waitForExistence(timeout: 5))
+            XCTAssertEqual(empty.label, "这段时间暂无行程或训练记录")
+        }
     }
 
     func testInsightsWeeklyRhythmAndHourlyDetails() {
