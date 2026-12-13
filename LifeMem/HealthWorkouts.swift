@@ -2,18 +2,7 @@ import HealthKit
 import CoreLocation
 import SwiftUI
 
-struct HealthWorkout: Identifiable {
-    let id: UUID
-    let activity: HKWorkoutActivityType
-    let start: Date
-    let end: Date
-    let duration: TimeInterval
-    let meters: Double?
-    let source: String
-    let indoor: Bool?
-    var ascent: Double? = nil
-    var transitions: [(time: Date, paused: Bool)] = []
-
+extension HealthWorkout {
     var timing: WorkoutTiming {
         WorkoutTiming(start: start, end: end, duration: duration, transitions: transitions)
     }
@@ -169,6 +158,7 @@ final class HealthWorkouts {
     private(set) var busy = false
     private(set) var hasLoaded = false
     private(set) var message: String?
+    @ObservationIgnored private var history = WorkoutHistory()
     private(set) var workouts: [HealthWorkout] = []
 
     private let choiceFile: WorkoutChoiceFile
@@ -200,11 +190,21 @@ final class HealthWorkouts {
         .distanceSkatingSports, .distanceCrossCountrySkiing
     ]
 
-    private static func distance(of sample: HKWorkout) -> Double? {
-        let known = distances.compactMap {
-            sample.statistics(for: HKQuantityType($0))?.sumQuantity()?.doubleValue(for: .meter())
+    private static func distance(of sample: HKWorkout) -> (meters: Double?, types: [HKQuantityTypeIdentifier: Double]) {
+        var distances = [HKQuantityTypeIdentifier: Double]()
+        for type in Self.distances {
+            distances[type] = sample.statistics(for: HKQuantityType(type))?.sumQuantity()?.doubleValue(for: .meter())
         }
-        return known.isEmpty ? sample.totalDistance?.doubleValue(for: .meter()) : known.reduce(0, +)
+        return (distances.isEmpty ? sample.totalDistance?.doubleValue(for: .meter()) : distances.values.reduce(0, +), distances)
+    }
+
+    private static func summary(of sample: HKWorkout) -> HealthWorkout {
+        let (meters, distances) = distance(of: sample)
+        return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
+                             end: sample.endDate, duration: sample.duration, meters: meters,
+                             source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
+                             ascent: (sample.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()),
+                             transitions: transitions(of: sample), distances: distances)
     }
 
     private(set) var enabledDetails: Set<HealthDetail> = []
@@ -372,9 +372,7 @@ final class HealthWorkouts {
         message = nil
         defer { if request == token { busy = false } }
         do {
-            var types: Set<HKObjectType> = [HKObjectType.workoutType()]
-            for distance in Self.distances { types.insert(HKQuantityType(distance)) }
-            try await requestReadAccess(to: types)
+            try await requestReadAccess(to: Self.workoutTypes)
             guard request == token else { return }
             connected = true
             defaults.set(true, forKey: connectionKey)
@@ -393,15 +391,15 @@ final class HealthWorkouts {
         try await store.requestAuthorization(toShare: [], read: types)
     }
 
-    // Page changes often fire several tasks together. A foreground return or an
-    // explicit refresh always takes a new snapshot, including permission changes.
+    // Tab changes may reuse a recent read. Foreground returns always check for
+    // changes, but visible detail views already reload when their scene activates.
     func refreshIfNeeded() async {
         guard !busy else { return }
         if isReady, let lastSuccess, lastSuccess.duration(to: .now) < .seconds(30) { return }
-        await refresh()
+        await refresh(full: false)
     }
 
-    func refresh() async {
+    func refresh(full: Bool = true) async {
         if needsRemoval { clearChoices() }
         guard connected else { return }
         let token = UUID()
@@ -409,21 +407,38 @@ final class HealthWorkouts {
         busy = true
         defer { if request == token { busy = false } }
         do {
-            let result = try await query()
+            let limits = try await accessLimits()
+            guard request == token else { return }
+            // Explicit refresh is also the recovery path for permissions or late
+            // statistics that don't generate a new workout change in HealthKit.
+            let base = full ? WorkoutHistory() : history
+            let result = try await base.updating(limits: limits) { anchor in
+                guard self.request == token else { throw CancellationError() }
+                return try await self.query(since: anchor)
+            } verify: { ids in
+                guard self.request == token else { throw CancellationError() }
+                return try await self.checkVisibility(ids)
+            }
             guard request == token else { return }
             do {
-                choices = try choiceFile.read(removing: result.deleted)
-                choiceError = nil
+                if result.changed || choiceError != nil {
+                    choices = try choiceFile.read(removing: result.deleted)
+                    choiceError = nil
+                }
+                history = result.history
             } catch {
+                // Retry from a full snapshot if deletion cleanup couldn't be committed.
+                history = WorkoutHistory()
                 choiceError = "暂时无法读取或更新运动关联，请稍后刷新。"
             }
-            workouts = result.workouts
-            if authorizing == nil { detailRevision = UUID() }
+            if result.changed { workouts = result.history.workouts }
+            if authorizing == nil, result.changed { detailRevision = UUID() }
             message = nil
             hasLoaded = choiceError == nil
             lastSuccess = hasLoaded ? .now : nil
         } catch {
             guard request == token else { return }
+            history = WorkoutHistory()
             workouts = []
             hasLoaded = false
             message = (error as? HKError)?.code == .errorDatabaseInaccessible
@@ -443,21 +458,39 @@ final class HealthWorkouts {
         }
     }
 
-    private func query() async throws -> (workouts: [HealthWorkout], deleted: Set<UUID>) {
+    private static let workoutTypes: Set<HKObjectType> = {
+        var types: Set<HKObjectType> = [HKObjectType.workoutType()]
+        for distance in distances { types.insert(HKQuantityType(distance)) }
+        return types
+    }()
+
+    private func accessLimits() async throws -> [HKObjectType: Date] {
         #if DEBUG && targetEnvironment(simulator)
-        if usesFixture { return (try loadFixture(), []) }
+        if usesFixture { return [:] }
         #endif
-        // A fresh snapshot reflects permission changes. Only HealthKit deletion records remove saved choices.
-        let query = HKAnchoredObjectQueryDescriptor(predicates: [.workout()], anchor: nil)
-        let result = try await query.result(for: store)
-        let workouts = result.addedSamples.sorted { $0.startDate > $1.startDate }.map { sample in
-            return HealthWorkout(id: sample.uuid, activity: sample.workoutActivityType, start: sample.startDate,
-                                 end: sample.endDate, duration: sample.duration, meters: Self.distance(of: sample),
-                                 source: sample.sourceRevision.source.name, indoor: sample.metadata?[HKMetadataKeyIndoorWorkout] as? Bool,
-                                 ascent: (sample.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()),
-                                 transitions: Self.transitions(of: sample))
+        return try await store.earliestAuthorizedSampleDate(for: Self.workoutTypes)
+    }
+
+    private func checkVisibility(_ ids: Set<UUID>) async throws -> [HealthWorkout] {
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture { return workouts.filter { ids.contains($0.id) } }
+        #endif
+        let predicate = HKQuery.predicateForObjects(with: ids)
+        let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: ids.count)
+        return try await query.result(for: store).map(Self.summary)
+    }
+
+    private func query(since anchor: HKQueryAnchor?) async throws -> WorkoutHistory.Batch {
+        #if DEBUG && targetEnvironment(simulator)
+        if usesFixture {
+            let rows = try loadFixture()
+            return .init(anchor: HKQueryAnchor(fromValue: fixtureReads), added: anchor == nil ? rows : [], deleted: [])
         }
-        return (workouts, Set(result.deletedObjects.map(\.uuid)))
+        #endif
+        let query = HKAnchoredObjectQueryDescriptor(predicates: [.workout()], anchor: anchor)
+        let result = try await query.result(for: store)
+        return .init(anchor: result.newAnchor, added: result.addedSamples.map(Self.summary),
+                     deleted: Set(result.deletedObjects.map(\.uuid)))
     }
 
     func updateChoice(for id: UUID, _ edit: (inout WorkoutChoice) -> Void) throws {
@@ -481,6 +514,7 @@ final class HealthWorkouts {
         for detail in HealthDetail.allCases { defaults.removeObject(forKey: detail.key) }
         connected = false
         defaults.removeObject(forKey: connectionKey)
+        history = WorkoutHistory()
         workouts = []
         choices = [:]
         hasLoaded = false
@@ -569,7 +603,7 @@ final class HealthWorkouts {
             let sample = HKWorkout(activityType: .rowing, start: start, end: end, duration: 300,
                                    totalEnergyBurned: nil, totalDistance: HKQuantity(unit: .meter(), doubleValue: 1000), metadata: nil)
             return [HealthWorkout(id: sample.uuid, activity: .rowing, start: start, end: end, duration: sample.duration,
-                                  meters: Self.distance(of: sample), source: "测试手表", indoor: false)]
+                                  meters: Self.distance(of: sample).meters, source: "测试手表", indoor: false)]
         }
         if ReviewTestFixture.scenario == "health-midnight" {
             let midnight = Calendar.current.startOfDay(for: start)
