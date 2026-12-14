@@ -1110,10 +1110,17 @@ struct RouteChecks {
         precondition(projected(unknownPause, stopped).first?.breaks.first?.id == pause.id)
         var unnamed = edited.entries
         unnamed[1].stay?.visitName = nil
+        unnamed[1].stay?.decisionAnchor = nil
+        unnamed[1].stay?.explicitlyConfirmedTime = false
+        unnamed[1].stay?.isInferred = false
         let activity = projected(hike, RouteReviewDay(date: start, entries: unnamed))
-        let visit = RouteVisit(id: pause.visitID, date: start, startedAt: pause.startedAt,
+        var visit = RouteVisit(id: pause.visitID, date: start, startedAt: pause.startedAt,
                                endedAt: pause.endedAt, coordinate: pause.coordinate)
+        visit.isConfirmed = true
         let stops = RoutePlace.trainingStops(in: activity, visits: [visit.id: visit])
+        unnamed[1].stay?.explicitlyConfirmedTime = true
+        let corrected = projected(hike, RouteReviewDay(date: start, entries: unnamed))
+        precondition(RoutePlace.trainingStops(in: corrected, visits: [visit.id: visit]).isEmpty)
         let keys = Set(stops.values.flatMap { $0 })
         let place = RoutePlace(visits: [visit])
         precondition(place.foldsDuringTraining(stops: stops, emptyKeys: keys, saved: false))

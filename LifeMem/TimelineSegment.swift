@@ -839,7 +839,7 @@ extension RoutePlace {
     // never counts as evidence that a visit is empty.
     func foldsDuringTraining(stops: [RouteVisit.ID: Set<String>], emptyKeys: Set<String>, saved: Bool) -> Bool {
         let visit = mostRecentVisit
-        guard !saved, visits.count == 1, visitName == nil, !visit.isConfirmed, visit.hasMemory != true,
+        guard !saved, visits.count == 1, visitName == nil, visit.hasMemory != true,
               (0...1200).contains(visit.endedAt.timeIntervalSince(visit.startedAt)),
               let keys = stops[visit.id], !keys.isEmpty else { return false }
         return keys.isSubset(of: emptyKeys)
@@ -849,7 +849,10 @@ extension RoutePlace {
         var result: [RouteVisit.ID: Set<String>] = [:]
         for walk in walks where walk.trainingID != nil {
             for entry in walk.entries {
-                guard let stay = entry.stay, stay.visitName == nil, stay.explicitlyConfirmedTime != true,
+                // Automatic GPS visits are also "confirmed". Protect actual
+                // corrections and inferred visits separately from that flag.
+                guard let stay = entry.stay, stay.visitName == nil, stay.isInferred != true,
+                      stay.decisionAnchor == nil, stay.explicitlyConfirmedTime != true,
                       let visit = visits[stay.visitID],
                       visit.startedAt >= walk.interval.start, visit.endedAt <= walk.interval.end,
                       stay.startedAt <= visit.startedAt, stay.endedAt >= visit.endedAt,
