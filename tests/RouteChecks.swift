@@ -4164,7 +4164,25 @@ struct RouteChecks {
         let insights = RouteInsights(summary: summary, analytics: analytics, range: range, calendar: calendar, now: now,
                                      patterns: patterns, hasHome: true, priorHomeShare: priorShare)
         precondition(insights.newPlaceCount == 1 && insights.home?.share == 1)
-        precondition(insights.home?.previousShare == 480.0 / 540.0)
+        precondition(priorShare == nil && insights.home?.previousShare == nil)
+        func shift(priorDays: Int, priorHours: Int, currentDays: Int) -> (current: Double, previous: Double)? {
+            let records = (-priorDays..<currentDays).map { offset -> DailySummary in
+                let date = calendar.date(byAdding: .day, value: offset, to: week)!
+                let stay = StayEvent(id: ids[0], visitID: ids[0], coordinate: offset < 0 ? home : newPlace,
+                                     startedAt: date, endedAt: date.addingTimeInterval(Double(offset < 0 ? priorHours : 12) * 3600))
+                return DailySummary(date: date, inferredStay: stay)
+            }
+            let sample = RouteSummary(records: [RouteSummaryRecord(days: records, visits: [], journeys: [])], calendar: calendar)
+            let report = RouteAnalytics(summary: sample, range: range, calendar: calendar, now: now, category: category)
+            return PeriodInsights.findHomeShareShift(summary: sample, analytics: report, range: range,
+                                                     calendar: calendar, category: category)
+        }
+        precondition(shift(priorDays: 6, priorHours: 4, currentDays: 3) == nil)
+        precondition(shift(priorDays: 12, priorHours: 20, currentDays: 3) == nil)
+        precondition(shift(priorDays: 30, priorHours: 2, currentDays: 3) == nil)
+        precondition(shift(priorDays: 30, priorHours: 12, currentDays: 2) == nil)
+        let strong = shift(priorDays: 30, priorHours: 12, currentDays: 3)
+        precondition(strong?.current == 0 && strong?.previous == 1)
         precondition(insights.home?.trackedDuration == 480 && insights.home?.elapsedDuration == 3 * 86_400)
         precondition(insights.commute?.sampleCount == 2 && insights.commute?.previousSampleCount == 2)
         precondition(insights.commute?.average == 1_500 && insights.commute?.previousAverage == 2_100)
