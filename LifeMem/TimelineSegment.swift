@@ -832,6 +832,36 @@ struct RoutePlace: Identifiable, Sendable {
     }
 }
 
+extension RoutePlace {
+    var repeatsAcrossDays: Bool { visits.first?.date != mostRecentVisit.date }
+
+    // Only the default browse list may fold a visit. A missing memory lookup
+    // never counts as evidence that a visit is empty.
+    func foldsDuringTraining(stops: [RouteVisit.ID: Set<String>], emptyKeys: Set<String>, saved: Bool) -> Bool {
+        let visit = mostRecentVisit
+        guard !saved, visits.count == 1, visitName == nil, !visit.isConfirmed, visit.hasMemory != true,
+              (0...1200).contains(visit.endedAt.timeIntervalSince(visit.startedAt)),
+              let keys = stops[visit.id], !keys.isEmpty else { return false }
+        return keys.isSubset(of: emptyKeys)
+    }
+
+    static func trainingStops(in walks: [ReviewWalk], visits: [RouteVisit.ID: RouteVisit]) -> [RouteVisit.ID: Set<String>] {
+        var result: [RouteVisit.ID: Set<String>] = [:]
+        for walk in walks where walk.trainingID != nil {
+            for entry in walk.entries {
+                guard let stay = entry.stay, stay.visitName == nil, stay.explicitlyConfirmedTime != true,
+                      let visit = visits[stay.visitID],
+                      visit.startedAt >= walk.interval.start, visit.endedAt <= walk.interval.end,
+                      stay.startedAt <= visit.startedAt, stay.endedAt >= visit.endedAt,
+                      !entry.memoryKeys.isEmpty else { continue }
+                let keys = entry.memoryKeys.map(\.value) + (stay.attachedMemoryValues ?? [])
+                result[visit.id, default: []].formUnion(keys)
+            }
+        }
+        return result
+    }
+}
+
 struct VisitRecallIndex: Sendable {
     struct Memory: Sendable {
         let visit: RouteVisit

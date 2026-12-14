@@ -50,6 +50,12 @@ struct PlacesView: View {
         }
     }
 
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.modelContext) private var context
+    @State private var emptyKeys = Set<String>()
+    @State private var revision = UUID()
+    @State private var showAll = false
+    @State private var organizing = false
     @State private var placeSearch = ""
     @State private var selectedCategory: PlaceCategory?
     @State private var selectedDestination: PlaceDestination?
@@ -67,14 +73,19 @@ struct PlacesView: View {
         } else {
             let suggestions = PlaceSuggestions.candidates(in: review.places, calendar: calendar, category: placeNames.category(for:))
             let query = placeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stops = trainingStops()
+            let keys = Set(stops.values.flatMap { $0 })
+            let visible = showAll || !query.isEmpty ? review.places : review.places.filter {
+                !$0.foldsDuringTraining(stops: stops, emptyKeys: emptyKeys, saved: isSaved($0))
+            }
             let activeCategories = PlaceCategory.allCases.filter { category in
-                review.places.contains { (placeNames.category(for: $0.coordinate) ?? .other) == category }
+                visible.contains { (placeNames.category(for: $0.coordinate) ?? .other) == category }
             }
             let effectiveCategory = selectedCategory.flatMap { activeCategories.contains($0) ? $0 : nil }
             let totals = Dictionary(uniqueKeysWithValues: review.places.map { place in
                 (place.id, place.visits.reduce(0) { $0 + ($1.observedSpans?.reduce(0) { $0 + $1.duration } ?? $1.endedAt.timeIntervalSince($1.startedAt)) })
             })
-            let matches = review.places.sorted {
+            let matches = visible.sorted {
                 if ranking == .visits, $0.visits.count != $1.visits.count { return $0.visits.count > $1.visits.count }
                 let lhs = totals[$0.id, default: 0], rhs = totals[$1.id, default: 0]
                 return lhs != rhs ? lhs > rhs : $0.mostRecentVisit.startedAt > $1.mostRecentVisit.startedAt
@@ -84,7 +95,8 @@ struct PlacesView: View {
                     if placeCategory != effectiveCategory { return false }
                 }
                 if query.isEmpty { return true }
-                let labels: [String?] = place.visitName.map { [$0] } ?? [
+                let labels: [String?] = [
+                    place.visitName, relativeVisitLabel(place.mostRecentVisit.startedAt),
                     placeNames.name(for: place.coordinate),
                     placeResolver.label(near: place.coordinate, names: placeNames),
                     placeResolver.cached(near: place.coordinate)?.displayName
@@ -94,6 +106,11 @@ struct PlacesView: View {
             let aliases = placeNames.snapshot.uncategorizedPlaces.filter { point in
                 effectiveCategory == nil && (query.isEmpty || placeNames.name(for: point.coordinate)?.localizedStandardContains(query) == true)
             }
+            let browsing = query.isEmpty && effectiveCategory == nil && !showAll
+            let recent = Array(matches.sorted { $0.mostRecentVisit.startedAt > $1.mostRecentVisit.startedAt }.prefix(5))
+            let ranked = browsing ? matches.filter { isSaved($0) || $0.repeatsAcrossDays } : matches
+            let featured = Set((recent + ranked).map(\.id))
+            let others = Dictionary(grouping: matches.filter { !featured.contains($0.id) }, by: { $0.mostRecentVisit.date })
             let maxVisits = max(1, matches.map(\.visits.count).max() ?? 1)
             let maxDuration = max(1.0, matches.map { totals[$0.id, default: 0] }.max() ?? 1.0)
             let rowInsets = EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin)
@@ -162,7 +179,98 @@ struct PlacesView: View {
                     .listRowInsets(rowInsets)
                 }
 
-                if !aliases.isEmpty {
+                if query.isEmpty, effectiveCategory == nil, !review.places.isEmpty {
+                    Button {
+                        showAll.toggle()
+                    } label: {
+                        HStack {
+                            Label(showAll ? "返回地点概览" : "全部到访", systemImage: showAll ? "arrow.backward" : "list.bullet")
+                            Spacer()
+                            Text("\(review.places.count) 个地点 · \(review.places.reduce(0) { $0 + $1.visits.count }) 次")
+                                .font(.subheadline.monospacedDigit())
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("all-place-visits")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(rowInsets)
+                }
+                if browsing, !matches.isEmpty {
+                    Section {
+                        ForEach(recent) { place in
+                            recentLink(place)
+                                .listRowInsets(rowInsets)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        sectionHeader("最近去过")
+                    }
+                }
+                if !ranked.isEmpty {
+                    Section {
+                        if ranked.count > 1 {
+                            Picker("地点排序", selection: $ranking) {
+                                ForEach(RouteAnalytics.PlaceRanking.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.bottom, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(rowInsets)
+                        }
+                        ForEach(ranked) { place in
+                            let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
+                            let category = placeNames.category(for: place.coordinate)
+                            let total = totals[place.id, default: 0]
+                            let ratio = ranking == .visits
+                                ? Double(place.visits.count) / Double(maxVisits)
+                                : total / maxDuration
+                            Button {
+                                selectedDestination = PlaceDestination(place: place, suggestedCategory: nil)
+                            } label: {
+                                placeRankRow(place: place, name: name, category: category, total: total, ratio: ratio)
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(rowInsets)
+                        }
+                    } header: {
+                        sectionHeader(browsing ? "已命名与常去" : "全部到访")
+                    }
+                }
+
+                if browsing, !others.isEmpty {
+                    Section {
+                        ForEach(others.keys.sorted(by: >), id: \.self) { date in
+                            let group = others[date] ?? []
+                            DisclosureGroup("\(relativeVisitLabel(date)) · \(group.count) 个地点") {
+                                ForEach(group) { place in
+                                    recentLink(place)
+                                }
+                            }
+                            .listRowInsets(rowInsets)
+                            .listRowBackground(Color.clear)
+                        }
+                    } header: {
+                        sectionHeader("其他到访")
+                    }
+                }
+                if query.isEmpty, effectiveCategory == nil, !aliases.isEmpty || !suggestions.isEmpty {
+                    Button {
+                        organizing.toggle()
+                    } label: {
+                        Label("待分类与常用地点建议", systemImage: organizing ? "chevron.down" : "chevron.right")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("organize-places")
+                    .accessibilityValue(organizing ? "已展开" : "已收起")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(rowInsets)
+                }
+                if !aliases.isEmpty && (organizing || !query.isEmpty) {
                     Section {
                         ForEach(aliases, id: \.self) { point in
                             if let name = placeNames.name(for: point.coordinate) {
@@ -187,7 +295,7 @@ struct PlacesView: View {
                     }
                 }
 
-                if query.isEmpty, effectiveCategory == nil, !suggestions.isEmpty {
+                if organizing, query.isEmpty, effectiveCategory == nil, !suggestions.isEmpty {
                     Section {
                         ForEach(suggestions) { item in
                             Button {
@@ -206,44 +314,25 @@ struct PlacesView: View {
                     }
                 }
 
-                if !matches.isEmpty {
-                    Section {
-                        if matches.count > 1 {
-                            Picker("地点排序", selection: $ranking) {
-                                ForEach(RouteAnalytics.PlaceRanking.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .padding(.bottom, 4)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(rowInsets)
-                        }
-                        ForEach(matches) { place in
-                            let name = place.visitName ?? placeResolver.label(near: place.coordinate, names: placeNames)
-                            let category = placeNames.category(for: place.coordinate)
-                            let total = totals[place.id, default: 0]
-                            let ratio = ranking == .visits
-                                ? Double(place.visits.count) / Double(maxVisits)
-                                : total / maxDuration
-                            Button {
-                                selectedDestination = PlaceDestination(place: place, suggestedCategory: nil)
-                            } label: {
-                                placeRankRow(place: place, name: name, category: category, total: total, ratio: ratio)
-                            }
-                            .buttonStyle(TactilePressButtonStyle())
-                            .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(place.coordinate)], enabled: place.visitName == nil))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(rowInsets)
-                        }
-                    } header: {
-                        sectionHeader("常去地点")
-                    }
-                }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RouteStyle.page)
+            .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
+                emptyKeys = []
+                revision = UUID()
+            }
+            .task(id: Check(keys: keys, revision: revision)) {
+                guard !keys.isEmpty else { emptyKeys = []; return }
+                // Attachments have a RouteMemory owner. Fetch only its key and
+                // conservatively keep visits with any stored content or decision.
+                var query = DayMemories.notes(for: Array(keys))
+                query.propertiesToFetch = [\.key]
+                do {
+                    let present = try context.fetch(query).map(\.key)
+                    emptyKeys = keys.subtracting(present)
+                } catch { emptyKeys = [] }
+            }
             .onChange(of: activeCategories) { _, categories in
                 if let selectedCategory, !categories.contains(selectedCategory) {
                     self.selectedCategory = nil
@@ -263,6 +352,48 @@ struct PlacesView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
+    }
+
+    private struct Check: Equatable {
+        let keys: Set<String>
+        let revision: UUID
+    }
+
+    private func isSaved(_ place: RoutePlace) -> Bool {
+        place.visitName != nil || placeNames.name(for: place.coordinate) != nil || placeNames.category(for: place.coordinate) != nil
+    }
+
+    private func trainingStops() -> [RouteVisit.ID: Set<String>] {
+        let dates = Set(health.visibleWorkouts.filter(\.groupsOutdoorWalk).map { calendar.startOfDay(for: $0.start) })
+        guard !dates.isEmpty, placeNames.loadIssue == nil else { return [:] }
+        let visits = review.places.filter { $0.visits.count == 1 }.map(\.mostRecentVisit)
+        let indexed = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
+        let walks = review.days.filter { dates.contains($0.date) }.flatMap {
+            ReviewWalk.groups(in: $0, health: health, calendar: calendar)
+        }
+        return RoutePlace.trainingStops(in: walks, visits: indexed)
+    }
+
+    @ViewBuilder
+    private func recentLink(_ place: RoutePlace) -> some View {
+        let visit = place.mostRecentVisit
+        let name = visit.visitName ?? placeResolver.label(near: visit.coordinate, names: placeNames)
+        let cached = placeResolver.cached(near: visit.coordinate)
+        let area = [cached?.district, cached?.city].compactMap { $0 }.first { name?.contains($0) != true }
+        let time = relativeVisitLabel(visit.startedAt) + " " + visit.startedAt.formatted(.dateTime.hour().minute())
+        let duration = visit.observedSpans?.reduce(0) { $0 + $1.duration } ?? visit.endedAt.timeIntervalSince(visit.startedAt)
+        let detail = [name == nil ? nil : time, area, "停留 " + routeDuration(duration)].compactMap { $0 }.joined(separator: " · ")
+        NavigationLink {
+            if let day = review.days.first(where: { $0.date == visit.date }) {
+                RouteDayReviewView(day: day, focus: day.entries.first { $0.stay?.visitID == visit.id }?.id)
+            } else {
+                RoutePlaceReviewView(place: place, days: review.days, suggestedCategory: nil)
+            }
+        } label: {
+            ReviewTextRow(title: name ?? time, detail: detail).surfaceCard(padding: 12)
+        }
+        .accessibilityIdentifier("recent-place")
+        .modifier(ItineraryPlaceNames(additional: [StoredCoordinate(visit.coordinate)], enabled: visit.visitName == nil))
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -332,7 +463,7 @@ struct PlacesView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(name ?? "\(place.visits.count) 次到访")
+                    Text(name ?? relativeVisitLabel(place.mostRecentVisit.startedAt) + "的停留")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(DesignSystem.Colors.ink)
                         .lineLimit(1)

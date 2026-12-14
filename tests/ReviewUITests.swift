@@ -1111,6 +1111,9 @@ final class ReviewUITests: XCTestCase {
     func testChangingSuggestedCategoryPreservesSavedAlias() {
         let app = launch(fixture: "legacy-alias")
         app.tabBars.buttons["地点"].tap()
+        let organizer = app.buttons["organize-places"]
+        scrollTo(organizer, in: app)
+        organizer.tap()
         let home = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "家")).firstMatch
         scrollTo(home, in: app)
         home.tap()
@@ -1264,6 +1267,18 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["到访记录"].waitForExistence(timeout: 5))
     }
 
+    func testRecentPlaceOpensDayAtLargeType() {
+        let app = launch(fixture: "day", largeType: true)
+        app.tabBars.buttons["地点"].tap()
+        let recent = app.buttons.matching(identifier: "recent-place").firstMatch
+        scrollTo(recent, in: app)
+        XCTAssertTrue(recent.isHittable, app.debugDescription)
+        XCTAssertLessThanOrEqual(app.buttons.matching(identifier: "recent-place").count, 5)
+        recent.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "day-map-preview").firstMatch
+            .waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testSearchPlaceAndRecallVisit() {
         let app = launch(fixture: "day")
         app.tabBars.buttons["地点"].tap()
@@ -1296,6 +1311,7 @@ final class ReviewUITests: XCTestCase {
     func testPlaceVisitShowsOriginalVoiceWithoutTranscript() {
         let app = launch(fixture: "unreadable-stop-voice")
         app.tabBars.buttons["地点"].tap()
+        app.buttons["all-place-visits"].tap()
         let home = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
         home.tap()
@@ -1305,6 +1321,7 @@ final class ReviewUITests: XCTestCase {
     func testPlaceVisitShowsPhotoTakenAfterMidnight() {
         let app = launch(fixture: "overnight-place-photo")
         app.tabBars.buttons["地点"].tap()
+        app.buttons["all-place-visits"].tap()
         let place = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试过夜地点")).firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 5), app.debugDescription)
         place.tap()
@@ -1317,6 +1334,7 @@ final class ReviewUITests: XCTestCase {
     func testEditingPlaceVisitKeepsOtherDaysPhotoPreview() {
         let app = launch(fixture: "place-visit-previews")
         app.tabBars.buttons["地点"].tap()
+        app.buttons["all-place-visits"].tap()
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch.tap()
         let rows = app.buttons.matching(identifier: "place-visit")
         func visit(_ note: String) -> XCUIElement {
@@ -2939,7 +2957,11 @@ final class ReviewUITests: XCTestCase {
     func testPlaceSuggestionRequiresConfirmation() {
         let app = launch(fixture: "suggestions")
         app.tabBars.buttons["地点"].tap()
+        let organizer = app.buttons["organize-places"]
+        scrollTo(organizer, in: app)
+        organizer.tap()
         let suggestionLink = app.descendants(matching: .any).matching(identifier: "place-suggestion-home").firstMatch
+        scrollTo(suggestionLink, in: app)
         XCTAssertTrue(suggestionLink.waitForExistence(timeout: 8), app.debugDescription)
         suggestionLink.tap()
         let confirm = app.buttons["设为家"]
