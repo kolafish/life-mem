@@ -516,6 +516,47 @@ struct RouteReviewDay: Identifiable {
         return result
     }
 
+    // Keep a short chronological excerpt, choosing the stops before taking
+    // the prefix. The full itinerary remains available in the day detail.
+    func storyStops(firstVisits: Set<RouteVisit.ID>, places: RoutePlaceSnapshot,
+                    named: (CLLocationCoordinate2D) -> String?) -> String? {
+        struct Stop {
+            let index: Int
+            let title: String
+            let home: Bool
+            let rank: Int
+            let duration: TimeInterval
+        }
+        let confirmed = stays
+        var options: [Stop] = []
+        for (index, stay) in confirmed.enumerated() {
+            let saved = places.savedPlace(near: stay.coordinate)?.name
+            let label = stay.visitName ?? saved ?? named(stay.coordinate)
+            let home = places.isJournalHome(near: stay.coordinate, visitName: stay.visitName)
+            let first = label != nil && firstVisits.contains(stay.visitID) && !stay.continuesFromPreviousDay(date)
+            let priority = (first ? 4 : 0) + (stay.visitName != nil || saved != nil ? 2 : 0) + (label != nil ? 1 : 0)
+            let title = label ?? (stay.duration > 0 ? "停留 " + Duration.seconds(stay.duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)) : "停留")
+            options.append(Stop(index: index, title: title, home: home, rank: priority, duration: stay.duration))
+        }
+        guard !options.isEmpty else { return nil }
+        let away = options.filter { !$0.home }
+        if away.isEmpty { return options.first?.title }
+        let chosen = away.sorted {
+            if $0.rank != $1.rank { return $0.rank > $1.rank }
+            if $0.duration != $1.duration { return $0.duration > $1.duration }
+            return $0.index < $1.index
+        }.prefix(3).sorted { $0.index < $1.index }
+        var parts: [String] = []
+        var last = -1
+        for stop in chosen {
+            if options[(last + 1)..<stop.index].contains(where: { !$0.home }) { parts.append("…") }
+            parts.append(stop.title)
+            last = stop.index
+        }
+        if options.dropFirst(last + 1).contains(where: { !$0.home }) { parts.append("…") }
+        return parts.joined(separator: " › ")
+    }
+
     func placeSequence(limit: Int = .max, named: (CLLocationCoordinate2D) -> String?) -> String? {
         guard limit > 0 else { return nil }
         var result: [String] = []

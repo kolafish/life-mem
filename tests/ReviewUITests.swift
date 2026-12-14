@@ -748,6 +748,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         let day = app.buttons.matching(identifier: "review-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 8))
+        XCTAssertTrue(day.label.contains("徒步"), day.label)
         day.tap()
         let walk = app.buttons["review-walk"]
         XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
