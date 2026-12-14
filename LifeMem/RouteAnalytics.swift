@@ -296,13 +296,17 @@ struct RouteAnalytics: Sendable {
         }
     }
 
-    var awayFromHomeShare: Double? {
+    var classifiedHomeShare: Double? {
         let classifiable = allocation
             .filter { $0.group != .unclassified }
             .reduce(0.0) { $0 + $1.seconds }
         guard classifiable > 0 else { return nil }
         let home = allocation.first { $0.group == .home }?.seconds ?? 0
-        return max(0, (classifiable - home) / classifiable)
+        return home / classifiable
+    }
+
+    var awayFromHomeShare: Double? {
+        classifiedHomeShare.map { max(0, 1 - $0) }
     }
 
     static func awayDuration(
@@ -404,17 +408,20 @@ struct RouteAnalytics: Sendable {
         }
     }
 
-    static func homeShare(in summary: RouteSummary, range: ClosedRange<Date>, calendar: Calendar,
-                          category: (CLLocationCoordinate2D) -> PlaceCategory?) -> Double? {
-        var tracked: TimeInterval = 0
-        var home: TimeInterval = 0
-        for day in summary.days where range.contains(day.date) {
-            guard let interval = calendar.dateInterval(of: .day, for: day.date) else { continue }
-            let seconds = coverage(day, during: interval, category: category) { _, _ in }
-            home += seconds[.home, default: 0]
-            tracked += seconds.values.reduce(0, +)
+    // Require evidence across the interval. A few long stops alone should
+    // not stand in for a month. Unclassified observations cannot support a share.
+    func comparableHomeShare(minimumHours: Int) -> Double? {
+        func classified(_ buckets: [TimeBucket]) -> TimeInterval {
+            buckets.reduce(0) { sum, bucket in
+                bucket.use == .untracked || bucket.use == .observed ? sum : sum + bucket.seconds
+            }
         }
-        return tracked > 0 ? home / tracked : nil
+        let total = classified(time)
+        guard elapsedDuration > 0, total >= Double(minimumHours) * 3600,
+              total >= elapsedDuration * 0.25 else { return nil }
+        let effective = days.filter { classified($0.time) >= 3600 }.count
+        guard effective >= 3, effective * 2 >= days.count else { return nil }
+        return classifiedHomeShare
     }
 
     func topPlaces(by ranking: PlaceRanking) -> [PlaceRank] {

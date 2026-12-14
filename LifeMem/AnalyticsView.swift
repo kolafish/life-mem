@@ -852,12 +852,10 @@ struct AnalyticsView: View {
 
         case let .homeShareShift(currentShare, previousShare):
             let pct = currentShare.formatted(.percent.precision(.fractionLength(0)))
-            let diff = abs(currentShare - previousShare).formatted(.percent.precision(.fractionLength(0)))
-            if currentShare > previousShare {
-                return ("本期在家时间占 \(pct)", "比前 30 天多出 \(diff)。")
-            } else {
-                return ("本期外出时间明显增多", "在家时间占 \(pct)，比前 30 天少了 \(diff)。")
-            }
+            let previous = previousShare.formatted(.percent.precision(.fractionLength(0)))
+            let points = (abs(currentShare - previousShare) * 100).formatted(.number.precision(.fractionLength(1)))
+            let direction = currentShare > previousShare ? "上升" : "下降"
+            return ("本期在家时间占 \(pct)", "前 30 天为 \(previous)，本期\(direction) \(points) 个百分点。按可分类时间计算。")
 
         case let .activityFootprint(footprint, kind):
             let farthestName = resolvedPlaceName(for: footprint.farthestPlace)

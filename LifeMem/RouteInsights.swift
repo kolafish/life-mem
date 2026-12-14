@@ -83,9 +83,10 @@ struct RouteInsights: Sendable {
             return visit.startedAt >= current.start && visit.startedAt < current.end
         }.count
 
-        if hasHome, let share = Self.recordedHomeShare(analytics) {
+        if hasHome, let share = analytics.classifiedHomeShare {
+            let comparable = analytics.comparableHomeShare(minimumHours: 6)
             home = HomeShare(share: share, trackedDuration: analytics.trackedDuration,
-                             elapsedDuration: analytics.elapsedDuration, previousShare: priorHomeShare)
+                             elapsedDuration: analytics.elapsedDuration, previousShare: comparable == nil ? nil : priorHomeShare)
         } else {
             home = nil
         }
@@ -95,7 +96,8 @@ struct RouteInsights: Sendable {
                                 category: (CLLocationCoordinate2D) -> PlaceCategory?) -> Double? {
         guard let priorStart = calendar.date(byAdding: .day, value: -30, to: start),
               let priorEnd = calendar.date(byAdding: .day, value: -1, to: start) else { return nil }
-        return RouteAnalytics.homeShare(in: summary, range: priorStart...priorEnd, calendar: calendar, category: category)
+        return RouteAnalytics(summary: summary, range: priorStart...priorEnd, calendar: calendar,
+                              now: start, category: category).comparableHomeShare(minimumHours: 12)
     }
 
     static func routePatterns(in journeys: [RouteJourney], calendar: Calendar,
@@ -185,12 +187,6 @@ struct RouteInsights: Sendable {
 
     private static func average(_ samples: [RouteBehavior.TravelSample]) -> TimeInterval {
         samples.reduce(0) { $0 + $1.duration } / Double(samples.count)
-    }
-
-    private static func recordedHomeShare(_ analytics: RouteAnalytics) -> Double? {
-        guard analytics.trackedDuration > 0 else { return nil }
-        let home = analytics.time.first { $0.use == .home }?.seconds ?? 0
-        return home / analytics.trackedDuration
     }
 }
 
@@ -2290,35 +2286,18 @@ struct PeriodInsights: Sendable {
         return best
     }
 
-    private static func findHomeShareShift(
+    static func findHomeShareShift(
         summary: RouteSummary,
         analytics: RouteAnalytics,
         range: ClosedRange<Date>,
         calendar: Calendar,
         category: (CLLocationCoordinate2D) -> PlaceCategory?
     ) -> (current: Double, previous: Double)? {
-        let classifiable = analytics.allocation
-            .filter { $0.group != .unclassified }
-            .reduce(0.0) { $0 + $1.seconds }
-        guard classifiable >= 6 * 3600 else { return nil }
-        let homeSeconds = analytics.allocation.first { $0.group == .home }?.seconds ?? 0
-        let currentShare = homeSeconds / classifiable
-
-        guard let priorStart = calendar.date(byAdding: .day, value: -30, to: range.lowerBound),
-              let priorEnd = calendar.date(byAdding: .day, value: -1, to: range.lowerBound) else { return nil }
-        let priorAnalytics = RouteAnalytics(
-            summary: summary, range: priorStart...priorEnd, calendar: calendar,
-            now: calendar.startOfDay(for: range.lowerBound), category: category
-        )
-        let priorClassifiable = priorAnalytics.allocation
-            .filter { $0.group != .unclassified }
-            .reduce(0.0) { $0 + $1.seconds }
-        guard priorClassifiable >= 12 * 3600 else { return nil }
-        let priorHome = priorAnalytics.allocation.first { $0.group == .home }?.seconds ?? 0
-        let priorShare = priorHome / priorClassifiable
-
-        guard abs(currentShare - priorShare) >= 0.08 else { return nil }
-        return (currentShare, priorShare)
+        guard let current = analytics.comparableHomeShare(minimumHours: 6),
+              let prior = RouteInsights.homeShareBefore(range.lowerBound, summary: summary,
+                                                        calendar: calendar, category: category),
+              abs(current - prior) >= 0.08 else { return nil }
+        return (current, prior)
     }
 
     private struct DormantCandidate {
