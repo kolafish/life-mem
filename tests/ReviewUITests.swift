@@ -1438,7 +1438,13 @@ final class ReviewUITests: XCTestCase {
         homePin.tap()
         let choice = app.buttons.matching(identifier: "map-visit-option").firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["取消"].tap()
+        // Some system presentations dismiss on a tap outside the options.
+        if app.buttons["取消"].exists {
+            app.buttons["取消"].tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18)).tap()
+        }
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
         XCTAssertEqual(drawer.value as? String, "收起")
         let officePin = app.buttons.matching(identifier: "stay-marker").matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         XCTAssertTrue(officePin.waitForExistence(timeout: 5))

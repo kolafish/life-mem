@@ -165,12 +165,7 @@ private struct HistoryFeedView: View {
                                 }
                             }
                         }
-                        let matchingDates = dates.filter { date in
-                            if term.isEmpty {
-                                return !calendar.isDateInToday(date)
-                                    && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
-                                    && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
-                            }
+                        let matchingDates = term.isEmpty ? onThisDayDates : dates.filter { date in
                             let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
                             return date.formatted(style.locale(locale)).localizedStandardContains(term)
                                 || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
@@ -290,7 +285,7 @@ private struct HistoryFeedView: View {
                             Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
                                 .font(.headline)
                             if let workouts { Label(workouts, systemImage: "figure.run") }
-                            Label(day.needsGapAccount ? "仅有空档" : "手动补记", systemImage: "clock.badge.questionmark")
+                            Label(day.needsGapAccount ? (workouts == nil ? "仅有空档" : "手机轨迹空档") : "手动补记", systemImage: "clock.badge.questionmark")
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.trailing, 54)
@@ -594,10 +589,12 @@ private struct OnThisDayCard: View {
         let shape = RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
         let summaryText: String = {
             if let day {
-                if let sequence = day.placeSequence(limit: 2, named: { resolver.label(near: $0, names: names) }) {
-                    return "\(sequence) · \(routeDistance(day.movingDistanceMeters))"
+                if day.hasOnlyGaps, let workouts { return workouts }
+                let sequence = day.storyStops(firstVisits: [], places: names.snapshot) {
+                    resolver.label(near: $0, names: names)
                 }
-                return day.stationarySummary ?? "走过 \(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)"
+                let status = day.stationarySummary ?? routeDistance(day.movingDistanceMeters)
+                return [sequence, status].compactMap { $0 }.joined(separator: " · ")
             }
             return workouts ?? "体能训练"
         }()
