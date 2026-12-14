@@ -1528,7 +1528,7 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "auto-history-gap-only")
         app.tabBars.buttons["回顾"].tap()
         let gapDay = app.buttons.matching(identifier: "review-day")
-            .matching(NSPredicate(format: "label CONTAINS %@", ", 0 米")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", "手动补记")).firstMatch
         scrollTo(gapDay, in: app)
         XCTAssertTrue(gapDay.isHittable, app.debugDescription)
         gapDay.tap()
@@ -1540,6 +1540,16 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(share.isEnabled)
         share.tap()
         XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 15))
+    }
+
+    func testGapOnlyDayOpensEditorDirectly() {
+        let app = launch(fixture: "auto-history-unsaved-gap-only", largeType: true)
+        app.tabBars.buttons["回顾"].tap()
+        let edit = app.buttons["history-gap-edit"].firstMatch
+        scrollTo(edit, in: app)
+        XCTAssertTrue(edit.isHittable, app.debugDescription)
+        edit.tap()
+        XCTAssertTrue(app.textFields["地点名称"].waitForExistence(timeout: 8))
     }
 
     func testHistoryJournalTreatsUnsavedGapAsEmpty() {

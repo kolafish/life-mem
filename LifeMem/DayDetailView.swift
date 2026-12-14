@@ -319,9 +319,11 @@ struct RouteDayReviewView: View {
                 .foregroundStyle(DesignSystem.Colors.ink)
             if !day.entries.isEmpty {
                 HStack(spacing: 16) {
-                    MetricView(value: distance.value, unit: distance.unit, label: "里程", layout: .compact, alignment: .leading)
-                    MetricView(value: duration.value, unit: duration.unit, label: "移动", layout: .compact, alignment: .leading)
-                    MetricView(value: "\(day.stays.count)", unit: "站", label: "停留", layout: .compact, alignment: .leading)
+                    if day.stationarySummary == nil {
+                        MetricView(value: distance.value, unit: distance.unit, label: "里程", layout: .compact, alignment: .leading)
+                        MetricView(value: duration.value, unit: duration.unit, label: "移动", layout: .compact, alignment: .leading)
+                    }
+                    MetricView(value: "\(day.stays.count)", unit: "次", label: "停留", layout: .compact, alignment: .leading)
                 }
                 .padding(.top, 2)
             }

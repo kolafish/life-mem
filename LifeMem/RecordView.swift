@@ -328,7 +328,7 @@ struct RecordView: View {
                 .floatingShadow()
                 .accessibilityHidden(true)
         } else if !visibleDay.stays.isEmpty {
-            Label("今天走过 \(visibleDay.stays.count) 个地方", systemImage: "sparkles")
+            Label("今天停留 \(visibleDay.stays.count) 次", systemImage: "sparkles")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(DesignSystem.Colors.brand)
                 .padding(.horizontal, 14)
@@ -440,18 +440,24 @@ struct RecordView: View {
         let duration = routeDurationParts(visibleDay.movingDuration)
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         return HStack(spacing: 0) {
-            MetricView(value: distance.value, unit: distance.unit, label: "里程")
-                .frame(maxWidth: .infinity)
-            Rectangle()
-                .fill(DesignSystem.Colors.hairline)
-                .frame(width: 1, height: 28)
-            MetricView(value: duration.value, unit: duration.unit, label: "移动")
-                .frame(maxWidth: .infinity)
-            Rectangle()
-                .fill(DesignSystem.Colors.hairline)
-                .frame(width: 1, height: 28)
-            MetricView(value: "\(visibleDay.stays.count)", unit: "处", label: "停留")
-                .frame(maxWidth: .infinity)
+            if let status = visibleDay.stationarySummary {
+                Text(visibleDay.stays.isEmpty ? status : visibleDay.stopDetails(places: names.snapshot))
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+            } else {
+                MetricView(value: distance.value, unit: distance.unit, label: "里程")
+                    .frame(maxWidth: .infinity)
+                Rectangle()
+                    .fill(DesignSystem.Colors.hairline)
+                    .frame(width: 1, height: 28)
+                MetricView(value: duration.value, unit: duration.unit, label: "移动")
+                    .frame(maxWidth: .infinity)
+                Rectangle()
+                    .fill(DesignSystem.Colors.hairline)
+                    .frame(width: 1, height: 28)
+                MetricView(value: "\(visibleDay.stays.count)", unit: "次", label: "停留")
+                    .frame(maxWidth: .infinity)
+            }
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
@@ -464,7 +470,7 @@ struct RecordView: View {
         }
         .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 2, y: 1)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
+        .accessibilityLabel(visibleDay.stationarySummary ?? "\(routeDistance(visibleDay.movingDistanceMeters)) · 移动 \(routeDuration(visibleDay.movingDuration)) · \(visibleDay.stopCountLabel)")
         .accessibilityIdentifier("today-metrics")
     }
 

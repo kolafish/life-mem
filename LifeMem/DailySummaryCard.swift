@@ -45,7 +45,7 @@ struct DailySummaryCard: View {
             DisclosureGroup {
                 stayDistribution(categories: categories, durations: durations)
             } label: {
-                Text("\(routeDistance(day.movingDistanceMeters)) · 移动 \(routeDuration(day.movingDuration)) · \(day.stopCountLabel)")
+                Text(day.stays.isEmpty ? (day.stationarySummary ?? "\(routeDistance(day.movingDistanceMeters)) · 移动 \(routeDuration(day.movingDuration))") : day.stopDetails(places: placeNames.snapshot))
                     .font(.footnote.weight(.medium).monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     .frame(minHeight: 36, alignment: .leading)

@@ -4247,6 +4247,16 @@ struct RouteChecks {
             stopForStory(4, "书店", at: newPlace), stopForStory(5, "咖啡馆", at: newPlace),
             stopForStory(6, "湿地公园", at: newPlace), stopForStory(7, nil, at: home)
         ])
+        let roundTrip = RouteReviewDay(date: week, entries: [story.entries[0], story.entries[1], story.entries[3]])
+        precondition(roundTrip.stopDetails(places: names.snapshot) == "3 次停留 · 2 个不同地点 · 1 个外出地点")
+        precondition(roundTrip.stationarySummary == "仅停留 · 3 次停留")
+        var gapDay = RouteReviewDay(date: week, entries: [])
+        precondition(!gapDay.hasOnlyGaps && !gapDay.needsGapAccount)
+        gapDay.gaps = [TimelineGap(key: RouteMemoryKey(owner: UUID(), start: week),
+                                   interval: DateInterval(start: week, duration: 86400), endpointDistance: nil)]
+        precondition(gapDay.needsGapAccount && gapDay.stationarySummary == "仅有空档")
+        gapDay.gaps[0].isSaved = true
+        precondition(!gapDay.needsGapAccount && gapDay.stationarySummary == "手动补记")
         let excerpt = story.storyStops(firstVisits: [ids[6]], places: names.snapshot, named: { _ in nil })
         precondition(excerpt == "公司 › 书店 › … › 湿地公园")
         precondition(RouteReviewDay(date: week, entries: [story.entries[2]])

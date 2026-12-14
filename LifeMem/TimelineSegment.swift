@@ -695,10 +695,31 @@ struct RouteReviewDay: Identifiable {
         return missing
     }
 
+    var hasOnlyGaps: Bool { entries.isEmpty && !gaps.isEmpty }
+    var needsGapAccount: Bool { hasOnlyGaps && !gaps.contains(where: \.isSaved) }
+
+    var stationarySummary: String? {
+        if hasOnlyGaps { return needsGapAccount ? "仅有空档" : "手动补记" }
+        guard moves.isEmpty else { return nil }
+        if !stays.isEmpty { return "仅停留 · " + stopCountLabel }
+        return candidateEntries.isEmpty ? "没有移动轨迹" : stopCountLabel
+    }
+
+    func stopDetails(places: RoutePlaceSnapshot) -> String {
+        let confirmed = stays
+        let count = journalPlaceCount(for: confirmed)
+        var parts = [stopCountLabel, "\(count) 个不同地点"]
+        if places.hasCategory(.home) {
+            let away = confirmed.filter { !places.isJournalHome(near: $0.coordinate, visitName: $0.visitName) }
+            parts.append("\(journalPlaceCount(for: away)) 个外出地点")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var stopCountLabel: String {
         let pending = candidateEntries.count
-        if pending == 0 { return "\(stays.count) 处停留" }
-        return stays.isEmpty ? "\(pending) 段待确认" : "\(stays.count) 处已确认 · \(pending) 段待确认"
+        if pending == 0 { return "\(stays.count) 次停留" }
+        return stays.isEmpty ? "\(pending) 段待确认" : "\(stays.count) 次已确认 · \(pending) 段待确认"
     }
 
     var stays: [StayEvent] { entries.compactMap(\.stay).filter { $0.isCandidate != true } }
