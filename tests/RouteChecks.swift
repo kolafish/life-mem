@@ -4231,6 +4231,26 @@ struct RouteChecks {
         let names = RoutePlaceNames(file: directory.appending(path: "analysis-place-names.json"))
         try names.save("家", category: .home, for: home)
         try names.save("公司", category: .work, for: work)
+        func stopForStory(_ index: Int, _ title: String?, at site: CLLocationCoordinate2D, candidate: Bool = false) -> RouteReviewEntry {
+            var row = stays.days[0].entries.first { $0.stay != nil }!
+            let time = week.addingTimeInterval(Double(index) * 600)
+            var stay = StayEvent(id: ids[index], visitID: ids[index], coordinate: site,
+                                 startedAt: time, endedAt: time.addingTimeInterval(480))
+            stay.visitName = title
+            stay.isCandidate = candidate
+            row.stay = stay
+            return row
+        }
+        let story = RouteReviewDay(date: week, entries: [
+            stopForStory(0, nil, at: home), stopForStory(1, nil, at: work),
+            stopForStory(2, "候选", at: newPlace, candidate: true), stopForStory(3, nil, at: home),
+            stopForStory(4, "书店", at: newPlace), stopForStory(5, "咖啡馆", at: newPlace),
+            stopForStory(6, "湿地公园", at: newPlace), stopForStory(7, nil, at: home)
+        ])
+        let excerpt = story.storyStops(firstVisits: [ids[6]], places: names.snapshot, named: { _ in nil })
+        precondition(excerpt == "公司 › 书店 › … › 湿地公园")
+        precondition(RouteReviewDay(date: week, entries: [story.entries[2]])
+            .storyStops(firstVisits: [], places: names.snapshot, named: { _ in nil }) == nil)
         let worker = RouteAnalysisWorker()
         func report(for range: ClosedRange<Date>, at date: Date) async -> RouteAnalysisReport? {
             let places = names.snapshot

@@ -77,9 +77,11 @@ struct RouteHistoryView: View {
 private struct HistoryIndex {
     let review: RouteReview
     let days: [Date: RouteReviewDay]
+    let firstVisits: Set<RouteVisit.ID>
 
     init(_ review: RouteReview) {
         self.review = review
+        firstVisits = Set(review.places.compactMap { $0.visits.first?.id })
         days = Dictionary(uniqueKeysWithValues: review.days.map { ($0.date, $0) })
     }
 }
@@ -114,15 +116,20 @@ private struct HistoryFeedView: View {
 
     var body: some View {
         let days = index.days
-        var starts: [Date: Int] = [:]
+        var starts: [Date: [String]] = [:]
         var continuations: Set<Date> = []
         for workout in health.visibleWorkouts {
-            starts[calendar.startOfDay(for: workout.start), default: 0] += 1
+            starts[calendar.startOfDay(for: workout.start), default: []].append(workout.title)
             continuations.formUnion(workout.timing.days(in: calendar).dropFirst())
         }
         let workoutDates = Set(starts.keys).union(continuations)
         let workoutLabels = Dictionary(uniqueKeysWithValues: workoutDates.map { date in
-            (date, [starts[date].map { "\($0) 次训练" }, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
+            let started = starts[date].map { titles in
+                let unique = Array(Set(titles)).sorted()
+                let names = unique.prefix(2).joined(separator: "、") + (unique.count > 2 ? "等" : "")
+                return titles.count == 1 ? names : "\(names) · \(titles.count) 次训练"
+            }
+            return (date, [started, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
         let dates = Set(days.keys).union(workoutDates).sorted(by: >)
         let dateSet = Set(dates)
@@ -273,7 +280,7 @@ private struct HistoryFeedView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Button { shortcut = .day(date) } label: {
                     HistoryStoryCard(
-                        day: day,
+                        day: day, firstVisits: index.firstVisits,
                         workouts: workouts,
                         cache: photoCache,
                         request: .init(
@@ -793,6 +800,7 @@ private struct HistoryPhotoSummary {
 
 private struct HistoryStoryCard: View {
     let day: RouteReviewDay
+    let firstVisits: Set<RouteVisit.ID>
     let workouts: String?
     let cache: HistoryPhotoCache
     let request: HistoryPhotoRequest
@@ -808,8 +816,9 @@ private struct HistoryStoryCard: View {
     var body: some View {
         let summary = loaded.flatMap { active && $0.0 == request ? $0.1 : nil }
         let distance = routeDistanceParts(day.movingDistanceMeters)
-        let sequence = day.placeSequence(limit: 3, named: { resolver.label(near: $0, names: names) })
-        let placeSteps = sequence?.components(separatedBy: " → ").prefix(3).map { String($0) } ?? []
+        let sequence = day.storyStops(firstVisits: firstVisits, places: names.snapshot) {
+            resolver.label(near: $0, names: names)
+        }
 
         MapCard(heroHeight: textSize.isAccessibilitySize ? 140 : 168) {
             FootprintSnapshot(days: [day], reviewID: request.review, wide: true)
@@ -846,8 +855,34 @@ private struct HistoryStoryCard: View {
                         .foregroundStyle(DesignSystem.Colors.inkSecondary)
                 }
 
-                if !placeSteps.isEmpty {
-                    Text(placeSteps.joined(separator: " › "))
+                if let workouts {
+                    Label(workouts, systemImage: "figure.run")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.exercise)
+                }
+
+                if let note = summary?.note {
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(DesignSystem.Colors.brand)
+                            .frame(width: 2.5)
+                        Text(note)
+                            .font(DesignSystem.Typography.serif(.subheadline, weight: .regular))
+                            .foregroundStyle(DesignSystem.Colors.ink)
+                            .lineLimit(2)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let recording = summary?.recording {
+                    Label(recording, systemImage: "waveform")
+                        .font(.caption)
+                        .foregroundStyle(DesignSystem.Colors.brand)
+                        .lineLimit(2)
+                }
+
+                if let sequence {
+                    Text(sequence)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(DesignSystem.Colors.ink)
                         .lineLimit(textSize.isAccessibilitySize ? nil : 2)
@@ -877,32 +912,6 @@ private struct HistoryStoryCard: View {
                                 .photoFrame(radius: 10)
                         }
                     }
-                }
-
-                if let note = summary?.note {
-                    HStack(alignment: .top, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(DesignSystem.Colors.brand)
-                            .frame(width: 2.5)
-                        Text(note)
-                            .font(DesignSystem.Typography.serif(.subheadline, weight: .regular))
-                            .foregroundStyle(DesignSystem.Colors.ink)
-                            .lineLimit(2)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let recording = summary?.recording {
-                    Label(recording, systemImage: "waveform")
-                        .font(.caption)
-                        .foregroundStyle(DesignSystem.Colors.brand)
-                        .lineLimit(2)
-                }
-
-                if let workouts {
-                    Label(workouts, systemImage: "figure.run")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(DesignSystem.Colors.exercise)
                 }
             }
         }
