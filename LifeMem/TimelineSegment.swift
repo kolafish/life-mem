@@ -994,6 +994,17 @@ struct ReviewWalk: Identifiable {
                 let total = part.distanceMeters + (prefix?.distanceMeters ?? 0) + (suffix?.distanceMeters ?? 0)
                 guard abs(total - segment.distanceMeters) < 0.01 else { return nil }
                 if let prefix { outsideRuns[outsideRuns.count - 1].append(prefix) }
+                // A very short cycling classification between two walks stays
+                // inspectable as its original mode, never as walking distance.
+                if !inside.isEmpty, let pending = outsideRuns.last,
+                   pending.contains(where: { $0.mode == .cycling && $0.distanceMeters > 0 }) {
+                    let moves = pending.filter { $0.distanceMeters > 0 }
+                    guard moves.allSatisfy({ $0.mode == .cycling }),
+                          moves.reduce(0.0, { $0 + $1.distanceMeters }) <= 10,
+                          (0...45).contains(part.movementStartedAt.timeIntervalSince(inside.last!.endedAt)) else { return nil }
+                    inside.append(contentsOf: moves)
+                    outsideRuns[outsideRuns.count - 1] = []
+                }
                 if !outsideRuns.last!.isEmpty { outsideRuns.append([]) }
                 inside.append(part)
                 if let suffix { outsideRuns[outsideRuns.count - 1].append(suffix) }
@@ -1016,21 +1027,23 @@ struct ReviewWalk: Identifiable {
                 remaining.append(slice(parts, id: id))
             }
         }
+        // RouteReview has already joined consecutive automatic recordings.
+        // Only competing observations, not the number of storage owners, conflict.
         guard let first = legs.first, let last = legs.last,
-              legs.allSatisfy({ $0.sourceRoutes.count <= 1 }),
               !zip(legs, legs.dropFirst()).contains(where: { $0.endedAt > $1.startedAt }) else { return nil }
         let stops = rows.filter {
             guard let stay = $0.stay, stay.isCandidate != true else { return false }
             return zip(legs, legs.dropFirst()).contains { $0.endedAt <= stay.startedAt && stay.endedAt <= $1.startedAt }
         }
+        let folded = Set(legs.flatMap(\.moves).filter { $0.mode == .cycling }.map(\.id))
         guard !rows.contains(where: { row in
-            row.moves.contains { ($0.mode == .automotive || ($0.mode == .cycling && $0.duration > 30)) &&
+            row.moves.contains { ($0.mode == .automotive || ($0.mode == .cycling && !folded.contains($0.id))) &&
                 $0.startedAt < last.endedAt && $0.endedAt > first.startedAt }
         }) else { return nil }
         trainingID = training.id
         entries = (legs + stops).sorted { $0.startedAt < $1.startedAt }
         outside = remaining
-        meters = legs.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters }
+        meters = legs.flatMap(\.moves).filter { $0.mode == .walking }.reduce(0) { $0 + $1.distanceMeters }
         interval = window
     }
 

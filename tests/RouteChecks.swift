@@ -1088,6 +1088,43 @@ struct RouteChecks {
         edge.segments = [track.clipped(from: moment(0), to: moment(0))!, track]
         edge.segments[0].mode = .unknown
         precondition(projected(hike, RouteReviewDay(date: start, entries: [edge])).first?.outside.isEmpty == true)
+        var joined = source
+        joined.sourceRoutes = [UUID(), UUID(), UUID()]
+        let middle = moment(0.5)
+        let resume = middle.addingTimeInterval(31)
+        joined.segments = [track.clipped(from: moment(0), to: middle)!,
+                           track.clipped(from: middle, to: resume)!,
+                           track.clipped(from: resume, to: moment(1))!]
+        joined.segments[1].mode = .cycling
+        joined.segments[1].distanceMeters = 3
+        let joinedDay = RouteReviewDay(date: start, entries: [joined])
+        let projectedLeg = projected(hike, joinedDay)
+        precondition(projectedLeg.count == 1 && projectedLeg[0].outside.isEmpty)
+        precondition(projectedLeg[0].entries[0].moves.map(\.mode) == [.walking, .cycling, .walking])
+        precondition(projectedLeg[0].meters == joined.segments[0].distanceMeters + joined.segments[2].distanceMeters)
+        precondition(projected(hike, RouteReviewDay(date: start, entries: [source, joined])).isEmpty)
+        func acceptsCycling(seconds: Double, distances: [Double]) -> Bool {
+            var leg = joined
+            let step = seconds / Double(distances.count)
+            var pieces = [leg.segments[0]]
+            for (index, distance) in distances.enumerated() {
+                let from = middle.addingTimeInterval(Double(index) * step)
+                var piece = track.clipped(from: from, to: from.addingTimeInterval(step))!
+                piece.mode = .cycling
+                piece.distanceMeters = distance
+                pieces.append(piece)
+            }
+            pieces.append(track.clipped(from: middle.addingTimeInterval(seconds), to: moment(1))!)
+            leg.segments = pieces
+            return !projected(hike, RouteReviewDay(date: start, entries: [leg])).isEmpty
+        }
+        precondition(acceptsCycling(seconds: 45, distances: [6, 4]))
+        precondition(!acceptsCycling(seconds: 46, distances: [3]))
+        precondition(!acceptsCycling(seconds: 40, distances: [6, 5]))
+        joined.segments[1].distanceMeters = 100
+        precondition(projected(hike, RouteReviewDay(date: start, entries: [joined])).isEmpty)
+        joined.segments[1].mode = .automotive
+        precondition(projected(hike, RouteReviewDay(date: start, entries: [joined])).isEmpty)
         let projection = projected(partial, outing)
         precondition(projection.count == 1 && projection[0].trainingID == sessionID)
         let slices = ReviewWalk.displayedEntries(in: outing, walks: projection)
