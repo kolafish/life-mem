@@ -1424,7 +1424,17 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(drawer.value as? String, "半屏")
         drawer.tap()
         XCTAssertEqual(drawer.value as? String, "全屏")
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        let leg = app.buttons.matching(identifier: "today-entry").firstMatch
+        // The drawer reports its target before the spring and photo rows settle.
+        var previousFrame = CGRect.zero
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard leg.isHittable else { return false }
+            let frame = leg.frame
+            defer { previousFrame = frame }
+            return !frame.isEmpty && previousFrame == frame
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+        leg.tap()
         XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
         XCTAssertEqual(drawer.value as? String, "半屏")
         app.buttons["显示全天"].tap()
