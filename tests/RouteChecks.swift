@@ -1108,6 +1108,32 @@ struct RouteChecks {
         let stopped = RouteReviewDay(date: start, entries: long)
         precondition(unknownPause.active == nil && ReviewWalk.groups(in: stopped).allSatisfy { $0.breaks.isEmpty })
         precondition(projected(unknownPause, stopped).first?.breaks.first?.id == pause.id)
+        var unnamed = edited.entries
+        unnamed[1].stay?.visitName = nil
+        unnamed[1].stay?.decisionAnchor = nil
+        unnamed[1].stay?.explicitlyConfirmedTime = false
+        unnamed[1].stay?.isInferred = false
+        let activity = projected(hike, RouteReviewDay(date: start, entries: unnamed))
+        var visit = RouteVisit(id: pause.visitID, date: start, startedAt: pause.startedAt,
+                               endedAt: pause.endedAt, coordinate: pause.coordinate)
+        visit.isConfirmed = true
+        let stops = RoutePlace.trainingStops(in: activity, visits: [visit.id: visit])
+        unnamed[1].stay?.explicitlyConfirmedTime = true
+        let corrected = projected(hike, RouteReviewDay(date: start, entries: unnamed))
+        precondition(RoutePlace.trainingStops(in: corrected, visits: [visit.id: visit]).isEmpty)
+        let keys = Set(stops.values.flatMap { $0 })
+        let place = RoutePlace(visits: [visit])
+        precondition(place.foldsDuringTraining(stops: stops, emptyKeys: keys, saved: false))
+        precondition(!place.foldsDuringTraining(stops: stops, emptyKeys: [], saved: false))
+        precondition(!place.foldsDuringTraining(stops: stops, emptyKeys: keys, saved: true))
+        precondition(!place.foldsDuringTraining(stops: [:], emptyKeys: keys, saved: false))
+        var note = visit
+        note.hasMemory = true
+        precondition(!RoutePlace(visits: [note]).foldsDuringTraining(stops: stops, emptyKeys: keys, saved: false))
+        precondition(!RoutePlace(visits: [visit, note]).foldsDuringTraining(stops: stops, emptyKeys: keys, saved: false))
+        let longVisit = RouteVisit(id: visit.id, date: start, startedAt: start, endedAt: hike.end, coordinate: visit.coordinate)
+        precondition(!RoutePlace(visits: [longVisit]).foldsDuringTraining(stops: stops, emptyKeys: keys, saved: false))
+        precondition(RoutePlace.trainingStops(in: activity, visits: [visit.id: longVisit]).isEmpty)
         let active = WorkoutTiming(start: start, end: hike.end,
                                    duration: hike.duration - pause.endedAt.timeIntervalSince(pause.startedAt),
                                    transitions: [(pause.startedAt, true), (pause.endedAt, false)])
