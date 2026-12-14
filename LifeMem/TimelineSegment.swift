@@ -34,7 +34,11 @@ struct RouteReviewEntry: Identifiable, Sendable {
         case movement(journey: String, segment: PersistentIdentifier)
     }
 
+    // Only the display projection can split one persisted journey into several rows.
+    var displayID: ID?
+    var originalID: ID?
     var id: ID {
+        if let displayID { return displayID }
         if let stay { return .visit(stay.id) }
         return .movement(journey: journalKey, segment: segments[0].id)
     }
@@ -854,6 +858,8 @@ struct VisitRecallIndex: Sendable {
 /// Presentation only. Entries retain their original memory, journal and map identities.
 struct ReviewWalk: Identifiable {
     let entries: [RouteReviewEntry]
+    var trainingID: UUID?
+    var outside: [RouteReviewEntry] = []
     let meters: Double
     let interval: DateInterval
     var id: RouteReviewEntry.ID { entries[0].id }
@@ -861,6 +867,103 @@ struct ReviewWalk: Identifiable {
     var returnsNearStart: Bool {
         guard let start = entries.first?.endpoints?.start, let end = entries.last?.endpoints?.end else { return false }
         return start.location.distance(from: end.location) <= 150
+    }
+
+    struct Training {
+        let id: UUID
+        let timing: WorkoutTiming
+        let eligible: Bool
+        var originalTarget: RouteReviewEntry.ID?
+    }
+
+    // A training window owns only observed walking. Keep its time separate from
+    // both HealthKit's active duration and the distance measured by the phone.
+    private init?(training: Training, rows: [RouteReviewEntry]) {
+        let window = DateInterval(start: training.timing.start, end: training.timing.end)
+        var legs: [RouteReviewEntry] = []
+        var remaining: [RouteReviewEntry] = []
+        for row in rows where row.kind == .trip && row.startedAt < window.end && row.endedAt > window.start {
+            var inside: [RouteActivitySegment] = []
+            var outsideRuns: [[RouteActivitySegment]] = [[]]
+            for segment in row.segments {
+                let start = segment.movementStartedAt, end = segment.endedAt
+                guard segment.mode == .walking, segment.distanceMeters > 0,
+                      max(start, window.start) < min(end, window.end) else {
+                    outsideRuns[outsideRuns.count - 1].append(segment)
+                    continue
+                }
+                guard let part = segment.clipped(from: window.start, to: window.end),
+                      part.distanceMeters > 0 else { return nil }
+                let prefix = start < window.start ? segment.clipped(from: start, to: window.start) : nil
+                let suffix = end > window.end ? segment.clipped(from: window.end, to: end) : nil
+                let total = part.distanceMeters + (prefix?.distanceMeters ?? 0) + (suffix?.distanceMeters ?? 0)
+                guard abs(total - segment.distanceMeters) < 0.01 else { return nil }
+                if let prefix { outsideRuns[outsideRuns.count - 1].append(prefix) }
+                if !outsideRuns.last!.isEmpty { outsideRuns.append([]) }
+                inside.append(part)
+                if let suffix { outsideRuns[outsideRuns.count - 1].append(suffix) }
+            }
+            guard !inside.isEmpty else { continue }
+            func slice(_ segments: [RouteActivitySegment], id: RouteReviewEntry.ID) -> RouteReviewEntry {
+                var copy = row
+                copy.originalID = row.id
+                copy.displayID = id
+                copy.segments = segments
+                var endpoints = RouteReviewEntry.Endpoints(start: segments.first!.firstCoordinate, end: segments.last!.lastCoordinate)
+                if copy.startedAt == row.startedAt { endpoints.startName = row.endpoints?.startName }
+                if copy.endedAt == row.endedAt { endpoints.endName = row.endpoints?.endName }
+                copy.endpoints = endpoints
+                return copy
+            }
+            legs.append(slice(inside, id: row.id))
+            for (position, parts) in outsideRuns.enumerated() where parts.contains(where: { $0.distanceMeters > 0 }) {
+                let id = RouteReviewEntry.ID.movement(journey: "\(row.journalKey)/outside/\(position)", segment: row.segments[0].id)
+                remaining.append(slice(parts, id: id))
+            }
+        }
+        guard let first = legs.first, let last = legs.last,
+              legs.allSatisfy({ $0.sourceRoutes.count <= 1 }),
+              !zip(legs, legs.dropFirst()).contains(where: { $0.endedAt > $1.startedAt }) else { return nil }
+        let stops = rows.filter {
+            guard let stay = $0.stay, stay.isCandidate != true else { return false }
+            return zip(legs, legs.dropFirst()).contains { $0.endedAt <= stay.startedAt && stay.endedAt <= $1.startedAt }
+        }
+        guard !rows.contains(where: { row in
+            row.moves.contains { ($0.mode == .automotive || ($0.mode == .cycling && $0.duration > 30)) &&
+                $0.startedAt < last.endedAt && $0.endedAt > first.startedAt }
+        }) else { return nil }
+        trainingID = training.id
+        entries = (legs + stops).sorted { $0.startedAt < $1.startedAt }
+        outside = remaining
+        meters = legs.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters }
+        interval = window
+    }
+
+    static func groups(in day: RouteReviewDay, trainings: [Training], bounds: DateInterval) -> [Self] {
+        let candidates = trainings.compactMap { item -> Self? in
+            let timing = item.timing
+            guard item.eligible, timing.duration > 0, timing.start < timing.end,
+                  timing.start >= bounds.start, timing.end <= bounds.end,
+                  !trainings.contains(where: { $0.id != item.id && $0.timing.start < timing.end && timing.start < $0.timing.end })
+            else { return nil }
+            guard let walk = Self(training: item, rows: day.entries) else { return nil }
+            // A ride or manually linked session can own the same source row
+            // even when the two workouts have disjoint time windows.
+            let occupied = Set(trainings.filter { $0.id != item.id }.compactMap(\.originalTarget))
+            return walk.entries.contains { occupied.contains($0.id) } ? nil : walk
+        }
+        let counts = Dictionary(grouping: candidates.flatMap { $0.entries.map(\.id) }, by: { $0 })
+        let accepted = candidates.filter { $0.entries.allSatisfy { counts[$0.id]?.count == 1 } }
+        let used = Set(accepted.flatMap { $0.entries.map(\.id) })
+        return accepted + groups(in: day).filter { $0.entries.allSatisfy { !used.contains($0.id) } }
+    }
+
+    static func displayedEntries(in day: RouteReviewDay, walks: [Self]) -> [RouteReviewEntry] {
+        let training = walks.filter { $0.trainingID != nil }
+        guard !training.isEmpty else { return day.entries }
+        let replaced = Set(training.flatMap { $0.entries.map(\.id) })
+        return (day.entries.filter { !replaced.contains($0.id) } + training.flatMap { $0.entries + $0.outside })
+            .sorted { $0.startedAt < $1.startedAt }
     }
 
     private init?(_ slice: ArraySlice<RouteReviewEntry>) {

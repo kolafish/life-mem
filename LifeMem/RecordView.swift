@@ -15,6 +15,9 @@ struct RecordView: View {
     let preparingArchive: Bool
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(\.calendar) private var calendar
+    @State private var walkID: RouteReviewEntry.ID?
     @State private var selection: RouteReviewEntry.ID?
     @State private var expandedStays: [Date: Bool] = [:]
     @State private var headerHeight: CGFloat = 0
@@ -70,7 +73,9 @@ struct RecordView: View {
 
     var body: some View {
         let visibleDay = day ?? RouteReviewDay(date: date, entries: [])
-        let entries = visibleDay.entries
+        let walks = ReviewWalk.groups(in: visibleDay, health: health, calendar: calendar)
+        let focusedWalk = walks.first { $0.id == walkID }
+        let entries = ReviewWalk.displayedEntries(in: visibleDay, walks: walks)
         let selected = entries.first { $0.id == selection }
         let hasMetrics = !entries.isEmpty || stays.contains(where: { !$0.isSystemOnly })
         let photoActions = DayPhotoActions(destinations: visibleDay.photoDestinations(at:), name: { entry in
@@ -93,11 +98,12 @@ struct RecordView: View {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     RouteMapContainer(
-                        entries: entries,
+                        entries: focusedWalk?.entries ?? entries,
                         selected: selected,
                         focusRequest: focusRequest,
                         overview: drawer == .compact && recorder.state != .recording && liveTrack == nil ? .compact : .automatic,
-                        liveTrack: liveTrack?.entries,
+                        walk: focusedWalk, walkDay: focusedWalk == nil ? nil : visibleDay,
+                        liveTrack: focusedWalk == nil ? liveTrack?.entries : nil,
                         photo: photoCoordinate,
                         showsUserLocation: showsUserLocation && !isFullSheet
                     ) { id in
@@ -122,7 +128,7 @@ struct RecordView: View {
 
                 sheet(
                     visibleDay: visibleDay,
-                    entries: entries,
+                    walks: walks,
                     hasMetrics: hasMetrics,
                     selected: selected,
                     available: available,
@@ -253,7 +259,7 @@ struct RecordView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityHidden(true)
             }
-            if selected != nil {
+            if selected != nil || walkID != nil {
                 MapOverlayButton(title: "显示全天", symbol: "arrow.counterclockwise") { focus(nil) }
                     .padding(.leading, 8)
             }
@@ -335,7 +341,7 @@ struct RecordView: View {
 
     private func sheet(
         visibleDay: RouteReviewDay,
-        entries: [RouteReviewEntry],
+        walks: [ReviewWalk],
         hasMetrics: Bool,
         selected: RouteReviewEntry?,
         available: CGFloat,
@@ -390,12 +396,20 @@ struct RecordView: View {
                                 expandedStays: $expandedStays,
                                 workoutStays: stays.filter { !$0.isSystemOnly },
                                 loading: loading,
-                                focusedEntry: selection
+                                walks: walks,
+                                focusedWalkID: walkID,
+                                showWalk: { id in
+                                    focus(nil)
+                                    walkID = id
+                                    if drawer == .full { changeDrawer(.half) }
+                                },
+                                focusedEntry: selection, focusRequest: focusRequest
                             ) { entry in
                                 TimelineSegmentRow(
                                     day: visibleDay,
                                     entry: entry,
                                     selected: selection == entry.id,
+                                    walk: walks.first { $0.entries.contains { $0.id == entry.id } },
                                     photosReady: !preparingArchive,
                                     rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop"
                                 ) {
@@ -460,6 +474,7 @@ struct RecordView: View {
             expandedStays[stay.id] = true
         }
         withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) {
+            walkID = nil
             selection = id
         }
         photoCoordinate = nil

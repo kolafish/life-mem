@@ -184,7 +184,8 @@ struct DayTimelineList<EntryRow: View>: View {
         let training = placements?.onWalk[walk.id]
         let title = training?.workout.title ?? "长距离步行"
         let distance = (training?.workout.meters).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        let detail = [routeDistance(distance ?? walk.meters), routeDuration(walk.interval.duration),
+        let elapsed = walk.interval.duration
+        let detail = [routeDistance(distance ?? walk.meters), training.map { "训练 " + $0.durationLabel() } ?? routeDuration(elapsed),
                       walk.breaks.isEmpty ? nil : "途中停留 \(walk.breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
             ForEach(gaps[walk.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
@@ -206,6 +207,14 @@ struct DayTimelineList<EntryRow: View>: View {
                         if training != nil {
                             Text(distance == nil ? "手机里程 · 已关联健康训练" : "训练里程 · 来自 Apple 健康")
                                 .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let training, walk.trainingID != nil {
+                            let pause = elapsed - training.workout.duration
+                            Text("经过 \(routeDuration(elapsed))" + (pause > 1 ? " · 暂停 \(routeDuration(pause))" : ""))
+                                .font(.caption)
+                            if let longest = walk.breaks.map(\.duration).max(), longest > 1200 {
+                                Text("途中停留最长 \(routeDuration(longest))").font(.subheadline.weight(.medium))
+                            }
                         }
                         if walk.returnsNearStart { Text("回到起点附近").font(.caption).foregroundStyle(.secondary) }
                         if !expanded, let media = mediaSummary(walk) {
@@ -232,7 +241,11 @@ struct DayTimelineList<EntryRow: View>: View {
                 if let training {
                     WorkoutTimelineCard(item: training, routeDay: day)
                 }
-                if focusedWalkID != walk.id {
+                if walk.trainingID != nil {
+                    let observed = walk.entries.flatMap(\.moves).reduce(0) { $0 + $1.duration }
+                    Text("手机步行 · \(routeDistance(walk.meters)) · \(routeDuration(observed))").font(.subheadline)
+                }
+                if focusedWalkID != walk.id, showWalk != nil {
                     Button { showWalk?(walk.id) } label: {
                         Label("显示整段步行", systemImage: "map").frame(minHeight: 44)
                     }
@@ -288,11 +301,13 @@ struct DayTimelineList<EntryRow: View>: View {
         }
         let grouped = Set(walks.flatMap { $0.entries.map(\.id) })
         entries.removeAll { grouped.contains($0.id) }
+        entries += walks.flatMap(\.outside)
         rows += walks.map(Row.walk)
         for stay in stays {
             let covered = entries.filter(stay.covers)
             let ids = Set(covered.map(\.id))
             entries.removeAll { ids.contains($0.id) }
+            if covered.isEmpty, walks.contains(where: { $0.entries.contains(where: stay.covers) }) { continue }
             rows.append(.stay(stay, covered))
         }
         return (rows + entries.map(Row.entry)).sorted { $0.start < $1.start }

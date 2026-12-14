@@ -75,10 +75,15 @@ struct RouteDayReviewView: View {
         _selection = State(initialValue: Selection(id: focus))
     }
 
+    private var displayWalks: [ReviewWalk] {
+        currentReview == nil ? ReviewWalk.groups(in: day) : ReviewWalk.groups(in: day, health: health, calendar: calendar)
+    }
+
     var body: some View {
-        let walks = ReviewWalk.groups(in: day)
+        let walks = displayWalks
+        let displayed = ReviewWalk.displayedEntries(in: day, walks: walks)
         let focusedWalk = walks.first { $0.id == selection.walkID }
-        let selected = day.entries.first { $0.id == selection.id }
+        let selected = displayed.first { $0.id == selection.id }
         let photoActions = DayPhotoActions(destinations: day.photoDestinations(at:), name: { entry in
             day.title(for: entry) { placeResolver.label(near: $0, names: placeNames) }
         }, showMap: { request in
@@ -91,7 +96,7 @@ struct RouteDayReviewView: View {
             GeometryReader { area in
                 VStack(spacing: 0) {
                     if !day.entries.isEmpty && detailTab != .journal {
-                        RouteMapContainer(entries: focusedWalk?.entries ?? day.entries, selected: selected,
+                        RouteMapContainer(entries: focusedWalk?.entries ?? displayed, selected: selected,
                                           focusRequest: selection.request, overview: .dayDetail,
                                           walk: focusedWalk, walkDay: focusedWalk == nil ? nil : day,
                                           preview: true) { id in
@@ -189,7 +194,7 @@ struct RouteDayReviewView: View {
             }) {
                 NavigationStack {
                     GeometryReader { area in
-                        RouteMapContainer(entries: focusedWalk?.entries ?? day.entries, selected: selected,
+                        RouteMapContainer(entries: focusedWalk?.entries ?? displayed, selected: selected,
                                           focusRequest: selection.request, overview: .dayDetail,
                                           walk: focusedWalk, walkDay: focusedWalk == nil ? nil : day,
                                           photo: photoRequest?.coordinate) { id in
@@ -424,7 +429,7 @@ struct RouteDayReviewView: View {
 
     private func scrollToSelection(using proxy: ScrollViewProxy) {
         guard let id = selection.id else { return }
-        let walk = ReviewWalk.groups(in: day).first { $0.entries.contains { $0.id == id } }
+        let walk = displayWalks.first { $0.entries.contains { $0.id == id } }
         let target = walk?.id ?? day.timelineGroups.first { $0.count > 1 && $0.contains { $0.id == id } }?.first?.id ?? id
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .top) }
     }
@@ -439,7 +444,7 @@ struct RouteDayReviewView: View {
 
     private func mapCard(_ entry: RouteReviewEntry) -> some View {
         TimelineSegmentRow(day: day, entry: entry, selected: true,
-                           walk: ReviewWalk.groups(in: day).first { $0.entries.contains { $0.id == entry.id } },
+                           walk: displayWalks.first { $0.entries.contains { $0.id == entry.id } },
                            showMemoryActions: true, openVisitRecall: { visit in
             recallAfterMap = visit
             dismissMap()
