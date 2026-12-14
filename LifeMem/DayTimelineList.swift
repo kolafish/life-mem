@@ -244,7 +244,7 @@ struct DayTimelineList<EntryRow: View>: View {
                     WorkoutTimelineCard(item: training, routeDay: day)
                 }
                 if walk.trainingID != nil {
-                    let observed = walk.entries.flatMap(\.moves).reduce(0) { $0 + $1.duration }
+                    let observed = walk.entries.flatMap(\.moves).filter { $0.mode == .walking }.reduce(0) { $0 + $1.duration }
                     Text("手机步行 · \(routeDistance(walk.meters)) · \(routeDuration(observed))").font(.subheadline)
                 }
                 if focusedWalkID != walk.id, showWalk != nil {
