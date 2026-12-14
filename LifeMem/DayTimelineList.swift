@@ -212,7 +212,7 @@ struct DayTimelineList<EntryRow: View>: View {
                             let pause = elapsed - training.workout.duration
                             Text("经过 \(routeDuration(elapsed))" + (pause > 1 ? " · 暂停 \(routeDuration(pause))" : ""))
                                 .font(.caption)
-                            if let longest = walk.breaks.map({ $0.endedAt.timeIntervalSince($0.startedAt) }).max(), longest > 1200 {
+                            if let longest = walk.breaks.map(\.duration).max(), longest > 1200 {
                                 Text("途中停留最长 \(routeDuration(longest))").font(.subheadline.weight(.medium))
                             }
                         }

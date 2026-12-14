@@ -873,6 +873,7 @@ struct ReviewWalk: Identifiable {
         let id: UUID
         let timing: WorkoutTiming
         let eligible: Bool
+        var originalTarget: RouteReviewEntry.ID?
     }
 
     // A training window owns only observed walking. Keep its time separate from
@@ -915,7 +916,7 @@ struct ReviewWalk: Identifiable {
                 return copy
             }
             legs.append(slice(inside, id: row.id))
-            for (position, parts) in outsideRuns.enumerated() where !parts.isEmpty {
+            for (position, parts) in outsideRuns.enumerated() where parts.contains(where: { $0.distanceMeters > 0 }) {
                 let id = RouteReviewEntry.ID.movement(journey: "\(row.journalKey)/outside/\(position)", segment: row.segments[0].id)
                 remaining.append(slice(parts, id: id))
             }
@@ -945,7 +946,11 @@ struct ReviewWalk: Identifiable {
                   timing.start >= bounds.start, timing.end <= bounds.end,
                   !trainings.contains(where: { $0.id != item.id && $0.timing.start < timing.end && timing.start < $0.timing.end })
             else { return nil }
-            return Self(training: item, rows: day.entries)
+            guard let walk = Self(training: item, rows: day.entries) else { return nil }
+            // A ride or manually linked session can own the same source row
+            // even when the two workouts have disjoint time windows.
+            let occupied = Set(trainings.filter { $0.id != item.id }.compactMap(\.originalTarget))
+            return walk.entries.contains { occupied.contains($0.id) } ? nil : walk
         }
         let counts = Dictionary(grouping: candidates.flatMap { $0.entries.map(\.id) }, by: { $0 })
         let accepted = candidates.filter { $0.entries.allSatisfy { counts[$0.id]?.count == 1 } }

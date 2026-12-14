@@ -1077,6 +1077,17 @@ struct RouteChecks {
         mixed.segments[2].mode = .automotive
         let outing = RouteReviewDay(date: start, entries: [mixed])
         let partial = WorkoutTiming(start: moment(0.2), end: moment(0.8), duration: length * 0.5)
+        let ride = WorkoutTiming(start: moment(0), end: moment(0.1), duration: length * 0.1)
+        var bike = mixed
+        bike.segments[0].mode = .cycling
+        let cycling = WorkoutPlacement.resolve(timing: ride, day: day, motion: .bicycle, entries: [bike], choice: nil)
+        precondition(cycling?.entry.id == mixed.id)
+        let reserved = ReviewWalk.Training(id: UUID(), timing: ride, eligible: false, originalTarget: cycling?.entry.id)
+        precondition(projected(partial, RouteReviewDay(date: start, entries: [bike]), other: [reserved]).isEmpty)
+        var edge = source
+        edge.segments = [track.clipped(from: moment(0), to: moment(0))!, track]
+        edge.segments[0].mode = .unknown
+        precondition(projected(hike, RouteReviewDay(date: start, entries: [edge])).first?.outside.isEmpty == true)
         let projection = projected(partial, outing)
         precondition(projection.count == 1 && projection[0].trainingID == sessionID)
         let slices = ReviewWalk.displayedEntries(in: outing, walks: projection)

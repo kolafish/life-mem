@@ -38,8 +38,12 @@ extension ReviewWalk {
         guard let bounds = items.first?.day else { return groups(in: day) }
         let trainings = items.map { item in
             let workout = item.workout
-            return Training(id: item.id, timing: workout.timing,
-                            eligible: workout.groupsOutdoorWalk && health.choices[item.id]?.link(during: item.interval) == nil)
+            let choice = health.choices[item.id]?.link(during: item.interval)
+            let target = items.count > 1 ? WorkoutPlacement.resolve(
+                timing: workout.timing, day: bounds, motion: workout.motion, entries: day.entries, choice: choice
+            )?.entry.id : nil
+            return Training(id: item.id, timing: workout.timing, eligible: workout.groupsOutdoorWalk && choice == nil,
+                            originalTarget: target)
         }
         return groups(in: day, trainings: trainings, bounds: bounds)
     }
