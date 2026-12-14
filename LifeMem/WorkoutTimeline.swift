@@ -31,6 +31,20 @@ struct DayWorkout: Identifiable {
     }
 }
 
+extension ReviewWalk {
+    @MainActor
+    static func groups(in day: RouteReviewDay, health: HealthWorkouts, calendar: Calendar) -> [Self] {
+        let items = DayWorkout.on(day.date, among: health.visibleWorkouts, calendar: calendar)
+        guard let bounds = items.first?.day else { return groups(in: day) }
+        let trainings = items.map { item in
+            let workout = item.workout
+            return Training(id: item.id, timing: workout.timing,
+                            eligible: workout.groupsOutdoorWalk && health.choices[item.id]?.link(during: item.interval) == nil)
+        }
+        return groups(in: day, trainings: trainings, bounds: bounds)
+    }
+}
+
 @MainActor
 struct DayWorkoutPlacements {
     var standalone: [DayWorkout] = []
@@ -52,7 +66,13 @@ struct DayWorkoutPlacements {
         if !walks.isEmpty {
             for var item in workouts where item.workout.indoor != true &&
                 (item.workout.activity == .walking || item.workout.activity == .hiking) {
-                guard let match = WalkWorkoutMatch.resolve(timing: item.workout.timing, day: item.day, walks: walks,
+                if let walk = walks.first(where: { $0.trainingID == item.id }) {
+                    item.walkMatch = WalkWorkoutMatch(walkID: walk.id, legCount: walk.entries.filter { $0.stay == nil }.count)
+                    proposals[walk.id] = [item]
+                    continue
+                }
+                guard let match = WalkWorkoutMatch.resolve(timing: item.workout.timing, day: item.day,
+                    walks: walks.filter { $0.trainingID == nil },
                     entries: entries, choice: health.choices[item.id]?.link(during: item.interval)) else { continue }
                 item.walkMatch = match
                 proposals[match.walkID, default: []].append(item)
@@ -123,6 +143,13 @@ struct WorkoutTimelineCard: View {
             .accessibilityLabel("\(item.workout.title)，\(time)，\(item.metrics)")
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityIdentifier("workout-card")
+            if item.walkMatch == nil, item.placement == nil,
+               item.workout.groupsOutdoorWalk,
+               !(routeDay?.entries ?? []).contains(where: { entry in
+                   entry.moves.contains { $0.mode == .walking && $0.startedAt < item.interval.end && item.interval.start < $0.endedAt }
+               }) {
+                Text("这段时间没有手机步行轨迹").font(.caption).foregroundStyle(.secondary)
+            }
             if expanded {
                 if let match = item.walkMatch {
                     Text("已关联 · \(match.legCount) 段步行")

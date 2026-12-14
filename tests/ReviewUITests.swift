@@ -724,6 +724,20 @@ final class ReviewUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testOutdoorWalkEligibility() {
+        let start = Date(timeIntervalSinceReferenceDate: 200000)
+        func groups(_ activity: HKWorkoutActivityType, indoor: Bool?) -> Bool {
+            HealthWorkout(id: UUID(), activity: activity, start: start, end: start.addingTimeInterval(600),
+                          duration: 600, meters: 720, source: "合成手表", indoor: indoor).groupsOutdoorWalk
+        }
+        XCTAssertTrue(groups(.walking, indoor: false))
+        XCTAssertTrue(groups(.hiking, indoor: nil))
+        XCTAssertFalse(groups(.walking, indoor: nil))
+        XCTAssertFalse(groups(.walking, indoor: true))
+        XCTAssertFalse(groups(.hiking, indoor: true))
+        XCTAssertFalse(groups(.running, indoor: false))
+    }
+
     func testWalkWorkoutSpansTwoLegsAndCanBeDetached() {
         let app = launch(fixture: "health-hike")
         openHealth(app)
@@ -739,6 +753,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(walk, in: app), app.debugDescription)
         XCTAssertTrue(walk.label.contains("徒步") && walk.label.contains("4.60 公里"), walk.label)
         XCTAssertFalse(walk.label.contains("4.45 公里"))
+        XCTAssertTrue(walk.label.contains("经过") && walk.label.contains("暂停"), walk.label)
         XCTAssertEqual(app.buttons.matching(identifier: "workout-card").count, 0)
         walk.tap()
         let details = app.buttons["workout-card"].firstMatch

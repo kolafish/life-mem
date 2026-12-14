@@ -1054,7 +1054,49 @@ struct RouteChecks {
                                      entries: rows ?? edited.entries, choice: choice)
         }
         precondition(match(hike)?.legCount == 2 && match(hike)?.walkID == grouped[0].id)
+        let sessionID = UUID()
+        func projected(_ timing: WorkoutTiming, _ source: RouteReviewDay, eligible: Bool = true,
+                       other: [ReviewWalk.Training] = []) -> [ReviewWalk] {
+            let training = ReviewWalk.Training(id: sessionID, timing: timing, eligible: eligible)
+            return ReviewWalk.groups(in: source, trainings: [training] + other, bounds: day)
+                .filter { $0.trainingID != nil }
+        }
+        let empty = RouteReviewDay(date: start, entries: [])
+        precondition(projected(hike, empty).isEmpty && projected(hike, original, eligible: false).isEmpty)
+        precondition(projected(hike, edited, other: [.init(id: UUID(), timing: hike, eligible: true)]).isEmpty)
+        precondition(projected(.init(start: start, end: day.end.addingTimeInterval(60), duration: 3600), original).isEmpty)
+        let source = walk[0]
+        let track = source.segments[0]
+        let length = track.endedAt.timeIntervalSince(track.movementStartedAt)
+        func moment(_ fraction: Double) -> Date { track.movementStartedAt.addingTimeInterval(length * fraction) }
+        var mixed = source
+        mixed.segments = [(0.0, 0.1), (0.1, 0.9), (0.9, 1.0)].map {
+            track.clipped(from: moment($0.0), to: moment($0.1))!
+        }
+        mixed.segments[0].mode = .automotive
+        mixed.segments[2].mode = .automotive
+        let outing = RouteReviewDay(date: start, entries: [mixed])
+        let partial = WorkoutTiming(start: moment(0.2), end: moment(0.8), duration: length * 0.5)
+        let projection = projected(partial, outing)
+        precondition(projection.count == 1 && projection[0].trainingID == sessionID)
+        let slices = ReviewWalk.displayedEntries(in: outing, walks: projection)
+        precondition(slices.count == 3 && Set(slices.map(\.id)).count == 3)
+        precondition(slices[0].moves.first?.mode == .automotive && slices[2].moves.last?.mode == .automotive)
+        precondition(slices[1].startedAt == partial.start && slices[1].endedAt == partial.end)
+        precondition(slices[1].moves.allSatisfy { $0.mode == .walking })
+        precondition(slices.allSatisfy { $0.memoryKeys == mixed.memoryKeys && $0.journalKey == mixed.journalKey })
+        precondition(abs(slices.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters } - track.distanceMeters) < 0.01)
+        precondition(ReviewWalk.displayedEntries(in: outing, walks: [])[0].segments.count == 3)
         let pause = grouped[0].breaks[0]
+        var long = edited.entries
+        long[0].segments = [track.clipped(from: moment(0), to: moment(0.3))!]
+        long[1].stay?.startedAt = moment(0.3)
+        long[1].stay?.endedAt = moment(0.7)
+        long[2].segments = [track.clipped(from: moment(0.7), to: moment(1))!]
+        let unknownPause = WorkoutTiming(start: moment(0), end: moment(1), duration: length * 0.6)
+        let stopped = RouteReviewDay(date: start, entries: long)
+        precondition(unknownPause.active == nil && ReviewWalk.groups(in: stopped).allSatisfy { $0.breaks.isEmpty })
+        precondition(projected(unknownPause, stopped).first?.breaks.first?.id == pause.id)
         let active = WorkoutTiming(start: start, end: hike.end,
                                    duration: hike.duration - pause.endedAt.timeIntervalSince(pause.startedAt),
                                    transitions: [(pause.startedAt, true), (pause.endedAt, false)])

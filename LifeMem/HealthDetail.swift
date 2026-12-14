@@ -32,6 +32,10 @@ struct HealthWorkout: Identifiable {
     let meters: Double?
     let source: String
     let indoor: Bool?
+    var groupsOutdoorWalk: Bool {
+        (activity == .hiking && indoor != true) || (activity == .walking && indoor == false)
+    }
+
     var ascent: Double? = nil
     var transitions: [(time: Date, paused: Bool)] = []
     var distances: [HKQuantityTypeIdentifier: Double] = [:]

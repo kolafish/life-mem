@@ -34,6 +34,11 @@ struct TimelineSegmentRow: View {
     @Environment(RoutePlaceNames.self) private var placeNames
     @Environment(PlaceResolver.self) private var placeResolver
 
+    private var memoryOwner: RouteReviewEntry {
+        guard let id = entry.originalID else { return entry }
+        return day.entries.first { $0.id == id } ?? entry
+    }
+
     var body: some View {
         let category = entry.stay.flatMap { placeNames.category(for: $0.coordinate) }
         let moves = entry.moves
@@ -56,7 +61,7 @@ struct TimelineSegmentRow: View {
                 }
             } else {
                 TimelineSpine.MoveConnector(mode: primaryMode) {
-                    if selected || hasMedia(for: entry) {
+                    if selected || ((entry.originalID == nil || entry.originalID == entry.id) && hasMedia(for: entry)) {
                         moveCard(category: category, moves: moves, color: color)
                     } else {
                         compactMoveRow(moves: moves, mode: primaryMode, color: color)
@@ -292,6 +297,11 @@ struct TimelineSegmentRow: View {
 
     @ViewBuilder
     private func attachmentsAndActions(moves: [MoveEvent]) -> some View {
+        let entry = memoryOwner
+        if self.entry.originalID != nil, entry.startedAt != self.entry.startedAt || entry.endedAt != self.entry.endedAt {
+            Text("照片与留言属于原行程 · " + clockRange(entry.startedAt, entry.endedAt))
+                .font(.caption).foregroundStyle(.secondary)
+        }
         if photosReady, let key = entry.memoryKey {
             EntryPhotosView(day: day, entry: entry, key: key)
         }
@@ -456,7 +466,8 @@ struct TimelineSegmentRow: View {
     }
 
     private func noteButton(_ key: RouteMemoryKey, compact: Bool) -> some View {
-        EntryMemoryView(
+        let entry = memoryOwner
+        return EntryMemoryView(
             entry: entry,
             key: key,
             title: title(for: entry),
