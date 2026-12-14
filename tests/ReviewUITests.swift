@@ -1424,7 +1424,17 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(drawer.value as? String, "半屏")
         drawer.tap()
         XCTAssertEqual(drawer.value as? String, "全屏")
-        app.buttons.matching(identifier: "today-entry").firstMatch.tap()
+        let leg = app.buttons.matching(identifier: "today-entry").firstMatch
+        // The drawer reports its target before the spring and photo rows settle.
+        var previousFrame = CGRect.zero
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard leg.isHittable else { return false }
+            let frame = leg.frame
+            defer { previousFrame = frame }
+            return !frame.isEmpty && previousFrame == frame
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+        leg.tap()
         XCTAssertTrue(app.buttons["显示全天"].waitForExistence(timeout: 5))
         XCTAssertEqual(drawer.value as? String, "半屏")
         app.buttons["显示全天"].tap()
@@ -1438,7 +1448,13 @@ final class ReviewUITests: XCTestCase {
         homePin.tap()
         let choice = app.buttons.matching(identifier: "map-visit-option").firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["取消"].tap()
+        // Some system presentations dismiss on a tap outside the options.
+        if app.buttons["取消"].exists {
+            app.buttons["取消"].tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18)).tap()
+        }
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
         XCTAssertEqual(drawer.value as? String, "收起")
         let officePin = app.buttons.matching(identifier: "stay-marker").matching(NSPredicate(format: "label CONTAINS %@", "测试办公室")).firstMatch
         XCTAssertTrue(officePin.waitForExistence(timeout: 5))
@@ -1528,7 +1544,7 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "auto-history-gap-only")
         app.tabBars.buttons["回顾"].tap()
         let gapDay = app.buttons.matching(identifier: "review-day")
-            .matching(NSPredicate(format: "label CONTAINS %@", ", 0 米")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", "手动补记")).firstMatch
         scrollTo(gapDay, in: app)
         XCTAssertTrue(gapDay.isHittable, app.debugDescription)
         gapDay.tap()
@@ -1540,6 +1556,16 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(share.isEnabled)
         share.tap()
         XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 15))
+    }
+
+    func testGapOnlyDayOpensEditorDirectly() {
+        let app = launch(fixture: "auto-history-unsaved-gap-only", largeType: true)
+        app.tabBars.buttons["回顾"].tap()
+        let edit = app.buttons["history-gap-edit"].firstMatch
+        scrollTo(edit, in: app)
+        XCTAssertTrue(edit.isHittable, app.debugDescription)
+        edit.tap()
+        XCTAssertTrue(app.textFields["地点名称"].waitForExistence(timeout: 8))
     }
 
     func testHistoryJournalTreatsUnsavedGapAsEmpty() {

@@ -6,10 +6,12 @@ struct TimelineGapRow: View {
     let date: Date
     @Environment(\.calendar) private var calendar
     @Environment(\.dayMemories) private var memories
-    @State private var expanded = false
+    var initiallyExpanded = false
+    @State private var overrideExpansion: Bool?
     @State private var editing = false
 
     var body: some View {
+        let expanded = overrideExpansion ?? initiallyExpanded
         let account = GapAccount(memories.notes[gap.key.value])
         let window = calendar.dateInterval(of: .day, for: date)
         let duration = window.flatMap { gap.interval.intersection(with: $0) }?.duration ?? gap.interval.duration
@@ -19,7 +21,7 @@ struct TimelineGapRow: View {
             return gap.interval.end > day.end ? "延续到次日 · 当天 " : ""
         } ?? ""
         VStack(alignment: .leading, spacing: 4) {
-            Button { expanded.toggle() } label: {
+            Button { overrideExpansion = !expanded } label: {
                 HStack {
                     Text((account.isEmpty ? "空档 " : "手动补记 · ") + continuation + routeDuration(duration))
                         .font(.footnote)

@@ -149,7 +149,9 @@ struct DayTimelineList<EntryRow: View>: View {
                       let first = group.first else { return }
                 expandedCandidates.insert(first.id)
             }
-            ForEach(buckets[entries.count] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
+            ForEach(buckets[entries.count] ?? []) { gap in
+                TimelineGapRow(gap: gap, date: date, initiallyExpanded: day?.hasOnlyGaps == true)
+            }
         } else if loading {
             ProgressView(calendar.isDateInToday(date) ? "正在读取今天的行程" : "正在读取当天的行程")
         } else {

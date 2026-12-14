@@ -107,6 +107,7 @@ private struct HistoryFeedView: View {
     @State private var photoCache = HistoryPhotoCache()
     @State private var photoVersion = 0
     @State private var photoReadFailed = false
+    @State private var editingGap: TimelineGap?
     @State private var displayedMonth = Date.now
     @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
@@ -132,10 +133,11 @@ private struct HistoryFeedView: View {
             return (date, [started, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
         let dates = Set(days.keys).union(workoutDates).sorted(by: >)
-        let dateSet = Set(dates)
+        let gaps = Set(days.values.filter(\.needsGapAccount).map(\.date)).subtracting(workoutDates)
+        let dateSet = Set(dates).subtracting(gaps)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let onThisDayDates = dates.filter { date in
-            !calendar.isDateInToday(date)
+            dateSet.contains(date) && !calendar.isDateInToday(date)
                 && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
                 && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
         }
@@ -163,12 +165,7 @@ private struct HistoryFeedView: View {
                                 }
                             }
                         }
-                        let matchingDates = dates.filter { date in
-                            if term.isEmpty {
-                                return !calendar.isDateInToday(date)
-                                    && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
-                                    && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
-                            }
+                        let matchingDates = term.isEmpty ? onThisDayDates : dates.filter { date in
                             let style = Date.FormatStyle.dateTime.year().month().day().weekday(.wide)
                             return date.formatted(style.locale(locale)).localizedStandardContains(term)
                                 || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
@@ -199,7 +196,8 @@ private struct HistoryFeedView: View {
                                 days: days,
                                 recordedDates: dateSet
                             ) { target in
-                                proxy.scrollTo(target, anchor: .top)
+                                if gaps.contains(target) { shortcut = .day(target) }
+                                else { proxy.scrollTo(target, anchor: .top) }
                             }
                             // iOS 17 can repeatedly resize this row as the grid accepts the list's proposed height.
                             .fixedSize(horizontal: false, vertical: true)
@@ -242,6 +240,9 @@ private struct HistoryFeedView: View {
             .scrollContentBackground(.hidden)
             .background(RouteStyle.page)
         }
+        .sheet(item: $editingGap) { gap in
+            NavigationStack { GapAccountEditor(gap: gap) }
+        }
         .task(id: scenePhase) {
             let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             photoChanges.observe(scenePhase == .active && (status == .authorized || status == .limited))
@@ -279,22 +280,35 @@ private struct HistoryFeedView: View {
         if let day {
             VStack(alignment: .leading, spacing: 6) {
                 Button { shortcut = .day(date) } label: {
-                    HistoryStoryCard(
-                        day: day, firstVisits: index.firstVisits,
-                        workouts: workouts,
-                        cache: photoCache,
-                        request: .init(
-                            review: review.id,
-                            date: date,
-                            calendar: calendar,
-                            enabled: matchPhotos,
-                            analyze: reviewVision,
-                            version: photoVersion,
-                            libraryVersion: photoChanges.revision
-                        ),
-                        active: scenePhase == .active,
-                        readFailed: $photoReadFailed
-                    )
+                    if day.hasOnlyGaps {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                                .font(.headline)
+                            if let workouts { Label(workouts, systemImage: "figure.run") }
+                            Label(day.needsGapAccount ? (workouts == nil ? "仅有空档" : "手机轨迹空档") : "手动补记", systemImage: "clock.badge.questionmark")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.trailing, 54)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .surfaceCard(padding: 16)
+                    } else {
+                        HistoryStoryCard(
+                            day: day, firstVisits: index.firstVisits,
+                            workouts: workouts,
+                            cache: photoCache,
+                            request: .init(
+                                review: review.id,
+                                date: date,
+                                calendar: calendar,
+                                enabled: matchPhotos,
+                                analyze: reviewVision,
+                                version: photoVersion,
+                                libraryVersion: photoChanges.revision
+                            ),
+                            active: scenePhase == .active,
+                            readFailed: $photoReadFailed
+                        )
+                    }
                 }
                 .buttonStyle(TactilePressButtonStyle())
                 .accessibilityIdentifier("review-day")
@@ -308,6 +322,13 @@ private struct HistoryFeedView: View {
                     .padding(10)
                 }
 
+                if day.needsGapAccount, day.gaps.count == 1, let gap = day.gaps.first {
+                    Button { editingGap = gap } label: {
+                        Label("补记地点与经过", systemImage: "square.and.pencil").frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("history-gap-edit")
+                }
                 if !day.candidateEntries.isEmpty {
                     PillButton(title: "查看待确认", symbol: "mappin.and.ellipse", style: .tinted) {
                         shortcut = .candidate(date)
@@ -362,7 +383,7 @@ private struct HistoryFeedView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(day.date, format: .dateTime.year().month().day().weekday(.abbreviated))
                         .font(.subheadline.weight(.semibold))
-                    Text("\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)" + (workouts.map { " · \($0)" } ?? ""))
+                    Text((day.stationarySummary ?? "\(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)") + (workouts.map { " · \($0)" } ?? ""))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -400,6 +421,7 @@ private struct MonthHeatmapCard: View {
             calendar.date(byAdding: .day, value: offset, to: monthStart).map { calendar.startOfDay(for: $0) }
         }
         let recordedInMonth = monthDates.filter { recordedDates.contains($0) }
+        let missing = monthDates.filter { !recordedDates.contains($0) && days[$0]?.needsGapAccount == true }.count
         let totalMeters = recordedInMonth.reduce(0.0) { $0 + (days[$1]?.movingDistanceMeters ?? 0) }
         let distanceParts = routeDistanceParts(totalMeters)
         let firstWeekday = (calendar.component(.weekday, from: monthStart) + 5) % 7 // Monday = 0
@@ -442,6 +464,9 @@ private struct MonthHeatmapCard: View {
                         .font(.caption)
                         .foregroundStyle(DesignSystem.Colors.inkSecondary)
 
+                    if missing > 0 {
+                        Text("仅空档 \(missing) 天").font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: textSize.isAccessibilitySize ? 4 : 12)
 
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -495,6 +520,7 @@ private struct MonthHeatmapCard: View {
 
     private func calendarCell(for date: Date) -> some View {
         let recorded = recordedDates.contains(date)
+        let gap = !recorded && days[date]?.needsGapAccount == true
         let meters = days[date]?.movingDistanceMeters ?? 0
         let intensity = recorded ? min(1.0, 0.22 + meters / 25_000) : 0
         let isToday = calendar.isDateInToday(date)
@@ -502,8 +528,8 @@ private struct MonthHeatmapCard: View {
         let dayNumber = calendar.component(.day, from: date)
 
         return Button {
-            emptyDate = recorded ? nil : date
-            if recorded { select(date) }
+            emptyDate = recorded || gap ? nil : date
+            if gap || recorded { select(date) }
         } label: {
             Text("\(dayNumber)")
                 .font(.caption2.monospacedDigit().weight(recorded ? .semibold : .regular))
@@ -523,6 +549,10 @@ private struct MonthHeatmapCard: View {
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
                 .overlay {
+                    if gap {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(DesignSystem.Colors.inkSecondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
                     if isToday {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(DesignSystem.Colors.brand, lineWidth: 1.5)
@@ -531,7 +561,7 @@ private struct MonthHeatmapCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
-        .accessibilityValue(recorded ? "有记录" : "没有记录")
+        .accessibilityValue(gap ? "仅有空档，可补记" : (recorded ? "有记录" : "没有记录"))
     }
 
     private func moveMonth(_ offset: Int) {
@@ -559,10 +589,12 @@ private struct OnThisDayCard: View {
         let shape = RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
         let summaryText: String = {
             if let day {
-                if let sequence = day.placeSequence(limit: 2, named: { resolver.label(near: $0, names: names) }) {
-                    return "\(sequence) · \(routeDistance(day.movingDistanceMeters))"
+                if day.hasOnlyGaps, let workouts { return workouts }
+                let sequence = day.storyStops(firstVisits: [], places: names.snapshot) {
+                    resolver.label(near: $0, names: names)
                 }
-                return "走过 \(routeDistance(day.movingDistanceMeters)) · \(day.stopCountLabel)"
+                let status = day.stationarySummary ?? routeDistance(day.movingDistanceMeters)
+                return [sequence, status].compactMap { $0 }.joined(separator: " · ")
             }
             return workouts ?? "体能训练"
         }()
@@ -633,7 +665,7 @@ private struct HistoryWeekHeader: View {
         let isCurrentWeek = calendar.isDate(start, equalTo: .now, toGranularity: .weekOfYear)
         let totalMeters = days.reduce(0.0) { $0 + $1.movingDistanceMeters }
         let title = isCurrentWeek ? "本周" : "\(start.formatted(.dateTime.month().day())) – \(lastDay.formatted(.dateTime.month().day()))"
-        let subtitle = routeDistance(totalMeters) + (newCount.flatMap { $0 > 0 ? " · \($0) 个新地点" : nil } ?? "")
+        let subtitle = (totalMeters > 0 ? routeDistance(totalMeters) : "没有移动里程") + (newCount.flatMap { $0 > 0 ? " · \($0) 个新地点" : nil } ?? "")
 
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -839,8 +871,12 @@ private struct HistoryStoryCard: View {
                     Spacer(minLength: 4)
                     if !textSize.isAccessibilitySize {
                         HStack(spacing: 5) {
-                            statBadge("\(distance.value) \(distance.unit)")
-                            statBadge(day.stopCountLabel)
+                            if let status = day.stationarySummary {
+                                statBadge(status)
+                            } else {
+                                statBadge("\(distance.value) \(distance.unit)")
+                                statBadge(day.stopCountLabel)
+                            }
                         }
                     }
                 }
@@ -934,8 +970,12 @@ private struct HistoryStoryCard: View {
     private func footerMetricsText(summary: HistoryPhotoSummary?) -> String {
         var parts: [String] = []
         if textSize.isAccessibilitySize {
-            parts.append(routeDistance(day.movingDistanceMeters))
-            parts.append(day.stopCountLabel)
+            if let status = day.stationarySummary {
+                parts.append(status)
+            } else {
+                parts.append(routeDistance(day.movingDistanceMeters))
+                parts.append(day.stopCountLabel)
+            }
         }
         if let summary, summary.count > 0 {
             parts.append("\(summary.count) 张照片")
