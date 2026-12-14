@@ -1103,6 +1103,24 @@ struct RouteChecks {
         precondition(projectedLeg[0].entries[0].moves.map(\.mode) == [.walking, .cycling, .walking])
         precondition(projectedLeg[0].meters == joined.segments[0].distanceMeters + joined.segments[2].distanceMeters)
         precondition(projected(hike, RouteReviewDay(date: start, entries: [source, joined])).isEmpty)
+        func acceptsCycling(seconds: Double, distances: [Double]) -> Bool {
+            var leg = joined
+            let step = seconds / Double(distances.count)
+            var pieces = [leg.segments[0]]
+            for (index, distance) in distances.enumerated() {
+                let from = middle.addingTimeInterval(Double(index) * step)
+                var piece = track.clipped(from: from, to: from.addingTimeInterval(step))!
+                piece.mode = .cycling
+                piece.distanceMeters = distance
+                pieces.append(piece)
+            }
+            pieces.append(track.clipped(from: middle.addingTimeInterval(seconds), to: moment(1))!)
+            leg.segments = pieces
+            return !projected(hike, RouteReviewDay(date: start, entries: [leg])).isEmpty
+        }
+        precondition(acceptsCycling(seconds: 45, distances: [6, 4]))
+        precondition(!acceptsCycling(seconds: 46, distances: [3]))
+        precondition(!acceptsCycling(seconds: 40, distances: [6, 5]))
         joined.segments[1].distanceMeters = 100
         precondition(projected(hike, RouteReviewDay(date: start, entries: [joined])).isEmpty)
         joined.segments[1].mode = .automotive
