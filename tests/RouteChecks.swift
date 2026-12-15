@@ -669,6 +669,13 @@ struct RouteChecks {
         precondition(partial.journalEntries.count == 2 && partial.journalEntries.last?.startedAt == parts[2].startedAt)
         precondition(home.stays.map(\.id) == parts.compactMap { $0.stay?.id })
         precondition(home.stays.allSatisfy { $0.visitID == projected.places[0].id })
+        let wasFinished = route.isFinished
+        route.isFinished = false
+        let live = TodayPlaceStay.live(in: projected, routes: [route], now: start.addingTimeInterval(6_000),
+                                       places: names.snapshot, activeSession: session)
+        route.isFinished = wasFinished
+        precondition(live.count == 1 && live[0].continuesHomeGroup(home.timelineGroups[0]))
+        precondition(!live[0].continuesHomeGroup(parts))
         precondition(home.stays.flatMap(\.sensorCoverage) == parts.compactMap(\.stay).flatMap(\.sensorCoverage))
 
         try VisitCorrection.apply(parts[1].stay!, name: nil, in: context)
@@ -1145,6 +1152,21 @@ struct RouteChecks {
             return ReviewWalk.groups(in: source, trainings: [training] + other, bounds: day)
                 .filter { $0.trainingID != nil }
         }
+        // A training spanning two pieces of one visit owns both editable rows.
+        var during = edited
+        let index = during.entries.firstIndex { $0.stay != nil }!
+        let originalStay = during.entries[index].stay!
+        let midpoint = originalStay.startedAt.addingTimeInterval(originalStay.endedAt.timeIntervalSince(originalStay.startedAt) / 2)
+        var tail = during.entries[index]
+        tail.stay = StayEvent(id: walk[0].segments[0].id, visitID: originalStay.visitID, coordinate: originalStay.coordinate,
+                              startedAt: midpoint, endedAt: originalStay.endedAt)
+        tail.previousHomeVisit = originalStay.id
+        during.entries[index].stay?.endedAt = midpoint
+        during.entries.insert(tail, at: index + 1)
+        let walks = projected(hike, during)
+        precondition(walks.count == 1 && walks[0].breaks.count == 2 && walks[0].breakDurations.count == 1)
+        precondition(during.timelineGroups(outside: walks).isEmpty)
+
         let empty = RouteReviewDay(date: start, entries: [])
         precondition(projected(hike, empty).isEmpty && projected(hike, original, eligible: false).isEmpty)
         precondition(projected(hike, edited, other: [.init(id: UUID(), timing: hike, eligible: true)]).isEmpty)

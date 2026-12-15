@@ -2060,6 +2060,12 @@ struct TodayPlaceStay: Identifiable {
             (liveRouteIDs.map { !$0.isDisjoint(with: entry.sourceRoutes) } ?? true)
     }
 
+    func continuesHomeGroup(_ group: [RouteReviewEntry]) -> Bool {
+        guard end == nil, group.count > 1, let last = group.last,
+              let stay = last.stay, stay.isCandidate != true else { return false }
+        return covers(last) || (visitID == stay.visitID && lastSeen <= stay.endedAt)
+    }
+
     static func live(in review: RouteReview, routes: [RecordedRoute], now: Date, places: RoutePlaceSnapshot,
                      activeSession: Date?, visits: SystemVisits = .init()) -> [Self] {
         guard let activeSession else { return [] }

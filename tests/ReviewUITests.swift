@@ -1105,6 +1105,20 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(named, in: app))
     }
 
+    func testContinuousHomeKeepsOneLiveRow() throws {
+        try XCTSkipUnless(Calendar.current.isDateInToday(Date.now.addingTimeInterval(-5_460)))
+        let app = launch(fixture: "continuous-home-live")
+        app.buttons["today-drawer"].tap()
+        let group = app.buttons["continuous-home-stay"]
+        scrollTo(group, in: app)
+        XCTAssertTrue(group.waitForExistence(timeout: 8))
+        XCTAssertTrue(group.label.contains("可能仍在停留"), group.label)
+        XCTAssertFalse(app.buttons["today-place-stay"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "可能仍在停留")).count, 1)
+        group.tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "today-stop").firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testContinuousHomeHasOneExpandableVisit() {
         let app = launch(fixture: "continuous-home")
         app.tabBars.buttons["回顾"].tap()

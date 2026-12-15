@@ -60,7 +60,7 @@ struct DayTimelineList<EntryRow: View>: View {
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
                     entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []).id(entry.id)
-                case let .stayGroup(first, entries):
+                case let .stayGroup(first, entries, live):
                     let expanded = expandedGroups.contains(first.id)
                     let title = day?.title(for: first) { resolver.label(near: $0, names: names) } ?? "可能停留"
                     let end = entries[entries.count - 1].endedAt
@@ -82,8 +82,12 @@ struct DayTimelineList<EntryRow: View>: View {
                             }
                         } label: {
                             HStack {
-                                ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: range)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if let live {
+                                    stayLabel(live, startingAt: first.startedAt)
+                                } else {
+                                    ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: range)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                     .font(.footnote.weight(.semibold)).accessibilityHidden(true)
                             }
@@ -108,6 +112,11 @@ struct DayTimelineList<EntryRow: View>: View {
                         }
                     }
                     .id(first.id)
+                    if let live {
+                        ForEach((placements?.standalone ?? []).filter { $0.nearbyStay?.id == live.id }) { item in
+                            WorkoutTimelineCard(item: item, routeDay: day).padding(.leading, 16)
+                        }
+                    }
                 case let .stay(stay, entries):
                     let visible = entries.filter { hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
                     if !visible.isEmpty {
@@ -150,7 +159,7 @@ struct DayTimelineList<EntryRow: View>: View {
             }
             .onChange(of: focusedEntry, initial: true) {
                 guard let focusedEntry,
-                      let group = day?.timelineGroups.first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
+                      let group = day?.timelineGroups(outside: walks).first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
                       let first = group.first else { return }
                 expandedGroups.insert(first.id)
             }
@@ -192,8 +201,9 @@ struct DayTimelineList<EntryRow: View>: View {
         let title = training?.workout.title ?? "长距离步行"
         let distance = (training?.workout.meters).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         let elapsed = walk.interval.duration
+        let breaks = walk.breakDurations
         let detail = [routeDistance(distance ?? walk.meters), training.map { "训练 " + $0.durationLabel() } ?? routeDuration(elapsed),
-                      walk.breaks.isEmpty ? nil : "途中停留 \(walk.breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
+                      breaks.isEmpty ? nil : "途中停留 \(breaks.count) 次"].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
             ForEach(gaps[walk.id] ?? []) { gap in TimelineGapRow(gap: gap, date: date) }
             Button {
@@ -219,7 +229,7 @@ struct DayTimelineList<EntryRow: View>: View {
                             let pause = elapsed - training.workout.duration
                             Text("经过 \(routeDuration(elapsed))" + (pause > 1 ? " · 暂停 \(routeDuration(pause))" : ""))
                                 .font(.caption)
-                            if let longest = walk.breaks.map(\.duration).max(), longest > 1200 {
+                            if let longest = breaks.max(), longest > 1200 {
                                 Text("途中停留最长 \(routeDuration(longest))").font(.subheadline.weight(.medium))
                             }
                         }
@@ -275,7 +285,7 @@ struct DayTimelineList<EntryRow: View>: View {
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
         case stay(TodayPlaceStay, [RouteReviewEntry])
-        case stayGroup(RouteReviewEntry, [RouteReviewEntry])
+        case stayGroup(RouteReviewEntry, [RouteReviewEntry], TodayPlaceStay?)
 
         var id: AnyHashable {
             switch self {
@@ -283,7 +293,7 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
             case let .stay(stay, _): AnyHashable(stay.id)
-            case let .stayGroup(first, _): AnyHashable(first.id)
+            case let .stayGroup(first, _, _): AnyHashable(first.id)
             }
         }
 
@@ -293,24 +303,23 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
             case let .stay(stay, _): stay.startedAt
-            case let .stayGroup(first, _): first.startedAt
+            case let .stayGroup(first, _, _): first.startedAt
             }
         }
     }
 
     private func timeline(_ placements: DayWorkoutPlacements?) -> [Row] {
-        let groups = day?.timelineGroups ?? []
+        let groups = day?.timelineGroups(outside: walks) ?? []
         var entries = groups.filter { $0.count == 1 }.compactMap(\.first)
         var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
-        rows += groups.compactMap { group in
-            guard let first = group.first, group.count > 1 else { return nil }
-            return .stayGroup(first, group)
+        var remainingStays = stays
+        for group in groups where group.count > 1 {
+            let live = remainingStays.firstIndex { $0.continuesHomeGroup(group) }.map { remainingStays.remove(at: $0) }
+            rows.append(.stayGroup(group[0], group, live))
         }
-        let grouped = Set(walks.flatMap { $0.entries.map(\.id) })
-        entries.removeAll { grouped.contains($0.id) }
         entries += walks.flatMap(\.outside)
         rows += walks.map(Row.walk)
-        for stay in stays {
+        for stay in remainingStays {
             let covered = entries.filter(stay.covers)
             let ids = Set(covered.map(\.id))
             entries.removeAll { ids.contains($0.id) }
@@ -320,10 +329,10 @@ struct DayTimelineList<EntryRow: View>: View {
         return (rows + entries.map(Row.entry)).sorted { $0.start < $1.start }
     }
 
-    private func stayLabel(_ stay: TodayPlaceStay) -> some View {
+    private func stayLabel(_ stay: TodayPlaceStay, startingAt: Date? = nil) -> some View {
         TimelineView(.everyMinute) { tick in
             let end = stay.end ?? tick.date
-            let start = min(stay.startedAt, end)
+            let start = min(startingAt ?? stay.startedAt, end)
             let time = calendar.isDate(start, inSameDayAs: end)
                 ? clockRange(start, end)
                 : (start..<end).formatted(.interval.month().day().hour().minute())

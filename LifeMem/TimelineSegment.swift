@@ -696,6 +696,16 @@ struct RouteReviewDay: Identifiable {
         return result
     }
 
+    /// Walk cards already render their stops, edits and attached workouts.
+    func timelineGroups(outside walks: [ReviewWalk]) -> [[RouteReviewEntry]] {
+        guard !walks.isEmpty else { return timelineGroups }
+        let occupied = Set(walks.flatMap { $0.entries.map(\.id) })
+        return timelineGroups.compactMap { group in
+            let remaining = group.filter { !occupied.contains($0.id) }
+            return remaining.isEmpty ? nil : remaining
+        }
+    }
+
     var candidateEntries: [RouteReviewEntry] {
         timelineGroups.compactMap { $0.first }.filter { $0.stay?.isCandidate == true }
     }
@@ -1032,6 +1042,11 @@ struct ReviewWalk: Identifiable {
     let interval: DateInterval
     var id: RouteReviewEntry.ID { entries[0].id }
     var breaks: [StayEvent] { entries.compactMap(\.stay) }
+    var breakDurations: [TimeInterval] {
+        Dictionary(grouping: breaks, by: \.visitID).values.map { parts in
+            parts.reduce(0) { $0 + $1.duration }
+        }
+    }
     var returnsNearStart: Bool {
         guard let start = entries.first?.endpoints?.start, let end = entries.last?.endpoints?.end else { return false }
         return start.location.distance(from: end.location) <= 150
