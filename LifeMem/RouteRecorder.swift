@@ -4,6 +4,7 @@ import Foundation
 import Observation
 import os
 import SwiftData
+import UIKit
 
 @MainActor
 @Observable
@@ -33,7 +34,13 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private(set) var requestedVisitPermission: Bool
     private var visits = VisitMonitoringPeriod()
     private var automaticStreamID = UUID()
+    private var liveStreamID = UUID()
     private var lastReceiptFailure: RemovedVisitReceipt.ReadFailure?
+    private var automaticFilter: OSAllocatedUnfairLock<AutomaticUpdateFilter>?
+    private var departureManager: CLLocationManager?
+    private var departureTime: Date?
+    private let isBackground: @MainActor () -> Bool
+    private let makeDepartureManager: @MainActor () -> CLLocationManager
     private var automaticTask: Task<Void, Never>?
     private var backgroundSession: CLBackgroundActivitySession?
 
@@ -55,7 +62,11 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     init(context: ModelContext, summaryIndex: RouteSummaryIndex, preferences: UserDefaults,
          locationManager: CLLocationManager = CLLocationManager(),
          motionManager: CMMotionActivityManager = CMMotionActivityManager(),
+         isBackground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .background },
+         makeDepartureManager: @escaping @MainActor () -> CLLocationManager = { CLLocationManager() },
          liveLocations: LiveLocations? = nil) {
+        self.isBackground = isBackground
+        self.makeDepartureManager = makeDepartureManager
         self.locationManager = locationManager
         self.motionManager = motionManager
         self.liveLocations = liveLocations
@@ -142,13 +153,14 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
         switch status {
         case .authorizedWhenInUse, .authorizedAlways:
+            if status != .authorizedAlways { stopDepartureUpdates() }
             startAutomaticStream()
             if automaticEnabled {
                 setVisitMonitoring(RecordedVisit.shouldMonitor(automatic: automaticEnabled, authorization: status))
             }
         case .notDetermined:
             setVisitMonitoring(false)
-            if automaticTask != nil {
+            if automaticFilter != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
             } else {
@@ -157,7 +169,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             }
         case .restricted, .denied:
             setVisitMonitoring(false)
-            if automaticTask != nil {
+            if automaticFilter != nil {
                 stopAutomatic()
                 notice = "自动记录已关闭。允许使用定位后，可以重新开启。"
             } else {
@@ -171,7 +183,11 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func startAutomaticStream() {
-        guard automaticTask == nil, state == .idle, automaticEnabled else { return }
+        guard state == .idle, automaticEnabled else { return }
+        if automaticFilter != nil {
+            startLiveUpdates()
+            return
+        }
         automaticNeedsPermission = false
         automaticNeedsSettings = false
         needsPreciseLocation = locationManager.accuracyAuthorization == .reducedAccuracy
@@ -192,6 +208,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         let streamID = UUID()
         // Shared only by this session's motion, recording and location callbacks.
         let filter = OSAllocatedUnfairLock(initialState: AutomaticUpdateFilter())
+        automaticFilter = filter
         automaticStreamID = streamID
         if CMMotionActivityManager.isActivityAvailable(), CMMotionActivityManager.authorizationStatus() == .authorized {
             motionManager.startActivityUpdates(to: .main) { [weak self] activity in
@@ -207,17 +224,27 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 }
             }
         }
-        // On a background relaunch the first fix may predate this process.
+        startLiveUpdates()
+    }
+
+    private func startLiveUpdates() {
+        guard let filter = automaticFilter, automaticTask == nil, departureManager == nil else { return }
+        let streamID = UUID()
+        liveStreamID = streamID
         backgroundSession = CLBackgroundActivitySession()
         automaticTask = Task {
             do {
                 let receive: @MainActor @Sendable (CLLocation?, Bool) throws -> Void = { [self] location, stationary in
-                    guard !Task.isCancelled, automaticStreamID == streamID, !isDeletingRoute else { return }
+                    guard !Task.isCancelled, liveStreamID == streamID, !isDeletingRoute else { return }
                     let now = Date.now
                     if let location, !LocationSampling.acceptsSource(location) { return }
                     guard automaticTrips.acceptsUpdate(at: location?.timestamp ?? now, receivedAt: now) else { return }
                     locationUnavailable = location == nil && !stationary
-                    try automaticTrips.receive(location, stationary: stationary, receivedAt: now)
+                    do { try automaticTrips.receive(location, stationary: stationary, receivedAt: now) }
+                    catch {
+                        automaticFailure()
+                        throw error
+                    }
                     let movement = automaticTrips.latestMovement
                     filter.withLock { $0.movement = movement }
                 }
@@ -226,12 +253,13 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 } else {
                     try await Self.systemLocations(filter: filter, receive)
                 }
-                guard !Task.isCancelled, automaticStreamID == streamID else { return }
+                guard !Task.isCancelled, liveStreamID == streamID else { return }
+                if waitForVisitInBackground() { return }
                 stopAutomatic()
                 notice = "自动定位已结束，请重新开启自动记录。"
             } catch {
-                guard !Task.isCancelled, automaticStreamID == streamID else { return }
-                automaticFailure()
+                guard !Task.isCancelled, liveStreamID == streamID else { return }
+                if !waitForVisitInBackground() { automaticFailure() }
             }
         }
     }
@@ -251,15 +279,72 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
     }
 
+    private func stopLiveUpdates() {
+        liveStreamID = UUID()
+        automaticTask?.cancel()
+        automaticTask = nil
+        backgroundSession?.invalidate()
+        backgroundSession = nil
+    }
+
+    // A cold launch may not be able to establish a live activity. Keep the
+    // authorized visit subscription so a departure can still resume recording.
+    private func waitForVisitInBackground() -> Bool {
+        guard isBackground(), visits.since != nil, locationManager.authorizationStatus == .authorizedAlways else { return false }
+        stopLiveUpdates()
+        locationUnavailable = true
+        return true
+    }
+
+    private func startDepartureUpdates(at departure: Date) {
+        guard isBackground(), automaticEnabled, state == .idle, automaticFilter != nil,
+              locationManager.authorizationStatus == .authorizedAlways, visits.since != nil,
+              departureManager == nil, departure > (departureTime ?? .distantPast) else { return }
+        stopLiveUpdates()
+        let manager = makeDepartureManager()
+        departureManager = manager
+        departureTime = departure
+        manager.delegate = self
+        manager.desiredAccuracy = LocationSampling(mode: .unknown).desiredAccuracy
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.pausesLocationUpdatesAutomatically = true
+        manager.showsBackgroundLocationIndicator = true
+        manager.allowsBackgroundLocationUpdates = true
+        manager.startUpdatingLocation()
+    }
+
+    private func stopDepartureUpdates() {
+        guard let manager = departureManager else { return }
+        departureManager = nil
+        manager.delegate = nil
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+        automaticFilter?.withLock { $0 = AutomaticUpdateFilter() }
+    }
+
+    func resumeForegroundUpdates() {
+        guard automaticEnabled, state == .idle, automaticFilter != nil else { return }
+        stopDepartureUpdates()
+        updateAutomaticAuthorization()
+    }
+
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        guard manager === departureManager else { return }
+        stopDepartureUpdates()
+        guard !isDeletingRoute else { return }
+        do { try automaticTrips.receive(nil, stationary: true, receivedAt: .now) }
+        catch { automaticFailure() }
+    }
+
     private func cancelAutomaticStream() {
         setVisitMonitoring(false)
         canUpgradeVisitPermission = false
         automaticStreamID = UUID()
         motionManager.stopActivityUpdates()
-        automaticTask?.cancel()
-        automaticTask = nil
-        backgroundSession?.invalidate()
-        backgroundSession = nil
+        stopLiveUpdates()
+        stopDepartureUpdates()
+        departureTime = nil
+        automaticFilter = nil
         automaticEnabled = false
         automaticNeedsPermission = false
         automaticNeedsSettings = false
@@ -395,6 +480,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard manager === locationManager else { return }
         hasLocationAccess = manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
         locationAccessDenied = manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
         if automaticEnabled {
@@ -417,7 +503,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
-        guard automaticEnabled, manager.authorizationStatus == .authorizedAlways, let since = visits.since else { return }
+        guard manager === locationManager, automaticEnabled, manager.authorizationStatus == .authorizedAlways, let since = visits.since else { return }
         guard !automaticTrips.contradictsVisit(arrival: visit.arrivalDate, departure: visit.departureDate,
                                               coordinate: visit.coordinate, accuracy: visit.horizontalAccuracy) else { return }
         do {
@@ -426,7 +512,10 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                                                   receivedAt: .now, sessionStart: since,
                                                   recordingSessionStart: preferences.object(forKey: "automaticRecordingSince") as? Date,
                                                   requiresCurrentArrival: visits.requiresCurrentArrival, didReadReceipts: didReadVisitReceipts, in: context)
-            if saved != nil, visit.departureDate != .distantFuture { startAutomaticStream() }
+            if visit.departureDate != .distantFuture, let departure = saved?.departureDate,
+               departure >= (automaticTrips.sessionStart ?? .distantFuture) {
+                startDepartureUpdates(at: departure)
+            }
         } catch let failure as RemovedVisitReceipt.ReadFailure {
             if failure == .damaged { visits.markDamagedReceipts(in: preferences) }
             guard lastReceiptFailure != failure else { return }
@@ -436,7 +525,24 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard state == .recording, let route = activeRoute, let recordingStartedAt else { return }
+        if manager === departureManager {
+            guard automaticEnabled, state == .idle, !isDeletingRoute, let departureTime,
+                  locationManager.authorizationStatus == .authorizedAlways,
+                  let filter = automaticFilter else { return }
+            let now = Date.now
+            do {
+                for fix in locations where fix.timestamp >= departureTime && LocationSampling.acceptsSource(fix) {
+                    guard automaticTrips.acceptsUpdate(at: fix.timestamp, receivedAt: now),
+                          filter.withLock({ $0.shouldForward(fix, stationary: false, receivedAt: now) }) else { continue }
+                    try automaticTrips.receive(fix, stationary: false, receivedAt: now)
+                    locationUnavailable = false
+                    let movement = automaticTrips.latestMovement
+                    filter.withLock { $0.movement = movement }
+                }
+            } catch { automaticFailure() }
+            return
+        }
+        guard manager === locationManager, state == .recording, let route = activeRoute, let recordingStartedAt else { return }
         let latestAllowed = Date().addingTimeInterval(5)
         for location in locations where location.timestamp >= recordingStartedAt && location.timestamp <= latestAllowed {
             guard LocationSampling.acceptsSource(location), CLLocationCoordinate2DIsValid(location.coordinate),
@@ -476,7 +582,15 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard state == .recording else { return }
+        if manager === departureManager {
+            locationUnavailable = true
+            if (error as? CLError)?.code == .denied {
+                stopDepartureUpdates()
+                updateAutomaticAuthorization()
+            }
+            return
+        }
+        guard manager === locationManager, state == .recording else { return }
         if (error as? CLError)?.code == .denied {
             pause()
             notice = "定位权限已关闭。已保存的路线可以在「回顾」中查看。"

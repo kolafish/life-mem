@@ -125,7 +125,8 @@ struct RouteBehavior: Sendable {
             for (kind, connection) in [(RoutineKind.departure, journey.departureStay), (.arrival, journey.arrivalStay)] {
                 guard let connection else { continue }
                 let date = calendar.startOfDay(for: connection.time)
-                guard range.contains(date), category(connection.coordinate) == .home else { continue }
+                guard range.contains(date), category(connection.coordinate) == .home,
+                      journey.crossedBoundary(departing: kind == .departure) else { continue }
                 let key = RoutinePoint.ID(day: date, kind: kind)
                 let previous = homeTimes[key] ?? connection.time
                 homeTimes[key] = kind == .departure ? min(previous, connection.time) : max(previous, connection.time)

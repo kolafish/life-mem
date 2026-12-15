@@ -753,8 +753,9 @@ struct StayEvent: Identifiable, Codable, Sendable {
     let visitID: PersistentIdentifier
     var decisionAnchor: MemoryAnchor?
     var explicitlyConfirmedTime: Bool?
+    var automaticallyConfirmed: Bool?
     var confirmedInterval: DateInterval? {
-        guard isCandidate != true else { return nil }
+        guard isCandidate != true, automaticallyConfirmed != true else { return nil }
         if let anchor = decisionAnchor, explicitlyConfirmedTime == true || isInferred == true {
             let start = max(anchor.start, startedAt), end = min(anchor.end, endedAt)
             return start < end ? DateInterval(start: start, end: end) : nil
@@ -833,6 +834,16 @@ struct RouteJourney: Identifiable, Codable, Sendable {
     var arrivalStay: StayConnection?
     var modeDurations: [TravelMode: TimeInterval] = [:]
 
+    var leftDepartureArea: Bool?
+    var enteredArrivalArea: Bool?
+
+    func crossedBoundary(departing: Bool) -> Bool {
+        if let measured = departing ? leftDepartureArea : enteredArrivalArea { return measured }
+        let start = departureStay?.coordinate ?? endpoints.start
+        let end = arrivalStay?.coordinate ?? endpoints.end
+        return start.location.distance(from: end.location) > SegmentBuilder.stayRadius
+    }
+
     static func dominantMode(in durations: [TravelMode: TimeInterval]) -> TravelMode {
         TravelMode.allCases.max { durations[$0, default: 0] < durations[$1, default: 0] } ?? .unknown
     }
@@ -851,13 +862,15 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     }
     var isConfirmed = false
     var hasMemory: Bool?
+    var accuracy: Double?
+    var savedCenter: StoredCoordinate?
     let id: PersistentIdentifier
     let date: Date
     let startedAt: Date
     let endedAt: Date
     private let position: StoredCoordinate
 
-    var coordinate: CLLocationCoordinate2D { position.coordinate }
+    var coordinate: CLLocationCoordinate2D { savedCenter?.coordinate ?? position.coordinate }
 
     init(id: PersistentIdentifier, date: Date, startedAt: Date, endedAt: Date, coordinate: CLLocationCoordinate2D) {
         self.id = id
@@ -870,22 +883,52 @@ struct RouteVisit: Identifiable, Codable, Sendable {
 
 struct RoutePlace: Identifiable, Sendable {
     var id: RouteVisit.ID { visits[0].id }
-    var coordinate: CLLocationCoordinate2D { visits[0].coordinate }
+    var coordinate: CLLocationCoordinate2D { center.coordinate }
+    private var center: StoredCoordinate
+    private var weight = 0.0
+    private var uncertainty = 0.0
     var visitName: String? { visits[0].visitName }
     var mostRecentVisit: RouteVisit { visits[visits.count - 1] }
 
     private(set) var visits: [RouteVisit]
 
+    init(visits: [RouteVisit]) {
+        center = StoredCoordinate(visits[0].coordinate)
+        self.visits = []
+        for visit in visits { append(visit) }
+    }
+
+    private mutating func append(_ visit: RouteVisit) {
+        let seconds = min(4 * 3600, max(1, visit.endedAt.timeIntervalSince(visit.startedAt)))
+        let accuracy = min(200, max(5, visit.accuracy ?? 10))
+        let contribution = seconds.squareRoot() / accuracy
+        weight += contribution
+        let fraction = contribution / weight
+        let point = visit.coordinate
+        var longitude = coordinate.longitude
+        var delta = point.longitude - longitude
+        if abs(delta) > 180 { delta += delta > 0 ? -360 : 360 }
+        longitude += fraction * delta
+        if abs(longitude) > 180 { longitude += longitude > 0 ? -360 : 360 }
+        center = StoredCoordinate(.init(latitude: coordinate.latitude + fraction * (point.latitude - coordinate.latitude),
+                                        longitude: longitude))
+        uncertainty += fraction * ((visit.accuracy ?? 0) - uncertainty)
+        visits.append(visit)
+    }
+
     static func group(_ visits: [RouteVisit], within radius: CLLocationDistance) -> [RoutePlace] {
         var places: [RoutePlace] = []
         for visit in visits.sorted(by: { $0.startedAt < $1.startedAt }) {
             let location = visit.coordinate.location
-            let nearest = places.indices.lazy
-                .filter { places[$0].visitName == visit.visitName }
-                .map { (index: $0, distance: places[$0].coordinate.location.distance(from: location)) }
-                .min { $0.distance < $1.distance }
-            if let nearest, nearest.distance <= radius {
-                places[nearest.index].visits.append(visit)
+            let nearby = places.indices.compactMap { index -> (index: Int, distance: Double)? in
+                let place = places[index]
+                guard place.visitName == visit.visitName, place.visits[0].savedCenter == visit.savedCenter else { return nil }
+                let distance = place.coordinate.location.distance(from: location)
+                let margin = min(radius, max(visit.accuracy ?? 0, place.uncertainty))
+                return distance <= radius + margin ? (index, distance) : nil
+            }
+            if let nearest = nearby.min(by: { $0.distance < $1.distance }), nearest.distance <= radius || nearby.count == 1 {
+                places[nearest.index].append(visit)
             } else {
                 places.append(RoutePlace(visits: [visit]))
             }

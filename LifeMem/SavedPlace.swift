@@ -43,7 +43,10 @@ enum PlaceCategory: String, CaseIterable, Codable, Identifiable, Sendable {
     var defaultName: String { self == .work ? "公司" : title }
 }
 
-struct RoutePlaceSnapshot: Sendable {
+struct RoutePlaceSnapshot: Hashable, Sendable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
+    func hash(into hasher: inout Hasher) { hasher.combine(revision) }
+
     fileprivate struct SavedPlace: Codable, Sendable {
         var name: String
         var category: PlaceCategory?
@@ -63,14 +66,46 @@ struct RoutePlaceSnapshot: Sendable {
     func isJournalHome(near coordinate: CLLocationCoordinate2D, visitName: String? = nil) -> Bool {
         guard let index = matchingIndex(for: coordinate) else { return false }
         let place = places[index]
-        let home = place.category.map { $0 == .home } ?? (place.name == "家")
-        return home && (visitName == nil || visitName == "家" || visitName == place.name)
+        return place.category == .home && (visitName == nil || visitName == "家" || visitName == place.name)
     }
 
     func savedPlace(near coordinate: CLLocationCoordinate2D) -> (name: String, center: CLLocationCoordinate2D)? {
         guard let index = matchingIndex(for: coordinate) else { return nil }
         let place = places[index]
         return (place.name, place.location.coordinate)
+    }
+
+    func hasOtherHomeName(at coordinate: CLLocationCoordinate2D) -> Bool {
+        let current = matchingIndex(for: coordinate)
+        return places.indices.contains { $0 != current && places[$0].name == "家" }
+    }
+
+    var hasDuplicateHomeNames: Bool {
+        places.filter { $0.name == "家" }.count > 1
+    }
+
+    /// Resolve a visit only. Editing an alias and confirming a home/work stay
+    /// always use the original, stricter saved-place radius.
+    func visitCenter(near coordinate: CLLocationCoordinate2D, accuracy: Double, duration: TimeInterval) -> CLLocationCoordinate2D? {
+        let location = coordinate.location
+        let radius = SegmentBuilder.stayRadius
+        let tolerance = min(radius, max(0, accuracy))
+        let nearby = places.compactMap { place -> (place: SavedPlace, distance: Double)? in
+            let distance = place.location.distance(from: location)
+            return distance <= radius + tolerance ? (place, distance) : nil
+        }.sorted { $0.distance < $1.distance }
+        guard let closest = nearby.first else { return nil }
+        if nearby.count == 1 { return closest.place.location.coordinate }
+        guard closest.distance <= radius else { return nil }
+        // Only break a genuine tie between a sports venue and a restaurant.
+        // Never override an explicit category with a name-based guess.
+        if nearby.count == 2, duration >= 90 * 60,
+           nearby[1].distance - closest.distance <= tolerance,
+           (closest.place.category ?? PlaceCategory.suggestion(for: closest.place.name)) == .dining,
+           (nearby[1].place.category ?? PlaceCategory.suggestion(for: nearby[1].place.name)) == .exercise {
+            return nearby[1].place.location.coordinate
+        }
+        return closest.place.location.coordinate
     }
 
     enum RoutePatternPlace {
