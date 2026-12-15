@@ -15,7 +15,7 @@ Life Mem 是一个 iPhone 路线记录工具，默认采用自动记录模式。
 
 ## 本机模型
 
-在「今天 → 设置 → 本机模型 → MiniCPM5」单独试用「最快」模式。需要配备至少 12 GB 内存的 iPhone。模型只处理本页输入，不访问行程、照片、留言、健康数据或日记。每次点「发送」独立加载模型并生成最多 512 个 token，关闭思考，上下文为 8192 个 token。可点「停止」，离开页面或进入后台也会停止。问答不写入记录。使用系统键盘听写时，语音识别由 iOS 管理。请自行核对模型生成的内容。
+在「今天 → 设置 → 本机模型 → MiniCPM5」单独试用「最快」模式。需要配备至少 12 GB 内存的 iPhone。模型只处理本页输入，不访问行程、照片、留言、健康数据或日记。每次点「发送」独立加载模型并生成最多 512 个 token，关闭思考，上下文为 8192 个 token。可点「停止」，离开页面或 App 失去活跃状态时也会停止。问答不写入记录。使用系统键盘听写时，语音识别由 iOS 管理。请自行核对模型生成的内容。
 
 ### 准备推理库
 
@@ -31,7 +31,7 @@ xcrun devicectl device copy to --device "$PHONE" --domain-type appDataContainer 
   --destination Library/Caches/LifeMem-MiniCPM5.download
 ```
 
-首次导入会校验 6,819,610,624 字节的文件及 SHA-256（`eaf2ebe86871055a18785b2dc2ab57879db6da36bf6d01bf0a5742aef5870e17`）。验证通过后模型保存在独立的 Application Support 目录，开启文件保护并排除云备份。模型页的「移除模型」只删除 Life Mem 内的模型。评测 App 独立存储，两个 App 同时使用会各占约 6.82 GB。权重无需提交到仓库或放进 App 安装包。
+首次导入会校验 6,819,610,624 字节的文件及 SHA-256（`eaf2ebe86871055a18785b2dc2ab57879db6da36bf6d01bf0a5742aef5870e17`）。验证通过后模型保存在独立的 Application Support 目录，开启文件保护并排除云备份。中断后重新打开模型页会清理上次复制的半成品。无效或不再需要的 Mac 暂存文件可点「清理暂存文件」删除。模型页的「移除模型」只删除 Life Mem 内的模型和暂存文件。评测 App 独立存储，两个 App 同时使用会各占约 6.82 GB。权重无需提交到仓库或放进 App 安装包。
 
 ## Siri 留言
 
@@ -152,6 +152,16 @@ xcrun devicectl device copy to --device "$PHONE" --domain-type appDataContainer 
 在装有完整 Xcode 的 Mac 上，从仓库根目录运行以下命令。如果当前开发者目录指向 Command Line Tools，可以先在当前终端运行 `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，并按实际安装位置调整路径。
 
 停留检测复用 [TripLibre 的 HHTCore](https://github.com/hhtdiary/TripLibre/tree/9e8442141735fd4629976cca36c2f3128847a5b6/Packages/HHTCore)，仓库内固定了检测器及所需的值类型，按 Apache 2.0 许可分发。它直接读取本机已保存的路线点。升级后会根据原始路线自动重建所有历史摘要。
+
+### 模型导入清理检查
+
+在 Mac 上使用小型合成文件验证中断后重开、拒绝无效文件、清理暂存和保留外部源文件，无需权重或真机推理库。
+
+```sh
+mkdir -p DerivedData
+xcrun swiftc LifeMem/MiniCPMModel.swift tests/MiniCPMImportChecks.swift -o DerivedData/check-minicpm
+DerivedData/check-minicpm
+```
 
 ### 路线回归检查
 

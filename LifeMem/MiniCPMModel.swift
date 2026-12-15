@@ -39,6 +39,8 @@ actor MiniCPMModel {
     }
 
     func prepare(from selection: URL?, progress: @Sendable (Double) -> Void) throws -> Bool {
+        // This actor owns partial. A previous process may have been killed before its defer ran.
+        try removeIfPresent(partial)
         try Task.checkCancellation()
         if hasExpectedSize(model) { return true }
         // A paired Mac can stage this exact file directly in the app's caches.
@@ -55,15 +57,10 @@ actor MiniCPMModel {
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try folder.setResourceValues(flags)
-        if files.fileExists(atPath: partial.path) { try files.removeItem(at: partial) }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let output: FileHandle?
         if selection != nil {
-            if let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                .volumeAvailableCapacityForImportantUsage, free < 7_500_000_000 {
-                throw Failure.noSpace
-            }
             guard files.createFile(atPath: partial.path, contents: nil, attributes: [
                 .protectionKey: FileProtectionType.complete
             ]) else { throw Failure.noSpace }
@@ -84,7 +81,13 @@ actor MiniCPMModel {
             count += chunk.count
             guard count <= Self.size else { throw Failure.incorrectFile }
             hash.update(data: chunk)
-            try output?.write(contentsOf: chunk)
+            do {
+                try output?.write(contentsOf: chunk)
+            } catch CocoaError.fileWriteOutOfSpace {
+                throw Failure.noSpace
+            } catch POSIXError.ENOSPC {
+                throw Failure.noSpace
+            }
             if count.isMultiple(of: 64 * 1024 * 1024) {
                 progress(Double(count) / Double(Self.size))
             }
@@ -95,15 +98,25 @@ actor MiniCPMModel {
         try Task.checkCancellation()
         let verified = selection == nil ? staged : partial
         try files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: verified.path)
-        if files.fileExists(atPath: model.path) { try files.removeItem(at: model) }
+        try removeIfPresent(model)
         try files.moveItem(at: verified, to: model)
         if selection != nil { try? files.removeItem(at: staged) }
         return true
     }
 
+    func hasLocalFiles() -> Bool {
+        [model, staged, partial].contains { files.fileExists(atPath: $0.path) }
+    }
+
+    private func removeIfPresent(_ url: URL) throws {
+        if files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
+    }
+
     func remove() throws {
         try Task.checkCancellation()
-        if files.fileExists(atPath: model.path) { try files.removeItem(at: model) }
+        try removeIfPresent(partial)
+        try removeIfPresent(staged)
+        try removeIfPresent(model)
     }
 
     func answer(_ prompt: String, update: @Sendable (String) -> Void) throws -> String {

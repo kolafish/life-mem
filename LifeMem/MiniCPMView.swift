@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct MiniCPMView: View {
     @Environment(\.scenePhase) private var phase
     @State private var ready = false
+    @State private var hasLocalFiles = false
     @State private var prompt = ""
     @State private var answer = ""
     @State private var notice: String?
@@ -55,7 +56,7 @@ struct MiniCPMView: View {
                         .disabled(operation != nil)
                     if operation == nil {
                         Button("发送") { start(.ask(trimmed)) }
-                            .disabled(trimmed.isEmpty)
+                            .disabled(trimmed.isEmpty || phase != .active)
                     }
                 } header: {
                     Text("单次提问")
@@ -90,9 +91,9 @@ struct MiniCPMView: View {
                 .listRowBackground(DesignSystem.Colors.surface)
             }
 
-            if ready && operation == nil {
+            if hasLocalFiles && operation == nil {
                 Section {
-                    Button("移除模型", role: .destructive) { confirmingRemoval = true }
+                    Button(ready ? "移除模型" : "清理暂存文件", role: .destructive) { confirmingRemoval = true }
                 }
                 .listRowBackground(DesignSystem.Colors.surface)
             }
@@ -107,17 +108,18 @@ struct MiniCPMView: View {
         }
         .onDisappear { stop() }
         .onChange(of: phase) { _, value in
-            if value == .background { stop() }
+            // Stop Metal work on deactivation. Presenting Files can also make a scene inactive.
+            if value == .background || (value == .inactive && ready) { stop() }
         }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
             do { start(.prepare(try result.get())) }
             catch { notice = "无法打开文件，请重新选择。" }
         }
-        .confirmationDialog("移除 Life Mem 中的模型？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-            Button("移除模型", role: .destructive) { start(.remove) }
+        .confirmationDialog(ready ? "移除 Life Mem 中的模型？" : "清理未导入的模型文件？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button(ready ? "移除模型" : "清理暂存文件", role: .destructive) { start(.remove) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将释放约 6.82 GB 空间。路线和留言不会受影响，再次使用需要重新导入。")
+            Text("只删除 Life Mem 内的模型文件，不影响外部源文件、路线和留言。再次使用需要重新导入。")
         }
     }
 
@@ -154,6 +156,7 @@ struct MiniCPMView: View {
                         }
                     }
                 case .ask(let text):
+                    guard phase == .active else { return }
                     answer = try await worker.answer(text) { text in
                         Task { @MainActor in
                             if session == id { answer = text }
@@ -170,6 +173,7 @@ struct MiniCPMView: View {
             } catch {
                 notice = error.localizedDescription
             }
+            hasLocalFiles = await worker.hasLocalFiles()
         }
     }
 }

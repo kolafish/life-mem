@@ -15,6 +15,7 @@ template <typename T, void (*release)(T *)>
 using Owner = std::unique_ptr<T, decltype(release)>;
 
 NSString *generate(NSString *path, NSString *question, BOOL (^NS_NOESCAPE cancelled)(void), void (^NS_NOESCAPE update)(NSString *)) {
+    if (cancelled()) return nil;
 #if TARGET_OS_IOS
     if (os_proc_available_memory() < 850LL * 1024 * 1024) {
         return @"当前可用内存不足，请稍后再试。";
@@ -36,6 +37,7 @@ NSString *generate(NSString *path, NSString *question, BOOL (^NS_NOESCAPE cancel
     options.progress_callback = [](float, void *opaque) {
         return !((__bridge BOOL (^)(void))opaque)();
     };
+    if (cancelled()) return nil;
     Owner<llama_model, llama_model_free> model(
         llama_model_load_from_file(path.fileSystemRepresentation, options), llama_model_free);
     if (cancelled()) return nil;
@@ -65,11 +67,14 @@ NSString *generate(NSString *path, NSString *question, BOOL (^NS_NOESCAPE cancel
     params.n_batch = 2048;
     params.n_ubatch = 512;
     params.n_threads = params.n_threads_batch = 4;
+    if (cancelled()) return nil;
     Owner<llama_context, llama_free> context(llama_init_from_model(model.get(), params), llama_free);
     if (!context) return @"无法分配推理内存，请稍后再试。";
-    for (int offset = 0; offset < count; offset += params.n_batch) {
+    // Return to the cancellation check between small Metal submissions during prefill.
+    constexpr int prefillStep = 256;
+    for (int offset = 0; offset < count; offset += prefillStep) {
+        int batchSize = std::min(count - offset, prefillStep);
         if (cancelled()) return nil;
-        int batchSize = std::min(count - offset, (int)params.n_batch);
         if (llama_decode(context.get(), llama_batch_get_one(tokens.data() + offset, batchSize)) != 0) {
             return @"无法处理问题，请缩短后再试。";
         }
@@ -104,6 +109,7 @@ NSString *generate(NSString *path, NSString *question, BOOL (^NS_NOESCAPE cancel
                 }
             }
         }
+        if (cancelled()) return nil;
         if (i + 1 < outputLimit && llama_decode(context.get(), llama_batch_get_one(&token, 1)) != 0) {
             return @"生成中断，请重试。";
         }
