@@ -12,10 +12,16 @@ xcrun swiftc -parse-as-library -emit-library -static -emit-module -module-name H
     -emit-module-path "$scratch/HHTCore.swiftmodule" ThirdParty/HHTCore/Sources/HHTCore/*.swift -o "$scratch/libHHTCore.a"
 
 for mode in LEGACY_WRITER CURRENT_READER; do
-    if [[ "$mode" == LEGACY_WRITER ]]; then cd "$scratch/legacy"; else cd "$repo"; fi
+    checks=("$repo/tests/upgrade/AnchorUpgradeChecks.swift")
+    if [[ "$mode" == LEGACY_WRITER ]]; then
+        cd "$scratch/legacy"
+    else
+        cd "$repo"
+        checks+=(LifeMem/SiriMemory.swift)
+    fi
     xcrun swiftc -parse-as-library -I "$scratch" -L "$scratch" -lHHTCore -D "$mode" \
         LifeMem/{WorkoutTiming,WorkoutLinks,LocationPoint,RouteModels,RouteStore,DayMemories,MemorySearch,AutomaticTrips,SegmentBuilder,TimelineSegment,Routes,RouteSummary,SavedPlace,PlaceResolver,PlaceSuggestions,RouteAnalytics,RouteBehavior,RouteInsights,RouteMapProjection,NoteTranscript,JournalEdition}.swift \
-        "$repo/tests/upgrade/AnchorUpgradeChecks.swift" -o "$scratch/check"
+        "${checks[@]}" -o "$scratch/check"
     "$scratch/check" "$scratch/store"
 done
 "$scratch/check" "$scratch/store" delete

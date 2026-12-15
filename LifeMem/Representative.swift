@@ -1,4 +1,7 @@
+import CoreGraphics
+import CoreMedia
 import Foundation
+import Observation
 
 struct ReviewPhotoCandidate: Sendable {
     let id: String
@@ -75,11 +78,63 @@ struct ReviewPhotoCandidate: Sendable {
     }
 }
 
-struct ReviewVideoRevision: Equatable {
+struct ReviewVideoRevision: Hashable {
     let id: String
     let modified: Date?
 
     func canContinue(active: Bool, matches: [Self]) -> Bool {
         active && matches.contains(self)
+    }
+}
+
+struct ReviewVideoHighlights {
+    let frame: CMTime?
+    let starts: [CMTime]
+    var cover: CGImage?
+
+    init(duration: TimeInterval, frame: CMTime?, ranges: [CMTimeRange]) {
+        func valid(_ time: CMTime) -> Bool {
+            time.seconds.isFinite && time.seconds >= 0 && time.seconds < duration
+        }
+        self.frame = frame.flatMap { valid($0) ? $0 : nil }
+        starts = Array(ranges.lazy.filter {
+            valid($0.start) && $0.duration.seconds.isFinite && $0.duration.seconds > 0
+        }.prefix(3).map(\.start))
+    }
+
+    var isEmpty: Bool { frame == nil && starts.isEmpty }
+}
+
+@MainActor @Observable
+final class ReviewVideoSelections {
+    private var results: [ReviewVideoRevision: ReviewVideoHighlights] = [:]
+    private static var recent: [(ReviewVideoRevision, ReviewVideoHighlights)] = []
+
+    subscript(_ revision: ReviewVideoRevision) -> ReviewVideoHighlights? { results[revision] }
+
+    // Show cached results immediately, even when an earlier video is still being analyzed.
+    func prepare<Asset>(_ assets: [Asset], revision: (Asset) -> ReviewVideoRevision,
+                        analyze: (Asset) async -> ReviewVideoHighlights?) async {
+        guard !Task.isCancelled else { return }
+        let matches = Set(assets.map(revision))
+        var ready = results.filter { matches.contains($0.key) }
+        for (key, selection) in Self.recent where matches.contains(key) {
+            ready[key] = selection
+        }
+        results = ready
+        for asset in assets {
+            guard !Task.isCancelled else { return }
+            let key = revision(asset)
+            if results[key] != nil { continue }
+            let selection = await analyze(asset)
+            guard !Task.isCancelled else { return }
+            // A missing local file or a transient error should be retried on the next visit.
+            results[key] = selection ?? ReviewVideoHighlights(duration: 0, frame: nil, ranges: [])
+            if let selection, key.modified != nil {
+                Self.recent.removeAll { $0.0.id == key.id }
+                Self.recent.append((key, selection))
+                if Self.recent.count > 24 { Self.recent.removeFirst() }
+            }
+        }
     }
 }

@@ -20,6 +20,10 @@ final class AutomaticTrips {
     var sessionStart: Date?
     private(set) var motionActivity: (mode: TravelMode, since: Date)?
     var showsMovement: Bool { route?.isFinished == false && waitingSince == nil }
+    // Keep the most recent validated observation even when a stationary fix needs no route point.
+    @ObservationIgnored private var stationaryObservation: CLLocation?
+    var memoryLocation: CLLocation? { stationaryObservation ?? lastTrustedFix }
+
     var latestMovement: (fix: CLLocation, mode: TravelMode)? {
         guard showsMovement, let lastFix, lastMeasuredMovementAt == lastFix.timestamp else { return nil }
         return (lastFix, lastMode)
@@ -194,6 +198,7 @@ final class AutomaticTrips {
                 rejectedRelocation = true
             }
         }
+        if let location { stationaryObservation = stationary ? location : nil }
         if stationary {
             if waitingSince != nil, let origin = restingFix ?? departureProbe,
                !trustChanged, location.map({ $0.distance(from: origin) < 40 }) != false {
@@ -388,6 +393,7 @@ final class AutomaticTrips {
         waitingFixes.removeAll()
         lastFix = nil
         lastTrustedFix = nil
+        stationaryObservation = nil
         lastMeasuredMovementAt = nil
         relocation = RelocationCheck()
         latestUpdate = nil

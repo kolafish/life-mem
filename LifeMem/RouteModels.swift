@@ -118,7 +118,8 @@ final class RecordedRoute {
             return StayDecision(anchor: anchor, value: confirmedTime ? "confirmedTime" : value,
                                 name: record.customName, previous: record.previous?.id)
         }
-        return (Set(records.filter(\.isAnnotated).map(\.key)), gaps, records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" }.compactMap(\.anchoredKey), decisions)
+        let annotations = records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" && (!$0.isSiri || $0.isAnnotated) }
+        return (Set(records.filter { !$0.isSiri && $0.isAnnotated }.map(\.key)), gaps, annotations.compactMap(\.anchoredKey), decisions)
     }
 
 }
@@ -318,6 +319,8 @@ struct RouteMemoryKey: Hashable, Sendable {
     var previous: UUID?
     var anchor: MemoryAnchor?
 
+    var isSiri: Bool { value.hasPrefix(RouteMemory.siriPrefix) }
+
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value }
     func hash(into hasher: inout Hasher) { hasher.combine(value) }
 
@@ -401,6 +404,7 @@ struct RouteMemoryKey: Hashable, Sendable {
 
 @Model
 final class RouteMemory {
+    static let siriPrefix = "siri/"
     @Attribute(.unique) var key: String
     var text: String
     var draft: String?
@@ -446,6 +450,8 @@ final class RouteMemory {
     var photos: [MemoryPhoto]?
     var owner: RecordedRoute?
     var previous: RecordedRoute?
+
+    var isSiri: Bool { key.hasPrefix(Self.siriPrefix) }
 
     var isAnnotated: Bool {
         !text.isEmpty || gapPlaceName != nil || draft != nil || voiceDuration != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true

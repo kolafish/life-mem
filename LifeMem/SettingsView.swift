@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var showsHealth = false
     @State private var showsArchive = false
+    @State private var showsSiriMemories = false
     @State private var confirmsAutomaticLookup = false
     @State private var confirmsCacheRemoval = false
     @State private var cacheRemovalFailed = false
@@ -36,6 +37,12 @@ struct SettingsView: View {
                     }
                 }
                 LocationPermissionHint(recorder: recorder)
+                Button {
+                    showsSiriMemories = true
+                } label: {
+                    settingsRowLabel("Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
+                }
+                .accessibilityLabel("Siri 留言")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
@@ -108,6 +115,17 @@ struct SettingsView: View {
         .background(RouteStyle.page)
         .sheet(isPresented: $showsHealth) { NavigationStack { HealthWorkoutSettings() } }
         .sheet(isPresented: $showsArchive) { RouteArchiveView(recorder: recorder) }
+        .sheet(isPresented: $showsSiriMemories) {
+            NavigationStack {
+                SiriMemoriesView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { showsSiriMemories = false }
+                        }
+                    }
+            }
+            .modifier(EntryNotePresentation())
+        }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .alert(placeResolver.isAutomaticEnabled ? "提前准备地名？" : "开启自动地名？", isPresented: $confirmsAutomaticLookup) {
