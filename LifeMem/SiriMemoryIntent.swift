@@ -45,8 +45,12 @@ struct LifeMemShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: SaveMemoryIntent(),
             phrases: [
+                "\(.applicationName) take a note",
+                "\(.applicationName) save a memory",
                 "Save a memory in \(.applicationName)",
-                "Take a note with \(.applicationName)"
+                "Take a note with \(.applicationName)",
+                "Add a note to \(.applicationName)",
+                "Record a memory with \(.applicationName)"
             ],
             shortTitle: "记一句话",
             systemImageName: "text.bubble"

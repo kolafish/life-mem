@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>INAlternativeAppNames</key>
+    <array>
+        <dict>
+            <key>INAlternativeAppName</key>
+            <string>生活记忆</string>
+        </dict>
+    </array>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>开启后，只读你选定日历的时间、地点和标题，为已记录的停留建议私人活动名称，不会改写日历。</string>
     <key>NSHealthShareUsageDescription</key>

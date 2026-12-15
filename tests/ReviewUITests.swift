@@ -2006,6 +2006,25 @@ final class ReviewUITests: XCTestCase {
     }
     #endif
 
+    #if targetEnvironment(simulator)
+    func testSiriShortcutDiscovery() {
+        let app = launch(fixture: "empty")
+        openSettings(app)
+        app.buttons["Siri 留言"].tap()
+        XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))
+        app.buttons["siri-help"].tap()
+        let link = app.descendants(matching: .any)["siri-shortcuts-link"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+        XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 10))
+        let action = shortcuts.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "记一句话")).firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        app.activate()
+    }
+    #endif
+
     func testSiriMemoryOnActiveTrip() {
         let app = launch(fixture: "siri-trip")
         let spoken = app.buttons.matching(identifier: "entry-note").matching(
