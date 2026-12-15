@@ -1669,6 +1669,47 @@ struct RouteChecks {
         context.delete(away)
         try context.save()
 
+        let stopA = try RecordedVisit.receive(arrival: start, departure: time(900), coordinate: site(0), accuracy: 8,
+                                              receivedAt: time(910), sessionStart: start, in: context)!
+        let stopB = try RecordedVisit.receive(arrival: time(1_800), departure: time(2_700), coordinate: site(0), accuracy: 8,
+                                              receivedAt: time(2_710), sessionStart: time(1_800), in: context)!
+        try context.save()
+        for category: PlaceCategory? in [.dining, .exercise, nil] {
+            try names.save("已保存地点", category: category, for: site(0))
+            let confirmed = restarted([stopA, stopB])
+            precondition(confirmed.days[0].timelineGroups.map(\.count) == [2])
+            precondition(confirmed.days[0].journalEntries.count == 1 && confirmed.places.flatMap(\.visits).count == 1)
+            let pending = restarted()
+            precondition(pending.places.isEmpty && pending.days[0].candidateEntries.count == 2)
+            let unsupported = RouteReview(archive: [firstRun, lastRun], visits: [stopA, stopB],
+                                          calendar: calendar, savedPlaces: names.snapshot)
+            precondition(unsupported.days[0].stopCount == 2)
+            middle.points[0].longitude = site(45).longitude
+            precondition(restarted([stopA, stopB]).days[0].stopCount == 2)
+            middle.points[0].longitude = site(8).longitude
+        }
+        let fixes: [Sample] = (0...20).map { (Double($0 * 30), 0, .stationary, $0 == 0) }
+        let leftManual = insertRoute(context: context, start: start, samples: fixes)
+        let rightManual = insertRoute(context: context, start: time(600), samples: fixes)
+        try context.save()
+        let touching = RouteReview(archive: [leftManual, rightManual], visits: [], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(touching.days[0].stays.count == 2 && touching.days[0].stopCount == 1)
+        try names.save("餐厅", category: .dining, for: site(2_000))
+        try names.save("球馆", category: .exercise, for: site(2_070))
+        let lunch = try RecordedVisit.receive(arrival: time(10_000), departure: time(10_900), coordinate: site(2_024), accuracy: 30,
+                                              receivedAt: time(10_900), sessionStart: time(10_000), in: context)!
+        let game = try RecordedVisit.receive(arrival: time(10_900), departure: time(16_900), coordinate: site(2_024), accuracy: 30,
+                                             receivedAt: time(16_900), sessionStart: time(10_900), in: context)!
+        try context.save()
+        let neighbors = RouteReview(archive: [], visits: [lunch, game], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(neighbors.places.count == 2 && neighbors.days[0].stopCount == 2)
+        precondition(neighbors.days[0].stays.map { names.snapshot.category(for: $0.coordinate) } == [.dining, .exercise])
+        context.delete(lunch)
+        context.delete(game)
+        context.delete(stopA)
+        context.delete(stopB)
+        try context.save()
+        try names.save("家", category: .home, for: site(0))
         let home = try RecordedVisit.receive(arrival: time(60), departure: time(3_600), coordinate: site(0), accuracy: 8,
                                              receivedAt: time(3_600), sessionStart: start, in: context)!
         func drive(_ delay: Double, _ meters: Double) throws -> RouteReview {
