@@ -746,6 +746,7 @@ struct RouteReview {
         var roots: [RouteVisit.ID: RouteVisit.ID] = [:]
         var indoorJourneys = Set<RouteJourney.ID>()
         for d in days.indices.reversed() {
+            let original = RouteReviewDay.Recording(entries: days[d].entries, gaps: days[d].gaps)
             var previous: StayEvent?
             var fragments: [Int] = []
             var redundant = Set<Int>()
@@ -753,7 +754,7 @@ struct RouteReview {
                 let row = days[d].entries[i]
                 guard var stay = row.stay else {
                     if (row.kind == .fragment && row.memoryKeys.isEmpty && row.moves.isEmpty) ||
-                        (row.isUnannotatedManualMove && row.moves.allSatisfy({ $0.mode == .walking || $0.mode == .unknown })) {
+                        (row.isUnannotatedManualMove && row.additionalMemoryKeys.isEmpty && row.moves.allSatisfy({ $0.mode == .walking || $0.mode == .unknown })) {
                         fragments.append(i)
                     } else {
                         previous = nil
@@ -796,6 +797,9 @@ struct RouteReview {
                 days[d].entries[i].stay = stay
                 previous = stay
                 fragments.removeAll()
+            }
+            if !redundant.isEmpty || days[d].entries.contains(where: { $0.stay?.originalVisitID != nil }) {
+                days[d].recording = original
             }
             if !redundant.isEmpty {
                 days[d].entries = days[d].entries.enumerated().compactMap { redundant.contains($0.offset) ? nil : $0.element }
@@ -1475,7 +1479,7 @@ struct RouteReview {
         let times = Set(chunks.flatMap { $0.points.map(\.timestamp) })
         guard let start = times.min(), let end = times.max() else { return [] }
         return days.compactMap { day in
-            let rows = day.entries.compactMap { row -> RouteReviewEntry? in
+            let rows = (day.recording?.entries ?? day.entries).compactMap { row -> RouteReviewEntry? in
                 guard !ids.isDisjoint(with: row.sourceRoutes) || (row.sourceRoutes.isEmpty && row.memoryKey.map { ids.contains($0.owner) } == true),
                       row.endedAt >= start, row.startedAt <= end else { return nil }
                 var part = row
@@ -1500,7 +1504,8 @@ struct RouteReview {
                 return part
             }
             guard !rows.isEmpty else { return nil }
-            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
+            let gaps = day.recording?.gaps ?? day.gaps
+            return RouteReviewDay(date: day.date, entries: rows, gaps: gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
                                   photoContext: day.photoContext)
         }
     }
@@ -2370,8 +2375,10 @@ private struct ArchiveDayValues: Sendable {
     let retained: [EarlierRouteLayout: Set<String>]
     let gpsCoverage: [DateInterval]
     let photoContext: RouteReviewDay.PhotoContext
+    let recording: RouteReviewDay.Recording?
 
     init(_ day: RouteReviewDay) {
+        recording = day.recording
         gpsCoverage = day.gpsCoverage
         date = day.date
         entries = day.entries
@@ -2381,7 +2388,7 @@ private struct ArchiveDayValues: Sendable {
     }
 
     func day(fallback: LegacyJournalTimeline? = nil) -> RouteReviewDay {
-        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext, gpsCoverage: gpsCoverage)
+        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext, gpsCoverage: gpsCoverage, recording: recording)
     }
 }
 

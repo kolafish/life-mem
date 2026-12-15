@@ -339,6 +339,12 @@ struct RouteReviewDay: Identifiable {
     }
     var photoContext = PhotoContext()
     var gpsCoverage: [DateInterval] = []
+    /// The original-recording inspector needs the rows before visit grouping.
+    struct Recording: Sendable {
+        let entries: [RouteReviewEntry]
+        let gaps: [TimelineGap]
+    }
+    var recording: Recording?
 
     /// Bucket alongside the next chronological card, with an extra bucket after the last card.
     var gapRows: [Int: [TimelineGap]] {

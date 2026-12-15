@@ -1726,12 +1726,15 @@ struct RouteChecks {
         let accounted = homeVisits(closedGap).days[0]
         precondition(accounted.stopCount == 2 && accounted.gaps.contains(where: \.isSaved))
         let manualSamples: [Sample] = (0...20).map { (Double($0 * 30), site(20).longitude, .stationary, $0 == 0) }
-        let morning = insertRoute(context: context, start: time(0), samples: manualSamples)
-        let returnHome = insertRoute(context: context, start: time(2_400), samples: manualSamples)
-        let drift = insertRoute(context: context, start: time(1_000), samples: [
+        let rawStore = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                          configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let rawContext = rawStore.mainContext
+        let morning = insertRoute(context: rawContext, start: time(0), samples: manualSamples)
+        let returnHome = insertRoute(context: rawContext, start: time(2_400), samples: manualSamples)
+        let drift = insertRoute(context: rawContext, start: time(1_000), samples: [
             (0, 0, .unknown, true), (20, site(12).longitude, .walking, false), (40, 0, .walking, false)
         ])
-        try context.save()
+        try rawContext.save()
         func historic(_ routes: [RecordedRoute]) -> RouteReview {
             RouteReview(archive: routes, visits: [], calendar: calendar, savedPlaces: names.snapshot)
         }
@@ -1743,12 +1746,18 @@ struct RouteChecks {
         precondition(joined.stopCount == 1 && joined.timelineGroups.map(\.count) == [2] && joined.gaps.isEmpty)
         precondition(joined.gpsCoverage == original.days[0].gpsCoverage && joined.movingDistanceMeters == 0)
         precondition(!original.journeys.isEmpty && merged.journeys.isEmpty)
-        try moving.memoryKey!.update(in: store) { memory, _ in memory.text = "室内活动" }
+        precondition(merged.days(forShard: drift).flatMap(\.entries).map(\.id) == [moving.id])
+        let rawRevision = RouteReviewRevision(calendar: calendar, routes: old, savedPlaces: names.snapshot)
+        let detail = try await AutomaticArchiveReader().detail(drift.id, revision: rawRevision, visits: [], in: rawStore)
+        precondition(detail.days.flatMap(\.entries).map(\.id) == [moving.id])
+        precondition(detail.archive.days[0].stopCount == 1 && detail.archive.days[0].moves.isEmpty)
+        precondition(detail.archive.days(forShard: drift).flatMap(\.entries).map(\.id) == [moving.id])
+        try moving.memoryKey!.update(in: rawStore) { memory, _ in memory.text = "室内活动" }
         let protected = historic(old)
         precondition(protected.days[0].stopCount == 2 && protected.days[0].entries.contains { $0.memoryKey == moving.memoryKey })
         let quietManual = historic([morning, returnHome]).days[0]
         precondition(quietManual.stopCount == 1 && quietManual.stays.count == 2)
-        try VisitCorrection.apply(quietManual.stays[1], name: "后半段", in: context)
+        try VisitCorrection.apply(quietManual.stays[1], name: "后半段", in: rawContext)
         let renamed = historic([morning, returnHome]).days[0]
         precondition(renamed.stopCount == 2 && renamed.stays.first?.visitName == nil && renamed.stays.last?.visitName == "后半段")
         let manual = insertRoute(context: context, start: time(8_000), samples: manualSamples)
