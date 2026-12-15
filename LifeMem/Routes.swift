@@ -690,7 +690,11 @@ struct RouteReview {
                   !manual || (left.isInferred != true && right.isInferred != true),
                   left.visitName == nil, right.visitName == nil,
                   let site = places.savedPlace(near: a), let other = places.savedPlace(near: b),
-                  StoredCoordinate(site.center) == StoredCoordinate(other.center) else { return false }
+                  StoredCoordinate(site.center) == StoredCoordinate(other.center),
+                  // The duration/accuracy tie-breaker may resolve an automatic visit
+                  // to a different venue than its nearest raw observation.
+                  manual || (StoredCoordinate(left.coordinate) == StoredCoordinate(site.center) &&
+                             StoredCoordinate(right.coordinate) == StoredCoordinate(site.center)) else { return false }
             let center = site.center.location
             func nearby(_ coordinate: CLLocationCoordinate2D) -> Bool {
                 let radius = manual || !trusted ? 25 : SegmentBuilder.stayRadius
@@ -735,7 +739,7 @@ struct RouteReview {
             }
             // Other saved places require positive evidence inside a quiet interval.
             // Grouping must never turn a candidate into a confirmed visit.
-            guard trusted || observedInside, let before, let after,
+            guard trusted || start == end || observedInside, let before, let after,
                   nearby(before.coordinate), nearby(after.coordinate) else { return false }
             if manual && (before.timestamp != start || after.timestamp != end) { return false }
             return SegmentBuilder.supportsSameSiteGap(before, after, center: center)
@@ -785,6 +789,7 @@ struct RouteReview {
                           gaps.allSatisfy({ (manual || ordinary) && !$0.isSaved && prior.endedAt <= $0.interval.start &&
                               $0.interval.end <= stay.startedAt && ($0.endpointDistance ?? .infinity) <= SegmentBuilder.stayRadius }),
                           let first = positions[prior.visitID], let next = positions[source], first != next,
+                          visits[first].savedCenter == visits[next].savedCenter,
                           visits[first].endedAt == prior.endedAt, visits[next].startedAt == stay.startedAt,
                           evidence.supports(prior, stay, places: places) {
                     redundant.formUnion(fragments)
