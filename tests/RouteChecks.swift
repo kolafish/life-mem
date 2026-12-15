@@ -1770,6 +1770,39 @@ struct RouteChecks {
         let rawStore = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let rawContext = rawStore.mainContext
+        let midnight = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: start))!
+        func aroundMidnight(_ hours: Int) -> Date { midnight.addingTimeInterval(Double(hours) * 3600) }
+        let stationary: [Sample] = (0...20).map { (Double($0 * 30), 0, .stationary, $0 == 0) }
+        let evening = insertRoute(context: context, start: aroundMidnight(-3), samples: stationary)
+        let dawn = insertRoute(context: context, start: aroundMidnight(6), samples: stationary)
+        let nextAfternoon = insertRoute(context: context, start: aroundMidnight(13), samples: stationary)
+        try context.save()
+        func spanning(_ routes: [RecordedRoute], events: [RecordedVisit] = []) -> RouteReview {
+            RouteReview(archive: routes, visits: events, calendar: calendar, savedPlaces: names.snapshot)
+        }
+        let overnight = spanning([evening, dawn])
+        precondition(overnight.days.count == 2 && overnight.days.allSatisfy { $0.stopCount == 1 && $0.journalEntries.count == 1 && $0.gaps.isEmpty })
+        precondition(overnight.places.flatMap(\.visits).count == 1 && Set(overnight.days.flatMap(\.stays).map(\.id)).count == 2)
+        precondition(overnight.places[0].visits[0].observedSpans?.reduce(0, { $0 + $1.duration }) == 1200)
+        precondition(spanning([evening, nextAfternoon]).places.flatMap(\.visits).count == 2)
+        let boundary = RouteReview(routes: [evening, dawn], calendar: calendar).days[0].gaps[0]
+        try GapAccount(place: "夜间补记").save(for: boundary, replacing: GapAccount(), in: store)
+        let withNightNote = spanning([evening, dawn])
+        precondition(withNightNote.places.flatMap(\.visits).count == 2 && withNightNote.days.allSatisfy { $0.gaps.contains(where: \.isSaved) })
+        let beforeSleep = automaticRecording(in: context, session: aroundMidnight(-3), offset: 0,
+                                             samples: [(0, 0, .stationary, true), (900, 0, .stationary, true)])
+        let afterSleep = try RecordedVisit.receive(arrival: aroundMidnight(5), departure: aroundMidnight(6), coordinate: site(5),
+                                                    accuracy: 15, receivedAt: aroundMidnight(6), sessionStart: midnight, in: context)!
+        try context.save()
+        let systemNight = spanning([beforeSleep], events: [afterSleep])
+        precondition(systemNight.days.count == 2 && systemNight.places.flatMap(\.visits).count == 1)
+        let nightAway = try RecordedVisit.receive(arrival: midnight, departure: .distantFuture, coordinate: site(600),
+                                                   accuracy: 8, receivedAt: midnight, sessionStart: midnight, in: context)!
+        try context.save()
+        precondition(spanning([beforeSleep], events: [afterSleep, nightAway]).places.flatMap(\.visits).count == 2)
+        context.delete(afterSleep)
+        context.delete(nightAway)
+        try context.save()
         let morning = insertRoute(context: rawContext, start: time(0), samples: manualSamples)
         let returnHome = insertRoute(context: rawContext, start: time(2_400), samples: manualSamples)
         let drift = insertRoute(context: rawContext, start: time(1_000), samples: [
