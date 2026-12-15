@@ -1438,6 +1438,35 @@ struct RouteChecks {
         let ignored = RouteReview(archive: [inferred], visits: [], calendar: calendar, savedPlaces: names.snapshot)
         precondition(ignored.places.isEmpty)
 
+        // A restart and an empty middle session do not imply an outing. Conversely,
+        // even a hidden short system stop or a single distant fix can prove one.
+        let firstRun = automaticRecording(in: context, session: start, offset: 0,
+                                          samples: [(0, 0, .stationary, true), (900, 0, .stationary, true)])
+        let middle = automaticRecording(in: context, session: time(1_100), offset: 0,
+                                        samples: [(0, site(8).longitude, .stationary, true)])
+        let lastRun = automaticRecording(in: context, session: time(1_800), offset: 0,
+                                         samples: [(0, 0, .stationary, true), (900, 0, .stationary, true)])
+        try context.save()
+        let restarts = [lastRun, middle, firstRun]
+        func restarted(_ events: [RecordedVisit] = []) -> RouteReview {
+            RouteReview(archive: restarts, visits: events, calendar: calendar, savedPlaces: names.snapshot)
+        }
+        let unified = restarted()
+        precondition(unified.days[0].stays.count == 2 && unified.days[0].stopCount == 1)
+        precondition(unified.days[0].timelineGroups.map(\.count) == [2] && unified.days[0].journalEntries.count == 1)
+        let revision = RouteReviewRevision(calendar: calendar, routes: restarts, savedPlaces: names.snapshot)
+        let loaded = try await reader.load(revision, visits: [.init(open)], scope: .all, in: store)
+        precondition(loaded.places.flatMap(\.visits).count == 1)
+        middle.points[0].longitude = site(240).longitude
+        precondition(restarted().days[0].stopCount == 2)
+        middle.points[0].longitude = site(8).longitude
+        let away = try RecordedVisit.receive(arrival: time(1_200), departure: time(1_320), coordinate: site(300), accuracy: 8,
+                                             receivedAt: time(1_340), sessionStart: time(1_100), in: context)!
+        try context.save()
+        precondition(restarted([away]).days[0].stopCount >= 2)
+        context.delete(away)
+        try context.save()
+
         let home = try RecordedVisit.receive(arrival: time(60), departure: time(3_600), coordinate: site(0), accuracy: 8,
                                              receivedAt: time(3_600), sessionStart: start, in: context)!
         func drive(_ delay: Double, _ meters: Double) throws -> RouteReview {

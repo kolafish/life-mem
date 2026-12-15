@@ -82,7 +82,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var observedVisits: [RouteVisit] = []
     var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
-    // A possible link within one automatic session. Check the complete day before applying it.
+    // Filled after all sessions are ordered. Each observation keeps its own editing identity.
     var previousStayID: PersistentIdentifier?
     var candidateArrival: UUID?
     var kind: Kind
