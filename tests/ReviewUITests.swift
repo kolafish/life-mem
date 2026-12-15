@@ -1140,6 +1140,38 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
     }
 
+    func testMoveHomeKeepsOldAddress() {
+        checkHomeOrganizer(merge: false)
+    }
+
+    func testMergeDuplicateHomeAliases() {
+        checkHomeOrganizer(merge: true)
+    }
+
+    private func checkHomeOrganizer(merge: Bool) {
+        let app = launch(fixture: "duplicate-home")
+        app.tabBars.buttons["地点"].tap()
+        let organize = app.buttons["organize-homes"]
+        XCTAssertTrue(organize.waitForExistence(timeout: 8))
+        organize.tap()
+        let action = app.buttons[merge ? "merge-homes" : "move-home"]
+        let chosen = app.buttons["home-address-1"]
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5))
+        XCTAssertFalse(action.isEnabled)
+        chosen.tap()
+        scrollTo(action, in: app)
+        action.tap()
+        let alert = app.alerts["确认整理住址？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        action.tap()
+        alert.buttons[merge ? "确认合并" : "确认迁移"].tap()
+        XCTAssertTrue(app.navigationBars["地点"].waitForExistence(timeout: 8))
+        XCTAssertTrue(organize.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.alerts["暂时无法整理住址"].exists)
+    }
+
     func testDuplicateHomeWarnsBeforeSaving() {
         let app = launch(fixture: "duplicate-home")
         app.tabBars.buttons["地点"].tap()

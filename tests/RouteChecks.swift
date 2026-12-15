@@ -1393,6 +1393,18 @@ struct RouteChecks {
             try context.save()
             return RouteReview(archive: [route], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
         }
+        let closedGap = automaticRecording(in: context, session: start, offset: 0, samples: [
+            (60, 0, .stationary, true), (3500, 0, .stationary, true), (7200, site(10).longitude, .stationary, true)
+        ])
+        try context.save()
+        let ordinary = RouteReview(archive: [closedGap], visits: [home], calendar: calendar)
+        let atHome = RouteReview(archive: [closedGap], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(!ordinary.days.flatMap(\.gaps).isEmpty && atHome.days.flatMap(\.gaps).isEmpty)
+        precondition(ordinary.days.flatMap(\.gpsCoverage) == atHome.days.flatMap(\.gpsCoverage))
+        let originalGap = ordinary.days.flatMap(\.gaps)[0]
+        try GapAccount(place: "保留补记").save(for: originalGap, replacing: GapAccount(), in: store)
+        let withAccount = RouteReview(archive: [closedGap], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(withAccount.days.flatMap(\.gaps).contains { $0.isSaved && $0.key == originalGap.key })
         let manualSamples: [Sample] = (0...20).map { (Double($0 * 30), site(20).longitude, .stationary, $0 == 0) }
         let manual = insertRoute(context: context, start: time(8_000), samples: manualSamples)
         try context.save()
@@ -4636,7 +4648,48 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkHomeResolution(in directory: URL) throws {
+        let file = directory.appending(path: "duplicate-homes.json")
+        func site(_ index: Int) -> CLLocationCoordinate2D { .init(latitude: 0, longitude: Double(index) / 100) }
+        let names = RoutePlaceNames(file: file)
+        try names.save("家", category: .home, for: site(0))
+        try names.save("家", for: site(1))
+        try names.save("旧家", category: .other, for: site(2))
+        let previous = names.snapshot
+        try names.save("合成商场", category: .shopping, for: site(3))
+        do {
+            try names.resolveHomes(keeping: StoredCoordinate(site(1)), revision: previous.revision, action: .move)
+            preconditionFailure()
+        } catch RoutePlaceNames.HomeResolutionError.changed {}
+        precondition(names.snapshot.hasDuplicateHomeNames)
+        try names.resolveHomes(keeping: StoredCoordinate(site(1)), revision: names.snapshot.revision, action: .move)
+        let moved = RoutePlaceNames(file: file)
+        precondition(moved.snapshot.namedHomes == [StoredCoordinate(site(1))])
+        precondition(moved.name(for: site(0)) == "旧家 2" && moved.category(for: site(0)) == .other)
+        precondition(moved.name(for: site(2)) == "旧家" && moved.name(for: site(3)) == "合成商场")
+        precondition(moved.snapshot.isJournalHome(near: site(1)) && !moved.snapshot.isJournalHome(near: site(0)))
+        try moved.save("家", for: site(4))
+        try moved.save("家", category: .home, for: site(5))
+        let kept = StoredCoordinate(site(4))
+        try moved.resolveHomes(keeping: kept, revision: moved.snapshot.revision, action: .merge)
+        let merged = RoutePlaceNames(file: file)
+        precondition(merged.snapshot.namedHomes == [kept] && merged.category(for: site(4)) == .home)
+        precondition(merged.name(for: site(1)) == nil && merged.name(for: site(5)) == nil)
+        precondition(merged.name(for: site(0)) == "旧家 2" && merged.name(for: site(3)) == "合成商场")
+        try merged.save("家", for: site(6))
+        let existing = merged.snapshot
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        do {
+            try merged.resolveHomes(keeping: kept, revision: existing.revision, action: .move)
+            preconditionFailure()
+        } catch {}
+        precondition(merged.snapshot == existing && merged.snapshot.hasDuplicateHomeNames)
+    }
+
+    @MainActor
     private static func checkPlaceNames(in directory: URL) throws {
+        try checkHomeResolution(in: directory)
         let file = directory.appending(path: "place-names.json")
         let start = CLLocationCoordinate2D(latitude: 0, longitude: 0)
         let nearby = CLLocationCoordinate2D(latitude: 0, longitude: 0.0002)
