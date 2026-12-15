@@ -1,2 +1,6 @@
-"Save a memory in ${applicationName}" = "用 ${applicationName} 记一句话";
-"Take a note with ${applicationName}" = "在 ${applicationName} 记一笔";
+"${applicationName} take a note" = "${applicationName}留句话";
+"${applicationName} save a memory" = "${applicationName}记一句话";
+"Save a memory in ${applicationName}" = "用${applicationName}记一句话";
+"Take a note with ${applicationName}" = "在${applicationName}记一笔";
+"Add a note to ${applicationName}" = "用${applicationName}记一笔";
+"Record a memory with ${applicationName}" = "用${applicationName}记录一句话";

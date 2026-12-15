@@ -1,4 +1,5 @@
 import AVFAudio
+import AppIntents
 import SwiftData
 import SwiftUI
 
@@ -135,17 +136,29 @@ struct SiriMemoriesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Text("「嘿 Siri，用 Life Mem 记一句话」")
+                Text("「嘿 Siri，生活记忆留句话」")
                     .font(.headline)
-                Text("等 Siri 询问后说出内容。只保存文字，优先使用记录中的位置和行程。没有定位也能在这里找到留言。点按可编辑，清空后保存可删除。")
+                Text("等 Siri 问「想记下什么？」后再说内容。只保存文字，优先关联当前地点和行程。没有定位也可以留言。")
                 Text("要在锁屏时使用，请在 iPhone 设置中允许锁定时使用 Siri。重启后请先解锁一次。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                DisclosureGroup("Siri 没听懂？") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("点下方按钮，在「快捷指令」里试运行 Life Mem 的「记一句话」。")
+                        ShortcutsLink()
+                            .accessibilityIdentifier("siri-shortcuts-link")
+                        Text("也可以新建一条快捷指令，添加 Life Mem 的「记一句话」操作，在「留言」参数中选择「每次均询问」变量，将快捷指令命名为「沿途随记」。以后说「嘿 Siri，沿途随记」。")
+                    }
+                    .font(.subheadline)
+                    .padding(.top, 8)
+                }
                 Text("全部留言").font(.headline).padding(.top, 8)
                 if readFailed {
                     Button("未能读取留言，点按重试") { reload() }
                 } else if notes.isEmpty {
                     Text("还没有 Siri 留言").foregroundStyle(.secondary)
+                } else {
+                    Text("点按可编辑，清空后保存可删除。").font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(notes, id: \.key) { note in
                     let time = note.time?.formatted(date: .abbreviated, time: .shortened) ?? ""
