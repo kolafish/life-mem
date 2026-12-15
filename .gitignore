@@ -7,3 +7,7 @@ xcuserdata/
 
 # Real route data pulled from a device for replay evaluation. Never commit.
 tests/replay/private/
+
+# Local inference weights and staging copies
+*.gguf
+LifeMem-MiniCPM5.download

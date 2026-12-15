@@ -2010,6 +2010,20 @@ final class ReviewUITests: XCTestCase {
     #endif
 
     #if targetEnvironment(simulator)
+    func testMiniCPMIsAnIsolatedDeviceOnlySetting() {
+        let app = launch(fixture: "empty")
+        openSettings(app)
+        let link = app.buttons["MiniCPM5"]
+        scrollTo(link, in: app)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["MiniCPM5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["请在配备 12 GB 或更多内存的 iPhone 上试用。"].exists)
+        XCTAssertFalse(app.buttons["发送"].exists)
+        XCTAssertFalse(app.buttons["从文件导入 GGUF 模型"].exists)
+        app.navigationBars["MiniCPM5"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+    }
+
     func testSiriShortcutDiscovery() {
         let app = launch(fixture: "empty")
         openSettings(app)
