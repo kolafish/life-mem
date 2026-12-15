@@ -877,6 +877,11 @@ struct RouteReview {
         var gaps: [Date: [TimelineGap]] = [:]
         var distinctVisitGapKeys: Set<RouteMemoryKey> = []
         var evidence = StayEvidence()
+        if savedPlaces != nil {
+            for route in routes where route.isAutomatic != true {
+                evidence.runs.append(route.points.map(\.locationPoint).sorted { $0.timestamp < $1.timestamp })
+            }
+        }
         evidence.sites = systemVisits.map {
             .init(start: $0.arrivalDate ?? $0.departureDate ?? $0.receivedAt, end: $0.departureDate,
                   coordinate: .init(latitude: $0.latitude, longitude: $0.longitude))
@@ -2530,7 +2535,15 @@ actor AutomaticArchiveReader {
             let movements = cache[key]?.movements ?? RouteReview.MovementCache()
             if let cached = cache[key], cached.version != groupVersion { cache[key] = nil }
             if let range {
-                if let cached = cache[key] {
+                // A cached session may have no rows but still veto a join. Apply the
+                // same source window as a cold read before falling back to visible days.
+                let padding = ArrivalMotion.maximumResumption
+                let windowStart = range.start.addingTimeInterval(-padding), windowEnd = range.end.addingTimeInterval(padding)
+                let touches = shards.contains { neighboringOwners.contains($0.id) } || events.contains {
+                    ($0.arrivalDate ?? $0.receivedAt) <= windowEnd && ($0.departureDate ?? $0.receivedAt) >= windowStart
+                }
+                if !touches {
+                    guard let cached = cache[key] else { continue }
                     let lower = range.start.addingTimeInterval(-LocationSampling.maximumGap)
                     let upper = range.end.addingTimeInterval(LocationSampling.maximumGap)
                     let previousDay = revision.calendar.startOfDay(for: lower)
@@ -2540,11 +2553,6 @@ actor AutomaticArchiveReader {
                         if day.date == range.end { return day.entries.contains { $0.startedAt <= upper } }
                         return false
                     }) else { continue }
-                } else {
-                    let padding = ArrivalMotion.maximumResumption
-                    let windowStart = range.start.addingTimeInterval(-padding), windowEnd = range.end.addingTimeInterval(padding)
-                    let touches = shards.contains { neighboringOwners.contains($0.id) }
-                    guard touches || events.contains(where: { ($0.arrivalDate ?? $0.receivedAt) <= windowEnd && ($0.departureDate ?? $0.receivedAt) >= windowStart }) else { continue }
                 }
             }
             if cache[key] == nil {

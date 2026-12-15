@@ -1457,6 +1457,19 @@ struct RouteChecks {
         let revision = RouteReviewRevision(calendar: calendar, routes: restarts, savedPlaces: names.snapshot)
         let loaded = try await reader.load(revision, visits: [.init(open)], scope: .all, in: store)
         precondition(loaded.places.flatMap(\.visits).count == 1)
+        let manualAway = insertRoute(context: context, start: time(1_150), samples: [(0, site(260).longitude, .unknown, true)])
+        try context.save()
+        let interrupted = RouteReview(archive: restarts + [manualAway], visits: [], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(interrupted.days[0].stopCount == 2)
+        let openAway = try RecordedVisit.receive(arrival: time(1_400), departure: .distantFuture, coordinate: site(260), accuracy: 8,
+                                                 receivedAt: time(1_420), sessionStart: time(1_350), in: context)!
+        try context.save()
+        for scope in [AutomaticArchiveReader.Scope.all, .day(start), .shard(firstRun.id)] {
+            let result = try await reader.load(revision, visits: [.init(open), .init(openAway)], scope: scope, in: store)
+            precondition(result.days[0].stopCount == 2)
+        }
+        context.delete(openAway)
+        try context.save()
         middle.points[0].longitude = site(240).longitude
         precondition(restarted().days[0].stopCount == 2)
         middle.points[0].longitude = site(8).longitude
