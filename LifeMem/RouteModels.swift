@@ -220,7 +220,7 @@ enum VisitCorrection {
             owner.arrivalName = ignore ? nil : savedName
             route = owner
         } else {
-            let id = stay.visitID
+            let id = stay.originalVisitID ?? stay.visitID
             guard let point = try context.fetch(FetchDescriptor<RoutePoint>(
                 predicate: #Predicate { $0.persistentModelID == id })).first, let owner = point.route
             else { throw Failure.sourceUnavailable }

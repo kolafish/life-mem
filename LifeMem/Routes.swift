@@ -653,7 +653,7 @@ struct RouteReview {
         }
         let evidence = StayEvidence(runs: reviews.flatMap { $0.stayEvidence.runs }, sites: reviews.flatMap { $0.stayEvidence.sites })
         if let revision {
-            Self.groupContinuousVisits(in: &combined, visits: &visits, places: revision.savedPlaces, evidence: evidence)
+            Self.groupContinuousVisits(in: &combined, visits: &visits, journeys: &trips, places: revision.savedPlaces, evidence: evidence)
         } else {
             stayEvidence = evidence
         }
@@ -678,27 +678,33 @@ struct RouteReview {
 
         func supports(_ left: StayEvent, _ right: StayEvent, places: RoutePlaceSnapshot) -> Bool {
             let start = left.endedAt, end = right.startedAt
-            guard start <= end, end.timeIntervalSince(start) <= ArrivalMotion.maximumResumption,
-                  left.fullAnchor != nil, right.fullAnchor != nil,
+            // Manual stays have an editing anchor too. The archive adds a venue observation only for automatic stays.
+            let manual = left.venueObservation == nil
+            let a = left.venueObservation?.coordinate ?? left.coordinate
+            let b = right.venueObservation?.coordinate ?? right.coordinate
+            guard start <= end, end.timeIntervalSince(start) <= (manual ? 3 * 3600 : ArrivalMotion.maximumResumption),
+                  manual == (right.venueObservation == nil),
+                  !manual || (left.isInferred != true && right.isInferred != true),
                   left.visitName == nil, right.visitName == nil,
-                  let a = left.venueObservation?.coordinate, let b = right.venueObservation?.coordinate,
                   let category = places.category(for: a), category == .home || category == .work,
                   let site = places.savedPlace(near: a), let other = places.savedPlace(near: b),
                   StoredCoordinate(site.center) == StoredCoordinate(other.center) else { return false }
             let center = site.center.location
             func nearby(_ coordinate: CLLocationCoordinate2D) -> Bool {
-                guard coordinate.location.distance(from: center) <= SegmentBuilder.stayRadius else { return false }
+                let radius = manual ? 25 : SegmentBuilder.stayRadius
+                guard coordinate.location.distance(from: center) <= radius else { return false }
                 guard let match = places.savedPlace(near: coordinate) else { return true }
                 return StoredCoordinate(match.center) == StoredCoordinate(site.center)
             }
             guard nearby(a), nearby(b), !sites.contains(where: {
                 $0.start < end && ($0.end ?? $0.start) > start && !nearby($0.coordinate)
             }) else { return false }
-            if start == end { return true }
+            if start == end && !manual { return true }
 
             // Each run is sorted. Check the closest bracketing fixes and all intervening
             // points, including those from other sessions and otherwise invisible fragments.
             var before: Point?, after: Point?
+            var walkingFixes = 0
             for run in runs {
                 guard let first = run.first, let last = run.last,
                       first.timestamp <= right.endedAt, last.timestamp >= left.startedAt else { continue }
@@ -711,6 +717,10 @@ struct RouteReview {
                     if point.timestamp > right.endedAt { break }
                     if point.timestamp < left.startedAt { continue }
                     if point.timestamp <= start, before == nil || before!.timestamp < point.timestamp { before = point }
+                    if manual && point.timestamp >= start && point.timestamp <= end && point.mode == .walking {
+                        walkingFixes += 1
+                        if walkingFixes > 2 { return false }
+                    }
                     if point.timestamp >= end {
                         if after == nil || point.timestamp < after!.timestamp { after = point }
                         break
@@ -720,6 +730,7 @@ struct RouteReview {
                 }
             }
             guard let before, let after, nearby(before.coordinate), nearby(after.coordinate) else { return false }
+            if manual && (before.timestamp != start || after.timestamp != end) { return false }
             return SegmentBuilder.supportsSameSiteGap(before, after, center: center)
         }
     }
@@ -728,19 +739,22 @@ struct RouteReview {
 
     /// Apply only after sorting *all* sessions and resolving venues. The fragments stay
     /// independently addressable for edits, coverage, workout links and journal selection.
-    private static func groupContinuousVisits(in days: inout [RouteReviewDay], visits: inout [RouteVisit],
+    private static func groupContinuousVisits(in days: inout [RouteReviewDay], visits: inout [RouteVisit], journeys: inout [RouteJourney],
                                               places: RoutePlaceSnapshot?, evidence: StayEvidence) {
         guard let places, visits.count > 1 else { return }
         let positions = Dictionary(uniqueKeysWithValues: visits.indices.map { (visits[$0].id, $0) })
         var roots: [RouteVisit.ID: RouteVisit.ID] = [:]
+        var indoorJourneys = Set<RouteJourney.ID>()
         for d in days.indices.reversed() {
+            let original = RouteReviewDay.Recording(entries: days[d].entries, gaps: days[d].gaps)
             var previous: StayEvent?
             var fragments: [Int] = []
             var redundant = Set<Int>()
             for i in days[d].entries.indices {
                 let row = days[d].entries[i]
                 guard var stay = row.stay else {
-                    if row.kind == .fragment, row.memoryKeys.isEmpty, row.moves.isEmpty {
+                    if (row.kind == .fragment && row.memoryKeys.isEmpty && row.moves.isEmpty) ||
+                        (row.isUnannotatedManualMove && row.additionalMemoryKeys.isEmpty && row.moves.allSatisfy({ $0.mode == .walking || $0.mode == .unknown })) {
                         fragments.append(i)
                     } else {
                         previous = nil
@@ -748,15 +762,26 @@ struct RouteReview {
                     }
                     continue
                 }
-                if let root = roots[stay.id] {
+                let source = stay.visitID
+                let manual = stay.venueObservation == nil
+                let between = fragments.map { days[d].entries[$0] }
+                let gaps = days[d].gaps.filter { $0.interval.start < stay.endedAt && (previous?.startedAt ?? stay.startedAt) < $0.interval.end }
+                if let root = roots[source] {
+                    stay.originalVisitID = source
                     // Continuation of a visit already joined on the previous day.
                     stay.visitID = root
                 } else if let prior = previous, prior.courtCenter == nil, stay.courtCenter == nil,
-                          fragments.allSatisfy({ days[d].entries[$0].startedAt >= prior.endedAt && days[d].entries[$0].endedAt <= stay.startedAt }),
-                          !days[d].gaps.contains(where: { $0.interval.start < stay.endedAt && prior.startedAt < $0.interval.end }),
-                          let first = positions[prior.visitID], let next = positions[stay.id], first != next,
+                          between.allSatisfy({ $0.startedAt >= prior.endedAt && $0.endedAt <= stay.startedAt }),
+                          between.flatMap(\.moves).reduce(0, { $0 + $1.distanceMeters }) <= (manual ? 120 : 0),
+                          gaps.allSatisfy({ manual && !$0.isSaved && prior.endedAt <= $0.interval.start &&
+                              $0.interval.end <= stay.startedAt && ($0.endpointDistance ?? .infinity) <= SegmentBuilder.stayRadius }),
+                          let first = positions[prior.visitID], let next = positions[source], first != next,
+                          visits[first].endedAt == prior.endedAt, visits[next].startedAt == stay.startedAt,
                           evidence.supports(prior, stay, places: places) {
                     redundant.formUnion(fragments)
+                    indoorJourneys.formUnion(between.flatMap(\.moves).map { $0.id })
+                    let quiet = Set(gaps.map(\.key))
+                    days[d].gaps.removeAll { quiet.contains($0.key) }
                     days[d].entries[i].previousStayID = prior.id
                     var visit = visits[first]
                     let part = visits[next]
@@ -765,18 +790,23 @@ struct RouteReview {
                     visit.observedSpans = spans
                     visit.endedAt = part.endedAt
                     visits[first] = visit
-                    roots[stay.id] = visit.id
+                    roots[source] = visit.id
+                    stay.originalVisitID = source
                     stay.visitID = visit.id
                 }
                 days[d].entries[i].stay = stay
                 previous = stay
                 fragments.removeAll()
             }
+            if !redundant.isEmpty || days[d].entries.contains(where: { $0.stay?.originalVisitID != nil }) {
+                days[d].recording = original
+            }
             if !redundant.isEmpty {
                 days[d].entries = days[d].entries.enumerated().compactMap { redundant.contains($0.offset) ? nil : $0.element }
             }
         }
         visits.removeAll { roots[$0.id] != nil }
+        journeys.removeAll { indoorJourneys.contains($0.id) }
     }
 
     struct ShardInput {
@@ -1432,7 +1462,7 @@ struct RouteReview {
         if deferVisitGrouping {
             stayEvidence = evidence
         } else {
-            Self.groupContinuousVisits(in: &bound, visits: &allVisits, places: savedPlaces, evidence: evidence)
+            Self.groupContinuousVisits(in: &bound, visits: &allVisits, journeys: &journeys, places: savedPlaces, evidence: evidence)
         }
         days = RouteReviewDay.indexingPhotos(bound, calendar: calendar)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
@@ -1449,7 +1479,7 @@ struct RouteReview {
         let times = Set(chunks.flatMap { $0.points.map(\.timestamp) })
         guard let start = times.min(), let end = times.max() else { return [] }
         return days.compactMap { day in
-            let rows = day.entries.compactMap { row -> RouteReviewEntry? in
+            let rows = (day.recording?.entries ?? day.entries).compactMap { row -> RouteReviewEntry? in
                 guard !ids.isDisjoint(with: row.sourceRoutes) || (row.sourceRoutes.isEmpty && row.memoryKey.map { ids.contains($0.owner) } == true),
                       row.endedAt >= start, row.startedAt <= end else { return nil }
                 var part = row
@@ -1474,7 +1504,8 @@ struct RouteReview {
                 return part
             }
             guard !rows.isEmpty else { return nil }
-            return RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
+            let gaps = day.recording?.gaps ?? day.gaps
+            return RouteReviewDay(date: day.date, entries: rows, gaps: gaps.filter { ids.contains($0.key.owner) || $0.key.previous.map(ids.contains) == true },
                                   photoContext: day.photoContext)
         }
     }
@@ -1734,6 +1765,12 @@ struct RouteReview {
                     endpoints?.endName = day == arrivalDay ? endName : nil
                     contribution.entriesByDay[day, default: []].append(RouteReviewEntry(
                         journalKey: journalKey.value, previousTripKey: previousTrip?.value, memoryKey: hasMovement ? key : nil,
+                        isUnannotatedManualMove: route.isAutomatic != true && hasMovement && firstDay == lastDay &&
+                            !annotations.keys.contains(key.value) && !annotations.keys.contains(journalKey.value) &&
+                            !annotations.anchored.contains { note in
+                                guard let anchor = note.anchor else { return false }
+                                return anchor.start <= last.timestamp && first.timestamp <= anchor.end
+                            },
                         kind: hasMovement ? .trip : .fragment, followsGap: index > 0 && sliceIndex == 0 && day == firstDay,
                         segments: segments, endpoints: endpoints, stay: nil
                     ))
@@ -2338,8 +2375,10 @@ private struct ArchiveDayValues: Sendable {
     let retained: [EarlierRouteLayout: Set<String>]
     let gpsCoverage: [DateInterval]
     let photoContext: RouteReviewDay.PhotoContext
+    let recording: RouteReviewDay.Recording?
 
     init(_ day: RouteReviewDay) {
+        recording = day.recording
         gpsCoverage = day.gpsCoverage
         date = day.date
         entries = day.entries
@@ -2349,7 +2388,7 @@ private struct ArchiveDayValues: Sendable {
     }
 
     func day(fallback: LegacyJournalTimeline? = nil) -> RouteReviewDay {
-        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext, gpsCoverage: gpsCoverage)
+        RouteReviewDay(date: date, entries: entries, gaps: gaps, archiveFallback: fallback, retainedKeys: retained, photoContext: photoContext, gpsCoverage: gpsCoverage, recording: recording)
     }
 }
 
