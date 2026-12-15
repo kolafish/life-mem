@@ -428,7 +428,7 @@ struct RouteReview {
             }
             return RouteReviewDay(date: date, entries: entries, gaps: gaps[date] ?? [], earlierTimelines: timelines, retainedKeys: retained, gpsCoverage: coverage[date] ?? [])
         }
-        let bound = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected) : projected
+        let bound = usesStopgapRules ? Self.attachMemories(sources.flatMap(\.anchoredMemories), to: projected, calendar: calendar) : projected
         days = RouteReviewDay.indexingPhotos(bound, calendar: calendar, resolveRetained: usesStopgapRules)
         places = RoutePlace.group(resolved.placeVisits(contributions.flatMap(\.visits)), within: SegmentBuilder.stayRadius)
         journeys = resolved.journeys(contributions.flatMap { item in
@@ -437,7 +437,8 @@ struct RouteReview {
     }
 
     /// Resolve once for the full observation, even when several days or drive legs share it.
-    static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], preserving existingOwners: Set<UUID> = [],
+    static func attachMemories(_ memories: [RouteMemoryKey], to days: [RouteReviewDay], calendar: Calendar = .current,
+                               preserving existingOwners: Set<UUID> = [],
                                retainingArchivedKeys: Set<String> = [], archiveDayRanges: [String: ClosedRange<Date>] = [:]) -> [RouteReviewDay] {
         let parts = days.flatMap(\.entries).flatMap(\.journalParts)
         var owners: [RouteMemoryKey: Set<UUID>] = [:]
@@ -453,8 +454,14 @@ struct RouteReview {
             }
         }
         var attached: [RouteMemoryKey: [RouteMemoryKey]] = [:]
+        // Spoken notes identify one instant. Keep the ordinary editor and attachment keys intact.
+        var spoken: [Date: [RouteMemoryKey]] = [:]
         for memory in Set(memories) {
             guard let anchor = memory.anchor else { continue }
+            if memory.isSiri {
+                spoken[calendar.startOfDay(for: anchor.end), default: []].append(memory)
+                continue
+            }
             var best: (key: RouteMemoryKey, seconds: Double)?
             for (key, intervals) in spans {
                 guard key.owner == memory.owner || owners[key]?.contains(memory.owner) == true || intervals.contains(where: { $0.source == memory.owner }) else { continue }
@@ -535,7 +542,8 @@ struct RouteReview {
             }
         }
         return days.map { day in
-            let entries = day.entries.map(bind)
+            var entries = day.entries.map(bind)
+            if let notes = spoken[day.date] { attachSpokenNotes(notes, to: &entries) }
             let visible = Set(entries.flatMap(\.journalParts).flatMap(\.memoryKeys).map(\.value))
             var retained = day.retainedKeys.mapValues { $0.subtracting(bound) }
             var remaining = unscoped.union(keysByDay[day.date] ?? []).subtracting(visible)
@@ -550,6 +558,37 @@ struct RouteReview {
             }
             return RouteReviewDay(date: day.date, entries: entries, gaps: day.gaps, archiveFallback: day.archiveFallback,
                                   earlierTimelines: day.earlierTimelines, retainedKeys: retained, journalLayout: day.journalLayout, gpsCoverage: day.gpsCoverage)
+        }
+    }
+
+    private static func attachSpokenNotes(_ notes: [RouteMemoryKey], to entries: inout [RouteReviewEntry]) {
+        // Re-evaluate when a live trip grows or becomes a stay. Never reach across a gap,
+        // a different recording or midnight to select a convenient nearby row.
+        let ordered = notes.sorted {
+            if $0.anchor?.end == $1.anchor?.end { return $0.value < $1.value }
+            return ($0.anchor?.end ?? .distantPast) < ($1.anchor?.end ?? .distantPast)
+        }
+        for note in ordered {
+            guard let anchor = note.anchor, let position = anchor.coordinate?.coordinate.location else { continue }
+            var stays: [Int] = []
+            var trips: [Int] = []
+            for i in entries.indices {
+                let row = entries[i]
+                guard let key = row.memoryKey, key.owner == note.owner || row.sourceRoutes.contains(note.owner),
+                      row.startedAt <= anchor.end, row.endedAt >= anchor.start else { continue }
+                if let stay = row.stay {
+                    if (row.endedAt >= anchor.end || anchor.kind == .stay) &&
+                        stay.coordinate.location.distance(from: position) <= SegmentBuilder.stayRadius { stays.append(i) }
+                } else if row.kind == .trip, anchor.kind == .trip, row.segments.contains(where: {
+                    guard let fix = $0.coordinate(at: max(anchor.start, row.startedAt)) else { return false }
+                    return fix.location.distance(from: position) <= SegmentBuilder.stayRadius
+                }) {
+                    trips.append(i)
+                }
+            }
+            let matches = stays.isEmpty ? trips : stays
+            guard matches.count == 1, let index = matches.first else { continue }
+            entries[index].additionalMemoryKeys.append(note)
         }
     }
 
@@ -845,9 +884,9 @@ struct RouteReview {
                 let id = visit.id
                 records = (try? ModelContext(container).fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.systemVisit?.id == id }))) ?? visit.memories ?? []
             } else { records = visit.memories ?? [] }
-            annotatedKeys.formUnion(records.lazy.filter(\.isAnnotated).map(\.key))
-            if records.contains(where: { $0.isAnnotated || $0.stayDecision != nil }) { editedVisits.insert(visit.persistentModelID) }
-            for memory in records {
+            annotatedKeys.formUnion(records.lazy.filter { !$0.isSiri && $0.isAnnotated }.map(\.key))
+            if records.contains(where: { !$0.isSiri && ($0.isAnnotated || $0.stayDecision != nil) }) { editedVisits.insert(visit.persistentModelID) }
+            for memory in records where !memory.isSiri || memory.isAnnotated {
                 if let value = memory.stayDecision, let anchor = memory.anchor {
                     choices.append((visit.id, .init(anchor: anchor, value: value, name: memory.customName, previous: nil)))
                 } else if let key = memory.anchoredKey { annotations.append(key) }
@@ -913,7 +952,7 @@ struct RouteReview {
                     SegmentBuilder.contradictsVisit(at: $0, site: site, accuracy: visit.horizontalAccuracy, points: ordered)
                 }
             }
-            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.compactMap { key in key.anchor.map { (key.owner, $0) } }
+            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.filter { !$0.isSiri }.compactMap { key in key.anchor.map { (key.owner, $0) } }
             let sessionOwners = shardIDs.union(rawVisits.map(\.id))
             let protected = anchors.compactMap { owner, anchor -> DateInterval? in
                 guard sessionOwners.contains(owner), anchor.start <= anchor.end else { return nil }
@@ -1388,7 +1427,7 @@ struct RouteReview {
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
                                   retainedKeys: manualDays[date]?.retainedKeys ?? [:], gpsCoverage: coverage[date] ?? [])
         }
-        var bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
+        var bound = Self.attachMemories(annotations, to: projected, calendar: calendar, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
                                         retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
         if deferVisitGrouping {
             stayEvidence = evidence

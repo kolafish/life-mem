@@ -2006,6 +2006,41 @@ final class ReviewUITests: XCTestCase {
     }
     #endif
 
+    func testSiriMemoryOnActiveTrip() {
+        let app = launch(fixture: "siri-trip")
+        let spoken = app.buttons.matching(identifier: "entry-note").matching(
+            NSPredicate(format: "label CONTAINS %@", "河边的花开了")).firstMatch
+        XCTAssertTrue(spoken.waitForExistence(timeout: 10))
+        openSettings(app)
+        app.buttons["Siri 留言"].tap()
+        let saved = app.buttons["siri-memory"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("合成河畔"), saved.label)
+        XCTAssertTrue(saved.label.contains("河边的花开了"))
+    }
+
+    func testSiriMemoryWithoutLocation() {
+        let app = launch(fixture: "siri-unlocated")
+        openSettings(app)
+        app.buttons["Siri 留言"].tap()
+        let saved = app.buttons["siri-memory"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("未记录位置"))
+        saved.tap()
+        let field = app.textViews["这次记录的一句话"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "河边的花开了")
+        field.tap()
+        field.typeText(" Spring")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("Spring"), saved.label)
+        saved.tap()
+        app.buttons["清空"].tap()
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["还没有 Siri 留言"].waitForExistence(timeout: 5))
+    }
+
     func testCurrentAndLegacyTripNotes() {
         let app = launch(fixture: "legacy-trip-content")
         app.buttons.matching(identifier: "today-stop").firstMatch.tap()

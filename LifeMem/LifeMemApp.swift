@@ -1,3 +1,4 @@
+import AppIntents
 import EventKit
 import CoreLocation
 import Foundation
@@ -74,7 +75,7 @@ struct LifeMemApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if shouldSeed {
                 try ReviewTestFixture.seed(context: container.mainContext, names: names, directory: Self.storageDirectory)
-                if ReviewTestFixture.usesStationaryRecording {
+                if ReviewTestFixture.usesReplayStream {
                     preferences.set(true, forKey: "automaticRecordingEnabled")
                     preferences.set(ReviewTestFixture.staySession, forKey: "automaticRecordingSince")
                     if ReviewTestFixture.scenario == "open-system-visit" {
@@ -92,8 +93,8 @@ struct LifeMemApp: App {
                 let recorder = ReviewTestFixture.replayDeparture(context: container.mainContext, index: index, preferences: preferences)
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
-            if ReviewTestFixture.usesStationaryRecording {
-                // Keep the stored pause until the test resumes sampling or disables recording.
+            if ReviewTestFixture.usesReplayStream {
+                // Keep the synthetic recording isolated from live GPS updates.
                 let manager = ReviewTestFixture.ReplayLocationManager()
                 if ReviewTestFixture.scenario == "open-system-visit" { manager.access = .authorizedAlways }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
@@ -134,6 +135,18 @@ struct LifeMemApp: App {
             let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences)
             return AppStorage(container: container, recorder: recorder, index: index)
         }
+        let writer = SiriMemoryWriter(recorder: try? storage.get().recorder)
+        AppDependencyManager.shared.add(dependency: writer)
+        #if DEBUG && targetEnvironment(simulator)
+        if ["siri-trip", "siri-unlocated"].contains(ReviewTestFixture.scenario) {
+            Task { @MainActor in
+                let intent = SaveMemoryIntent()
+                intent.words = "河边的花开了"
+                do { let _: Void = try await intent(donate: false) }
+                catch { assertionFailure("Synthetic Siri capture failed: \(error)") }
+            }
+        }
+        #endif
     }
 
     var body: some Scene {
@@ -383,7 +396,7 @@ enum ReviewTestFixture {
         ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
         : Date.now.addingTimeInterval(-12 * 3600)
 
-    static var usesStationaryRecording: Bool { ["home-stay", "continuous-home-live", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
+    static var usesReplayStream: Bool { ["siri-trip", "home-stay", "continuous-home-live", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
     static var keepsDefaultAutomaticRecording: Bool {
         ["automatic-default", "automatic-permission-needed", "automatic-permission-denied", "automatic-always-default", "automatic-revocation", "damaged-visit-key", "unfinished"].contains(scenario)
     }
@@ -521,6 +534,22 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if scenario == "siri-trip" {
+            let route = RecordedRoute(startedAt: Date.now.addingTimeInterval(-65))
+            route.isAutomatic = true
+            route.automaticSessionStart = staySession
+            context.insert(route)
+            for i in 0...2 {
+                let site = CLLocationCoordinate2D(latitude: 0, longitude: Double(i) * 0.0005)
+                let fix = CLLocation(coordinate: site, altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                     timestamp: route.startedAt.addingTimeInterval(Double(i * 30)))
+                context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
+                route.pointCount += 1
+                if i == 2 { try names.save("合成河畔", for: site) }
+            }
+            try context.save()
+            return
+        }
         if ["fragmented-open-arrival", "continuous-home", "continuous-home-live"].contains(scenario) {
             let live = scenario == "continuous-home-live"
             let start = live ? Date.now.addingTimeInterval(-5_460) : Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
@@ -900,7 +929,7 @@ enum ReviewTestFixture {
             }
             return
         }
-        if usesStationaryRecording {
+        if usesReplayStream {
             let end = scenario == "health-overnight-court" ? Calendar.current.startOfDay(for: .now) : Date.now
             let start = end.addingTimeInterval(-30 * 60)
             let home = CLLocationCoordinate2D(latitude: 0, longitude: 0)

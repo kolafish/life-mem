@@ -80,6 +80,10 @@ import SwiftData
         precondition(placement.includes(crossing.memoryKey!, entry: crossing))
         let deleting = CommandLine.arguments.count > 2
         if deleting {
+            let spoken = try context.fetch(SiriMemory.list)
+            precondition(spoken.count == 1 && spoken[0].owner?.id == note.owner?.id && spoken[0].text == "午夜后的留言")
+            precondition(days[0].entries[0].memoryKeys.contains { $0.value == spoken[0].key })
+            precondition(!crossing.memoryKeys.contains { $0.isSiri })
             precondition(note.calendarDigest == "fixture" && note.privateActivity == "私人活动样本")
             let privateSearch = try MemorySearch.read(term: "私人活动样本", filter: .all, in: ModelContext(store))
             precondition(MemorySearch.results(term: "私人活动样本", filter: .all, content: privateSearch,
@@ -100,6 +104,10 @@ import SwiftData
                 memory.privateActivity = "私人活动样本"
                 memory.setVoice(audio: Data([4, 5, 6]), duration: 3, transcript: "停留原声")
             }
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0, horizontalAccuracy: 5,
+                                 verticalAccuracy: 5, timestamp: midnight.addingTimeInterval(30))
+            try SiriMemory.save("午夜后的留言", at: midnight.addingTimeInterval(35),
+                                source: .init(routeID: note.owner!.id, fix: fix, stationary: true), in: store)
             let voice = try MemorySearch.read(term: "停留原声", filter: .voice, in: ModelContext(store))
             precondition(voice.recordings[note.key] == "停留原声")
             precondition(MemorySearch.results(term: "停留原声", filter: .voice, content: voice,
