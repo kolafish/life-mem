@@ -1312,8 +1312,23 @@ struct RouteChecks {
         let entrance = CLLocationCoordinate2D(latitude: 50 / 111_320, longitude: 80 / 111_320)
         let venue = names.snapshot.courtCenter(for: .badminton, near: entrance, accuracy: 8)
         precondition(venue?.longitude == site(0).longitude)
-        precondition(row.semanticAnchor.coordinate == row.stay?.venueObservation)
-        precondition(row.semanticAnchor.coordinate == original.days[0].entries.first { $0.stay != nil }?.semanticAnchor.coordinate)
+        precondition(row.semanticAnchor.coordinate == StoredCoordinate(site(96)))
+        precondition(row.stay?.venueObservation == StoredCoordinate(site(55)))
+        let linkedDay = matched.days[0], baseline = original.days[0]
+        let linkedLeg = linkedDay.entries.first { $0.kind == .trip }!
+        precondition(names.name(for: linkedLeg.endpoints!.start) == "合成羽毛球馆")
+        precondition(linkedDay.entries.map(\.semanticAnchor) == baseline.entries.map(\.semanticAnchor))
+        let edition = JournalEdition(selected: linkedDay.journalKeys).anchored(in: linkedDay, editing: linkedDay)
+        precondition(edition.project(baseline).journalKeys == linkedDay.journalKeys)
+        let distantVisit = try RecordedVisit.receive(arrival: end.addingTimeInterval(3600), departure: end.addingTimeInterval(4500),
+            coordinate: site(-80), accuracy: 35, receivedAt: end.addingTimeInterval(4500), sessionStart: start, in: context)!
+        let distant = RouteReview(archive: [], visits: [distantVisit], calendar: calendar, savedPlaces: names.snapshot)
+        let oldRow = distant.days[0].entries[0]
+        var saved = oldRow.semanticAnchor
+        saved.coordinate = StoredCoordinate(site(0))
+        precondition(oldRow.matchesJournalAnchor(saved))
+        context.delete(distantVisit)
+        try context.save()
         try VisitCorrection.apply(row.stay!, name: "这次吃饭", in: context)
         let renamed = try await load([court])
         precondition(renamed.days[0].entries.contains { $0.stay?.visitName == "这次吃饭" && $0.stay?.courtCenter == nil })
