@@ -140,7 +140,7 @@ struct JournalShare: View {
                     Spacer(); ProgressView(status); Spacer()
                 }
                 if ready == request && hasPhotoGroup {
-                    Text("日记中收起的照片，分享时仍会包含在内。")
+                    Text("预览包含已收录段落中所有可读取的照片，展开或收起不影响分享范围。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if wantsMovie && previewAudioUnavailable {

@@ -2508,15 +2508,15 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(all.label.contains("4 张照片"))
         all.tap()
         let portrait = photos.element(boundBy: 0)
-        scrollTo(portrait, in: app)
+        scrollTo(portrait, in: app, horizontalOffset: 0.96)
         XCTAssertEqual(portrait.frame.width / portrait.frame.height, 0.75, accuracy: 0.03)
         let last = photos.element(boundBy: 3)
-        scrollTo(last, in: app)
+        scrollTo(last, in: app, horizontalOffset: 0.96)
         XCTAssertEqual(last.frame.width / last.frame.height, 1.5, accuracy: 0.03)
         XCTAssertGreaterThan(last.frame.width, photos.element(boundBy: 1).frame.width * 1.6)
         app.buttons["分享日记"].tap()
         XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["日记中收起的照片，分享时仍会包含在内。"].exists)
+        XCTAssertTrue(app.staticTexts["预览包含已收录段落中所有可读取的照片，展开或收起不影响分享范围。"].exists)
     }
 
     func testJournalPairsPhotosAfterVoice() {
@@ -2533,7 +2533,8 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(all.label.contains("收起照片"))
         let left = photos.element(boundBy: 1)
         let right = photos.element(boundBy: 2)
-        scrollTo(right, in: app)
+        paper.swipeUp()
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
         XCTAssertTrue(left.isHittable && right.isHittable)
         XCTAssertEqual(left.frame.minY, right.frame.minY, accuracy: 1)
         XCTAssertLessThan(left.frame.maxX, right.frame.minX)
@@ -2624,10 +2625,11 @@ final class ReviewUITests: XCTestCase {
 
     func testTimelineShowsAllPhotosAndReturnsToVoicedSelection() {
         let app = launch(fixture: "photo-day")
-        app.buttons["today-drawer"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let all = app.buttons["photo-selection-toggle"]
         let photos = app.buttons.matching(identifier: "查看照片")
-        scrollTo(all, in: app)
+        XCTAssertTrue(revealTimelineControl(all, in: app))
         XCTAssertTrue(all.label.contains("3 张照片"))
         // The three saved thumbnails are identical, including a pair taken ten seconds apart.
         let onlyVoice = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
