@@ -2012,14 +2012,25 @@ final class ReviewUITests: XCTestCase {
         openSettings(app)
         app.buttons["Siri 留言"].tap()
         XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))
-        app.buttons["siri-help"].tap()
-        let link = app.descendants(matching: .any)["siri-shortcuts-link"].firstMatch
+        app.buttons["Siri 没听懂？"].tap()
+        let link = app.buttons["siri-shortcuts-link"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
         XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 10))
         let action = shortcuts.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "记一句话")).firstMatch
+        // Shortcuts may show its release notes on the first launch and drop the deep link.
+        let releaseNotes = shortcuts.staticTexts.matching(
+            NSPredicate(format: "label IN %@", ["“快捷指令”新功能", "What’s New in Shortcuts", "What's New in Shortcuts"])).firstMatch
+        if releaseNotes.waitForExistence(timeout: 3) {
+            shortcuts.buttons.matching(NSPredicate(format: "label IN %@", ["继续", "Continue"])).firstMatch.tap()
+            if !action.waitForExistence(timeout: 3) {
+                app.activate()
+                link.tap()
+                XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 10))
+            }
+        }
         XCTAssertTrue(action.waitForExistence(timeout: 10))
         app.activate()
     }

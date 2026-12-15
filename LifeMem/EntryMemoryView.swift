@@ -147,12 +147,11 @@ struct SiriMemoriesView: View {
                         Text("点下方按钮，在「快捷指令」里试运行 Life Mem 的「记一句话」。")
                         ShortcutsLink()
                             .accessibilityIdentifier("siri-shortcuts-link")
-                        Text("也可以新建一条快捷指令，添加 Life Mem 的「记一句话」操作，将留言设为「每次询问」，命名为「沿途随记」。以后说「嘿 Siri，沿途随记」。")
+                        Text("也可以新建一条快捷指令，添加 Life Mem 的「记一句话」操作，在「留言」参数中选择「每次均询问」变量，将快捷指令命名为「沿途随记」。以后说「嘿 Siri，沿途随记」。")
                     }
                     .font(.subheadline)
                     .padding(.top, 8)
                 }
-                .accessibilityIdentifier("siri-help")
                 Text("全部留言").font(.headline).padding(.top, 8)
                 if readFailed {
                     Button("未能读取留言，点按重试") { reload() }
