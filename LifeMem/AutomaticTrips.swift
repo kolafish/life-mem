@@ -278,6 +278,8 @@ final class AutomaticTrips {
                 lastTrustedFix = location
                 return
             } else {
+                // The persisted probe supersedes any earlier stationary heartbeat.
+                waitingFixes.removeAll()
                 departureProbe = location
             }
         }

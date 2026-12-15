@@ -634,9 +634,9 @@ struct RouteChecks {
         let session = start.addingTimeInterval(-60)
         let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
         let route = insertRoute(context: context, start: start, samples: [
-            (0, 0, .stationary, true), (600, 0, .stationary, true),
-            (2_400, 0, .stationary, true), (3_000, 0, .stationary, true),
-            (4_800, 0, .stationary, true), (5_400, 0, .stationary, true)
+            (0, 0, .stationary, true), (900, 0, .stationary, true),
+            (2_700, 0, .stationary, true), (3_300, 0, .stationary, true),
+            (5_100, 0, .stationary, true), (5_700, 0, .stationary, true)
         ])
         route.isAutomatic = true
         route.automaticSessionStart = session
@@ -650,11 +650,27 @@ struct RouteChecks {
         precondition(day.gpsCoverage.isEmpty && day.gaps.contains { $0.interval.duration == 1_800 })
 
         // A second arrival keeps its own candidate even at the same coordinate.
-        let returned = start.addingTimeInterval(4_800)
+        let returned = start.addingTimeInterval(5_100)
         let next = try RecordedVisit.receive(arrival: returned, departure: .distantFuture, coordinate: site, accuracy: 10,
                                             receivedAt: returned, sessionStart: session, in: context)!
         let revisited = RouteReview(archive: [route], visits: [arrival, next], calendar: .current).days[0]
         precondition(revisited.candidateEntries.count == 2)
+
+        // A redelivery with more precise coordinates must not extend an old
+        // ignore or a name override to all the other windows at this site.
+        try VisitCorrection.apply(parts[0].stay!, name: nil, ignore: true, in: context)
+        try VisitCorrection.apply(parts[1].stay!, name: "仅第二段", in: context)
+        let named = RouteReview(archive: [route], visits: [arrival], calendar: .current)
+        let key = named.days[0].entries.first { $0.stay?.visitName == "仅第二段" }!.memoryKey!
+        try key.update(in: box) { memory, _ in memory.text = "第二段留言" }
+        let precise = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                                 receivedAt: returned, sessionStart: session, in: context)
+        precondition(precise?.id == arrival.id && arrival.horizontalAccuracy == 10)
+        let updated = RouteReview(archive: [route], visits: [arrival], calendar: .current)
+        let stays = updated.days.flatMap(\.entries).compactMap(\.stay)
+        precondition(stays.count == 2 && stays[0].visitName == "仅第二段" && stays[0].duration == 600)
+        precondition(updated.days[0].entries.contains { $0.stay?.visitName == "仅第二段" && $0.memoryKeys.contains(key) })
+        precondition(stays[1].startedAt == returned && stays[1].isCandidate == true)
     }
 
     @MainActor
@@ -956,6 +972,27 @@ struct RouteChecks {
         let previouslyPicked = DateInterval(start: start.addingTimeInterval(20), end: start.addingTimeInterval(1_400))
         guard case let .entry(savedKey, savedRange) = formerWithGPS.workoutLink(during: previouslyPicked) else { preconditionFailure() }
         precondition(savedRange == previouslyPicked && row.matchesWorkoutTarget(savedKey, during: savedRange))
+    }
+
+    @MainActor
+    private static func checkRepeatedStationaryDeparture(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let trips = AutomaticTrips(context: box.mainContext)
+        trips.sessionStart = start
+        func send(_ seconds: Double, _ meters: Double, paused: Bool = false) throws {
+            let fix = location(longitude: meters / 111_320, at: start.addingTimeInterval(seconds), accuracy: 5)
+            try trips.receive(fix, stationary: paused, receivedAt: fix.timestamp)
+        }
+        try send(0, 0)
+        try send(10, 0, paused: true)
+        try send(40, 0, paused: true)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(45))
+        try send(60, 15)
+        try send(80, 45)
+        let route = trips.route!
+        let review = RouteReview(archive: [route], visits: [], calendar: .current)
+        precondition(trips.showsMovement && abs(route.distanceMeters - 30) < 1)
+        precondition(review.journeys.count == 1 && abs(review.days[0].movingDistanceMeters - route.distanceMeters) < 0.01)
     }
 
     @MainActor
@@ -1278,6 +1315,11 @@ struct RouteChecks {
             try context.save()
             return RouteReview(archive: [route], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
         }
+        let manualSamples: [Sample] = (0...20).map { (Double($0 * 30), site(20).longitude, .stationary, $0 == 0) }
+        let manual = insertRoute(context: context, start: time(8_000), samples: manualSamples)
+        try context.save()
+        let mixed = RouteReview(archive: [manual], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(mixed.places.count == 1 && mixed.places[0].visits.count == 2)
         let garage = try drive(100, 260)
         precondition(garage.journeys.first?.departureStay?.time == time(3_600))
         precondition(abs(garage.days[0].movingDistanceMeters - 300) < 1)
@@ -2741,6 +2783,7 @@ struct RouteChecks {
         try checkLiveStationaryConflict(at: start)
         try checkCorrectedStayLinks(at: start)
         try checkRestDriftEdges(at: start)
+        try checkRepeatedStationaryDeparture(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkWalkingThroughVisits(at: start)
         try await checkSavedStayProjection(at: start)

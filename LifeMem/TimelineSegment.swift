@@ -870,7 +870,7 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     let endedAt: Date
     private let position: StoredCoordinate
 
-    var coordinate: CLLocationCoordinate2D { position.coordinate }
+    var coordinate: CLLocationCoordinate2D { savedCenter?.coordinate ?? position.coordinate }
 
     init(id: PersistentIdentifier, date: Date, startedAt: Date, endedAt: Date, coordinate: CLLocationCoordinate2D) {
         self.id = id

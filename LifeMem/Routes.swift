@@ -704,6 +704,15 @@ struct RouteReview {
         let closedByID = Dictionary(uniqueKeysWithValues: visits.map { ($0.id, $0) })
         var rows = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.entries) })
         var allVisits = manual.places.flatMap(\.visits)
+        // Manual and automatic runs can visit the same saved place.
+        if let savedPlaces {
+            for index in allVisits.indices where allVisits[index].visitName == nil {
+                let visit = allVisits[index]
+                if let match = savedPlaces.savedPlace(near: visit.coordinate) {
+                    allVisits[index].savedCenter = StoredCoordinate(match.center)
+                }
+            }
+        }
         var journeys = manual.journeys
         var decisions = manual.visitDecisions
         var coverage = Dictionary(uniqueKeysWithValues: manual.days.map { ($0.date, $0.gpsCoverage) })
@@ -734,6 +743,12 @@ struct RouteReview {
                 return ![visit.arrivalDate, visit.departureDate].compactMap { $0 }.contains {
                     SegmentBuilder.contradictsVisit(at: $0, site: site, accuracy: visit.horizontalAccuracy, points: ordered)
                 }
+            }
+            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.compactMap { key in key.anchor.map { (key.owner, $0) } }
+            let sessionOwners = shardIDs.union(rawVisits.map(\.id))
+            let protected = anchors.compactMap { owner, anchor -> DateInterval? in
+                guard sessionOwners.contains(owner), anchor.start <= anchor.end else { return nil }
+                return DateInterval(start: anchor.start, end: anchor.end)
             }
             let acceptedVisits = Set(rawVisits.map(\.persistentModelID))
             var sessionVisits = (visitsBySession[sessionID] ?? []).filter { acceptedVisits.contains($0.id) }
@@ -788,7 +803,8 @@ struct RouteReview {
                 let next = arrivals.dropFirst(index + 1).first?.arrivalDate
                 let site = CLLocationCoordinate2D(latitude: visit.latitude, longitude: visit.longitude)
                 let potential = SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
-                                                             until: next, site: site, accuracy: visit.horizontalAccuracy)
+                                                             until: next, site: site, accuracy: visit.horizontalAccuracy,
+                                                             protectedIntervals: protected)
                 let departure = rawVisits.compactMap { event -> Date? in
                     guard let end = event.departureDate, end > visit.arrivalDate!,
                           (0...200).contains(event.horizontalAccuracy) else { return nil }
@@ -820,8 +836,9 @@ struct RouteReview {
                 }
                 let windows = cutoff == next ? potential : SegmentBuilder.ongoingStays(ordered, arrival: visit.arrivalDate!,
                                                                                       until: evidenceCutoff, includesEnd: true, site: site,
-                                                                                      accuracy: visit.horizontalAccuracy)
-                let maximumEnd = outageCutoff ?? .distantFuture
+                                                                                      accuracy: visit.horizontalAccuracy, protectedIntervals: protected)
+                let originalLimit = visit.arrivalDate!.addingTimeInterval(ArrivalMotion.maximumResumption)
+                let maximumEnd = min(outageCutoff ?? .distantFuture, max(originalLimit, windows.last?.end ?? originalLimit))
                 let reportedCenter = site.location
                 let initialFix = ordered.first { point in
                     let delay = point.timestamp.timeIntervalSince(visit.arrivalDate!)
@@ -855,7 +872,6 @@ struct RouteReview {
             // is still owned by the original shard even when the new interval contains no fix.
             var priorOwners: [PersistentIdentifier: Set<UUID>] = [:]
             var priorSites: [PersistentIdentifier: [CLLocationCoordinate2D]] = [:]
-            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.compactMap { key in key.anchor.map { (key.owner, $0) } }
             for (owner, anchor) in anchors where shardIDs.contains(owner) && anchor.kind == .stay {
                 guard let site = anchor.coordinate?.coordinate else { continue }
                 let matches = sessionVisits.filter { visit in
@@ -991,11 +1007,6 @@ struct RouteReview {
                                                        duration: evidence.end.timeIntervalSince(evidence.start))
                 return (center.map(StoredCoordinate.init), confirmed)
             }
-            let sessionOwners = shardIDs.union(rawVisits.map(\.id))
-            let protected = anchors.compactMap { owner, anchor -> DateInterval? in
-                guard sessionOwners.contains(owner), anchor.start <= anchor.end else { return nil }
-                return DateInterval(start: anchor.start, end: anchor.end)
-            }
             let episodes = SegmentBuilder.segment(cleaned: ordered, visits: reconciledVisits, events: events,
                                                    keepsShortStay: keepsShortStay, recordedVisits: closedByID,
                                                    unsupportedVisitGaps: Array(unsupportedGaps),
@@ -1016,7 +1027,7 @@ struct RouteReview {
                     let choice = existing?.edit
                     let match = resolvedPlace(evidence, edit: choice)
                     var visit = RouteVisit(id: evidence.id, date: calendar.startOfDay(for: evidence.start),
-                                           startedAt: evidence.start, endedAt: evidence.end, coordinate: match.center?.coordinate ?? evidence.coordinate)
+                                           startedAt: evidence.start, endedAt: evidence.end, coordinate: evidence.coordinate)
                     visit.savedCenter = match.center
                     visit.accuracy = evidence.systemIDs.compactMap { evidenceByID[$0]?.accuracy }.min() ?? samples.map(\.accuracy).min()
                     visit.isConfirmed = match.confirmed

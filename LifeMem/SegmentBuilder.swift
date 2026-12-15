@@ -1041,7 +1041,8 @@ extension SegmentBuilder {
     /// Precise arrivals can span sparse observations at the same site. A single
     /// silence longer than a day or a demonstrated departure ends that chain.
     static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?, includesEnd: Bool = false,
-                                 site: CLLocationCoordinate2D, accuracy: Double) -> [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] {
+                                 site: CLLocationCoordinate2D, accuracy: Double,
+                                 protectedIntervals: [DateInterval] = []) -> [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] {
         guard (0...200).contains(accuracy) else { return [] }
         let center = site.location
         let precise = accuracy <= stayRadius
@@ -1116,8 +1117,15 @@ extension SegmentBuilder {
             let silence = point.timestamp.timeIntervalSince(last?.timestamp ?? arrival)
             if silence > ArrivalMotion.maximumResumption || (!precise && delay > ArrivalMotion.maximumResumption) { break }
             if first == nil && spans.isEmpty && delay > minimumVisitDuration && (!precise || missedSite) { break }
-            if let last, silence > maximumOpenObservationGap,
-               !precise || !supportsSameSiteGap(last, point, center: center) { finish() }
+            if let last, silence > maximumOpenObservationGap {
+                // Preserve the boundaries of previously separate cards before
+                // the GPS gap inference can absorb an edited or ignored stay.
+                let separatesEdits = protectedIntervals.contains {
+                    (last.timestamp <= $0.end && $0.end < point.timestamp) ||
+                        (last.timestamp < $0.start && $0.start <= point.timestamp)
+                }
+                if separatesEdits || !precise || !supportsSameSiteGap(last, point, center: center) { finish() }
+            }
             let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
             let clustered = accuracy <= stayRadius || first.map {
                 point.fix.distance(from: $0.fix) <= stayRadius + $0.accuracy + point.accuracy
