@@ -682,16 +682,18 @@ struct RouteReview {
             let manual = left.venueObservation == nil
             let a = left.venueObservation?.coordinate ?? left.coordinate
             let b = right.venueObservation?.coordinate ?? right.coordinate
-            guard start <= end, end.timeIntervalSince(start) <= (manual ? 3 * 3600 : ArrivalMotion.maximumResumption),
+            let category = places.category(for: a)
+            let trusted = category == .home || category == .work
+            let limit: TimeInterval = trusted ? (manual ? 3 * 3600 : ArrivalMotion.maximumResumption) : 3600
+            guard start <= end, end.timeIntervalSince(start) <= limit,
                   manual == (right.venueObservation == nil),
                   !manual || (left.isInferred != true && right.isInferred != true),
                   left.visitName == nil, right.visitName == nil,
-                  let category = places.category(for: a), category == .home || category == .work,
                   let site = places.savedPlace(near: a), let other = places.savedPlace(near: b),
                   StoredCoordinate(site.center) == StoredCoordinate(other.center) else { return false }
             let center = site.center.location
             func nearby(_ coordinate: CLLocationCoordinate2D) -> Bool {
-                let radius = manual ? 25 : SegmentBuilder.stayRadius
+                let radius = manual || !trusted ? 25 : SegmentBuilder.stayRadius
                 guard coordinate.location.distance(from: center) <= radius else { return false }
                 guard let match = places.savedPlace(near: coordinate) else { return true }
                 return StoredCoordinate(match.center) == StoredCoordinate(site.center)
@@ -705,6 +707,7 @@ struct RouteReview {
             // points, including those from other sessions and otherwise invisible fragments.
             var before: Point?, after: Point?
             var walkingFixes = 0
+            var observedInside = false
             for run in runs {
                 guard let first = run.first, let last = run.last,
                       first.timestamp <= right.endedAt, last.timestamp >= left.startedAt else { continue }
@@ -717,7 +720,8 @@ struct RouteReview {
                     if point.timestamp > right.endedAt { break }
                     if point.timestamp < left.startedAt { continue }
                     if point.timestamp <= start, before == nil || before!.timestamp < point.timestamp { before = point }
-                    if manual && point.timestamp >= start && point.timestamp <= end && point.mode == .walking {
+                    if point.timestamp > start && point.timestamp < end { observedInside = true }
+                    if (manual || !trusted) && point.timestamp >= start && point.timestamp <= end && point.mode == .walking {
                         walkingFixes += 1
                         if walkingFixes > 2 { return false }
                     }
@@ -729,7 +733,10 @@ struct RouteReview {
                        point.mode == .automotive || point.mode == .cycling || !nearby(point.coordinate) { return false }
                 }
             }
-            guard let before, let after, nearby(before.coordinate), nearby(after.coordinate) else { return false }
+            // Other saved places require positive evidence inside a quiet interval.
+            // Grouping must never turn a candidate into a confirmed visit.
+            guard trusted || observedInside, let before, let after,
+                  nearby(before.coordinate), nearby(after.coordinate) else { return false }
             if manual && (before.timestamp != start || after.timestamp != end) { return false }
             return SegmentBuilder.supportsSameSiteGap(before, after, center: center)
         }
@@ -764,6 +771,8 @@ struct RouteReview {
                 }
                 let source = stay.visitID
                 let manual = stay.venueObservation == nil
+                let category = places.category(for: stay.venueObservation?.coordinate ?? stay.coordinate)
+                let ordinary = category != .home && category != .work
                 let between = fragments.map { days[d].entries[$0] }
                 let gaps = days[d].gaps.filter { $0.interval.start < stay.endedAt && (previous?.startedAt ?? stay.startedAt) < $0.interval.end }
                 if let root = roots[source] {
@@ -773,7 +782,7 @@ struct RouteReview {
                 } else if let prior = previous, prior.courtCenter == nil, stay.courtCenter == nil,
                           between.allSatisfy({ $0.startedAt >= prior.endedAt && $0.endedAt <= stay.startedAt }),
                           between.flatMap(\.moves).reduce(0, { $0 + $1.distanceMeters }) <= (manual ? 120 : 0),
-                          gaps.allSatisfy({ manual && !$0.isSaved && prior.endedAt <= $0.interval.start &&
+                          gaps.allSatisfy({ (manual || ordinary) && !$0.isSaved && prior.endedAt <= $0.interval.start &&
                               $0.interval.end <= stay.startedAt && ($0.endpointDistance ?? .infinity) <= SegmentBuilder.stayRadius }),
                           let first = positions[prior.visitID], let next = positions[source], first != next,
                           visits[first].endedAt == prior.endedAt, visits[next].startedAt == stay.startedAt,
