@@ -223,6 +223,26 @@ struct JournalEdition: Codable, Equatable {
 }
 
 extension RouteReviewDay {
+    /// Combine after edition selection. Never span an omitted or clipped observation.
+    var journalEntries: [RouteReviewEntry] {
+        var result: [RouteReviewEntry] = []
+        for row in entries {
+            guard let previous = row.previousHomeVisit, let stay = row.stay,
+                  var group = result.last, let last = group.journalParts.last,
+                  last.stay?.id == previous, group.stay?.visitID == stay.visitID,
+                  !last.isJournalSlice, !row.isJournalSlice else {
+                result.append(row)
+                continue
+            }
+            group.journalLegs = group.journalParts + [row]
+            group.stay?.endedAt = row.endedAt
+            let existing = Set(group.memoryKeys)
+            group.additionalMemoryKeys += row.memoryKeys.filter { !existing.contains($0) }
+            result[result.count - 1] = group
+        }
+        return result
+    }
+
     func journalPlaceCount(for stops: [StayEvent]) -> Int {
         let visits = stops.map { stay in
             var visit = RouteVisit(id: stay.visitID, date: date, startedAt: stay.startedAt,
@@ -377,7 +397,8 @@ extension RouteReviewDay {
         guard let window = calendar.dateInterval(of: .day, for: date), let stay = home.stay, let ends = trip.endpoints,
               trip.kind == .trip, !trip.moves.isEmpty,
               departure ? stay.startedAt <= window.start : stay.endedAt >= window.end.addingTimeInterval(-1),
-              let index = entries.firstIndex(where: { $0.journalKey == home.journalKey }) else { return nil }
+              let boundary = departure ? home.journalParts.last : home.journalParts.first,
+              let index = entries.firstIndex(where: { $0.journalKey == boundary.journalKey }) else { return nil }
         let neighbor = index + (departure ? 1 : -1)
         guard entries.indices.contains(neighbor) else { return nil }
         let source = entries[neighbor]

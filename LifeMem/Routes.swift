@@ -612,10 +612,49 @@ struct RouteReview {
                 trips[index] = trip
             }
         }
+        if revision != nil { Self.groupHomeVisits(in: &combined, visits: &visits) }
         days = RouteReviewDay.indexingPhotos(combined, calendar: calendar, resolveRetained: false)
         places = RoutePlace.group(visits, within: SegmentBuilder.stayRadius)
         journeys = trips.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = reviews.reduce(into: [:]) { $0.merge($1.visitDecisions, uniquingKeysWith: { old, _ in old }) }
+    }
+
+    /// Apply only after sorting *all* sessions and resolving venues. The fragments stay
+    /// independently addressable for edits, coverage, workout links and journal selection.
+    private static func groupHomeVisits(in days: inout [RouteReviewDay], visits: inout [RouteVisit]) {
+        guard days.contains(where: { $0.entries.contains { $0.previousHomeVisit != nil } }) else { return }
+        let positions = Dictionary(uniqueKeysWithValues: visits.indices.map { (visits[$0].id, $0) })
+        var roots: [RouteVisit.ID: RouteVisit.ID] = [:]
+        var previous: StayEvent?
+        var previousDate: Date?
+        for d in days.indices.reversed() {
+            let date = days[d].date
+            for i in days[d].entries.indices {
+                let row = days[d].entries[i]
+                guard var stay = row.stay else { previous = nil; continue }
+                if let root = roots[stay.id] {
+                    // Continuation of a visit already joined on the previous day.
+                    stay.visitID = root
+                } else if let prior = previous, previousDate == date, row.previousHomeVisit == prior.id,
+                          prior.endedAt <= stay.startedAt, prior.courtCenter == nil, stay.courtCenter == nil,
+                          !days[d].gaps.contains(where: { $0.interval.start < stay.endedAt && prior.startedAt < $0.interval.end }),
+                          let first = positions[prior.visitID], let next = positions[stay.id], first != next {
+                    var visit = visits[first]
+                    let part = visits[next]
+                    var spans = visit.observedSpans ?? [DateInterval(start: visit.startedAt, end: visit.endedAt)]
+                    spans += part.observedSpans ?? [DateInterval(start: part.startedAt, end: part.endedAt)]
+                    visit.observedSpans = spans
+                    visit.endedAt = part.endedAt
+                    visits[first] = visit
+                    roots[stay.id] = visit.id
+                    stay.visitID = visit.id
+                }
+                days[d].entries[i].stay = stay
+                previous = stay
+                previousDate = date
+            }
+        }
+        visits.removeAll { roots[$0.id] != nil }
     }
 
     struct ShardInput {
@@ -676,7 +715,7 @@ struct RouteReview {
 
     init(archive routes: [RecordedRoute], visits systemVisits: [RecordedVisit], calendar: Calendar,
          savedPlaces: RoutePlaceSnapshot? = nil, knownSession: Date? = nil, prepared: [UUID: ShardInput] = [:],
-         archiveFallback: LegacyJournalTimeline? = nil, movements: MovementCache? = nil) {
+         archiveFallback: LegacyJournalTimeline? = nil, movements: MovementCache? = nil, deferHomeGrouping: Bool = false) {
         defer { movements?.finishProjection() }
         // Manual recordings have explicit starts and stops and may overlap one another.
         let manual = RouteReview(routes: routes.filter { $0.isAutomatic != true }, calendar: calendar)
@@ -1053,6 +1092,36 @@ struct RouteReview {
                 decisions[evidence.id] = .ignored
                 return true
             }
+            // An edit protects an observation, not a departure. Only link consecutive
+            // home observations when the intervening fixes also support staying put.
+            var previousHome: (evidence: Evidence, center: StoredCoordinate)?
+            func homeLink(_ current: Evidence, confirmed: Bool, name: String?) -> PersistentIdentifier? {
+                guard confirmed, name == nil, let savedPlaces,
+                      savedPlaces.category(for: current.coordinate) == .home,
+                      let center = trustedSite(current.coordinate),
+                      current.coordinate.location.distance(from: center.coordinate.location) <= SegmentBuilder.stayRadius else {
+                    previousHome = nil
+                    return nil
+                }
+                defer { previousHome = (current, center) }
+                guard let prior = previousHome, prior.center == center else { return nil }
+                let start = prior.evidence.end, end = current.start
+                guard start <= end, end.timeIntervalSince(start) <= ArrivalMotion.maximumResumption,
+                      !sessionVisits.contains(where: {
+                          $0.start < end && start < $0.end && trustedSite($0.coordinate) != center
+                      }) else { return nil }
+                if start < end {
+                    guard let left = ordered.lastIndex(where: { $0.timestamp <= start }),
+                          let right = ordered.firstIndex(where: { $0.timestamp >= end }),
+                          ordered[left].timestamp >= prior.evidence.start, ordered[right].timestamp <= current.end,
+                          SegmentBuilder.supportsSameSiteGap(ordered[left], ordered[right], center: center.coordinate.location),
+                          ordered[left...right].allSatisfy({
+                              $0.mode != .automotive && $0.mode != .cycling &&
+                              $0.fix.distance(from: center.coordinate.location) <= SegmentBuilder.stayRadius
+                          }) else { return nil }
+                }
+                return prior.evidence.id
+            }
             for (index, episode) in episodes.enumerated() {
                 switch episode {
                 case let .stay(evidence, samples):
@@ -1101,6 +1170,7 @@ struct RouteReview {
                     let previous = Set(aliases.map { "visit/" + $0.value })
                     let additional = aliases.filter { annotatedKeys.contains($0.value) }
                     let correctedBoundary = !formerStarts.isEmpty || system.contains { $0.start < window.start || window.end < $0.end }
+                    let priorHome = homeLink(evidence, confirmed: visit.isConfirmed, name: visit.visitName)
                     for (date, var stay) in visit.dailyInferredStays(calendar: calendar) {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
@@ -1131,6 +1201,7 @@ struct RouteReview {
                                 clipped.end = min(original.end, stay.endedAt)
                                 return clipped.start < clipped.end ? clipped : nil
                             }, additionalMemoryKeys: additional,
+                            previousHomeVisit: stay.startedAt == evidence.start ? priorHome : nil,
                             candidateArrival: stay.isCandidate == true && arrivals.count == 1 ? arrivals.first : nil,
                             kind: .visit, followsGap: false, segments: [], endpoints: nil, stay: stay))
                     }
@@ -1173,6 +1244,7 @@ struct RouteReview {
                        !protected.contains(where: { $0.start < last.timestamp && first.timestamp < $0.end }) {
                         continue
                     }
+                    previousHome = nil
                     let observed = movements?.group(samples, leading: leading?.point, trailing: trailing?.point)
                         ?? SegmentBuilder.group(sortedPoints: samples, inferModes: true,
                                                 leadingStayPoint: leading?.point, trailingStayPoint: trailing?.point)
@@ -1255,8 +1327,9 @@ struct RouteReview {
                                   archiveFallback: archivedLayout, earlierTimelines: manualDays[date]?.earlierTimelines ?? [:],
                                   retainedKeys: manualDays[date]?.retainedKeys ?? [:], gpsCoverage: coverage[date] ?? [])
         }
-        let bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
+        var bound = Self.attachMemories(annotations, to: projected, preserving: Set(routes.filter { $0.isAutomatic != true }.map(\.id)),
                                         retainingArchivedKeys: annotatedKeys, archiveDayRanges: archiveDayRanges)
+        if !deferHomeGrouping { Self.groupHomeVisits(in: &bound, visits: &allVisits) }
         days = RouteReviewDay.indexingPhotos(bound, calendar: calendar)
         places = RoutePlace.group(allVisits, within: SegmentBuilder.stayRadius)
         self.journeys = journeys.sorted { $0.departedAt < $1.departedAt }
@@ -2368,7 +2441,8 @@ actor AutomaticArchiveReader {
             let local = Version(routes: nearby.map(RouteReviewRevision.RouteVersion.init), visits: events.map(RouteReviewCache.VisitVersion.init))
             let ids = nearby.map(\.id)
             if let recent, recent.0 == range, recent.1 == local { return (recent.2, recent.3) }
-            let projection = RouteReview(archive: nearby, visits: events, calendar: revision.calendar, savedPlaces: revision.savedPlaces)
+            let projection = RouteReview(archive: nearby, visits: events, calendar: revision.calendar,
+                                         savedPlaces: revision.savedPlaces, deferHomeGrouping: true)
             let result = RouteReview(combining: [projection], calendar: revision.calendar, revision: revision)
             try Task.checkCancellation()
             recent = (range, local, result, ids)
@@ -2418,7 +2492,8 @@ actor AutomaticArchiveReader {
                     prepared[route.id] = input
                 }
                 let projection = RouteReview(archive: shards, visits: events, calendar: revision.calendar,
-                                             savedPlaces: revision.savedPlaces, knownSession: session, prepared: prepared, movements: movements)
+                                             savedPlaces: revision.savedPlaces, knownSession: session, prepared: prepared, movements: movements,
+                                             deferHomeGrouping: true)
                 // Discard lazy closures capturing models before storing or sending the projection.
                 cache[key] = Block(movements: movements, version: groupVersion, result: RouteReview(combining: [projection], calendar: revision.calendar))
             }

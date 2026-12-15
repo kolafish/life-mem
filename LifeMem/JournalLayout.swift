@@ -132,7 +132,7 @@ struct JournalLayout {
         let savedPlaces = names.snapshot
         var awayStops: [StayEvent] = []
         var stops: [String] = []
-        var sections = picked.entries.map { entry in
+        var sections = picked.journalEntries.map { entry in
             let stay = entry.stay
             let name = stay.flatMap { $0.visitName ?? named($0.coordinate) }
             let home = stay.map { savedPlaces.isJournalHome(near: $0.coordinate, visitName: $0.visitName) } == true

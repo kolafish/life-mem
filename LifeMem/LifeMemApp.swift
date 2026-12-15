@@ -521,7 +521,7 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
-        if scenario == "fragmented-open-arrival" {
+        if scenario == "fragmented-open-arrival" || scenario == "continuous-home" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
             let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
             let route = RecordedRoute(startedAt: start)
@@ -534,7 +534,11 @@ enum ReviewTestFixture {
                 context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: true, route: route))
                 route.pointCount += 1
             }
-            try names.save("合成停留地点", for: site)
+            if scenario == "continuous-home" {
+                try names.save("家", category: .home, for: site)
+            } else {
+                try names.save("合成停留地点", for: site)
+            }
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
                                       accuracy: 130, receivedAt: start, sessionStart: start, in: context)
             return

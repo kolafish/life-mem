@@ -228,9 +228,10 @@ struct RouteMapContainer: View {
         let detail: String
         if group.stays.count > 1 {
             let candidates = group.stays.filter { $0.isCandidate == true }.count
-            if candidates == 0 { detail = "\(group.stays.count) 次停留" }
+            let confirmed = Set(group.stays.filter { $0.isCandidate != true }.map(\.visitID)).count
+            if candidates == 0 { detail = "\(confirmed) 次停留" }
             else if candidates == group.stays.count { detail = "\(candidates) 次可能停留" }
-            else { detail = "\(group.stays.count - candidates) 次停留 · \(candidates) 次待确认" }
+            else { detail = "\(confirmed) 次停留 · \(candidates) 次待确认" }
         }
         else if stay.isCandidate == true { detail = "可能停留" }
         else if stay.duration == 0 && stay.endedAt > stay.startedAt { detail = "缺少连续定位" }

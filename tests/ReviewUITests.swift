@@ -1105,6 +1105,35 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(named, in: app))
     }
 
+    func testContinuousHomeHasOneExpandableVisit() {
+        let app = launch(fixture: "continuous-home")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let group = app.buttons["continuous-home-stay"]
+        XCTAssertTrue(revealTimelineControl(group, in: app))
+        XCTAssertTrue(group.label.contains("家"))
+        XCTAssertFalse(group.label.contains("空档"))
+        XCTAssertEqual(group.value as? String, "已收起")
+        let parts = app.buttons.matching(identifier: "timeline-entry")
+        XCTAssertEqual(parts.count, 0)
+        group.tap()
+        XCTAssertTrue(parts.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(group.value as? String, "已展开")
+        XCTAssertFalse(app.buttons["确认到访"].firstMatch.exists)
+        group.tap()
+        XCTAssertTrue(parts.firstMatch.waitForNonExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let journal = app.buttons.matching(identifier: "open-journal").firstMatch
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
+        journal.tap()
+        let titles = app.staticTexts.matching(identifier: "journal-entry-title")
+        XCTAssertTrue(titles.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(titles.firstMatch.label.contains("家"))
+        XCTAssertEqual(titles.count, 1)
+    }
+
     func testOpenArrivalGroupsCandidatesAndShowsUnrecordedTime() {
         let app = launch(fixture: "fragmented-open-arrival")
         app.tabBars.buttons["回顾"].tap()

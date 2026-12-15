@@ -82,6 +82,8 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var observedVisits: [RouteVisit] = []
     var observedPauseSpans: [DateInterval] = []
     var foldedPauses: Set<PersistentIdentifier> = []
+    // A possible link within one automatic session. Check the complete day before applying it.
+    var previousHomeVisit: PersistentIdentifier?
     var candidateArrival: UUID?
     var kind: Kind
     var followsGap: Bool
@@ -306,7 +308,7 @@ struct RouteReviewDay: Identifiable {
     var id: Date { date }
 
     let date: Date
-    let entries: [RouteReviewEntry]
+    var entries: [RouteReviewEntry]
     var gaps: [TimelineGap] = []
     var archiveFallback: LegacyJournalTimeline?
     var earlierTimelines: [EarlierRouteLayout: LegacyJournalTimeline] = [:]
@@ -654,12 +656,21 @@ struct RouteReviewDay: Identifiable {
     }
 
     var timeline: [TimelineSegment] { entries.flatMap(\.timeline) }
-    /// Keep each candidate's decision and observation interval. Only fold the timeline rows.
+    /// Raw observations keep their own time, edits, and attachment keys.
+    var stopCount: Int { Set(stays.map(\.visitID)).count }
+
+    /// Only fold the visible rows. Each expanded card still owns its actions.
     var timelineGroups: [[RouteReviewEntry]] {
         var result: [[RouteReviewEntry]] = []
         var index = 0
         while index < entries.count {
             let first = entries[index]
+            if let stay = first.stay, stay.isCandidate != true {
+                let group = entries[index...].prefix { $0.stay?.visitID == stay.visitID }
+                result.append(Array(group))
+                index += group.count
+                continue
+            }
             guard let arrival = first.candidateArrival, let site = first.stay?.coordinate.location else {
                 result.append([first])
                 index += 1
@@ -732,8 +743,8 @@ struct RouteReviewDay: Identifiable {
 
     var stopCountLabel: String {
         let pending = candidateEntries.count
-        if pending == 0 { return "\(stays.count) 次停留" }
-        return stays.isEmpty ? "\(pending) 段待确认" : "\(stays.count) 次已确认 · \(pending) 段待确认"
+        if pending == 0 { return "\(stopCount) 次停留" }
+        return stays.isEmpty ? "\(pending) 段待确认" : "\(stopCount) 次已确认 · \(pending) 段待确认"
     }
 
     var stays: [StayEvent] { entries.compactMap(\.stay).filter { $0.isCandidate != true } }
@@ -764,7 +775,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var sourceArrivalID: UUID? = nil
     var visitName: String? = nil
     var isCandidate: Bool? = nil
-    let visitID: PersistentIdentifier
+    // id identifies the editable interval. visitID identifies the visit in Places.
+    var visitID: PersistentIdentifier
     var decisionAnchor: MemoryAnchor?
     var explicitlyConfirmedTime: Bool?
     var automaticallyConfirmed: Bool?
@@ -885,7 +897,7 @@ struct RouteVisit: Identifiable, Codable, Sendable {
     let id: PersistentIdentifier
     let date: Date
     let startedAt: Date
-    let endedAt: Date
+    var endedAt: Date
     private let position: StoredCoordinate
 
     var coordinate: CLLocationCoordinate2D { savedCenter?.coordinate ?? position.coordinate }

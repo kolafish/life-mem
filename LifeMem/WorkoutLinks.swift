@@ -232,6 +232,10 @@ struct WorkoutPlacement {
     let observed: [DateInterval]
 
     func appears(in journalEntry: RouteReviewEntry, choice: WorkoutChoice.Link?) -> Bool {
+        if journalEntry.stay != nil, !journalEntry.journalLegs.isEmpty {
+            return journalEntry.journalLegs.contains { $0.journalKey == entry.journalKey &&
+                $0.startedAt == entry.startedAt && $0.endedAt == entry.endedAt }
+        }
         if entry.journalKey == journalEntry.journalKey && entry.startedAt == journalEntry.startedAt && entry.endedAt == journalEntry.endedAt {
             return true
         }

@@ -16,7 +16,7 @@ struct DayTimelineList<EntryRow: View>: View {
     var focusRequest: UUID?
     @State private var expandedWalks: Set<RouteReviewEntry.ID> = []
     @ViewBuilder let entryContent: (RouteReviewEntry) -> EntryRow
-    @State private var expandedCandidates: Set<RouteReviewEntry.ID> = []
+    @State private var expandedGroups: Set<RouteReviewEntry.ID> = []
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
@@ -60,11 +60,16 @@ struct DayTimelineList<EntryRow: View>: View {
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
                     entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []).id(entry.id)
-                case let .candidate(first, entries):
-                    let expanded = expandedCandidates.contains(first.id)
+                case let .stayGroup(first, entries):
+                    let expanded = expandedGroups.contains(first.id)
                     let title = day?.title(for: first) { resolver.label(near: $0, names: names) } ?? "可能停留"
                     let end = entries[entries.count - 1].endedAt
-                    let outages = day?.candidateOutages(in: entries) ?? []
+                    let home = first.stay?.isCandidate != true
+                    let outages = home ? [] : (day?.candidateOutages(in: entries) ?? [])
+                    let fullDay = calendar.dateInterval(of: .day, for: date).map {
+                        first.startedAt <= $0.start && end >= $0.end
+                    } == true
+                    let range = home && fullDay ? "全天" : clockRange(first.startedAt, end)
                     let hasOutage = !outages.isEmpty || entries.dropFirst().contains { !(gaps[$0.id] ?? []).isEmpty }
                     VStack(alignment: .leading, spacing: 6) {
                         if !expanded {
@@ -72,12 +77,12 @@ struct DayTimelineList<EntryRow: View>: View {
                         }
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                if expanded { expandedCandidates.remove(first.id) }
-                                else { expandedCandidates.insert(first.id) }
+                                if expanded { expandedGroups.remove(first.id) }
+                                else { expandedGroups.insert(first.id) }
                             }
                         } label: {
                             HStack {
-                                ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: clockRange(first.startedAt, end))
+                                ReviewTextRow(title: title, detail: hasOutage ? "含定位空档" : nil, time: range)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                     .font(.footnote.weight(.semibold)).accessibilityHidden(true)
@@ -87,7 +92,7 @@ struct DayTimelineList<EntryRow: View>: View {
                         }
                         .buttonStyle(RouteRowButtonStyle())
                         .accessibilityValue(expanded ? "已展开" : "已收起")
-                        .accessibilityIdentifier("candidate-stay-group")
+                        .accessibilityIdentifier(home ? "continuous-home-stay" : "candidate-stay-group")
                         if expanded {
                             ForEach(outages, id: \.self) { gap in
                                 ReviewTextRow(title: "定位空档", detail: nil, time: clockRange(gap.start, gap.end))
@@ -147,7 +152,7 @@ struct DayTimelineList<EntryRow: View>: View {
                 guard let focusedEntry,
                       let group = day?.timelineGroups.first(where: { $0.count > 1 && $0.contains { $0.id == focusedEntry } }),
                       let first = group.first else { return }
-                expandedCandidates.insert(first.id)
+                expandedGroups.insert(first.id)
             }
             ForEach(buckets[entries.count] ?? []) { gap in
                 TimelineGapRow(gap: gap, date: date, initiallyExpanded: day?.hasOnlyGaps == true)
@@ -270,7 +275,7 @@ struct DayTimelineList<EntryRow: View>: View {
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
         case stay(TodayPlaceStay, [RouteReviewEntry])
-        case candidate(RouteReviewEntry, [RouteReviewEntry])
+        case stayGroup(RouteReviewEntry, [RouteReviewEntry])
 
         var id: AnyHashable {
             switch self {
@@ -278,7 +283,7 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
             case let .stay(stay, _): AnyHashable(stay.id)
-            case let .candidate(first, _): AnyHashable(first.id)
+            case let .stayGroup(first, _): AnyHashable(first.id)
             }
         }
 
@@ -288,7 +293,7 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
             case let .stay(stay, _): stay.startedAt
-            case let .candidate(first, _): first.startedAt
+            case let .stayGroup(first, _): first.startedAt
             }
         }
     }
@@ -299,7 +304,7 @@ struct DayTimelineList<EntryRow: View>: View {
         var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
         rows += groups.compactMap { group in
             guard let first = group.first, group.count > 1 else { return nil }
-            return .candidate(first, group)
+            return .stayGroup(first, group)
         }
         let grouped = Set(walks.flatMap { $0.entries.map(\.id) })
         entries.removeAll { grouped.contains($0.id) }
