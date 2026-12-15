@@ -674,8 +674,8 @@ struct RouteChecks {
         let live = TodayPlaceStay.live(in: projected, routes: [route], now: start.addingTimeInterval(6_000),
                                        places: names.snapshot, activeSession: session)
         route.isFinished = wasFinished
-        precondition(live.count == 1 && live[0].continuesHomeGroup(home.timelineGroups[0]))
-        precondition(!live[0].continuesHomeGroup(parts))
+        precondition(live.count == 1 && live[0].continuesVisitGroup(home.timelineGroups[0]))
+        precondition(!live[0].continuesVisitGroup(parts))
         precondition(home.stays.flatMap(\.sensorCoverage) == parts.compactMap(\.stay).flatMap(\.sensorCoverage))
 
         try VisitCorrection.apply(parts[1].stay!, name: nil, in: context)
@@ -1160,7 +1160,7 @@ struct RouteChecks {
         var tail = during.entries[index]
         tail.stay = StayEvent(id: walk[0].segments[0].id, visitID: originalStay.visitID, coordinate: originalStay.coordinate,
                               startedAt: midpoint, endedAt: originalStay.endedAt)
-        tail.previousHomeVisit = originalStay.id
+        tail.previousStayID = originalStay.id
         during.entries[index].stay?.endedAt = midpoint
         during.entries.insert(tail, at: index + 1)
         let walks = projected(hike, during)
@@ -1466,6 +1466,13 @@ struct RouteChecks {
         precondition(linkedDay.journalEntries.count == 1)
         let times = linkedDay.stays.flatMap(\.sensorCoverage)
         precondition(linked.places[0].visits[0].observedSpans == times)
+        try names.save("办公室", category: .work, for: site(0))
+        let work = homeVisits(closedGap)
+        let workDay = work.days[0]
+        precondition(workDay.stopCount == 1 && workDay.timelineGroups.map(\.count) == [2])
+        precondition(workDay.gaps.isEmpty && workDay.journalEntries.count == 1)
+        precondition(workDay.gpsCoverage == linkedDay.gpsCoverage && work.places[0].visits[0].observedSpans == times)
+        try names.save("家", category: .home, for: site(0))
         let destination = linkedDay.entries.last!.memoryKey!
         try destination.update(in: store) { memory, _ in memory.text = "第二段的留言" }
         let annotated = homeVisits(closedGap).days[0]
@@ -1478,6 +1485,9 @@ struct RouteChecks {
         ])
         try context.save()
         precondition(homeVisits(outing).places.flatMap(\.visits).count >= 2)
+        try names.save("办公室", category: .work, for: site(0))
+        precondition(homeVisits(outing).places.flatMap(\.visits).count >= 2)
+        try names.save("家", category: .home, for: site(0))
         let originalGap = ordinary.days.flatMap(\.gaps)[0]
         try GapAccount(place: "保留补记").save(for: originalGap, replacing: GapAccount(), in: store)
         let withAccount = RouteReview(archive: [closedGap], visits: [home], calendar: calendar, savedPlaces: names.snapshot)

@@ -227,7 +227,7 @@ extension RouteReviewDay {
     var journalEntries: [RouteReviewEntry] {
         var result: [RouteReviewEntry] = []
         for row in entries {
-            guard let previous = row.previousHomeVisit, let stay = row.stay,
+            guard let previous = row.previousStayID, let stay = row.stay,
                   var group = result.last, let last = group.journalParts.last,
                   last.stay?.id == previous, group.stay?.visitID == stay.visitID,
                   !last.isJournalSlice, !row.isJournalSlice else {
