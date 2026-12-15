@@ -37,7 +37,7 @@ extension RouteReviewEntry {
 
     var semanticAnchor: MemoryAnchor {
         .init(start: startedAt, end: endedAt, kind: stay == nil ? .trip : .stay,
-              coordinate: (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init),
+              coordinate: stay?.venueObservation ?? (stay?.coordinate ?? endpoints?.start).map(StoredCoordinate.init),
               source: journalKey.split(separator: "/").first.flatMap { UUID(uuidString: String($0)) } ?? memoryKey?.owner)
     }
 }

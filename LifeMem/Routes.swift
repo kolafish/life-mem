@@ -40,8 +40,12 @@ struct RouteReviewRevision: Hashable, Sendable {
     let routes: [RouteVersion]
     let savedPlaces: RoutePlaceSnapshot?
 
-    init(calendar: Calendar, routes: [RecordedRoute], savedPlaces: RoutePlaceSnapshot? = nil) {
+    let courtTrainings: [CourtTraining]
+
+    init(calendar: Calendar, routes: [RecordedRoute], savedPlaces: RoutePlaceSnapshot? = nil,
+         courtTrainings: [CourtTraining] = []) {
         self.savedPlaces = savedPlaces
+        self.courtTrainings = courtTrainings
         // Freeze the effective settings before storing a key built from an autoupdating calendar.
         var resolved = Calendar(identifier: calendar.identifier)
         resolved.locale = calendar.locale.map { Locale(identifier: $0.identifier) }
@@ -558,9 +562,9 @@ struct RouteReview {
     }
 
     /// Assemble independently segmented recording sessions using the same daily ordering and place grouping.
-    fileprivate init(combining reviews: [RouteReview], calendar: Calendar) {
+    fileprivate init(combining reviews: [RouteReview], calendar: Calendar, revision: RouteReviewRevision? = nil) {
         let grouped = Dictionary(grouping: reviews.flatMap(\.days), by: \.date)
-        let combined = grouped.keys.sorted(by: >).map { date in
+        var combined = grouped.keys.sorted(by: >).map { date in
             let parts = grouped[date]!
             var retained: [EarlierRouteLayout: Set<String>] = [:]
             for part in parts {
@@ -576,9 +580,41 @@ struct RouteReview {
             return RouteReviewDay(date: date, entries: rows, gaps: parts.flatMap(\.gaps).sorted { $0.interval.start < $1.interval.start },
                                   retainedKeys: retained, photoContext: photos, gpsCoverage: parts.flatMap(\.gpsCoverage))
         }
+        // Resolve against the complete day, after all recording sessions have been combined.
+        // Keep raw session blocks reusable when a watch syncs or a link is edited.
+        let venues = CourtTraining.venues(for: revision?.courtTrainings ?? [], in: combined, calendar: calendar,
+                                          places: revision?.savedPlaces)
+        var visits = reviews.flatMap(\.places).flatMap(\.visits)
+        var trips = reviews.flatMap(\.journeys)
+        if !venues.isEmpty {
+            for index in combined.indices {
+                let day = combined[index]
+                var rows = day.entries
+                for i in rows.indices {
+                    if let visit = rows[i].stay?.visitID { rows[i].stay?.courtCenter = venues[visit] }
+                    rows[i].endpoints?.applyVenues(venues)
+                }
+                combined[index] = RouteReviewDay(date: day.date, entries: rows, gaps: day.gaps, retainedKeys: day.retainedKeys,
+                                                 photoContext: day.photoContext, gpsCoverage: day.gpsCoverage)
+            }
+            for index in visits.indices {
+                if let center = venues[visits[index].id] { visits[index].savedCenter = center }
+            }
+            for index in trips.indices {
+                var trip = trips[index]
+                trip.endpoints.applyVenues(venues)
+                if let id = trip.endpoints.startVisitID, let site = venues[id], let stay = trip.departureStay {
+                    trip.departureStay = .init(coordinate: site.coordinate, time: stay.time)
+                }
+                if let id = trip.endpoints.endVisitID, let site = venues[id], let stay = trip.arrivalStay {
+                    trip.arrivalStay = .init(coordinate: site.coordinate, time: stay.time)
+                }
+                trips[index] = trip
+            }
+        }
         days = RouteReviewDay.indexingPhotos(combined, calendar: calendar, resolveRetained: false)
-        places = RoutePlace.group(reviews.flatMap(\.places).flatMap(\.visits), within: SegmentBuilder.stayRadius)
-        journeys = reviews.flatMap(\.journeys).sorted { $0.departedAt < $1.departedAt }
+        places = RoutePlace.group(visits, within: SegmentBuilder.stayRadius)
+        journeys = trips.sorted { $0.departedAt < $1.departedAt }
         visitDecisions = reviews.reduce(into: [:]) { $0.merge($1.visitDecisions, uniquingKeysWith: { old, _ in old }) }
     }
 
@@ -1069,6 +1105,8 @@ struct RouteReview {
                         let daySpan = DateInterval(start: stay.startedAt, end: stay.endedAt)
                         stay.observedSpans = visit.observedSpans?.compactMap { $0.intersection(with: daySpan) }
                         if evidence.inferred { stay.inferredSensorSpans = covered.compactMap { $0.intersection(with: daySpan) } }
+                        stay.venueObservation = StoredCoordinate(evidence.coordinate)
+                        stay.venueAccuracy = visit.accuracy
                         stay.isInferred = evidence.inferred
                         stay.isCandidate = !visit.isConfirmed
                         stay.automaticallyConfirmed = evidence.inferred && visit.isConfirmed && choice == nil
@@ -1099,7 +1137,7 @@ struct RouteReview {
                     decisions[evidence.id] = .visit(evidence.start)
                 case let .move(samples):
                     guard let first = samples.first, let last = samples.last, let owner = owners[first.id] else { continue }
-                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?, confirmed: Bool, reconciled: Bool)? {
+                    func edge(at i: Int, departure: Bool) -> (point: LocationPoint<PersistentIdentifier>?, stay: RouteJourney.StayConnection, name: String?, confirmed: Bool, reconciled: Bool, visitID: PersistentIdentifier)? {
                         guard episodes.indices.contains(i), case let .stay(site, content) = episodes[i],
                               let sample = departure ? samples.first : samples.last else { return nil }
                         let time = departure ? site.end : site.start
@@ -1121,7 +1159,7 @@ struct RouteReview {
                             guard let closed = closedByID[$0], closed.accuracy <= SegmentBuilder.stayRadius else { return false }
                             return departure ? revisedEnds.contains($0) : revisedStarts.contains($0)
                         }
-                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, match.confirmed, reconciled)
+                        return (edgeFix, .init(coordinate: coordinate, time: time), edit?.name, match.confirmed, reconciled, site.id)
                     }
                     let leading = edge(at: index - 1, departure: true)
                     let trailing = edge(at: index + 1, departure: false)
@@ -1157,6 +1195,8 @@ struct RouteReview {
                             let end = arrival.flatMap { $0.reconciled ? $0.stay.coordinate : nil }
                             endpoints = .init(start: start ?? existing.start, end: end ?? existing.end)
                         }
+                        endpoints?.startVisitID = departure?.visitID
+                        endpoints?.endVisitID = arrival?.visitID
                         endpoints?.startName = departure?.name
                         endpoints?.endName = arrival?.name
                         rows[date, default: []].append(.init(journalKey: key.value, memoryKey: moving ? key : nil,
@@ -1170,10 +1210,14 @@ struct RouteReview {
                         let revisedEnd = trailing.flatMap { $0.reconciled && journey.arrivalStay != nil ? $0.stay.coordinate : nil }
                         journey.endpoints = .init(start: revisedStart ?? journey.endpoints.start, end: revisedEnd ?? journey.endpoints.end)
                         if journey.departureStay != nil {
+                            journey.endpoints.startVisitID = leading?.visitID
                             journey.departureStay = leading?.stay
                             journey.endpoints.startName = leading?.name
                         }
-                        if journey.arrivalStay != nil { journey.endpoints.endName = trailing?.name }
+                        if journey.arrivalStay != nil {
+                            journey.endpoints.endVisitID = trailing?.visitID
+                            journey.endpoints.endName = trailing?.name
+                        }
                         journeys.append(journey)
                     }
                 }
@@ -2175,6 +2219,7 @@ actor AutomaticArchiveReader {
     }
     private var container: ModelContainer?
     private var calendar: Calendar?
+    private var courtTrainings: [CourtTraining] = []
     private var savedPlacesRevision: UUID?
     private var cache: [Group: Block] = [:]
     private var summary: (UUID, RouteSummary)?
@@ -2208,6 +2253,12 @@ actor AutomaticArchiveReader {
             summary = nil
             container = store
             calendar = revision.calendar
+        }
+        if courtTrainings != revision.courtTrainings {
+            courtTrainings = revision.courtTrainings
+            whole = nil
+            recent = nil
+            summary = nil
         }
         let version = Version(routes: revision.routes, visits: expected)
         if let whole, whole.0 == version {
@@ -2305,7 +2356,7 @@ actor AutomaticArchiveReader {
             let ids = nearby.map(\.id)
             if let recent, recent.0 == range, recent.1 == local { return (recent.2, recent.3) }
             let projection = RouteReview(archive: nearby, visits: events, calendar: revision.calendar, savedPlaces: revision.savedPlaces)
-            let result = RouteReview(combining: [projection], calendar: revision.calendar)
+            let result = RouteReview(combining: [projection], calendar: revision.calendar, revision: revision)
             try Task.checkCancellation()
             recent = (range, local, result, ids)
             return (result, ids)
@@ -2362,7 +2413,7 @@ actor AutomaticArchiveReader {
             ids += shards.map(\.id)
         }
         try Task.checkCancellation()
-        let result = RouteReview(combining: results, calendar: revision.calendar)
+        let result = RouteReview(combining: results, calendar: revision.calendar, revision: revision)
         if case .all = scope { whole = (version, result, ids) }
         return (result, ids)
     }
@@ -2448,7 +2499,8 @@ struct ArchiveRequest: Equatable, Sendable {
     let visits: [RouteReviewCache.VisitVersion]
 
     func onlyAppendsAutomaticPoints(to next: Self) -> Bool {
-        guard routes.calendar == next.routes.calendar, routes.savedPlaces == next.routes.savedPlaces, visits == next.visits,
+        guard routes.calendar == next.routes.calendar, routes.savedPlaces == next.routes.savedPlaces,
+              routes.courtTrainings == next.routes.courtTrainings, visits == next.visits,
               routes.routes.count == next.routes.routes.count else { return false }
         var appended = false
         for (old, new) in zip(routes.routes, next.routes.routes) where old != new {
@@ -2459,7 +2511,8 @@ struct ArchiveRequest: Equatable, Sendable {
     }
 
     func canDisplay(whileAppending next: Self) -> Bool {
-        guard routes.calendar == next.routes.calendar, routes.savedPlaces == next.routes.savedPlaces, Set(visits).isSubset(of: Set(next.visits)) else { return false }
+        guard routes.calendar == next.routes.calendar, routes.savedPlaces == next.routes.savedPlaces,
+              routes.courtTrainings == next.routes.courtTrainings, Set(visits).isSubset(of: Set(next.visits)) else { return false }
         let latest = Dictionary(uniqueKeysWithValues: next.routes.routes.map { ($0.id, $0) })
         return routes.routes.allSatisfy { older in latest[older.id].map { older.canDisplay(whileAppending: $0) } == true }
     }

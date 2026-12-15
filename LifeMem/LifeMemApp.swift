@@ -207,7 +207,9 @@ private struct RootView: View {
         let midnight = calendar.startOfDay(for: today)
         // Keep recording, but don't enumerate historical versions or rebuild views on background saves.
         let request = scenePhase == .active ? Request(
-            tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes, savedPlaces: placeNames.snapshot),
+            tab: selection, day: midnight,
+            revision: RouteReviewRevision(calendar: calendar, routes: routes, savedPlaces: placeNames.snapshot,
+                                          courtTrainings: health.courtTrainings),
             activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
             monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished,
             visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init),
@@ -933,6 +935,15 @@ enum ReviewTestFixture {
             context.insert(RoutePoint(location: location, mode: .walking, startsNewSegment: true, route: older))
             older.pointCount = 1
             try context.save()
+            return
+        }
+        if scenario == "health-neighboring-court" {
+            let session = Calendar.current.startOfDay(for: .now).addingTimeInterval(8 * 3600)
+            try names.save("合成羽毛球馆", category: .exercise, for: .init(latitude: 0, longitude: 0))
+            try names.save("合成食堂", category: .dining, for: .init(latitude: 0, longitude: 96 / 111_320))
+            try RecordedVisit.receive(arrival: session, departure: session.addingTimeInterval(3600),
+                                      coordinate: .init(latitude: 50 / 111_320, longitude: 80 / 111_320), accuracy: 8,
+                                      receivedAt: session.addingTimeInterval(3600), sessionStart: session, in: context)
             return
         }
         if scenario == "health-court" {

@@ -215,6 +215,30 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["workout-card"].exists)
     }
 
+    func testCourtWorkoutResolvesNeighboringPlaces() {
+        let app = launch(fixture: "health-neighboring-court")
+        func checkPlace(_ name: String) {
+            app.tabBars.buttons["地点"].tap()
+            let place = app.buttons.matching(identifier: "recent-place")
+                .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(place.waitForExistence(timeout: 8), app.debugDescription)
+            app.tabBars.buttons["今天"].tap()
+        }
+        checkPlace("合成食堂")
+        openHealth(app)
+        app.buttons["关联 Apple 健康"].tap()
+        XCTAssertTrue(app.staticTexts["羽毛球"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        checkPlace("合成羽毛球馆")
+        openHealth(app)
+        app.buttons["断开并清除运动数据"].tap()
+        app.buttons["断开并清除"].tap()
+        app.buttons["完成"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        checkPlace("合成食堂")
+    }
+
     func testCourtWorkoutInferredStopAndJournal() {
         let app = launch(fixture: "health-court")
         openHealth(app)

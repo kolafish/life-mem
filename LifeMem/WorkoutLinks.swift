@@ -1,6 +1,6 @@
 import Foundation
 
-enum CourtSport: String {
+enum CourtSport: String, CaseIterable, Sendable {
     case badminton = "羽毛球", tennis = "网球", tableTennis = "乒乓", basketball = "篮球"
     case volleyball = "排球", squash = "壁球", pickleball = "匹克球"
 
@@ -22,7 +22,7 @@ enum CourtSport: String {
         return matching.count == 1 ? matching[0] : nil
     }
 
-    private func recognizes(_ name: String?) -> Bool {
+    func recognizes(_ name: String?) -> Bool {
         guard let name else { return false }
         if name.contains(rawValue) { return true }
         if self == .tennis && name.localizedCaseInsensitiveContains("table tennis") { return false }
@@ -61,12 +61,12 @@ enum WorkoutMotion: Equatable {
     case court(CourtSport)
 }
 
-struct WorkoutChoice: Codable, Equatable {
-    enum Link: Codable, Equatable {
+struct WorkoutChoice: Codable, Hashable, Sendable {
+    enum Link: Codable, Hashable, Sendable {
         case independent
         case entry(String, DateInterval)
     }
-    struct Selection: Codable, Equatable {
+    struct Selection: Codable, Hashable, Sendable {
         let interval: DateInterval
         let link: Link
     }
@@ -101,6 +101,37 @@ struct WorkoutChoice: Codable, Equatable {
             return remainder
         }
         if let link { selections.append(Selection(interval: interval, link: link)) }
+    }
+}
+
+/// Transient projection input. No workout identifiers or health samples are persisted.
+struct CourtTraining: Hashable, Sendable {
+    let sport: CourtSport
+    let timing: WorkoutTiming
+    var choice = WorkoutChoice()
+
+    static func venues(for trainings: [Self], in days: [RouteReviewDay], calendar: Calendar,
+                       places: RoutePlaceSnapshot?) -> [StayEvent.ID: StoredCoordinate] {
+        guard let places, !trainings.isEmpty else { return [:] }
+        let byDate = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.entries) })
+        var matches: [StayEvent.ID: Set<StoredCoordinate>] = [:]
+        for training in trainings where !training.choice.hidden {
+            for date in training.timing.days(in: calendar) {
+                guard let entries = byDate[date], let day = calendar.dateInterval(of: .day, for: date),
+                      let interval = training.timing.interval(on: day) else { continue }
+                let placement = WorkoutPlacement.resolve(
+                    timing: training.timing, day: day, motion: .court(training.sport), entries: entries,
+                    choice: training.choice.link(during: interval),
+                    placeName: { $0.visitName ?? places.savedPlace(near: $0.coordinate)?.name }
+                )
+                guard let stay = placement?.entry.stay, stay.visitName == nil,
+                      let raw = stay.venueObservation?.coordinate,
+                      let center = places.courtCenter(for: training.sport, near: raw, accuracy: stay.venueAccuracy ?? 0)
+                else { continue }
+                matches[stay.visitID, default: []].insert(StoredCoordinate(center))
+            }
+        }
+        return matches.compactMapValues { $0.count == 1 ? $0.first : nil }
     }
 }
 

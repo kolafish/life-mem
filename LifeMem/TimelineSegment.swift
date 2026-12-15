@@ -8,10 +8,17 @@ struct RouteReviewEntry: Identifiable, Sendable {
     enum Kind: Sendable { case trip, visit, fragment }
 
     struct Endpoints: Codable, Sendable {
+        var startVisitID: PersistentIdentifier?
+        var endVisitID: PersistentIdentifier?
         var startName: String?
         var endName: String?
-        private let origin: StoredCoordinate
-        private let destination: StoredCoordinate
+        private var origin: StoredCoordinate
+        private var destination: StoredCoordinate
+
+        mutating func applyVenues(_ venues: [PersistentIdentifier: StoredCoordinate]) {
+            if let startVisitID, let site = venues[startVisitID] { origin = site }
+            if let endVisitID, let site = venues[endVisitID] { destination = site }
+        }
 
         var start: CLLocationCoordinate2D { origin.coordinate }
         var end: CLLocationCoordinate2D { destination.coordinate }
@@ -754,6 +761,9 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var decisionAnchor: MemoryAnchor?
     var explicitlyConfirmedTime: Bool?
     var automaticallyConfirmed: Bool?
+    var venueObservation: StoredCoordinate?
+    var venueAccuracy: Double?
+    var courtCenter: StoredCoordinate?
     var confirmedInterval: DateInterval? {
         guard isCandidate != true, automaticallyConfirmed != true else { return nil }
         if let anchor = decisionAnchor, explicitlyConfirmedTime == true || isInferred == true {
@@ -770,7 +780,7 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var startedAt: Date
     var endedAt: Date
 
-    var coordinate: CLLocationCoordinate2D { position.coordinate }
+    var coordinate: CLLocationCoordinate2D { courtCenter?.coordinate ?? position.coordinate }
     var inferredSensorSpans: [DateInterval]?
     var sensorCoverage: [DateInterval] { isInferred == true ? inferredSensorSpans ?? observedSpans ?? [] : coverage }
     var observedSpans: [DateInterval]?
