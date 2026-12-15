@@ -649,6 +649,42 @@ struct RouteChecks {
         precondition(day.timelineGroups.first?.map(\.id) == parts.map(\.id))
         precondition(day.gpsCoverage.isEmpty && day.gaps.contains { $0.interval.duration == 1_800 })
 
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let names = RoutePlaceNames(file: file)
+        try names.save("家", category: .home, for: site)
+        func homeReview() -> RouteReview {
+            RouteReview(archive: [route], visits: [arrival], calendar: .current, savedPlaces: names.snapshot)
+        }
+        let projected = homeReview()
+        let home = projected.days[0]
+        precondition(home.stays.count == 3 && home.stopCountLabel == "1 次停留")
+        precondition(home.timelineGroups.count == 1 && home.timelineGroups[0].map(\.id) == parts.map(\.id))
+        precondition(projected.places.count == 1 && projected.places[0].visits.count == 1)
+        precondition(home.gpsCoverage == day.gpsCoverage && home.candidateEntries.isEmpty)
+        precondition(home.journalEntries.count == 1 && home.journalEntries[0].journalParts.map(\.journalKey) == parts.map(\.journalKey))
+        precondition(Set(home.journalEntries[0].memoryKeys) == Set(parts.flatMap(\.memoryKeys)))
+        let partial = JournalEdition(selected: [parts[0].journalKey, parts[2].journalKey])
+            .anchored(in: home, editing: home).project(home)
+        precondition(partial.journalEntries.count == 2 && partial.journalEntries.last?.startedAt == parts[2].startedAt)
+        precondition(home.stays.map(\.id) == parts.compactMap { $0.stay?.id })
+        precondition(home.stays.allSatisfy { $0.visitID == projected.places[0].id })
+        let wasFinished = route.isFinished
+        route.isFinished = false
+        let live = TodayPlaceStay.live(in: projected, routes: [route], now: start.addingTimeInterval(6_000),
+                                       places: names.snapshot, activeSession: session)
+        route.isFinished = wasFinished
+        precondition(live.count == 1 && live[0].continuesHomeGroup(home.timelineGroups[0]))
+        precondition(!live[0].continuesHomeGroup(parts))
+        precondition(home.stays.flatMap(\.sensorCoverage) == parts.compactMap(\.stay).flatMap(\.sensorCoverage))
+
+        try VisitCorrection.apply(parts[1].stay!, name: nil, in: context)
+        let confirmed = homeReview().days[0]
+        precondition(confirmed.stopCount == 1 && confirmed.stays.count == 3)
+        precondition(confirmed.stays.compactMap(\.confirmedInterval) ==
+                     [DateInterval(start: parts[1].startedAt, end: parts[1].endedAt)])
+        precondition(confirmed.stays.flatMap(\.sensorCoverage) == home.stays.flatMap(\.sensorCoverage))
+
         // A second arrival keeps its own candidate even at the same coordinate.
         let returned = start.addingTimeInterval(5_100)
         let next = try RecordedVisit.receive(arrival: returned, departure: .distantFuture, coordinate: site, accuracy: 10,
@@ -660,6 +696,9 @@ struct RouteChecks {
         // ignore or a name override to all the other windows at this site.
         try VisitCorrection.apply(parts[0].stay!, name: nil, ignore: true, in: context)
         try VisitCorrection.apply(parts[1].stay!, name: "仅第二段", in: context)
+        let homeAfterEdit = homeReview().days[0]
+        precondition(homeAfterEdit.stopCount == 2 && homeAfterEdit.journalEntries.compactMap(\.stay).count == 2,
+                     "grouping after ignore and rename: \(homeAfterEdit.stopCount) stops in \(homeAfterEdit.entries.count) rows")
         let named = RouteReview(archive: [route], visits: [arrival], calendar: .current)
         let key = named.days[0].entries.first { $0.stay?.visitName == "仅第二段" }!.memoryKey!
         try key.update(in: box) { memory, _ in memory.text = "第二段留言" }
@@ -1113,6 +1152,21 @@ struct RouteChecks {
             return ReviewWalk.groups(in: source, trainings: [training] + other, bounds: day)
                 .filter { $0.trainingID != nil }
         }
+        // A training spanning two pieces of one visit owns both editable rows.
+        var during = edited
+        let index = during.entries.firstIndex { $0.stay != nil }!
+        let originalStay = during.entries[index].stay!
+        let midpoint = originalStay.startedAt.addingTimeInterval(originalStay.endedAt.timeIntervalSince(originalStay.startedAt) / 2)
+        var tail = during.entries[index]
+        tail.stay = StayEvent(id: walk[0].segments[0].id, visitID: originalStay.visitID, coordinate: originalStay.coordinate,
+                              startedAt: midpoint, endedAt: originalStay.endedAt)
+        tail.previousHomeVisit = originalStay.id
+        during.entries[index].stay?.endedAt = midpoint
+        during.entries.insert(tail, at: index + 1)
+        let walks = projected(hike, during)
+        precondition(walks.count == 1 && walks[0].breaks.count == 2 && walks[0].breakDurations.count == 1)
+        precondition(during.timelineGroups(outside: walks).isEmpty)
+
         let empty = RouteReviewDay(date: start, entries: [])
         precondition(projected(hike, empty).isEmpty && projected(hike, original, eligible: false).isEmpty)
         precondition(projected(hike, edited, other: [.init(id: UUID(), timing: hike, eligible: true)]).isEmpty)
@@ -1401,10 +1455,35 @@ struct RouteChecks {
         let atHome = RouteReview(archive: [closedGap], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
         precondition(!ordinary.days.flatMap(\.gaps).isEmpty && atHome.days.flatMap(\.gaps).isEmpty)
         precondition(ordinary.days.flatMap(\.gpsCoverage) == atHome.days.flatMap(\.gpsCoverage))
+        let second = try RecordedVisit.receive(arrival: time(7_200), departure: time(8_400), coordinate: site(10),
+                                               accuracy: 8, receivedAt: time(8_400), sessionStart: start, in: context)!
+        func homeVisits(_ route: RecordedRoute) -> RouteReview {
+            RouteReview(archive: [route], visits: [home, second], calendar: calendar, savedPlaces: names.snapshot)
+        }
+        let linked = homeVisits(closedGap)
+        let linkedDay = linked.days[0]
+        precondition(linkedDay.stopCount == 1 && linkedDay.stays.count == 2 && linked.places[0].visits.count == 1)
+        precondition(linkedDay.journalEntries.count == 1)
+        let times = linkedDay.stays.flatMap(\.sensorCoverage)
+        precondition(linked.places[0].visits[0].observedSpans == times)
+        let destination = linkedDay.entries.last!.memoryKey!
+        try destination.update(in: store) { memory, _ in memory.text = "第二段的留言" }
+        let annotated = homeVisits(closedGap).days[0]
+        precondition(annotated.stopCount == 1 && annotated.journalEntries[0].memoryKeys.contains(destination))
+        precondition(annotated.entries.last?.memoryKey == destination)
+        let outing = automaticRecording(in: context, session: start, offset: 0, samples: [
+            (60, 0, .stationary, true), (3500, 0, .stationary, true),
+            (4500, site(300).longitude, .walking, true), (4700, site(400).longitude, .walking, false),
+            (7200, site(10).longitude, .stationary, true)
+        ])
+        try context.save()
+        precondition(homeVisits(outing).places.flatMap(\.visits).count >= 2)
         let originalGap = ordinary.days.flatMap(\.gaps)[0]
         try GapAccount(place: "保留补记").save(for: originalGap, replacing: GapAccount(), in: store)
         let withAccount = RouteReview(archive: [closedGap], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
         precondition(withAccount.days.flatMap(\.gaps).contains { $0.isSaved && $0.key == originalGap.key })
+        let accounted = homeVisits(closedGap).days[0]
+        precondition(accounted.stopCount == 2 && accounted.gaps.contains(where: \.isSaved))
         let manualSamples: [Sample] = (0...20).map { (Double($0 * 30), site(20).longitude, .stationary, $0 == 0) }
         let manual = insertRoute(context: context, start: time(8_000), samples: manualSamples)
         try context.save()

@@ -383,7 +383,7 @@ enum ReviewTestFixture {
         ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
         : Date.now.addingTimeInterval(-12 * 3600)
 
-    static var usesStationaryRecording: Bool { ["home-stay", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
+    static var usesStationaryRecording: Bool { ["home-stay", "continuous-home-live", "health-live-court", "health-overnight-court", "open-system-visit"].contains(scenario) }
     static var keepsDefaultAutomaticRecording: Bool {
         ["automatic-default", "automatic-permission-needed", "automatic-permission-denied", "automatic-always-default", "automatic-revocation", "damaged-visit-key", "unfinished"].contains(scenario)
     }
@@ -521,12 +521,19 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
-        if scenario == "fragmented-open-arrival" {
-            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
+        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live"].contains(scenario) {
+            let live = scenario == "continuous-home-live"
+            let start = live ? Date.now.addingTimeInterval(-5_460) : Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
+            let session = live ? staySession : start
             let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
-            route.automaticSessionStart = start
+            route.automaticSessionStart = session
+            if live {
+                route.isFinished = true
+                route.endedAtRest = true
+                route.automaticPauseAt = start.addingTimeInterval(5_400)
+            }
             context.insert(route)
             for seconds in [0, 600, 2_400, 3_000, 4_800, 5_400] {
                 let fix = CLLocation(coordinate: site, altitude: 0, horizontalAccuracy: 5,
@@ -534,9 +541,13 @@ enum ReviewTestFixture {
                 context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: true, route: route))
                 route.pointCount += 1
             }
-            try names.save("合成停留地点", for: site)
+            if live || scenario == "continuous-home" {
+                try names.save("家", category: .home, for: site)
+            } else {
+                try names.save("合成停留地点", for: site)
+            }
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
-                                      accuracy: 130, receivedAt: start, sessionStart: start, in: context)
+                                      accuracy: 130, receivedAt: start, sessionStart: session, in: context)
             return
         }
         if scenario == "journal-three-trips" {

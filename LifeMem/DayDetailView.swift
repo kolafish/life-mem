@@ -323,7 +323,7 @@ struct RouteDayReviewView: View {
                         MetricView(value: distance.value, unit: distance.unit, label: "里程", layout: .compact, alignment: .leading)
                         MetricView(value: duration.value, unit: duration.unit, label: "移动", layout: .compact, alignment: .leading)
                     }
-                    MetricView(value: "\(day.stays.count)", unit: "次", label: "停留", layout: .compact, alignment: .leading)
+                    MetricView(value: "\(day.stopCount)", unit: "次", label: "停留", layout: .compact, alignment: .leading)
                 }
                 .padding(.top, 2)
             }
