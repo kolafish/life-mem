@@ -314,7 +314,7 @@ struct DayTimelineList<EntryRow: View>: View {
         var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
         var remainingStays = stays
         for group in groups where group.count > 1 {
-            let live = remainingStays.firstIndex { $0.continuesHomeGroup(group) }.map { remainingStays.remove(at: $0) }
+            let live = remainingStays.firstIndex { $0.continuesVisitGroup(group) }.map { remainingStays.remove(at: $0) }
             rows.append(.stayGroup(group[0], group, live))
         }
         entries += walks.flatMap(\.outside)
