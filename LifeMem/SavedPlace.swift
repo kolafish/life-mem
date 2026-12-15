@@ -80,9 +80,11 @@ struct RoutePlaceSnapshot: Hashable, Sendable {
         return places.indices.contains { $0 != current && places[$0].name == "家" }
     }
 
-    var hasDuplicateHomeNames: Bool {
-        places.filter { $0.name == "家" }.count > 1
+    var namedHomes: [StoredCoordinate] {
+        places.filter { $0.name == "家" }.map { StoredCoordinate($0.location.coordinate) }
     }
+
+    var hasDuplicateHomeNames: Bool { namedHomes.count > 1 }
 
     /// Resolve a visit only. Editing an alias and confirming a home/work stay
     /// always use the original, stricter saved-place radius.
@@ -239,6 +241,38 @@ final class RoutePlaceNames {
             updated.append(SavedPlace(name: trimmed, category: category, latitude: coordinate.latitude, longitude: coordinate.longitude))
         } else {
             return
+        }
+        try write(updated)
+    }
+
+    enum HomeResolution { case move, merge }
+    enum HomeResolutionError: Error { case changed }
+
+    /// Commit both sides of the change in one atomic replacement of the alias file.
+    func resolveHomes(keeping home: StoredCoordinate, revision: UUID, action: HomeResolution) throws {
+        if let loadIssue { throw loadIssue }
+        guard revision == snapshot.revision, snapshot.hasDuplicateHomeNames,
+              snapshot.namedHomes.filter({ $0 == home }).count == 1 else { throw HomeResolutionError.changed }
+        var updated: [SavedPlace] = []
+        var taken = Set(snapshot.places.map(\.name))
+        var suffix = 1
+        for var place in snapshot.places {
+            if place.name == "家" {
+                if StoredCoordinate(place.location.coordinate) == home {
+                    place.category = .home
+                } else {
+                    if action == .merge { continue }
+                    var name = "旧家"
+                    while taken.contains(name) {
+                        suffix += 1
+                        name = "旧家 \(suffix)"
+                    }
+                    place.name = name
+                    taken.insert(name)
+                    if place.category == .home || place.category == nil { place.category = .other }
+                }
+            }
+            updated.append(place)
         }
         try write(updated)
     }

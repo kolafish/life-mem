@@ -1225,7 +1225,20 @@ struct RouteReview {
             coverage.merge(TimelineGap.Span.coverageByDay(sessionSpans, calendar: calendar), uniquingKeysWith: +)
             let sessionGaps = TimelineGap.byDay(spans: spans, stays: sites.map(\.interval),
                                                 saved: savedGaps.filter { shardIDs.contains($0.key.owner) }, calendar: calendar, locatedStays: sites)
+            // A closed system visit may end partway through a quiet period at home.
+            // Hide only the redundant gap card, never add the silence to coverage.
+            let quietHomeGaps = outages.compactMap { before, after -> DateInterval? in
+                guard !unsupportedGaps.isEmpty, savedPlaces?.category(for: before.coordinate) == .home,
+                      let home = trustedSite(before.coordinate), trustedSite(after.coordinate) == home,
+                      SegmentBuilder.supportsSameSiteGap(before, after, center: home.coordinate.location),
+                      !sessionVisits.contains(where: {
+                          $0.start < after.timestamp && before.timestamp < $0.end && trustedSite($0.coordinate) != home
+                      }) else { return nil }
+                return DateInterval(start: before.timestamp, end: after.timestamp)
+            }
             for gap in sessionGaps.values.joined() where unsupportedGaps.contains(where: { ($0.intersection(with: gap.interval)?.duration ?? 0) > 0 }) {
+                if !gap.isSaved, let distance = gap.endpointDistance, distance <= SegmentBuilder.stayRadius,
+                   quietHomeGaps.contains(where: { $0.start <= gap.interval.start && gap.interval.end <= $0.end }) { continue }
                 distinctVisitGapKeys.insert(gap.key)
             }
             gaps.merge(sessionGaps, uniquingKeysWith: +)

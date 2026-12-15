@@ -62,6 +62,7 @@ struct PlacesView: View {
     @State private var namingTarget: PlaceNamingTarget?
     @State private var ranking = RouteAnalytics.PlaceRanking.visits
     @State private var showsOverview = false
+    @State private var showsHomeOrganizer = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
@@ -117,9 +118,22 @@ struct PlacesView: View {
 
             List {
                 if placeNames.snapshot.hasDuplicateHomeNames {
-                    Label("有多个地址叫「家」。请核对地名和分类，只有分类为「家」的地点会计入居家统计。", systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .listRowInsets(rowInsets)
+                    Button {
+                        showsHomeOrganizer = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("整理同名住址", systemImage: "house.circle")
+                                .font(.headline)
+                            Text("多个地址都叫「家」。可以保留旧址，也可以合并重复的地名。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .surfaceCard(padding: 14)
+                    }
+                    .accessibilityIdentifier("organize-homes")
+                    .listRowInsets(rowInsets)
+                    .listRowBackground(Color.clear)
                 }
                 overview(matches, suggestions: suggestions, interactive: false)
                     .frame(height: 240)
@@ -343,6 +357,9 @@ struct PlacesView: View {
                 }
             }
             .searchable(text: $placeSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点名称或别名")
+            .sheet(isPresented: $showsHomeOrganizer) {
+                HomeOrganizer(places: placeNames.snapshot)
+            }
             .sheet(item: $namingTarget) { target in
                 PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
                                 category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory)
@@ -1022,5 +1039,118 @@ private struct PlaceVisitRow: View {
             if let candidate { return .library(candidate) }
         }
         return nil
+    }
+}
+
+private struct HomeOrganizer: View {
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @Environment(\.dismiss) private var dismiss
+    @State private var places: RoutePlaceSnapshot
+    @State private var selected: StoredCoordinate?
+    @State private var action: RoutePlaceNames.HomeResolution?
+    @State private var failure: String?
+
+    init(places: RoutePlaceSnapshot) {
+        _places = State(initialValue: places)
+    }
+
+    var body: some View {
+        let homes = places.namedHomes
+        NavigationStack {
+            List {
+                Section {
+                    Map(interactionModes: [.pan, .zoom]) {
+                        ForEach(homes.indices, id: \.self) { index in
+                            let location = homes[index]
+                            Marker("住址 \(index + 1)", coordinate: RouteMapProjection.standard.coordinate(for: location.coordinate))
+                                .tint(selected == location ? .green : .indigo)
+                        }
+                    }
+                    .mapStyle(.standard(emphasis: .muted))
+                    .frame(height: 205)
+                    .listRowInsets(EdgeInsets())
+                    ForEach(homes.indices, id: \.self) { index in
+                        let home = homes[index]
+                        Button {
+                            selected = home
+                        } label: {
+                            addressRow(home, number: index + 1)
+                        }
+                        .accessibilityIdentifier("home-address-\(index)")
+                        .accessibilityAddTraits(selected == home ? .isSelected : [])
+                    }
+                } header: {
+                    Text("选择保留为「家」的地址")
+                } footer: {
+                    Text("只处理名称为「家」的地址。修改后会重新计算历史地点、日记和居家统计，原始轨迹和留言不变。")
+                }
+                Section {
+                    Button("迁移「家」分类，保留旧址") { action = .move }
+                        .accessibilityIdentifier("move-home")
+                        .disabled(selected == nil)
+                } footer: {
+                    Text("适合搬家。其他同名地址改名为「旧家」，原来为「家」或未分类的改为「其他」。")
+                }
+                Section {
+                    Button("合并重复地名", role: .destructive) { action = .merge }
+                        .accessibilityIdentifier("merge-homes")
+                        .disabled(selected == nil)
+                } footer: {
+                    Text("适合重复标注。只保留所选地址的地名，移除其余同名地址的名称和分类。")
+                }
+            }
+            .navigationTitle("整理同名住址")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }
+            .alert("确认整理住址？", isPresented: Binding(get: { action != nil }, set: { if !$0 { action = nil } }),
+                   presenting: action) { choice in
+                if choice == .move {
+                    Button("确认迁移") { resolve(choice) }
+                } else {
+                    Button("确认合并", role: .destructive) { resolve(choice) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { choice in
+                if let selected, let index = homes.firstIndex(of: selected) {
+                    let changes = choice == .move ? "将其余 \(homes.count - 1) 个同名地址改为「旧家」。" :
+                        "移除其余 \(homes.count - 1) 个同名地址的名称和分类。此操作无法撤销。"
+                    Text("将住址 \(index + 1) 设为「家」。\(changes)")
+                }
+            }
+            .alert("暂时无法整理住址", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("好") {}
+            } message: { Text(failure ?? "") }
+        }
+    }
+
+    private func addressRow(_ home: StoredCoordinate, number: Int) -> some View {
+        let hint = resolver.cached(near: home.coordinate)?.displayName
+        let category = places.category(for: home.coordinate)?.title ?? "未分类"
+        let location = String(format: "%.4f, %.4f", home.latitude, home.longitude)
+        return HStack {
+            ReviewTextRow(title: "住址 \(number) · \(category)", detail: hint ?? location)
+            Spacer()
+            Image(systemName: selected == home ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected == home ? Color.accentColor : Color.secondary)
+        }
+        .foregroundStyle(.primary)
+        .contentShape(Rectangle())
+    }
+
+    private func resolve(_ choice: RoutePlaceNames.HomeResolution) {
+        guard let selected else { return }
+        do {
+            try names.resolveHomes(keeping: selected, revision: places.revision, action: choice)
+            dismiss()
+        } catch RoutePlaceNames.HomeResolutionError.changed {
+            places = names.snapshot
+            self.selected = nil
+            failure = "地名已有变化，请重新选择地址。"
+        } catch {
+            failure = "未修改任何地名。请检查设备可用空间后重试。"
+        }
     }
 }
