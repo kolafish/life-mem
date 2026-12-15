@@ -197,7 +197,7 @@ struct PhotoAssociationSettings: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("matchDayPhotos") private var enabled = false
-    @AppStorage("reviewVision") private var reviewVision = false
+    @AppStorage("reviewVision") private var reviewVision = true
     @AppStorage("matchDayVideos") private var includeVideos = true
     @State private var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var permission = false
@@ -210,9 +210,9 @@ struct PhotoAssociationSettings: View {
             }, set: { value in
                 if value { permission = true } else { enabled = false }
             }))
-            Toggle("用图像分析精选回顾照片", isOn: $reviewVision)
+            Toggle("用图像分析精选照片", isOn: $reviewVision)
             if reviewVision {
-                Text("只在本机比较可见照片的相似度和画面质量。不会修改照片或分享内容。")
+                Text("在本机比较画面质量和相似度，为回顾、时间线和日记精选照片。时间线和日记保留所有带原声的照片，可展开查看全部。不会删除照片或改变分享范围。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if enabled && (status == .authorized || status == .limited) {

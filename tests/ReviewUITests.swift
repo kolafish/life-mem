@@ -1369,7 +1369,10 @@ final class ReviewUITests: XCTestCase {
         let confirm = app.alerts["隐藏照片并移除留言？"].buttons["隐藏并移除留言"]
         if confirm.waitForExistence(timeout: 2) { confirm.tap() }
         let back = app.navigationBars.buttons["回顾"]
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.isHittable && photos.count == 2 }, object: app)
+        let remaining = app.buttons["photo-selection-toggle"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            back.isHittable && remaining.exists && remaining.label.contains("2 张照片")
+        }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
         back.tap()
         let after = cards.matching(NSPredicate(format: "label CONTAINS %@", "2 张照片")).firstMatch
@@ -2528,25 +2531,40 @@ final class ReviewUITests: XCTestCase {
     func testJournalPreservesPortraitAndLoneLandscape() {
         let app = launch(fixture: "photo-composition")
         app.buttons["open-journal"].tap()
-        let photos = app.buttons.matching(identifier: "查看照片和语音留言")
+        let paper = app.scrollViews["journal-paper"]
+        let photos = paper.buttons.matching(identifier: "查看照片和语音留言")
+        let all = paper.buttons["photo-selection-toggle"]
+        scrollTo(all, in: app, horizontalOffset: 0.96)
+        XCTAssertTrue(all.label.contains("4 张照片"))
+        all.tap()
         let portrait = photos.element(boundBy: 0)
-        scrollTo(portrait, in: app)
+        scrollTo(portrait, in: app, horizontalOffset: 0.96)
         XCTAssertEqual(portrait.frame.width / portrait.frame.height, 0.75, accuracy: 0.03)
         let last = photos.element(boundBy: 3)
-        scrollTo(last, in: app)
+        scrollTo(last, in: app, horizontalOffset: 0.96)
         XCTAssertEqual(last.frame.width / last.frame.height, 1.5, accuracy: 0.03)
         XCTAssertGreaterThan(last.frame.width, photos.element(boundBy: 1).frame.width * 1.6)
         app.buttons["分享日记"].tap()
         XCTAssertTrue(app.images["日记长图"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["预览包含已收录段落中所有可读取的照片，展开或收起不影响分享范围。"].exists)
     }
 
     func testJournalPairsPhotosAfterVoice() {
         let app = launch(fixture: "photo-day")
         app.buttons["open-journal"].tap()
-        let photos = app.buttons.matching(identifier: "查看照片和语音留言")
+        let paper = app.scrollViews["journal-paper"]
+        let photos = paper.buttons.matching(identifier: "查看照片和语音留言")
+        let all = paper.buttons["photo-selection-toggle"]
+        scrollTo(all, in: app, horizontalOffset: 0.96)
+        XCTAssertTrue(all.label.contains("3 张照片"))
+        XCTAssertTrue(paper.buttons["memo-play"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertLessThan(photos.count, 3)
+        all.tap()
+        XCTAssertTrue(all.label.contains("收起照片"))
         let left = photos.element(boundBy: 1)
         let right = photos.element(boundBy: 2)
-        scrollTo(right, in: app)
+        paper.swipeUp()
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
         XCTAssertTrue(left.isHittable && right.isHittable)
         XCTAssertEqual(left.frame.minY, right.frame.minY, accuracy: 1)
         XCTAssertLessThan(left.frame.maxX, right.frame.minX)
@@ -2622,9 +2640,11 @@ final class ReviewUITests: XCTestCase {
         selectPhotoOption("从记录中隐藏", in: app)
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["隐藏并移除留言"].tap()
-        let remaining = NSPredicate { _, _ in photos.count == 2 }
-        expectation(for: remaining, evaluatedWith: app)
-        waitForExpectations(timeout: 8)
+        let remaining = app.buttons["photo-selection-toggle"]
+        XCTAssertTrue(remaining.waitForExistence(timeout: 8))
+        XCTAssertTrue(remaining.label.contains("2 张照片"))
+        remaining.tap()
+        XCTAssertEqual(photos.count, 2)
         photos.firstMatch.tap()
         let map = app.buttons["在地图上看这段记录"]
         XCTAssertTrue(map.waitForExistence(timeout: 5))
@@ -2633,14 +2653,35 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(app.buttons["today-drawer"].value as? String, "收起")
     }
 
+    func testTimelineShowsAllPhotosAndReturnsToVoicedSelection() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        app.buttons.matching(identifier: "review-day").firstMatch.tap()
+        let all = app.buttons["photo-selection-toggle"]
+        let photos = app.buttons.matching(identifier: "查看照片")
+        XCTAssertTrue(revealTimelineControl(all, in: app))
+        XCTAssertTrue(all.label.contains("3 张照片"))
+        // The three saved thumbnails are identical, including a pair taken ten seconds apart.
+        let onlyVoice = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            photos.count == 1 && photos.firstMatch.label.contains("原声")
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [onlyVoice], timeout: 20), .completed)
+        all.tap()
+        XCTAssertEqual(photos.count, 3)
+        XCTAssertTrue(all.label.contains("收起照片"))
+        all.tap()
+        XCTAssertEqual(photos.count, 1)
+        XCTAssertTrue(photos.firstMatch.label.contains("原声"))
+    }
+
     func testReviewAnalysisIsOptional() {
         let app = launch(fixture: "photo-day")
         openSettings(app)
-        let analysis = app.switches["用图像分析精选回顾照片"]
+        let analysis = app.switches["用图像分析精选照片"]
         scrollTo(analysis, in: app)
-        XCTAssertEqual(analysis.value as? String, "0")
-        analysis.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(analysis.value as? String, "1")
+        analysis.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(analysis.value as? String, "0")
         XCTAssertEqual(app.switches["自动关联当天照片"].value as? String, "0")
         app.navigationBars.buttons["今天"].tap()
         app.tabBars.buttons["回顾"].tap()
@@ -2650,7 +2691,13 @@ final class ReviewUITests: XCTestCase {
         app.launch()
         openSettings(app)
         scrollTo(analysis, in: app)
-        XCTAssertEqual(analysis.value as? String, "1")
+        XCTAssertEqual(analysis.value as? String, "0")
+        app.navigationBars.buttons["今天"].tap()
+        app.buttons["today-drawer"].tap()
+        let photos = app.buttons.matching(identifier: "查看照片")
+        scrollTo(photos.firstMatch, in: app)
+        XCTAssertEqual(photos.count, 3)
+        XCTAssertFalse(app.buttons["photo-selection-toggle"].exists)
     }
 
     func testCalendarSuggestionsRequireConfirmation() {

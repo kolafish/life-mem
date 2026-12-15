@@ -205,10 +205,12 @@ struct EntryPhotosView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !photos.isEmpty {
-                HStack(alignment: .top, spacing: 5) {
-                    ForEach(Array(photos.prefix(3))) { photo in
+        let visible = photos
+        if !visible.isEmpty {
+            CuratedPhotos(items: visible, photo: { $0 }) { shown in
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0, maximum: 84), spacing: 5,
+                                                            alignment: .top), count: 3), alignment: .leading, spacing: 5) {
+                    ForEach(shown) { photo in
                         VStack(spacing: 2) {
                             Button {
                                 playback?.stop()
@@ -225,12 +227,6 @@ struct EntryPhotosView: View {
                                                 .foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
                                                 .padding(3)
                                                 .accessibilityHidden(true)
-                                        }
-                                    }
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if photos.count > 3 && photo.id == photos[2].id {
-                                            Text("+\(photos.count - 3)").font(.caption.bold()).padding(4)
-                                                .foregroundStyle(.white).background(.black.opacity(0.65), in: .capsule)
                                         }
                                     }
                                     .contentShape(Rectangle())
@@ -253,6 +249,7 @@ struct EntryPhotosView: View {
                     }
                 }
             }
+            .id(key.value)
         }
     }
 }

@@ -64,6 +64,7 @@ struct JournalShare: View {
     @AppStorage("journalShareMultipleImages") private var multipleImages = false
     @State private var wantsMovie = false
     @State private var hasVoice = false
+    @State private var hasPhotoGroup = false
     @State private var tooTall = false
     @State private var ready: ShareRequest?
     private var request: ShareRequest { ShareRequest(movie: wantsMovie, multiple: multipleImages, retry: retry) }
@@ -137,6 +138,10 @@ struct JournalShare: View {
                     }
                 } else {
                     Spacer(); ProgressView(status); Spacer()
+                }
+                if ready == request && hasPhotoGroup {
+                    Text("预览包含已收录段落中所有可读取的照片，展开或收起不影响分享范围。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if wantsMovie && previewAudioUnavailable {
                     Text("当前无法试听原声，导出的视频仍包含声音。").font(.footnote)
@@ -247,6 +252,7 @@ struct JournalShare: View {
         try Task.checkCancellation()
         let layout = JournalLayout(source: day, picked: picked, title: title, dates: dates, memories: memories,
                                    library: source, names: names, resolver: resolver, calendar: calendar)
+        hasPhotoGroup = layout.sections.contains { $0.photos.count > 1 }
         let photosInOrder = layout.sections.flatMap(\.photos)
         hasVoice = photosInOrder.contains { $0.photo.saved?.voiceAudio != nil } ||
             layout.sections.contains { $0.recordings.contains { $0.readAudio() != nil } }

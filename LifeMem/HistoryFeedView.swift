@@ -102,7 +102,7 @@ private struct HistoryFeedView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var context
     @AppStorage("matchDayPhotos") private var matchPhotos = false
-    @AppStorage("reviewVision") private var reviewVision = false
+    @AppStorage("reviewVision") private var reviewVision = true
     @State private var photoChanges = PhotoLibraryChanges()
     @State private var photoCache = HistoryPhotoCache()
     @State private var photoVersion = 0
@@ -781,14 +781,8 @@ private struct HistoryPhotoSummary {
             for photo in photos where seen.insert(photo.id).inserted {
                 guard photo.asset != nil || photo.saved?.thumbnail != nil || photo.saved?.image != nil else { continue }
                 available[photo.id] = photo
-                let picks = photo.asset?.burstSelectionTypes ?? []
-                candidates.append(ReviewPhotoCandidate(
-                    id: photo.id, event: owners[key] ?? key.value, taken: photo.taken,
-                    burst: photo.asset?.burstIdentifier, manual: photo.saved != nil,
-                    voiced: photo.saved?.voiceDuration != nil, favorite: photo.asset?.isFavorite == true,
-                    userPick: picks.contains(.userPick), noted: memories.notes[key.value]?.text.isEmpty == false,
-                    autoPick: picks.contains(.autoPick)
-                ))
+                candidates.append(photo.candidate(id: photo.id, event: owners[key] ?? key.value,
+                                                  noted: memories.notes[key.value]?.text.isEmpty == false))
             }
         }
         let entryKeys = day.entries.flatMap(\.memoryKeys)
@@ -815,10 +809,8 @@ private struct HistoryPhotoSummary {
         if request.analyze, shortlist.count > 1 {
             preview(result)
             try await Task.sleep(for: .milliseconds(350))
-            let inputs = shortlist.map { item in
-                let photo = available[item.id]
-                return ReviewPhotoAnalysis.Input(candidate: item, saved: photo?.saved?.thumbnail ?? photo?.saved?.image,
-                                                 asset: photo?.asset)
+            let inputs = shortlist.compactMap { item in
+                available[item.id].map { ReviewPhotoAnalysis.Input(item, photo: $0) }
             }
             let selected = try await ReviewPhotoAnalysis.shared.select(inputs)
             try Task.checkCancellation()

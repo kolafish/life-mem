@@ -55,7 +55,8 @@ struct JournalSection: Identifiable {
         return entry.stay != nil && !home ? .stop : .passage
     }
 
-    func photoRows(cover: JournalPhoto? = nil) -> [JournalPhotoRow] {
+    func photoRows(cover: JournalPhoto? = nil, showing selection: [JournalPhoto]? = nil) -> [JournalPhotoRow] {
+        let photos = selection ?? self.photos
         var rows: [JournalPhotoRow] = []
         var index = 0
         while index < photos.count {
