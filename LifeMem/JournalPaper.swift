@@ -157,6 +157,7 @@ struct JournalPaper: View {
                 .padding(.horizontal, 20).padding(.vertical, 18)
                 .frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
             }
+            .accessibilityIdentifier("journal-paper")
         }
         .background(Color(uiColor: JournalPalette.readingPaper))
     }
@@ -221,9 +222,13 @@ struct JournalPaper: View {
                     .padding(10)
                     .background(journalSheet, in: .rect(cornerRadius: 12))
                 }
-                LazyVStack(spacing: 10) {
-                    ForEach(section.photoRows()) { row in
-                        JournalPhotoSpread(row: row, playback: playback, open: open)
+                if !section.photos.isEmpty {
+                    CuratedPhotos(items: section.photos, photo: \.photo) { shown in
+                        LazyVStack(spacing: 10) {
+                            ForEach(section.photoRows(showing: shown)) { row in
+                                JournalPhotoSpread(row: row, playback: playback, open: open)
+                            }
+                        }
                     }
                 }
             }.padding(.vertical, 10).padding(.bottom, 6)

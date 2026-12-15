@@ -3,7 +3,7 @@ import CoreMedia
 import Foundation
 import Observation
 
-struct ReviewPhotoCandidate: Sendable {
+struct ReviewPhotoCandidate: Equatable, Sendable {
     let id: String
     let event: String
     let taken: Date?
@@ -31,11 +31,11 @@ struct ReviewPhotoCandidate: Sendable {
     }
 
     // Round robin over timeline events before spending a second slot on the same stop.
-    static func shortlist(_ input: [Self], limit: Int = 12) -> [Self] {
+    static func shortlist(_ input: [Self], limit: Int = 12, reserving voices: [Self] = []) -> [Self] {
         let sorted = input.sorted(by: preferred)
         var counts: [String: Int] = [:]
         var rounds = [[Self]]()
-        var moments: [String: [Self]] = [:]
+        var moments = Dictionary(grouping: voices, by: \.event)
         var alternates = [Self]()
         for item in sorted {
             let round = counts[item.event, default: 0]
@@ -58,8 +58,17 @@ struct ReviewPhotoCandidate: Sendable {
         return distinct + alternates.prefix(limit - distinct.count)
     }
 
-    static func select(_ input: [Self], similar: (String, String) -> Bool = { _, _ in false }) -> [String] {
-        var chosen = [Self]()
+    // Reading a timeline or a journal must keep every recording and transcript accessible.
+    static func readingShortlist(_ input: [Self]) -> [Self] {
+        let voices = input.filter(\.voiced)
+        guard voices.count < 3 else { return voices }
+        return voices + shortlist(input.filter { !$0.voiced }, limit: 12 - voices.count, reserving: voices)
+    }
+
+    static func select(_ input: [Self], keepVoices: Bool = false,
+                       similar: (String, String) -> Bool = { _, _ in false }) -> [String] {
+        var chosen = keepVoices ? input.filter(\.voiced) : []
+        if chosen.count >= 3 { return chosen.map(\.id) }
         let ranked = input.sorted(by: preferred)
         for requireNewEvent in [true, false] {
             for item in ranked {
