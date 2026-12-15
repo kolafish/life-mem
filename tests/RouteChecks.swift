@@ -1,4 +1,5 @@
 import CoreLocation
+import CoreMedia
 import Foundation
 import SwiftData
 
@@ -28,6 +29,54 @@ struct RouteChecks {
         precondition(!current.canContinue(active: true, matches: [other]))
         precondition(!current.canContinue(active: false, matches: [current]))
         precondition(!current.canContinue(active: true, matches: [edited]))
+    }
+
+    @MainActor
+    private static func checkVideoSelection() async {
+        func time(_ value: Int64) -> CMTime { CMTime(value: value, timescale: 1) }
+        func range(_ start: Int64, duration: Int64 = 1) -> CMTimeRange {
+            CMTimeRange(start: time(start), duration: time(duration))
+        }
+        let highlights = ReviewVideoHighlights(duration: 10, frame: time(4), ranges: [
+            range(-1), range(0, duration: 0), range(10), range(1), range(3), range(5), range(7)
+        ])
+        precondition(highlights.frame == time(4) && highlights.starts == [time(1), time(3), time(5)])
+        precondition(ReviewVideoHighlights(duration: 10, frame: .invalid, ranges: []).isEmpty)
+        precondition(ReviewVideoHighlights(duration: 10, frame: time(10), ranges: [range(2)]).frame == nil)
+
+        let now = Date.now
+        let a = ReviewVideoRevision(id: "a", modified: now)
+        let b = ReviewVideoRevision(id: "b", modified: now)
+        let edited = ReviewVideoRevision(id: "a", modified: now.addingTimeInterval(1))
+        var calls: [ReviewVideoRevision] = []
+        let first = ReviewVideoSelections()
+        await first.prepare([b, a, a], revision: { $0 }) { key in
+            calls.append(key)
+            return key == b ? nil : highlights
+        }
+        precondition(calls == [b, a] && first[b]?.isEmpty == true && first[a]?.frame == time(4))
+        let reopened = ReviewVideoSelections()
+        await reopened.prepare([a, b], revision: { $0 }) { key in
+            calls.append(key)
+            return highlights
+        }
+        precondition(calls == [b, a, b] && reopened[a]?.starts == highlights.starts)
+        await reopened.prepare([edited], revision: { $0 }) { key in
+            calls.append(key)
+            return highlights
+        }
+        precondition(calls == [b, a, b, edited] && reopened[a] == nil && reopened[b] == nil)
+        let cancelled = ReviewVideoSelections()
+        let pending = ReviewVideoRevision(id: "pending", modified: now)
+        let queued = ReviewVideoRevision(id: "queued", modified: now)
+        await Task { @MainActor in
+            await cancelled.prepare([pending, b, queued], revision: { $0 }) { key in
+                precondition(key == pending && cancelled[b]?.frame == time(4))
+                withUnsafeCurrentTask { $0?.cancel() }
+                return highlights
+            }
+        }.value
+        precondition(cancelled[pending] == nil && cancelled[queued] == nil)
     }
 
     private static func checkHealthPeriod() {
@@ -2822,6 +2871,7 @@ struct RouteChecks {
         checkCalendarMatch()
         checkHealthPeriod()
         checkPhotoSelection()
+        await checkVideoSelection()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()
         var writes = [String]()

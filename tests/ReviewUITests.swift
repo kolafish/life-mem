@@ -2639,6 +2639,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(enable.waitForExistence(timeout: 5))
         enable.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertTrue(app.alerts["关联当天拍摄的照片？"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "关联视频并精选片段")).firstMatch.exists)
         app.alerts.buttons["取消"].tap()
         XCTAssertTrue(enable.isHittable)
         XCTAssertFalse(app.switches["选中行程时关联当天视频"].exists)
