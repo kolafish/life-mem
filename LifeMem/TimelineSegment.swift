@@ -84,6 +84,7 @@ struct RouteReviewEntry: Identifiable, Sendable {
     var foldedPauses: Set<PersistentIdentifier> = []
     // Filled after all sessions are ordered. Each observation keeps its own editing identity.
     var previousStayID: PersistentIdentifier?
+    var isUnannotatedManualMove = false
     var candidateArrival: UUID?
     var kind: Kind
     var followsGap: Bool
@@ -787,6 +788,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var isCandidate: Bool? = nil
     // id identifies the editable interval. visitID identifies the visit in Places.
     var visitID: PersistentIdentifier
+    // A manual stay can have a different first point on each daily slice.
+    var originalVisitID: PersistentIdentifier?
     var decisionAnchor: MemoryAnchor?
     var explicitlyConfirmedTime: Bool?
     var automaticallyConfirmed: Bool?
