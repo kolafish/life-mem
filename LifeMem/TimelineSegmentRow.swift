@@ -3,7 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct TimelineSegmentRow: View {
-    @AppStorage("matchDayVideos") private var includeVideos = false
+    @AppStorage("matchDayVideos") private var includeVideos = true
     @Environment(ActivityCalendar.self) private var activityCalendar
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.modelContext) private var context

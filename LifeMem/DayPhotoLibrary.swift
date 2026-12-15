@@ -198,7 +198,7 @@ struct PhotoAssociationSettings: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("matchDayPhotos") private var enabled = false
     @AppStorage("reviewVision") private var reviewVision = false
-    @AppStorage("matchDayVideos") private var includeVideos = false
+    @AppStorage("matchDayVideos") private var includeVideos = true
     @State private var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var permission = false
     @State private var denied = false
@@ -217,6 +217,10 @@ struct PhotoAssociationSettings: View {
             }
             if enabled && (status == .authorized || status == .limited) {
                 Toggle("选中行程时关联当天视频", isOn: $includeVideos)
+                if includeVideos {
+                    Text("自动在本机精选代表画面和精彩片段。不会下载或修改视频。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if status == .limited {
                 Button("管理可见照片") { settings() }
@@ -234,7 +238,13 @@ struct PhotoAssociationSettings: View {
                     else { denied = true }
                 }
             }
-        } message: { Text("Life Mem 在本机根据拍摄时间和可用的位置关联照片。你可以只允许部分照片，随时关闭。") }
+        } message: {
+            if includeVideos {
+                Text("Life Mem 在本机根据拍摄时间和可用的位置关联照片。选中行程时还会关联视频并精选片段。你可以只允许部分访问，或单独关闭视频关联。")
+            } else {
+                Text("Life Mem 在本机根据拍摄时间和可用的位置关联照片。你可以只允许部分照片，随时关闭。")
+            }
+        }
         .alert("没有照片访问权限", isPresented: $denied) {
             Button("好", role: .cancel) {}
             Button("打开设置") { settings() }
