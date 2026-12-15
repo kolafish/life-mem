@@ -117,28 +117,38 @@ struct EntryMemoryView: View {
 }
 
 struct SiriMemoriesView: View {
-    @Query(SiriMemory.list) private var notes: [RouteMemory]
+    private struct Note {
+        let key: String
+        let time: Date?
+        let site: StoredCoordinate?
+        let text: String
+        let draft: String?
+    }
+
+    @State private var notes: [Note] = []
+    @State private var readFailed = false
     @Environment(\.modelContext) private var context
-    @State private var deletionFailed = false
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @Environment(\.editEntryNote) private var editNote
 
     var body: some View {
-        List {
-            Section {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 Text("「嘿 Siri，用 Life Mem 记一句话」")
                     .font(.headline)
-                Text("等 Siri 询问后说出内容。只保存文字，优先使用记录中的位置和行程。没有定位也能在这里找到留言。")
+                Text("等 Siri 询问后说出内容。只保存文字，优先使用记录中的位置和行程。没有定位也能在这里找到留言。点按可编辑，清空后保存可删除。")
                 Text("要在锁屏时使用，请在 iPhone 设置中允许锁定时使用 Siri。重启后请先解锁一次。")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-            }
-            Section {
-                if notes.isEmpty {
+                Text("全部留言").font(.headline).padding(.top, 8)
+                if readFailed {
+                    Button("未能读取留言，点按重试") { reload() }
+                } else if notes.isEmpty {
                     Text("还没有 Siri 留言").foregroundStyle(.secondary)
                 }
                 ForEach(notes, id: \.key) { note in
-                    let time = note.anchorEnd?.formatted(date: .abbreviated, time: .shortened) ?? ""
+                    let time = note.time?.formatted(date: .abbreviated, time: .shortened) ?? ""
                     let location = place(for: note)
                     Button {
                         MemoPlayback.stopActive()
@@ -149,33 +159,37 @@ struct SiriMemoriesView: View {
                             Text(note.text.isEmpty ? "继续编辑草稿" : note.text).foregroundStyle(.primary)
                                 .lineLimit(4).multilineTextAlignment(.leading)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .background(DesignSystem.Colors.surface, in: .rect(cornerRadius: 14))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("siri-memory")
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button("删除留言", role: .destructive) {
-                            do {
-                                try SiriMemory.update(note.key, in: context.container) {
-                                    $0.text = ""
-                                    $0.draft = nil
-                                }
-                            } catch { deletionFailed = true }
-                        }
-                    }
                 }
-            } header: {
-                Text("全部留言")
-            } footer: {
-                if !notes.isEmpty { Text("点按可编辑，向左滑动可删除。") }
             }
+            .padding()
         }
+        .background(RouteStyle.page)
         .navigationTitle("Siri 留言")
-        .alert("未能删除留言", isPresented: $deletionFailed) {
-            Button("好") {}
-        } message: { Text("请检查可用空间，再试一次。") }
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
+            reload()
+        }
     }
 
-    private func place(for note: RouteMemory) -> String {
-        guard let coordinate = note.anchor?.coordinate?.coordinate else { return "未记录位置" }
+    private func reload() {
+        do {
+            let reader = ModelContext(context.container)
+            notes = try reader.fetch(SiriMemory.list).map {
+                Note(key: $0.key, time: $0.anchorEnd, site: $0.anchor?.coordinate, text: $0.text, draft: $0.draft)
+            }
+            readFailed = false
+        } catch { readFailed = true }
+    }
+
+    private func place(for note: Note) -> String {
+        guard let coordinate = note.site?.coordinate else { return "未记录位置" }
         return resolver.label(near: coordinate, names: names) ?? "已记录位置"
     }
 }
@@ -191,7 +205,14 @@ private struct EntryNoteEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text(note.title).font(.headline)
-                Text(note.time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                HStack {
+                    Text(note.time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    if case .siri = note.source {
+                        Spacer()
+                        Button("清空", role: .destructive) { note.text = "" }
+                            .disabled(note.dictation.phase != .idle || note.text.isEmpty)
+                    }
+                }
                 TextEditor(text: $note.text)
                     .focused($typing)
                     .allowsHitTesting(note.dictation.phase != .listening && note.dictation.phase != .finishing)

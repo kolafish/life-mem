@@ -17,17 +17,32 @@ enum SiriMemory {
                   CLLocationCoordinate2DIsValid(fix.coordinate), fix.timestamp >= (session ?? .distantPast) else { return nil }
             return fix
         }
+
+        func matches(_ route: RecordedRoute, at fix: CLLocation) -> Bool {
+            // Manual recording may have resumed an unfinished automatic continuation.
+            guard let session else { return !route.isFinished && (route.isAutomatic != true || route.continuationOf != nil) }
+            guard route.belongsToAutomaticSession(session) else { return false }
+            if !route.isFinished && !stationary { return true }
+            // A paused route may still be cached after a move to another place.
+            guard let last = route.points.max(by: { $0.timestamp < $1.timestamp }),
+                  (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(last.timestamp)) else { return false }
+            return fix.distance(from: last.locationPoint.fix) <= SegmentBuilder.stayRadius
+        }
     }
 
-    enum Failure: Error { case empty }
+    enum Failure: Error { case empty, pendingChanges }
 
     @MainActor @discardableResult
     static func save(_ words: String, at now: Date, source: Source, in container: ModelContainer) throws -> String {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure.empty }
 
-        let writer = ModelContext(container)
-        writer.autosaveEnabled = false
+        // The recorder must see the inverse relationship before it next saves a point or pause.
+        // Only start on a clean context so a failure cannot roll back an unrelated edit.
+        let writer = container.mainContext
+        guard !writer.hasChanges else { throw Failure.pendingChanges }
+        var committed = false
+        defer { if !committed { writer.rollback() } }
         let memory = RouteMemory(key: RouteMemory.siriPrefix + UUID().uuidString, owner: nil, previous: nil)
         writer.insert(memory)
         memory.text = text
@@ -44,13 +59,14 @@ enum SiriMemory {
                                          coordinate: StoredCoordinate(fix.coordinate))
             if let id = source.routeID {
                 let route = try writer.fetch(FetchDescriptor<RecordedRoute>(predicate: #Predicate { $0.id == id })).first
-                if let route, source.session.map({ route.belongsToAutomaticSession($0) }) ?? (route.isAutomatic != true && !route.isFinished) {
+                if let route, source.matches(route, at: fix) {
                     memory.owner = route
                     route.visitRevision = UUID()
                 }
             }
         }
         try RouteMemoryChange.save(writer, including: [memory.key])
+        committed = true
         return memory.key
     }
 

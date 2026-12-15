@@ -35,6 +35,8 @@ struct RouteChecks {
         } catch SiriMemory.Failure.empty {}
         let reader = ModelContext(store)
         let notes = try reader.fetch(SiriMemory.list)
+        let handwritten = try original.existingMemory(in: reader)
+        precondition(handwritten?.owner?.id == route.id)
         precondition(notes.map(\.key) == [paused, stale, second, first])
         precondition(notes.prefix(2).allSatisfy { $0.anchor?.coordinate == nil && $0.owner == nil })
         precondition(notes.last?.anchorEnd == at(62) && notes.last?.anchorLongitude == 0.001 && notes.last?.owner?.id == route.id)
@@ -66,6 +68,11 @@ struct RouteChecks {
         let auto = insertRoute(context: context, start: at(1800), samples: samples)
         auto.isAutomatic = true
         auto.automaticSessionStart = start
+        do {
+            try SiriMemory.save("有待保存的轨迹", at: at(1861), source: .init(), in: store)
+            preconditionFailure("Dictation must not commit the recorder's pending changes")
+        } catch SiriMemory.Failure.pendingChanges {}
+        precondition(context.hasChanges && auto.pointCount == 3)
         try context.save()
         let trips = AutomaticTrips(context: context)
         trips.sessionStart = start
@@ -75,6 +82,39 @@ struct RouteChecks {
         let liveDay = RouteReview(archive: [auto], visits: [], calendar: calendar).days[0]
         precondition(liveDay.entries.contains { $0.kind == .trip && $0.additionalMemoryKeys.map(\.value) == [live] })
         precondition(!auto.isFinished && auto.pointCount == 3)
+
+        try trips.receive(location(longitude: 0.001, at: at(1870)), stationary: true, receivedAt: at(1870))
+        precondition(auto.isFinished)
+        let afterPause = try ModelContext(store).fetch(SiriMemory.list)
+        precondition(afterPause.first { $0.key == live }?.owner?.id == auto.id)
+        var stopped = SiriMemory.Source(routeID: trips.route?.id, fix: trips.memoryLocation, stationary: true, session: start)
+        let near = try SiriMemory.save("刚刚停下", at: at(1871), source: stopped, in: store)
+        precondition(stopped.matches(auto, at: location(longitude: 0.001, at: at(1871))))
+        precondition(!stopped.matches(auto, at: location(longitude: 0.01, at: at(1871))))
+        let tomorrow = at(86400 + 1870)
+        try trips.receive(location(longitude: 0.01, at: tomorrow), stationary: true, receivedAt: tomorrow)
+        stopped.fix = trips.memoryLocation
+        precondition(trips.route?.id == auto.id && stopped.fix?.timestamp == tomorrow)
+        precondition(!stopped.matches(auto, at: location(longitude: 0.001, at: tomorrow)))
+        let independent = try SiriMemory.save("次日异地", at: tomorrow, source: stopped, in: store)
+
+        let continuation = insertRoute(context: context, start: at(2000), samples: samples)
+        continuation.continuationOf = auto.id
+        continuation.isAutomatic = true
+        continuation.automaticSessionStart = start
+        try context.save()
+        let manual = SiriMemory.Source(routeID: continuation.id, fix: location(longitude: 0.001, at: at(2060)))
+        let resumed = try SiriMemory.save("手动续录", at: at(2063), source: manual, in: store)
+        let archive = RouteReview(archive: [continuation, auto], visits: [], calendar: calendar)
+        precondition(archive.days.flatMap(\.entries).flatMap(\.additionalMemoryKeys).contains { $0.value == resumed })
+        let before = try ModelContext(store).fetch(SiriMemory.list)
+        precondition(before.first { $0.key == near }?.owner?.id == auto.id)
+        precondition(before.first { $0.key == resumed }?.owner?.id == continuation.id)
+        try RecordedRoute.deleteWithMemories(id: auto.id, in: store)
+        let after = try ModelContext(store).fetch(SiriMemory.list)
+        precondition(after.map(\.key) == [independent, stale])
+        precondition(after.first?.owner == nil && after.first?.anchorLongitude == 0.01)
+        try SiriMemory.update(independent, in: store) { $0.text = "" }
 
         let arrival = at(2400)
         let site = location(longitude: 0, at: arrival).coordinate

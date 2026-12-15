@@ -2035,8 +2035,9 @@ final class ReviewUITests: XCTestCase {
         app.buttons["保存"].tap()
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertTrue(saved.label.contains("Spring"), saved.label)
-        saved.swipeLeft()
-        app.buttons["删除留言"].tap()
+        saved.tap()
+        app.buttons["清空"].tap()
+        app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["还没有 Siri 留言"].waitForExistence(timeout: 5))
     }
 
