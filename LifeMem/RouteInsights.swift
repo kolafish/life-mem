@@ -2170,7 +2170,7 @@ struct PeriodInsights: Sendable {
         }
         for journey in summary.journeys {
             guard let departure = journey.departureStay, start <= departure.time, departure.time < end,
-                  category(departure.coordinate) == .home else { continue }
+                  category(departure.coordinate) == .home, journey.crossedBoundary(departing: true) else { continue }
             days[calendar.startOfDay(for: departure.time), default: Counts()].departures += 1
         }
         for place in summary.places {

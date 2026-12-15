@@ -88,14 +88,18 @@ struct LifeMemApp: App {
             #endif
             let index = RouteSummaryIndex(file: Self.storageDirectory.appending(path: "daily-summary.json"))
             #if DEBUG && targetEnvironment(simulator)
+            if ReviewTestFixture.scenario == "departure-wakeup" {
+                let recorder = ReviewTestFixture.replayDeparture(context: container.mainContext, index: index, preferences: preferences)
+                return AppStorage(container: container, recorder: recorder, index: index)
+            }
             if ReviewTestFixture.usesStationaryRecording {
                 // Keep the stored pause until the test resumes sampling or disables recording.
                 let manager = ReviewTestFixture.ReplayLocationManager()
                 if ReviewTestFixture.scenario == "open-system-visit" { manager.access = .authorizedAlways }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
-                                             locationManager: manager) { _ in
+                                             locationManager: manager, liveLocations: { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
-                }
+                })
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
             if ["automatic-permission-needed", "automatic-permission-denied", "automatic-always-default"].contains(ReviewTestFixture.scenario) {
@@ -112,9 +116,9 @@ struct LifeMemApp: App {
                     }
                 }
                 let recorder = RouteRecorder(context: container.mainContext, summaryIndex: index, preferences: preferences,
-                                             locationManager: manager) { _ in
+                                             locationManager: manager, liveLocations: { _ in
                     while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
-                }
+                })
                 if ReviewTestFixture.scenario == "automatic-always-default" {
                     let recordingSince = preferences.object(forKey: "automaticRecordingSince") as? Date
                     let visitSince = preferences.object(forKey: "visitMonitoringSince") as? Date
@@ -164,7 +168,6 @@ private struct RootView: View {
         let tab: Tab
         let day: Date
         let revision: RouteReviewRevision
-        let placesRevision: UUID
         let activeSession: Date?
         let monitoringSince: Date?
         let latestFinished: Bool?
@@ -204,8 +207,7 @@ private struct RootView: View {
         let midnight = calendar.startOfDay(for: today)
         // Keep recording, but don't enumerate historical versions or rebuild views on background saves.
         let request = scenePhase == .active ? Request(
-            tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes),
-            placesRevision: placeNames.snapshot.revision,
+            tab: selection, day: midnight, revision: RouteReviewRevision(calendar: calendar, routes: routes, savedPlaces: placeNames.snapshot),
             activeSession: recorder.automaticEnabled && !recorder.automaticNeedsAuthorization ? recorder.automaticTrips.sessionStart : nil,
             monitoringSince: recorder.visitMonitoringSince, latestFinished: routes.first?.isFinished,
             visitVersions: systemVisits.map(RouteReviewCache.VisitVersion.init),
@@ -280,6 +282,7 @@ private struct RootView: View {
         }
         .task(id: scenePhase) {
             if scenePhase == .active {
+                recorder.resumeForegroundUpdates()
                 if activityCalendar.enabled { activityCalendar.refresh() }
                 today = .now
                 await health.refresh(full: false)
@@ -395,9 +398,51 @@ enum ReviewTestFixture {
     private final class SyntheticVisit: CLVisit {
         var start = Date.now
         override var arrivalDate: Date { start }
-        override var departureDate: Date { .distantFuture }
+        var end = Date.distantFuture
+        override var departureDate: Date { end }
         override var coordinate: CLLocationCoordinate2D { .init(latitude: 0, longitude: 0) }
         override var horizontalAccuracy: CLLocationAccuracy { 5 }
+    }
+
+    private final class SyntheticDepartureManager: CLLocationManager {
+        var starts = 0
+        var stops = 0
+        override func startUpdatingLocation() { starts += 1 }
+        override func stopUpdatingLocation() { stops += 1 }
+    }
+
+    @MainActor static func replayDeparture(context: ModelContext, index: RouteSummaryIndex, preferences: UserDefaults) -> RouteRecorder {
+        let manager = ReplayLocationManager()
+        manager.access = .authorizedAlways
+        let departure = SyntheticDepartureManager()
+        let start = Date.now.addingTimeInterval(-900)
+        preferences.set(start, forKey: "automaticRecordingSince")
+        preferences.set(start, forKey: "visitMonitoringSince")
+        preferences.set(true, forKey: "automaticRecordingEnabled")
+        let recorder = RouteRecorder(context: context, summaryIndex: index, preferences: preferences,
+                                     locationManager: manager, isBackground: { true }, makeDepartureManager: { departure },
+                                     liveLocations: { _ in
+            while !Task.isCancelled { try await Task.sleep(for: .seconds(60)) }
+        })
+        let visit = SyntheticVisit()
+        visit.start = start
+        recorder.locationManager(manager, didVisit: visit)
+        precondition(departure.starts == 0)
+        visit.end = start.addingTimeInterval(600)
+        recorder.locationManager(manager, didVisit: visit)
+        recorder.locationManager(manager, didVisit: visit)
+        precondition(departure.starts == 1 && departure.allowsBackgroundLocationUpdates)
+        let fixes = [-30, 0, 30, 60].map { offset in
+            CLLocation(coordinate: .init(latitude: 0, longitude: Double(offset) / 50_000), altitude: 0,
+                       horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: visit.end.addingTimeInterval(Double(offset)))
+        }
+        recorder.locationManager(departure, didUpdateLocations: Array(fixes.prefix(3)))
+        precondition(recorder.automaticTrips.recordedPointCount == 2)
+        recorder.resumeForegroundUpdates()
+        precondition(departure.stops == 1 && !departure.allowsBackgroundLocationUpdates)
+        recorder.locationManager(departure, didUpdateLocations: [fixes[3]])
+        precondition(recorder.automaticTrips.recordedPointCount == 2)
+        return recorder
     }
 
     @MainActor static func replayRecorderFailure(context: ModelContext, index: RouteSummaryIndex, preferences: UserDefaults) -> RouteRecorder {
@@ -409,7 +454,7 @@ enum ReviewTestFixture {
             manager.access = .authorizedAlways
             preferences.set(start, forKey: "visitMonitoringSince")
         }
-        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager) { receive in
+        return RouteRecorder(context: context, summaryIndex: index, preferences: preferences, locationManager: manager, liveLocations: { receive in
             for step in 0..<2 {
                 let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(step) * 0.0004), altitude: 0,
                                      horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: start.addingTimeInterval(Double(step * 30)))
@@ -448,7 +493,7 @@ enum ReviewTestFixture {
             manager.delegate?.locationManagerDidChangeAuthorization?(manager)
             // An already-enqueued callback must not alter the completed recording.
             try receive(nil, true)
-        }
+        })
     }
 
     private static func sampleRecording(in directory: URL, seconds: Int = 4) throws -> Data {
@@ -489,7 +534,7 @@ enum ReviewTestFixture {
             }
             try names.save("合成停留地点", for: site)
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
-                                      accuracy: 10, receivedAt: start, sessionStart: start, in: context)
+                                      accuracy: 130, receivedAt: start, sessionStart: start, in: context)
             return
         }
         if scenario == "journal-three-trips" {
@@ -730,7 +775,7 @@ enum ReviewTestFixture {
             try RouteMemoryKey(owner: route.id, start: start).update(in: context.container) { memory, _ in memory.text = "旧版行程留言" }
             return
         }
-        if ["paused-visit", "mapped-visit", "paused-photo", "photo-move-conflict", "intermediate-stop", "legacy-alias"].contains(scenario) {
+        if ["paused-visit", "mapped-visit", "paused-photo", "photo-move-conflict", "intermediate-stop", "legacy-alias", "duplicate-home"].contains(scenario) {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(6 * 3600)
             let route = RecordedRoute(startedAt: start)
             route.isAutomatic = true
@@ -756,7 +801,10 @@ enum ReviewTestFixture {
             route.pointCount = samples.count
             if scenario == "mapped-visit" {
                 try names.save("我的终点", for: .init(latitude: 0, longitude: -0.01))
-            } else if scenario == "legacy-alias" {
+            } else if scenario == "legacy-alias" || scenario == "duplicate-home" {
+                if scenario == "duplicate-home" {
+                    try names.save("家", category: .home, for: .init(latitude: 0, longitude: 0))
+                }
                 try names.save("家", for: .init(latitude: 0, longitude: 0.02))
             } else {
                 try names.save("测试花园", for: .init(latitude: 0, longitude: 0.02))

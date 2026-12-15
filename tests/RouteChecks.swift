@@ -640,7 +640,8 @@ struct RouteChecks {
         ])
         route.isAutomatic = true
         route.automaticSessionStart = session
-        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 10,
+        // A low-precision arrival still needs independently supported windows.
+        let arrival = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site, accuracy: 130,
                                                receivedAt: start, sessionStart: session, in: context)!
         let day = RouteReview(archive: [route], visits: [arrival], calendar: .current).days[0]
         let parts = day.entries.filter { $0.stay?.isCandidate == true }
@@ -835,6 +836,8 @@ struct RouteChecks {
         precondition(!trips.showsMovement)
         trips.receiveMotion(.walking, since: start.addingTimeInterval(130))
         try send(230, 24)
+        precondition(!trips.showsMovement)
+        try send(250, 45)
         precondition(trips.showsMovement)
 
         trips.forget()
@@ -846,7 +849,7 @@ struct RouteChecks {
                               speed: 0.8, speedAccuracy: 10, timestamp: start.addingTimeInterval(1_120))
         try trips.receive(late, stationary: false, receivedAt: late.timestamp)
         precondition(!trips.showsMovement && trips.route?.pointCount == 1)
-        try send(1_150, 40)
+        try send(1_150, 45)
         precondition(trips.showsMovement)
 
         let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: start))!
@@ -917,7 +920,7 @@ struct RouteChecks {
         let later = both.days.flatMap(\.entries).first { $0.stay != nil && $0.sourceRoutes.contains(next.id) }!
         precondition(later.startedAt < end && later.memoryKeys.contains(trimmedKey))
 
-        let firstEnd = start.addingTimeInterval(700)
+        let firstEnd = start.addingTimeInterval(650)
         let early = try RecordedVisit.receive(arrival: start, departure: firstEnd, coordinate: site, accuracy: 5,
                                              receivedAt: firstEnd, sessionStart: session, in: context)!
         let second = try RecordedVisit.receive(arrival: start.addingTimeInterval(650), departure: end, coordinate: site, accuracy: 5,
@@ -927,16 +930,16 @@ struct RouteChecks {
         let chosen = DateInterval(start: start.addingTimeInterval(1_050), end: end)
         precondition(merged.endedAt == currentEnd && merged.matchesWorkoutTarget(merged.workoutTarget!, during: chosen))
 
-        let separated = try RecordedVisit.receive(arrival: start.addingTimeInterval(760), departure: end, coordinate: site, accuracy: 5,
+        let separated = try RecordedVisit.receive(arrival: start.addingTimeInterval(720), departure: end, coordinate: site, accuracy: 5,
                                                  receivedAt: end, sessionStart: session, in: context)!
         let formerlyMerged = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.flatMap(\.entries)
             .first { $0.stay != nil }!
         let beforeCoverage = RouteReview(archive: [], visits: [early, separated], calendar: .current).days.first!
-        let bridgeEnd = start.addingTimeInterval(800)
-        let bridge = try RecordedVisit.receive(arrival: start.addingTimeInterval(660), departure: bridgeEnd, coordinate: site,
+        let bridgeEnd = start.addingTimeInterval(1_000)
+        let bridge = try RecordedVisit.receive(arrival: start.addingTimeInterval(500), departure: bridgeEnd, coordinate: site,
                                                accuracy: 5, receivedAt: bridgeEnd, sessionStart: session, in: context)!
         let afterCoverage = RouteReview(archive: [], visits: [early, separated, bridge], calendar: .current).days.first!
-        let photoTime = start.addingTimeInterval(730)
+        let photoTime = start.addingTimeInterval(690)
         precondition(beforeCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .pending)
         precondition(afterCoverage.placement(forPhotoAt: photoTime, coordinate: nil, in: nil) == .record(formerlyMerged.memoryKey!))
         precondition(beforeCoverage.photoContext.adjacentEdges == afterCoverage.photoContext.adjacentEdges)
@@ -982,11 +985,23 @@ struct RouteChecks {
         precondition(!trips.showsMovement && rest.0 == 0 && rest.1 == 0)
         trips.receiveMotion(.walking, since: start.addingTimeInterval(720))
         try send(730, 100)
-        let departed = try reopen(740)
-        precondition(trips.showsMovement && departed.0 > 100 && abs(departed.0 - departed.1) < 0.01)
-        precondition(departed.2?.startedAt == start.addingTimeInterval(710))
-        let originalKey = RouteMemoryKey(owner: trips.route!.id, start: start.addingTimeInterval(630))
-        precondition(departed.2?.memoryKey == originalKey)
+        // Reopening discards the uncommitted drift. Do not draw a line
+        // from the old probe across the resulting observation gap.
+        precondition(trips.showsMovement && trips.route?.distanceMeters == 0)
+        try send(750, 130)
+        let departed = try reopen(760)
+        precondition(trips.showsMovement && departed.0 > 29 && abs(departed.0 - departed.1) < 0.01)
+        precondition(departed.2?.startedAt == start.addingTimeInterval(730))
+        precondition(trips.route!.pointCount <= 5)
+
+        let count = trips.recordedPointCount
+        try send(780, 130, paused: true)
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(790))
+        for i in 1...1_100 {
+            try send(780 + Double(i * 30), i.isMultiple(of: 2) ? 113 : 147)
+        }
+        precondition(!trips.showsMovement && trips.recordedPointCount <= count + 2)
+        precondition(trips.route?.continuationOf == nil)
     }
 
     @MainActor
@@ -1206,6 +1221,106 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkSavedStayProjection(at start: Date) async throws {
+        let store = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let calendar = Calendar.current
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let names = RoutePlaceNames(file: file)
+        func site(_ meters: Double) -> CLLocationCoordinate2D { .init(latitude: 0, longitude: meters / 111_320) }
+        func time(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        let samples: [Sample] = [4_200, 4_800, 7_200, 28_800, 65_000, 90_000, 114_000].map {
+            (Double($0), site(Double($0 % 17)).longitude, .stationary, true)
+        }
+        let quiet = automaticRecording(in: context, session: start, offset: 0, samples: samples)
+        let open = try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site(0), accuracy: 25,
+                                             receivedAt: start, sessionStart: start, in: context)!
+        try context.save()
+        let reader = AutomaticArchiveReader()
+        func load() async throws -> RouteReview {
+            let revision = RouteReviewRevision(calendar: calendar, routes: [quiet], savedPlaces: names.snapshot)
+            return try await reader.load(revision, visits: [.init(open)], scope: .all, in: store)
+        }
+        let pending = try await load()
+        precondition(pending.places.isEmpty && pending.days.flatMap(\.gaps).isEmpty)
+        precondition(pending.days.flatMap(\.entries).compactMap(\.stay).allSatisfy { $0.isCandidate == true })
+        for category in [PlaceCategory.home, .work, .dining] {
+            try names.save(category.title, category: category, for: site(0))
+            let result = try await load()
+            if category == .dining {
+                precondition(result.places.isEmpty && !result.days.flatMap(\.candidateEntries).isEmpty)
+            } else {
+                precondition(result.places.flatMap(\.visits).count == 1 && result.journeys.isEmpty)
+                precondition(result.days.count == 2 && result.days.flatMap(\.gaps).isEmpty)
+                precondition(result.days.flatMap(\.stays).allSatisfy {
+                    $0.isCandidate == false && $0.isInferred == true && $0.confirmedInterval == nil && $0.sensorCoverage.isEmpty
+                })
+                precondition(result.places[0].mostRecentVisit.endedAt == time(114_000))
+            }
+        }
+        try names.save("家", category: .home, for: site(0))
+        let inferred = automaticRecording(in: context, session: start, offset: 0,
+                                          samples: [(0, 0, .stationary, true), (3600, 0, .stationary, true)])
+        try context.save()
+        let raw = RouteReview(archive: [inferred], visits: [], calendar: calendar)
+        try VisitCorrection.apply(raw.days[0].entries[0].stay!, name: nil, ignore: true, in: context)
+        let ignored = RouteReview(archive: [inferred], visits: [], calendar: calendar, savedPlaces: names.snapshot)
+        precondition(ignored.places.isEmpty)
+
+        let home = try RecordedVisit.receive(arrival: time(60), departure: time(3_600), coordinate: site(0), accuracy: 8,
+                                             receivedAt: time(3_600), sessionStart: start, in: context)!
+        func drive(_ delay: Double, _ meters: Double) throws -> RouteReview {
+            let route = automaticRecording(in: context, session: start, offset: 3_600 + delay,
+                                           samples: [(0, site(meters).longitude, .automotive, true),
+                                                     (30, site(meters + 300).longitude, .automotive, false)])
+            try context.save()
+            return RouteReview(archive: [route], visits: [home], calendar: calendar, savedPlaces: names.snapshot)
+        }
+        let garage = try drive(100, 260)
+        precondition(garage.journeys.first?.departureStay?.time == time(3_600))
+        precondition(abs(garage.days[0].movingDistanceMeters - 300) < 1)
+        let late = try drive(301, 260), distant = try drive(100, 410)
+        precondition(late.journeys.first?.departureStay == nil && distant.journeys.first?.departureStay == nil)
+        let day = calendar.startOfDay(for: start)
+        func routine(_ review: RouteReview) -> [RouteBehavior.RoutinePoint] {
+            RouteBehavior.homeRoutine(in: review.journeys, range: day...day, calendar: calendar, category: names.category(for:))
+        }
+        precondition(routine(garage).map(\.time) == [time(3_600)])
+        let arrival = try RecordedVisit.receive(arrival: time(4_320), departure: time(5_400), coordinate: site(0), accuracy: 8,
+                                                receivedAt: time(5_400), sessionStart: start, in: context)!
+        func loop(_ radius: Double) throws -> RouteReview {
+            var walk: [Sample] = []
+            for i in 0...12 {
+                let meters = Double(min(i, 12 - i)) * radius / 6
+                walk.append((Double(i * 60), site(meters).longitude, .walking, i == 0))
+            }
+            let route = automaticRecording(in: context, session: start, offset: 3_600, samples: walk)
+            try context.save()
+            return RouteReview(archive: [route], visits: [home, arrival], calendar: calendar, savedPlaces: names.snapshot)
+        }
+        let indoor = try loop(30), outdoor = try loop(250)
+        precondition(indoor.journeys.isEmpty && routine(indoor).isEmpty && indoor.days[0].movingDistanceMeters == 0)
+        precondition(outdoor.journeys.count == 1 && routine(outdoor).map(\.kind) == [.departure, .arrival])
+
+        try names.save("合成球馆", for: site(1_000))
+        try names.save("合成食堂", for: site(1_096))
+        let places = names.snapshot
+        precondition(places.visitCenter(near: site(1_055), accuracy: 40, duration: 7200)!.location.distance(from: site(1_000).location) < 1)
+        precondition(places.visitCenter(near: site(1_055), accuracy: 40, duration: 1800)!.location.distance(from: site(1_096).location) < 1)
+        precondition(places.visitCenter(near: site(899), accuracy: 55, duration: 600) != nil)
+        precondition(places.visitCenter(near: site(899), accuracy: 10, duration: 600) == nil)
+        precondition(names.name(for: site(899)) == nil)
+        let visits = [0.0, 55, 90].enumerated().map { index, meters in
+            RouteVisit(id: quiet.points[index].persistentModelID, date: day, startedAt: time(Double(index) * 4000),
+                       endedAt: time(Double(index) * 4000 + (index == 0 ? 600 : 3600)), coordinate: site(meters))
+        }
+        let grouped = RoutePlace.group(visits, within: 60)
+        precondition(grouped.count == 1 && grouped[0].coordinate.location.distance(from: site(0).location) > 50)
+    }
+
+    @MainActor
     private static func checkArchiveEvidence(at start: Date) throws {
         let container = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -1387,18 +1502,19 @@ struct RouteChecks {
                                              accuracy: 16, receivedAt: start, sessionStart: start, in: context)!
         try context.save()
         let stayed = archive([atSite], [open]).days.flatMap(\.entries).compactMap(\.stay)
-        precondition(stayed.count == 2 && stayed.allSatisfy { $0.endedAt.timeIntervalSince($0.startedAt) <= 540 })
+        precondition(stayed.count == 1 && stayed[0].duration == 8_280)
+        precondition(stayed[0].sensorCoverage.reduce(0) { $0 + $1.duration } == 1_080)
         let partial = route(0, [0.0, 540, 4_140, 7_740, 8_280].map { ($0, 0, .stationary, $0 == 0) })
         partial.automaticSessionStart = start
         let farFix = route(0, [(0, 0, .stationary, true), (21_600, 0, .stationary, false), (21_630, 0.001, .walking, false)])
         farFix.automaticSessionStart = start
         try context.save()
         let sparseWindows = archive([partial], [open]).days
-        precondition(sparseWindows.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 7_200)
-        precondition(sparseWindows.flatMap(\.entries).compactMap(\.stay).count == 2)
-        let unsupportedNight = archive([farFix], [open]).days
-        precondition(unsupportedNight.flatMap(\.entries).compactMap(\.stay).isEmpty)
-        precondition(unsupportedNight.flatMap(\.gaps).reduce(0) { $0 + $1.interval.duration } == 21_600)
+        precondition(sparseWindows.flatMap(\.gaps).isEmpty)
+        precondition(sparseWindows.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [8_280])
+        let quietNight = archive([farFix], [open]).days
+        precondition(quietNight.flatMap(\.entries).compactMap(\.stay).map(\.duration) == [21_600])
+        precondition(quietNight.flatMap(\.gaps).isEmpty)
         let endsDuringGap = route(0, [(0, 0, .stationary, true), (540, 0, .stationary, false), (7_740, 0.00063, .walking, false),
                                      (7_770, 0.00113, .walking, false), (7_800, 0.00163, .walking, false)])
         endsDuringGap.automaticSessionStart = start
@@ -1516,6 +1632,22 @@ struct RouteChecks {
                                               sessionStart: drive.startedAt, in: context)!
         try context.save()
         precondition(archive([drive], [light]).days.flatMap(\.entries).map(\.kind) == [.trip])
+        let queued = route(10_800, [(0, -0.002, .automotive, true), (30, 0, .automotive, false),
+                                    (510, 0, .automotive, true), (540, 0.002, .automotive, false)])
+        queued.automaticSessionStart = drive.startedAt
+        light.departureDate = drive.startedAt.addingTimeInterval(509)
+        try context.save()
+        let queue = archive([queued], [light])
+        precondition(queue.journeys.count == 1 && queue.places.isEmpty)
+        precondition(archive([], [light]).days.isEmpty)
+        light.departureDate = drive.startedAt.addingTimeInterval(510)
+        try context.save()
+        precondition(archive([], [light]).places.count == 1)
+        let annotatedLight = RouteMemoryKey(owner: light.id, start: light.arrivalDate!)
+        try annotatedLight.update(in: container) { memory, _ in memory.text = "保留短停留言" }
+        light.departureDate = drive.startedAt.addingTimeInterval(509)
+        try context.save()
+        precondition(archive([], [light]).days.first?.entries.first?.memoryKeys.contains(annotatedLight) == true)
 
         let a = route(300, [(0, 0, .walking, true), (60, 0.0005, .walking, false)])
         try context.save()
@@ -1608,8 +1740,7 @@ struct RouteChecks {
         precondition(restoredVisit.places.flatMap(\.visits).contains { $0.visitName == "停车处" })
         let shortSystem = try system(3590, 3700, 0.01)
         let shortTail = archive([], [visit, shortSystem]).days.flatMap(\.entries).compactMap(\.stay)
-        precondition(shortTail.count == 2 && shortTail.last!.startedAt == visit.departureDate &&
-                     shortTail.last!.endedAt == shortSystem.departureDate)
+        precondition(shortTail.count == 1 && shortTail[0].endedAt == visit.departureDate)
         let sensorDay = archive([], [inaccurate]).days[0]
         let sensorEdition = JournalEdition(selected: sensorDay.journalKeys).anchored(in: sensorDay, editing: sensorDay)
         let entire = archive([stationary], [inaccurate]).days[0]
@@ -1639,6 +1770,8 @@ struct RouteChecks {
         try recorder.receive(nil, stationary: true, receivedAt: start.addingTimeInterval(10))
         try speedFix(20, 1.5, 0.0005)
         try speedFix(25, 1.5, 0.00065)
+        precondition(!recorder.showsMovement)
+        try speedFix(35, 1.5, 0.0008)
         precondition(recorder.route?.points.max(by: { $0.timestamp < $1.timestamp })?.mode == .walking)
 
         try speedFix(40, 10, 0.001)
@@ -1706,6 +1839,9 @@ struct RouteChecks {
         restored.receiveMotion(.walking, since: midnight.addingTimeInterval(45))
         let walk = location(longitude: 0.00052, at: midnight.addingTimeInterval(60))
         try restored.receive(walk, stationary: false, receivedAt: walk.timestamp)
+        precondition(!restored.showsMovement)
+        let outside = location(longitude: 0.00084, at: midnight.addingTimeInterval(80))
+        try restored.receive(outside, stationary: false, receivedAt: outside.timestamp)
         precondition(restored.showsMovement)
 
         let late = AutomaticTrips(context: context)
@@ -1724,8 +1860,8 @@ struct RouteChecks {
         try reopened.restore(now: midnight.addingTimeInterval(35))
         precondition(!reopened.showsMovement)
         try overnightFix(reopened, 50, 0.01)
-        precondition(!reopened.showsMovement && reopened.route?.pointCount == 2)
-        try overnightFix(reopened, 70, 0.01031)
+        precondition(!reopened.showsMovement && reopened.route?.pointCount == 1)
+        try overnightFix(reopened, 70, 0.01041)
         precondition(reopened.showsMovement && reopened.route?.pointCount == 3)
         try overnightFix(reopened, 80, 0.01031, paused: true)
         try overnightFix(reopened, 120, 0.01031, paused: true)
@@ -1742,7 +1878,7 @@ struct RouteChecks {
         precondition(afterTwoDays.route == nil)
         try overnightFix(afterTwoDays, 2 * 86400, 0.01031)
         precondition(!afterTwoDays.showsMovement && afterTwoDays.route?.pointCount == 1)
-        try overnightFix(afterTwoDays, 2 * 86400 + 20, 0.01046)
+        try overnightFix(afterTwoDays, 2 * 86400 + 20, 0.01086)
         precondition(afterTwoDays.showsMovement)
 
         try overnightFix(afterTwoDays, 2 * 86400 + 30, 0.01046, paused: true)
@@ -1826,9 +1962,9 @@ struct RouteChecks {
                      linkedGPS.journeys[0].arrivalStay?.time == paired[1].startedAt &&
                      (330...340).contains(measured.segments.reduce(0) { $0 + $1.distanceMeters }))
 
-        let flanking = route(0, [(60, 0, .automotive, true), (90, 0.002, .automotive, false)])
-        let from = try system(0, 60, 0)
-        let to = try system(90, 1200, 0.002)
+        let flanking = route(0, [(480, 0, .automotive, true), (510, 0.002, .automotive, false)])
+        let from = try system(0, 480, 0)
+        let to = try system(510, 1200, 0.002)
         try context.save()
         let link = archive([flanking], [from, to]).days[0].entries
         precondition(link.map(\.kind) == [.visit, .trip, .visit] && link[1].segments.reduce(0) { $0 + $1.distanceMeters } > 200)
@@ -2358,7 +2494,7 @@ struct RouteChecks {
         precondition(SegmentBuilder.ongoingStays(approach, arrival: arrival, until: approach[2].timestamp, site: site, accuracy: 10).isEmpty)
         let daysAtRest = (0...160).map { nearArrival($0 * 600, 0, .stationary) }
         precondition(SegmentBuilder.ongoingStays(daysAtRest, arrival: arrival, until: nil, site: site, accuracy: 5).first?.end ==
-                     arrival.addingTimeInterval(ArrivalMotion.maximumResumption))
+                     daysAtRest.last?.timestamp)
         let unsupported = [nearArrival(0, 0, .stationary), nearArrival(540, 0, .stationary),
                            nearArrival(7_740, 0, .walking), nearArrival(8_280, 0, .stationary)]
         let bounded = SegmentBuilder.ongoingStays(unsupported, arrival: arrival, until: nil, site: site, accuracy: 130)
@@ -2607,6 +2743,7 @@ struct RouteChecks {
         try checkRestDriftEdges(at: start)
         try checkRevisedArrivalDeparture(at: start)
         try checkWalkingThroughVisits(at: start)
+        try await checkSavedStayProjection(at: start)
         try checkArchiveEvidence(at: start)
         try checkSteadyTravel(at: start)
         try await checkLongAutomaticRecording(at: start)
@@ -3702,6 +3839,10 @@ struct RouteChecks {
                                       receivedAt: origin.addingTimeInterval(to + 1), sessionStart: origin, in: context)
         }
         try context.save()
+        // The first stop is below the minimum but has an explicit annotation.
+        try RouteMemoryKey(owner: stations[0].id, start: origin.addingTimeInterval(32)).update(in: context.container) {
+            memory, _ in memory.text = "保留换乘站"
+        }
         func stationIDs(_ shards: [RecordedRoute]) -> [RouteReviewEntry.ID] {
             let review = RouteReview(archive: shards, visits: stations, calendar: .current)
             let day = review.days.first { $0.date == midnight }!
@@ -4399,9 +4540,10 @@ struct RouteChecks {
         let journalNames = RoutePlaceNames(file: directory.appending(path: "journal-place-names.json"))
         try journalNames.save("家", for: start)
         try journalNames.save("家", for: end)
-        precondition(journalNames.snapshot.isJournalHome(near: nearby) && journalNames.snapshot.isJournalHome(near: end))
+        precondition(journalNames.snapshot.hasDuplicateHomeNames && journalNames.snapshot.hasOtherHomeName(at: nearby))
+        precondition(!journalNames.snapshot.isJournalHome(near: nearby) && !journalNames.snapshot.isJournalHome(near: end))
         try journalNames.save("家", category: .home, for: start)
-        precondition(journalNames.snapshot.isJournalHome(near: nearby) && journalNames.snapshot.isJournalHome(near: end))
+        precondition(journalNames.snapshot.isJournalHome(near: nearby) && !journalNames.snapshot.isJournalHome(near: end))
         try journalNames.save("家", category: .work, for: end)
         precondition(!journalNames.snapshot.isJournalHome(near: end))
         try journalNames.save("住处", category: .home, for: start)
@@ -5015,7 +5157,7 @@ struct RouteChecks {
                                                 coordinate: interrupted[2].coordinate, inferred: false)
         let retained = SegmentBuilder.segment(cleaned: interrupted, visits: [visit], events: [],
                                               keepsShortStay: { _ in false }, ignore: { _, _ in false })
-        precondition(retained.contains { if case .stay = $0 { return true }; return false })
+        precondition(retained.count == 1 && retained.allSatisfy { if case .move = $0 { return true }; return false })
         for startGap in [true, false] {
             let seconds = startGap ? [0, 370, 380, 390, 400, 420] : [0, 20, 30, 40, 50, 420]
             let meters = startGap ? [0, 0, 30, 60, 90, 120] : [0, 30, 60, 90, 120, 120]
@@ -5024,7 +5166,7 @@ struct RouteChecks {
                                                    coordinate: path[2].coordinate, inferred: false)
             let episodes = SegmentBuilder.segment(cleaned: path, visits: [stop], events: [], keepsShortStay: { _ in false },
                                                   ignore: { _, _ in false })
-            precondition(episodes.contains { if case .stay = $0 { return true }; return false })
+            precondition(episodes.count == 1 && episodes.allSatisfy { if case .move = $0 { return true }; return false })
         }
         // Motion callbacks can label a discarded indoor displacement as walking.
         // Those edges agree on mode but supply no evidence of passing through the visit.
@@ -5035,7 +5177,7 @@ struct RouteChecks {
         }
         let atHome = SegmentBuilder.StayEvidence(id: 1004, start: drift[1].timestamp, end: drift[5].timestamp,
                                                  coordinate: near, inferred: false)
-        let retainedHome = SegmentBuilder.segment(cleaned: drift, visits: [atHome], events: [], keepsShortStay: { _ in false },
+        let retainedHome = SegmentBuilder.segment(cleaned: drift, visits: [atHome], events: [], keepsShortStay: { $0.id == atHome.id },
                                                   ignore: { _, _ in false })
         precondition(retainedHome.contains { if case .stay = $0 { return true }; return false })
         let crossing = [fix(0, -180, .automotive), fix(30, -120, .automotive), fix(60, -60, .automotive),
@@ -5052,7 +5194,7 @@ struct RouteChecks {
                                                      coordinate: near, inferred: false)
         let shopEpisodes = SegmentBuilder.segment(cleaned: shop, visits: [storeVisit], events: [],
                                                    keepsShortStay: { _ in false }, ignore: { _, _ in false })
-        precondition(shopEpisodes.contains { if case .stay = $0 { return true }; return false })
+        precondition(shopEpisodes.count == 1 && shopEpisodes.allSatisfy { if case .move = $0 { return true }; return false })
         let stationary = LocationSampling(mode: .stationary)
         precondition(stationary.desiredAccuracy < stationary.maximumAccuracy)
         precondition(stationary.assess(location(longitude: 0, at: start, accuracy: 65), after: nil, mode: .stationary) == nil)
@@ -7498,7 +7640,9 @@ struct RouteChecks {
         try event(pending, 40, 0.00044)
         precondition(!pending.showsMovement)
         try event(pending, 54, 0.00061)
-        precondition(pending.showsMovement, "A measured short walk must keep its first raw point and confirm movement")
+        precondition(!pending.showsMovement)
+        try event(pending, 70, 0.00076)
+        precondition(pending.showsMovement, "Two outward steps should confirm a short walk")
         precondition(pending.route?.id == route.id && pending.route?.isFinished == false)
 
         trips.receiveMotion(.cycling, since: start.addingTimeInterval(40))

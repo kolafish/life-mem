@@ -16,6 +16,8 @@ struct PlaceNamingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var category: PlaceCategory?
+    @State private var usesSuggestedCategory: Bool
+    @State private var confirmsDuplicateHome = false
     @State private var lookupID: UUID?
     @State private var suggestions: [String]?
     @State private var saveFailed = false
@@ -26,6 +28,28 @@ struct PlaceNamingView: View {
         self.target = target
         _name = State(initialValue: initialName ?? "")
         _category = State(initialValue: category)
+        _usesSuggestedCategory = State(initialValue: category == nil)
+    }
+
+    private var selectedCategory: PlaceCategory? {
+        usesSuggestedCategory ? PlaceCategory.suggestion(for: name) : category
+    }
+
+    private var categorySelection: Binding<PlaceCategory?> {
+        Binding(get: { selectedCategory }, set: { selected in
+            let previous = category
+            usesSuggestedCategory = false
+            category = selected
+            if let selected, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                (placeNames.name(for: target.coordinate) == nil && name == previous?.defaultName) {
+                name = selected.defaultName
+            }
+        })
+    }
+
+    private var duplicateHome: Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines) == "家" &&
+            placeNames.snapshot.hasOtherHomeName(at: target.coordinate)
     }
 
     var body: some View {
@@ -39,6 +63,7 @@ struct PlaceNamingView: View {
                             placeNames.reload()
                             if name.isEmpty, let restored = placeNames.name(for: target.coordinate) {
                                 category = placeNames.category(for: target.coordinate)
+                                usesSuggestedCategory = category == nil
                                 name = restored
                             }
                         }
@@ -55,22 +80,16 @@ struct PlaceNamingView: View {
                     }
                 }
                 Section("地点分类") {
-                    if category == nil, let suggested = PlaceCategory.suggestion(for: name) {
-                        Button("采用建议分类 · " + suggested.title) { category = suggested }
-                    }
-                    Picker("分类", selection: $category) {
+                    Picker("分类", selection: categorySelection) {
                         Text("未分类").tag(nil as PlaceCategory?)
                         ForEach(PlaceCategory.allCases) { item in
                             Label(item.title, systemImage: item.symbol).tag(Optional(item))
                         }
                     }
                     .pickerStyle(.navigationLink)
-                    .onChange(of: category) { previous, selected in
-                        let hasSavedAlias = placeNames.name(for: target.coordinate) != nil
-                        if let selected, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                            (!hasSavedAlias && name == previous?.defaultName) {
-                            name = selected.defaultName
-                        }
+                    if duplicateHome {
+                        Label("其他地址也叫「家」。请核对名称和分类。", systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
                     }
                 }
                 Section {
@@ -122,9 +141,18 @@ struct PlaceNamingView: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save(name) }
-                        .disabled(placeNames.loadIssue != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("保存") {
+                        if duplicateHome { confirmsDuplicateHome = true }
+                        else { save(name) }
+                    }
+                    .disabled(placeNames.loadIssue != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .alert("另一个地址也叫「家」", isPresented: $confirmsDuplicateHome) {
+                Button("继续保存") { save(name) }
+                Button("返回修改", role: .cancel) {}
+            } message: {
+                Text("保存后会保留两个地址。日记和洞察只把分类为「家」的地点当作住所。")
             }
             .alert("暂时无法保存地名", isPresented: $saveFailed) {
                 Button("好", role: .cancel) {}
@@ -169,7 +197,7 @@ struct PlaceNamingView: View {
 
     private func save(_ name: String?) {
         do {
-            try placeNames.save(name, category: category, for: target.coordinate)
+            try placeNames.save(name, category: selectedCategory, for: target.coordinate)
             dismiss()
         } catch {
             saveFailed = true

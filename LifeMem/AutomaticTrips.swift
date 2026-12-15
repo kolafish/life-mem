@@ -28,6 +28,9 @@ final class AutomaticTrips {
     private var expiredPause: RecordedRoute?
     private var waitingSince: Date?
     private var departureProbe: CLLocation?
+    private typealias PendingFix = (fix: CLLocation, mode: TravelMode)
+    private var waitingFixes: [PendingFix] = []
+    private var waitingFix: PendingFix? { waitingFixes.last }
     private var restingFix: CLLocation?
     private var lastFix: CLLocation?
     private var lastTrustedFix: CLLocation?
@@ -90,7 +93,7 @@ final class AutomaticTrips {
             }?.locationPoint.fix
         }
         restingFix = try fix(at: saved.departureRestFixAt)
-        departureProbe = try fix(at: saved.departureProbeAt)
+        departureProbe = expiredPause == nil ? try fix(at: saved.departureProbeAt) : nil
         // Pauses written by previous versions carry the original fix on the paused shard.
         if restingFix == nil, saved.endedAtRest == true, let last, let pause = saved.automaticPauseAt,
            (0...LocationSampling.maximumGap).contains(pause.timeIntervalSince(last.timestamp)) {
@@ -167,7 +170,7 @@ final class AutomaticTrips {
         let time = incoming?.timestamp ?? receivedAt
         guard acceptsUpdate(at: time, receivedAt: receivedAt) else { return }
         if let incoming, !LocationSampling.acceptsSource(incoming) { return }
-        let afterGap = lastFix.map { time.timeIntervalSince($0.timestamp) > LocationSampling.maximumGap } == true
+        let afterGap = (waitingFix?.fix ?? lastFix).map { time.timeIntervalSince($0.timestamp) > LocationSampling.maximumGap } == true
         let reportedMode = motionActivity.flatMap { $0.since <= time && $0.mode != .unknown ? $0.mode : nil }
         let accuracy = LocationSampling(mode: stationary ? .stationary : reportedMode ?? (afterGap ? .unknown : mode)).maximumAccuracy
         var location: CLLocation?
@@ -192,6 +195,25 @@ final class AutomaticTrips {
             }
         }
         if stationary {
+            if waitingSince != nil, let origin = restingFix ?? departureProbe,
+               !trustChanged, location.map({ $0.distance(from: origin) < 40 }) != false {
+                // A repeated stationary notification does not start a new pause.
+                if let location, location.timestamp > (departureProbe?.timestamp ?? origin.timestamp) {
+                    waitingFixes = [(location, .stationary)]
+                }
+                if let route, !route.isFinished {
+                    route.isFinished = true
+                    route.automaticPauseAt = time
+                    route.endedAtRest = true
+                    // Keep references to persisted fixes across a restart.
+                    // A more precise fix may still exist only in memory.
+                    try save()
+                    lastFix = nil
+                }
+                latestUpdate = time
+                return
+            }
+            waitingFixes.removeAll()
             if rejectedRelocation, !afterGap, route?.isFinished == false,
                let lastMeasuredMovementAt, (0...LocationSampling.maximumGap).contains(time.timeIntervalSince(lastMeasuredMovementAt)),
                let reportedMode, [.walking, .cycling, .automotive].contains(reportedMode) {
@@ -230,35 +252,40 @@ final class AutomaticTrips {
         if afterGap {
             mode = .unknown
             speed = SpeedModeEstimate()
-            departureProbe = nil
+            if waitingSince == nil { departureProbe = nil }
         }
         let sampleMode = travelMode(for: location)
         let sampling = LocationSampling(mode: sampleMode)
-        guard let step = sampling.assess(location, after: lastFix, mode: sampleMode, previousMode: lastMode) else { return }
-        let gap = lastFix.map { time.timeIntervalSince($0.timestamp) >= Self.shortStop } ?? false
-        let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : (gap ? false : nil)
+        guard var step = sampling.assess(location, after: waitingFix?.fix ?? lastFix, mode: sampleMode,
+                                         previousMode: waitingFix?.mode ?? lastMode) else { return }
         if let since = waitingSince {
-            if sampleMode == .stationary, let restingFix,
+            if departureProbe == nil, sampleMode == .stationary, let restingFix,
                location.horizontalAccuracy * 2 <= restingFix.horizontalAccuracy,
                location.distance(from: restingFix) <= restingFix.horizontalAccuracy {
                 self.restingFix = location
             }
             if supportsDeparture(location, since: since) {
+                if trustChanged { step = .newSegment }
+                else { appendDepartureApproach(towards: location) }
                 waitingSince = nil
+                waitingFixes.removeAll()
                 restingFix = nil
                 departureProbe = nil
-            } else if let probe = departureProbe {
-                let samePosition = location.distance(from: probe) <= max(8, location.horizontalAccuracy + probe.horizontalAccuracy)
-                if samePosition && location.horizontalAccuracy < probe.horizontalAccuracy {
-                    departureProbe = location
-                }
+            } else if departureProbe != nil {
+                waitingFixes = Array(waitingFixes.suffix(7))
+                waitingFixes.append((location, sampleMode))
+                latestUpdate = time
+                lastTrustedFix = location
+                return
             } else {
                 departureProbe = location
             }
         }
+        let gap = lastFix.map { time.timeIntervalSince($0.timestamp) >= Self.shortStop } ?? false
+        let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : (gap ? false : nil)
         let current = shard(at: time)
         storeDeparture(on: current)
-        // Persist provisional fixes for history while withholding unconfirmed movement distance.
+        // Keep the first probe across a restart, without counting it as travel.
         let waitingForDeparture = waitingSince != nil
         append(location, mode: sampleMode, to: current, step: waitingForDeparture ? .newSegment : step, resumedAfterRest: resumed,
                excludesPreviousDistance: waitingForDeparture || trustChanged)
@@ -269,23 +296,48 @@ final class AutomaticTrips {
         try save()
     }
 
+    // Retain the recent, straight part of a confirmed departure so we
+    // can still distinguish a walk back to the car from a traffic stop.
+    private func appendDepartureApproach(towards destination: CLLocation) {
+        guard let edge = waitingFix, edge.fix.timestamp > (departureProbe?.timestamp ?? .distantPast) else { return }
+        var approach = [edge]
+        var distance = destination.distance(from: edge.fix)
+        for sample in waitingFixes.dropLast().reversed() {
+            let next = approach.last!.fix
+            distance += sample.fix.distance(from: next)
+            guard destination.timestamp.timeIntervalSince(sample.fix.timestamp) <= LocationSampling.maximumGap,
+                  sample.mode == edge.mode, sample.fix.distance(from: destination) >= 0.9 * distance else { break }
+            approach.append(sample)
+        }
+        let savedThrough = max(lastFix?.timestamp ?? .distantPast, departureProbe?.timestamp ?? .distantPast)
+        for sample in approach.reversed() where sample.fix.timestamp > savedThrough {
+            let measured = sample.fix.timestamp != approach.last?.fix.timestamp
+            let step = measured ? LocationSampling(mode: sample.mode).assess(sample.fix, after: lastFix,
+                                                                             mode: sample.mode, previousMode: lastMode) : nil
+            let resumed = route?.automaticPauseAt != nil ? route?.endedAtRest : nil
+            let current = shard(at: sample.fix.timestamp)
+            append(sample.fix, mode: sample.mode, to: current, step: step ?? .newSegment,
+                   resumedAfterRest: resumed, excludesPreviousDistance: step == nil)
+            current.automaticPauseAt = nil
+        }
+    }
+
     private func supportsDeparture(_ fix: CLLocation, since pause: Date) -> Bool {
-        if let motionActivity, motionActivity.since > pause,
-           motionActivity.since <= fix.timestamp,
-           [.walking, .cycling, .automotive].contains(motionActivity.mode) {
-            if let restingFix {
-                return fix.distance(from: restingFix) > max(LocationSampling(mode: .walking).distanceFilter,
-                                                            restingFix.horizontalAccuracy + fix.horizontalAccuracy)
-            }
-            if fix.timestamp.timeIntervalSince(motionActivity.since) <= LocationSampling.maximumGap { return true }
-            if fix.speedAccuracy >= 0, fix.speed - fix.speedAccuracy >= 0.7 { return true }
-        }
-        guard let departureProbe else { return false }
-        func moved(from origin: CLLocation) -> Bool {
-            let uncertainty = fix.horizontalAccuracy + origin.horizontalAccuracy
-            return fix.distance(from: origin) > max(LocationSampling(mode: .walking).distanceFilter, uncertainty)
-        }
-        return moved(from: departureProbe) && restingFix.map(moved) != false
+        guard let origin = restingFix ?? departureProbe else { return false }
+        let distance = fix.distance(from: origin)
+        guard distance > origin.horizontalAccuracy + fix.horizontalAccuracy else { return false }
+        let recentMotion = motionActivity.map {
+            $0.since > pause && $0.since <= fix.timestamp && [.walking, .cycling, .automotive].contains($0.mode)
+        } == true
+        if distance >= 40 && (recentMotion || departureProbe != nil) { return true }
+        // Two successive steps away from rest can establish a shorter walk.
+        guard let previous = waitingFix?.fix ?? departureProbe,
+              (0...LocationSampling.maximumGap).contains(fix.timestamp.timeIntervalSince(previous.timestamp)),
+              distance >= 25 else { return false }
+        let prior = previous.distance(from: origin)
+        let step = fix.distance(from: previous)
+        return prior >= max(8, 0.5 * (origin.horizontalAccuracy + previous.horizontalAccuracy)) &&
+            step >= max(8, 0.5 * (previous.horizontalAccuracy + fix.horizontalAccuracy)) && distance >= 0.9 * (prior + step)
     }
 
     private func shard(at time: Date) -> RecordedRoute {
@@ -331,6 +383,7 @@ final class AutomaticTrips {
         waitingSince = nil
         restingFix = nil
         departureProbe = nil
+        waitingFixes.removeAll()
         lastFix = nil
         lastTrustedFix = nil
         lastMeasuredMovementAt = nil

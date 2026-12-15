@@ -626,6 +626,13 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(always.staticTexts["等待出发"].waitForExistence(timeout: 5), always.debugDescription)
     }
 
+    func testBackgroundDepartureHandsBackToLiveUpdates() {
+        let app = launch(fixture: "departure-wakeup")
+        let recording = app.staticTexts["正在自动记录"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "2")
+    }
+
     func testDamagedVisitKeyKeepsSavingGPS() {
         let app = launch(fixture: "damaged-visit-key")
         let alert = app.alerts["Life Mem"]
@@ -1107,6 +1114,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(revealTimelineControl(app.buttons["确认到访"], in: app))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+    }
+
+    func testDuplicateHomeWarnsBeforeSaving() {
+        let app = launch(fixture: "duplicate-home")
+        app.tabBars.buttons["地点"].tap()
+        let organizer = app.buttons["organize-places"]
+        scrollTo(organizer, in: app)
+        organizer.tap()
+        let home = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "家")).firstMatch
+        scrollTo(home, in: app)
+        home.tap()
+        let save = app.buttons["保存"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let alert = app.alerts["另一个地址也叫「家」"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["返回修改"].tap()
+        XCTAssertTrue(app.textFields["地点名称"].waitForExistence(timeout: 5))
+        save.tap()
+        alert.buttons["继续保存"].tap()
+        XCTAssertTrue(app.navigationBars["地点"].waitForExistence(timeout: 8))
     }
 
     func testChangingSuggestedCategoryPreservesSavedAlias() {

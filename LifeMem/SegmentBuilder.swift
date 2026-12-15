@@ -1038,13 +1038,14 @@ extension SegmentBuilder {
         }
     }
 
-    /// An open arrival can support more than one observed window at the same site.
-    /// The unsupported gap between those windows remains separate.
+    /// Precise arrivals can span sparse observations at the same site. A single
+    /// silence longer than a day or a demonstrated departure ends that chain.
     static func ongoingStays<ID>(_ points: [LocationPoint<ID>], arrival: Date, until next: Date?, includesEnd: Bool = false,
                                  site: CLLocationCoordinate2D, accuracy: Double) -> [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] {
         guard (0...200).contains(accuracy) else { return [] }
         let center = site.location
-        let maximumArrivalDelay: TimeInterval = 8 * 60
+        let precise = accuracy <= stayRadius
+        var missedSite = false
         var spans: [(id: ID, start: Date, end: Date, coordinate: CLLocationCoordinate2D)] = []
         var first: LocationPoint<ID>?
         var last: LocationPoint<ID>?
@@ -1110,10 +1111,13 @@ extension SegmentBuilder {
             movingEdges = 0
         }
         for point in points where point.timestamp >= arrival {
-            if point.timestamp.timeIntervalSince(arrival) > ArrivalMotion.maximumResumption { break }
             if let next, point.timestamp > next || (point.timestamp == next && !includesEnd) { break }
-            if first == nil && spans.isEmpty && point.timestamp.timeIntervalSince(arrival) > maximumArrivalDelay { break }
-            if let last, point.timestamp.timeIntervalSince(last.timestamp) > maximumOpenObservationGap { finish() }
+            let delay = point.timestamp.timeIntervalSince(arrival)
+            let silence = point.timestamp.timeIntervalSince(last?.timestamp ?? arrival)
+            if silence > ArrivalMotion.maximumResumption || (!precise && delay > ArrivalMotion.maximumResumption) { break }
+            if first == nil && spans.isEmpty && delay > minimumVisitDuration && (!precise || missedSite) { break }
+            if let last, silence > maximumOpenObservationGap,
+               !precise || !supportsSameSiteGap(last, point, center: center) { finish() }
             let near = point.fix.distance(from: center) <= max(stayRadius, accuracy) + point.accuracy
             let clustered = accuracy <= stayRadius || first.map {
                 point.fix.distance(from: $0.fix) <= stayRadius + $0.accuracy + point.accuracy
@@ -1125,7 +1129,8 @@ extension SegmentBuilder {
             } ?? false
             if !near || !clustered || highSpeedTravel {
                 finish()
-                if !spans.isEmpty { break }
+                if !spans.isEmpty || delay > minimumVisitDuration { break }
+                missedSite = true
                 if !near || highSpeedTravel { continue }
             }
             if first == nil { first = point }
@@ -1166,6 +1171,13 @@ extension SegmentBuilder {
         }
         finish()
         return spans
+    }
+
+    static func supportsSameSiteGap<ID>(_ a: LocationPoint<ID>, _ b: LocationPoint<ID>, center: CLLocation) -> Bool {
+        b.timestamp.timeIntervalSince(a.timestamp) <= ArrivalMotion.maximumResumption &&
+            a.fix.distance(from: center) <= stayRadius && b.fix.distance(from: center) <= stayRadius &&
+            a.fix.distance(from: b.fix) <= stayRadius &&
+            ![a.mode, b.mode].contains { $0 == .automotive || $0 == .cycling }
     }
 
     static func reconciledVisit<ID>(_ visit: StayEvidence<ID>, points: [LocationPoint<ID>]) -> StayEvidence<ID> {
@@ -1266,6 +1278,8 @@ extension SegmentBuilder {
                             unsupportedVisitGaps: [DateInterval] = [],
                             confirmedTimeSources: (StayEvidence<ID>) -> Set<ID>? = { _ in nil },
                             savedOverlap: (ID, DateInterval) -> TimeInterval = { _, _ in 0 },
+                            protectedIntervals: [DateInterval] = [],
+                            trustedSite: (CLLocationCoordinate2D) -> StoredCoordinate? = { _ in nil },
                             ignore: (StayEvidence<ID>, [LocationPoint<ID>]) -> Bool) -> [Episode<ID>] {
         let resumed = Dictionary(events.map { ($0.point, $0.stationary) }, uniquingKeysWith: { _, latest in latest })
         var candidates: [StayEvidence<ID>] = []
@@ -1348,43 +1362,7 @@ extension SegmentBuilder {
             original.systemIDs = system.systemIDs
             if matches.isEmpty, original.end.timeIntervalSince(original.start) >= minimumVisitDuration,
                walksThrough(original, points: points), !keepsShortStay(original) { return nil }
-            if matches.isEmpty, original.end.timeIntervalSince(original.start) < minimumVisitDuration,
-               !keepsShortStay(original),
-               let before = points.last(where: { $0.timestamp < original.start }),
-               let after = points.first(where: { $0.timestamp > original.end }),
-               original.start.timeIntervalSince(before.timestamp) <= LocationSampling.maximumGap,
-               after.timestamp.timeIntervalSince(original.end) <= LocationSampling.maximumGap,
-               before.mode == after.mode, [.automotive, .cycling, .walking].contains(before.mode),
-               measuredDistance(from: before, to: after) > max(2 * stayRadius, before.accuracy + after.accuracy) {
-                let inside = points.filter { original.start <= $0.timestamp && $0.timestamp <= original.end }
-                let edges = zip(inside, inside.dropFirst())
-                let moving = edges.filter { a, b in
-                    a.mode == before.mode && b.mode == before.mode &&
-                        measuredDistance(from: a, to: b) > a.accuracy + b.accuracy
-                }
-                let resting = edges.filter { a, b in
-                    b.continuesObservation(after: a) && a.fix.distance(from: b.fix) <= max(4, a.accuracy + b.accuracy)
-                }.reduce(0.0) { $0 + $1.1.timestamp.timeIntervalSince($1.0.timestamp) }
-                let walking = inside.filter { $0.mode == .walking }
-                let site = original.coordinate.location
-                let parkingFix = inside.filter { $0.mode == .stationary }.min {
-                    $0.fix.distance(from: site) < $1.fix.distance(from: site)
-                }
-                let walked = edges.contains { a, b in
-                    a.mode == .walking && b.mode == .walking && b.continuesObservation(after: a) &&
-                        measuredDistance(from: a, to: b) > max(4, (a.accuracy + b.accuracy) * 0.35)
-                }
-                let shortErrand = walked && (parkingFix ?? walking.first).map { origin in
-                    walking.contains { $0.fix.distance(from: origin.fix) >= max(30, $0.accuracy + origin.accuracy) }
-                } == true
-                let traveledOnRoad = before.mode == .automotive || before.mode == .cycling
-                if moving.count >= 2, let first = inside.first, let last = inside.last,
-                   first.continuesObservation(after: before),
-                   !after.excludesPreviousDistance, after.continuesObservation(after: last),
-                   edges.allSatisfy({ $1.continuesObservation(after: $0) }),
-                   !inside.contains(where: \.excludesPreviousDistance),
-                   traveledOnRoad ? resting <= 120 && !shortErrand : !inside.contains(where: { $0.mode == .stationary }) { return nil }
-            }
+            if original.end.timeIntervalSince(original.start) < minimumVisitDuration, !keepsShortStay(original) { return nil }
             if let best = matches.max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }),
                matches.allSatisfy({ $0.coordinate.location.distance(from: best.coordinate.location) <= stayRadius }) {
                 system.coordinate = best.coordinate
@@ -1501,6 +1479,42 @@ extension SegmentBuilder {
             if let primary { stays[primary].systemIDs.insert(visit.id) }
             stays.sort { $0.start < $1.start }
         }
+        // A long period of indoor movement can separate two fragments even
+        // when no fix ever left the site. Do not absorb separate edited cards.
+        var joined: [StayEvidence<ID>] = []
+        var cursor = 0
+        for stay in stays {
+            guard let prior = joined.last else { joined.append(stay); continue }
+            while cursor < points.count && points[cursor].timestamp <= prior.end { cursor += 1 }
+            let middle = points[cursor...].prefix { $0.timestamp < stay.start }
+            let center = trustedSite(prior.coordinate)
+            let sameSavedSite = center != nil && center == trustedSite(stay.coordinate)
+            let origin = center?.coordinate.location ?? prior.coordinate.location
+            let gap = stay.start.timeIntervalSince(prior.end)
+            let sharedWindow = visits.contains { window in
+                window.openArrival != nil && window.accuracy <= stayRadius &&
+                    window.start <= prior.end && stay.start <= window.end &&
+                    window.coordinate.location.distance(from: origin) <= stayRadius
+            }
+            let nearby = stay.coordinate.location.distance(from: origin) <= stayRadius
+            let localMovement = !middle.isEmpty && gap <= minimumPausedVisitDuration &&
+                middle.first!.timestamp.timeIntervalSince(prior.end) <= LocationSampling.maximumGap &&
+                stay.start.timeIntervalSince(middle.last!.timestamp) <= LocationSampling.maximumGap &&
+                zip(middle, middle.dropFirst()).allSatisfy { $1.continuesObservation(after: $0) }
+            if nearby, gap >= 0, gap <= ArrivalMotion.maximumResumption,
+               sharedWindow || localMovement || (sameSavedSite && !middle.isEmpty),
+               sameSavedSite || prior.inferred == stay.inferred,
+               !unsupported.contains(where: { prior.end < $0.end && $0.start < stay.start }),
+               !protectedIntervals.contains(where: { prior.start < $0.end && $0.start < stay.end }),
+               middle.allSatisfy({ $0.mode != .automotive && $0.mode != .cycling && $0.fix.distance(from: origin) <= stayRadius }) {
+                let i = joined.count - 1
+                joined[i].end = stay.end
+                joined[i].inferred = prior.inferred || stay.inferred
+                joined[i].systemIDs.formUnion(stay.systemIDs)
+                joined[i].pointIDs.formUnion(stay.pointIDs)
+            } else { joined.append(stay) }
+        }
+        stays = joined
         var episodes: [Episode<ID>] = []
         var movementStart = 0
         var index = 0

@@ -66,7 +66,7 @@ struct PlacesView: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        if review.places.isEmpty && placeNames.snapshot.uncategorizedPlaces.isEmpty {
+        if review.places.isEmpty && placeNames.snapshot.uncategorizedPlaces.isEmpty && !placeNames.snapshot.hasDuplicateHomeNames {
             ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("停留后可查看历次到访。"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RouteStyle.page)
@@ -116,6 +116,11 @@ struct PlacesView: View {
             let rowInsets = EdgeInsets(top: 5, leading: RouteStyle.pageMargin, bottom: 5, trailing: RouteStyle.pageMargin)
 
             List {
+                if placeNames.snapshot.hasDuplicateHomeNames {
+                    Label("有多个地址叫「家」。请核对地名和分类，只有分类为「家」的地点会计入居家统计。", systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .listRowInsets(rowInsets)
+                }
                 overview(matches, suggestions: suggestions, interactive: false)
                     .frame(height: 240)
                     .clipShape(RoundedRectangle(cornerRadius: RouteStyle.cardRadius, style: .continuous))
@@ -277,8 +282,7 @@ struct PlacesView: View {
                                 let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
                                 let hint = placeResolver.cached(near: point.coordinate)?.displayName
                                 Button {
-                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate,
-                                                                   suggestedCategory: PlaceCategory.suggestion(for: name))
+                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
                                 } label: {
                                     ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
                                         .surfaceCard(padding: 14)
