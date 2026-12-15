@@ -1258,6 +1258,84 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkCourtPlaceProjection(at start: Date) async throws {
+        let box = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
+                                     configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = box.mainContext
+        let calendar = Calendar.current
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let names = RoutePlaceNames(file: file)
+        func site(_ meters: Double) -> CLLocationCoordinate2D { .init(latitude: 0, longitude: meters / 111_320) }
+        try names.save("合成羽毛球馆", for: site(0))
+        try names.save("合成食堂", for: site(96))
+        let end = start.addingTimeInterval(3600)
+        let visit = try RecordedVisit.receive(arrival: start, departure: end, coordinate: site(55), accuracy: 35,
+                                              receivedAt: end, sessionStart: start, in: context)!
+        let route = automaticRecording(in: context, session: start, offset: 3600, samples: [
+            (0, site(55).longitude, .walking, true), (30, site(110).longitude, .walking, false),
+            (60, site(160).longitude, .walking, false)
+        ])
+        try context.save()
+        let reader = AutomaticArchiveReader()
+        func load(_ trainings: [CourtTraining]) async throws -> RouteReview {
+            let revision = RouteReviewRevision(calendar: calendar, routes: [route], savedPlaces: names.snapshot,
+                                               courtTrainings: trainings)
+            return try await reader.load(revision, visits: [.init(visit)], scope: .all, in: box)
+        }
+        func place(_ result: RouteReview) -> String? { names.name(for: result.places[0].coordinate) }
+        let original = try await load([])
+        precondition(place(original) == "合成食堂")
+        let timing = WorkoutTiming(start: start.addingTimeInterval(600), end: end, duration: 3000)
+        let court = CourtTraining(sport: .badminton, timing: timing)
+        let matched = try await load([court])
+        precondition(place(matched) == "合成羽毛球馆")
+        let row = matched.days[0].entries.first { $0.stay != nil }!
+        precondition(names.name(for: row.stay!.coordinate) == "合成羽毛球馆")
+        precondition(names.name(for: matched.journeys[0].departureStay!.coordinate) == "合成羽毛球馆")
+        precondition(abs(matched.days[0].movingDistanceMeters - original.days[0].movingDistanceMeters) < 0.01)
+        var separate = court
+        let interval = DateInterval(start: timing.start, end: timing.end)
+        separate.choice.setLink(.independent, during: interval)
+        var hidden = court
+        hidden.choice.hidden = true
+        let wrongSport = CourtTraining(sport: .tennis, timing: timing)
+        let outside = CourtTraining(sport: .badminton, timing: WorkoutTiming(start: end, end: end.addingTimeInterval(600), duration: 600))
+        for trainings in [[separate], [hidden], [wrongSport], [outside], []] {
+            let result = try await load(trainings)
+            precondition(place(result) == "合成食堂")
+        }
+        separate.choice.setLink(row.workoutLink(during: interval), during: interval)
+        let manual = try await load([separate])
+        precondition(place(manual) == "合成羽毛球馆")
+        precondition(names.snapshot.courtCenter(for: .badminton, near: site(94), accuracy: 35) == nil)
+        let entrance = CLLocationCoordinate2D(latitude: 50 / 111_320, longitude: 80 / 111_320)
+        let venue = names.snapshot.courtCenter(for: .badminton, near: entrance, accuracy: 8)
+        precondition(venue?.longitude == site(0).longitude)
+        precondition(row.semanticAnchor.coordinate == StoredCoordinate(site(96)))
+        precondition(row.stay?.venueObservation == StoredCoordinate(site(55)))
+        let linkedDay = matched.days[0], baseline = original.days[0]
+        let linkedLeg = linkedDay.entries.first { $0.kind == .trip }!
+        precondition(names.name(for: linkedLeg.endpoints!.start) == "合成羽毛球馆")
+        precondition(linkedDay.entries.map(\.semanticAnchor) == baseline.entries.map(\.semanticAnchor))
+        let edition = JournalEdition(selected: linkedDay.journalKeys).anchored(in: linkedDay, editing: linkedDay)
+        precondition(edition.project(baseline).journalKeys == linkedDay.journalKeys)
+        let distantVisit = try RecordedVisit.receive(arrival: end.addingTimeInterval(3600), departure: end.addingTimeInterval(4500),
+            coordinate: site(-80), accuracy: 35, receivedAt: end.addingTimeInterval(4500), sessionStart: start, in: context)!
+        let distant = RouteReview(archive: [], visits: [distantVisit], calendar: calendar, savedPlaces: names.snapshot)
+        let oldRow = distant.days[0].entries[0]
+        var saved = oldRow.semanticAnchor
+        saved.coordinate = StoredCoordinate(site(0))
+        precondition(oldRow.matchesJournalAnchor(saved))
+        context.delete(distantVisit)
+        try context.save()
+        try VisitCorrection.apply(row.stay!, name: "这次吃饭", in: context)
+        let renamed = try await load([court])
+        precondition(renamed.days[0].entries.contains { $0.stay?.visitName == "这次吃饭" && $0.stay?.courtCenter == nil })
+        precondition(visit.longitude == site(55).longitude)
+    }
+
+    @MainActor
     private static func checkSavedStayProjection(at start: Date) async throws {
         let store = try ModelContainer(for: RecordedRoute.self, RecordedVisit.self, RemovedVisitReceipt.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -2787,6 +2865,7 @@ struct RouteChecks {
         try checkRevisedArrivalDeparture(at: start)
         try checkWalkingThroughVisits(at: start)
         try await checkSavedStayProjection(at: start)
+        try await checkCourtPlaceProjection(at: start)
         try checkArchiveEvidence(at: start)
         try checkSteadyTravel(at: start)
         try await checkLongAutomaticRecording(at: start)

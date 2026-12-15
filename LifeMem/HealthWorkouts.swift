@@ -169,6 +169,14 @@ final class HealthWorkouts {
     var readError: String? { message ?? choiceError }
     var isReady: Bool { connected && hasLoaded && readError == nil }
 
+    var courtTrainings: [CourtTraining] {
+        guard isReady else { return [] }
+        return visibleWorkouts.compactMap { workout in
+            guard let sport = workout.courtSport else { return nil }
+            return CourtTraining(sport: sport, timing: workout.timing, choice: choices[workout.id] ?? WorkoutChoice())
+        }
+    }
+
     var visibleWorkouts: [HealthWorkout] {
         guard choiceError == nil else { return [] }
         return workouts.filter { choices[$0.id]?.hidden != true }
@@ -593,7 +601,7 @@ final class HealthWorkouts {
                                   meters: 4600, source: "合成手表", indoor: false,
                                   transitions: [(departure.addingTimeInterval(2400), true), (departure.addingTimeInterval(3000), false)])]
         }
-        if ReviewTestFixture.scenario == "health-court" {
+        if ["health-court", "health-neighboring-court"].contains(ReviewTestFixture.scenario) {
             return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000003")!, activity: .badminton,
                                   start: start, end: start.addingTimeInterval(2400), duration: 2100,
                                   meters: nil, source: "测试手表", indoor: nil)]

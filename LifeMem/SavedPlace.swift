@@ -108,6 +108,30 @@ struct RoutePlaceSnapshot: Hashable, Sendable {
         return closest.place.location.coordinate
     }
 
+    /// An associated court workout can break a spatial tie even on short visits.
+    /// A precise GPS fix can be at the entrance of a large venue. Allow one
+    /// extra site radius when the closest alias is itself at least 30 m away.
+    func courtCenter(for sport: CourtSport, near coordinate: CLLocationCoordinate2D,
+                     accuracy: Double) -> CLLocationCoordinate2D? {
+        let radius = SegmentBuilder.stayRadius
+        let tolerance = min(radius, max(0, accuracy))
+        let location = coordinate.location
+        let nearest = places.map { $0.location.distance(from: location) }.min() ?? .infinity
+        guard nearest <= radius else { return nil }
+        let allowance = nearest >= radius / 2 ? radius : tolerance
+        let candidates = places.filter { $0.location.distance(from: location) <= nearest + allowance }
+        guard candidates.count >= 2 else { return nil }
+        func category(_ place: SavedPlace) -> PlaceCategory? {
+            place.category ?? PlaceCategory.suggestion(for: place.name)
+        }
+        guard candidates.allSatisfy({ category($0) == .exercise || category($0) == .dining }) else { return nil }
+        let venues = candidates.filter { place in
+            guard category(place) == .exercise else { return false }
+            return sport.recognizes(place.name) || !CourtSport.allCases.contains { $0.recognizes(place.name) }
+        }
+        return sport.uniqueVenue(among: venues, named: { $0.name })?.location.coordinate
+    }
+
     enum RoutePatternPlace {
         case unsaved, ambiguous
         case saved(center: CLLocationCoordinate2D, category: PlaceCategory?)

@@ -8,16 +8,30 @@ struct RouteReviewEntry: Identifiable, Sendable {
     enum Kind: Sendable { case trip, visit, fragment }
 
     struct Endpoints: Codable, Sendable {
+        var startVisitID: PersistentIdentifier?
+        var endVisitID: PersistentIdentifier?
         var startName: String?
         var endName: String?
         private let origin: StoredCoordinate
         private let destination: StoredCoordinate
+        private var courtStart: StoredCoordinate?
+        private var courtEnd: StoredCoordinate?
+        var journalOrigin: StoredCoordinate { origin }
 
-        var start: CLLocationCoordinate2D { origin.coordinate }
-        var end: CLLocationCoordinate2D { destination.coordinate }
+        mutating func applyVenues(_ venues: [PersistentIdentifier: StoredCoordinate]) {
+            courtStart = startVisitID.flatMap { venues[$0] }
+            courtEnd = endVisitID.flatMap { venues[$0] }
+        }
+
+        var start: CLLocationCoordinate2D { (courtStart ?? origin).coordinate }
+        var end: CLLocationCoordinate2D { (courtEnd ?? destination).coordinate }
 
         func continuing(to next: Self) -> Self {
-            var joined = Self(start: start, end: next.end)
+            var joined = Self(start: origin.coordinate, end: next.destination.coordinate)
+            joined.courtStart = courtStart
+            joined.courtEnd = next.courtEnd
+            joined.startVisitID = startVisitID
+            joined.endVisitID = next.endVisitID
             joined.startName = startName
             joined.endName = next.endName
             return joined
@@ -754,6 +768,9 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var decisionAnchor: MemoryAnchor?
     var explicitlyConfirmedTime: Bool?
     var automaticallyConfirmed: Bool?
+    var venueObservation: StoredCoordinate?
+    var venueAccuracy: Double?
+    var courtCenter: StoredCoordinate?
     var confirmedInterval: DateInterval? {
         guard isCandidate != true, automaticallyConfirmed != true else { return nil }
         if let anchor = decisionAnchor, explicitlyConfirmedTime == true || isInferred == true {
@@ -770,7 +787,8 @@ struct StayEvent: Identifiable, Codable, Sendable {
     var startedAt: Date
     var endedAt: Date
 
-    var coordinate: CLLocationCoordinate2D { position.coordinate }
+    var journalPosition: StoredCoordinate { position }
+    var coordinate: CLLocationCoordinate2D { courtCenter?.coordinate ?? position.coordinate }
     var inferredSensorSpans: [DateInterval]?
     var sensorCoverage: [DateInterval] { isInferred == true ? inferredSensorSpans ?? observedSpans ?? [] : coverage }
     var observedSpans: [DateInterval]?
