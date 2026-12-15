@@ -36,6 +36,12 @@ struct SettingsView: View {
                     }
                 }
                 LocationPermissionHint(recorder: recorder)
+                NavigationLink {
+                    SiriMemoriesView().modifier(EntryNotePresentation())
+                } label: {
+                    settingsRowLabel("Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill, showsChevron: false)
+                }
+                .accessibilityLabel("Siri 留言")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 

@@ -6,6 +6,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742152 /* AppShortcuts.strings */; };
+		B342BB77561A4202815682A1 /* SiriMemoryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742151 /* SiriMemoryIntent.swift */; };
+		B342BB77561A4202815682A0 /* SiriMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742150 /* SiriMemory.swift */; };
 		AA0000000000000000000463 /* JournalMovieTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000363 /* JournalMovieTests.swift */; };
 		AA0000000000000000000464 /* JournalMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000362 /* JournalMovie.swift */; };
 		AA00000000000000000004D4 /* JournalCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000003D2 /* JournalCaptions.swift */; };
@@ -98,6 +101,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C54B71BDB3164FEEA1A2BFE1 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/AppShortcuts.strings"; sourceTree = "<group>"; };
+		CBDA9769415F407681742151 /* SiriMemoryIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriMemoryIntent.swift; sourceTree = "<group>"; };
+		CBDA9769415F407681742150 /* SiriMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriMemory.swift; sourceTree = "<group>"; };
 		AA0000000000000000000363 /* JournalMovieTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/JournalMovieTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000001 /* LifeMemApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeMemApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000002 /* Routes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Routes.swift; sourceTree = "<group>"; };
@@ -207,6 +213,9 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000001 /* LifeMemApp.swift */,
+				CBDA9769415F407681742152 /* AppShortcuts.strings */,
+				CBDA9769415F407681742151 /* SiriMemoryIntent.swift */,
+				CBDA9769415F407681742150 /* SiriMemory.swift */,
 				AA0000000000000000000002 /* Routes.swift */,
 				AA0000000000000000000003 /* RouteRecorder.swift */,
 				AA0000000000000000000B03 /* AutomaticTrips.swift */,
@@ -328,7 +337,7 @@
 			buildConfigurationList = AA0000000000000000000051 /* Project configurations */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, Base);
+			knownRegions = (en, Base, "zh-Hans");
 			mainGroup = AA0000000000000000000021;
 			packageReferences = (AF0000000000000000000004 /* HHTCore */);
 			preferredProjectObjectVersion = 77;
@@ -343,7 +352,7 @@
 		AA0000000000000000000042 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */);
+			files = (AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */, B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -354,6 +363,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000011 /* LifeMemApp.swift in Sources */,
+				B342BB77561A4202815682A1 /* SiriMemoryIntent.swift in Sources */,
+				B342BB77561A4202815682A0 /* SiriMemory.swift in Sources */,
 				AA0000000000000000000012 /* Routes.swift in Sources */,
 				AA0000000000000000000013 /* RouteRecorder.swift in Sources */,
 				AA0000000000000000000B13 /* AutomaticTrips.swift in Sources */,
@@ -441,6 +452,15 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		CBDA9769415F407681742152 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (C54B71BDB3164FEEA1A2BFE1 /* zh-Hans */);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXTargetDependency section */
 		AA0000000000000000000088 /* App dependency */ = {

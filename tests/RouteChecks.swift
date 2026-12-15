@@ -4,6 +4,105 @@ import SwiftData
 
 @main
 struct RouteChecks {
+    @MainActor
+    private static func checkSiriMemories() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try RouteStore.open(directory: directory)
+        let context = store.mainContext
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 800_000_000)).addingTimeInterval(3600)
+        func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        let samples: [Sample] = [(0, 0, .walking, true), (30, 0.0005, .walking, false), (60, 0.001, .walking, false)]
+        let route = insertRoute(context: context, start: start, samples: samples)
+        try context.save()
+        let original = RouteReview(routes: [route], calendar: calendar).days[0].entries[0].memoryKey!
+        try original.update(in: store) { note, _ in
+            note.text = "手写"
+            note.draft = "草稿"
+        }
+        let moving = SiriMemory.Source(routeID: route.id, fix: location(longitude: 0.001, at: at(60)))
+        let first = try SiriMemory.save("  桥边的花开了  ", at: at(62), source: moving, in: store)
+        let second = try SiriMemory.save("看到了白鹭", at: at(64), source: moving, in: store)
+        precondition(SiriMemory.Source(fix: location(longitude: 0, at: at(70))).recentFix(at: at(65)) == nil)
+        precondition(SiriMemory.Source(fix: location(longitude: 0, at: at(60), accuracy: 100)).recentFix(at: at(65)) == nil)
+        precondition(SiriMemory.Source(fix: moving.fix, session: at(61)).recentFix(at: at(65)) == nil)
+        let stale = try SiriMemory.save("离线", at: at(151), source: moving, in: store)
+        let paused = try SiriMemory.save("暂停时", at: at(160), source: .init(), in: store)
+        do {
+            try SiriMemory.save("  \n", at: at(161), source: moving, in: store)
+            preconditionFailure("Empty dictation should be rejected")
+        } catch SiriMemory.Failure.empty {}
+        let reader = ModelContext(store)
+        let notes = try reader.fetch(SiriMemory.list)
+        precondition(notes.map(\.key) == [paused, stale, second, first])
+        precondition(notes.prefix(2).allSatisfy { $0.anchor?.coordinate == nil && $0.owner == nil })
+        precondition(notes.last?.anchorEnd == at(62) && notes.last?.anchorLongitude == 0.001 && notes.last?.owner?.id == route.id)
+        let day = RouteReview(routes: [route], calendar: calendar).days[0]
+        precondition(day.entries[0].memoryKeys.map(\.value) == [original.value, first, second])
+        var trip = day.entries[0]
+        let speech = trip.additionalMemoryKeys
+        trip.additionalMemoryKeys = []
+        let id = route.persistentModelID
+        let stay = StayEvent(id: id, visitID: id, coordinate: moving.fix!.coordinate, startedAt: at(60), endedAt: at(900))
+        let stop = RouteReviewEntry(journalKey: "stop", memoryKey: RouteMemoryKey(owner: route.id, start: at(60)),
+                                    kind: .visit, followsGap: false, segments: [], stay: stay)
+        let refined = RouteReview.attachMemories(speech, to: [.init(date: day.date, entries: [trip, stop])], calendar: calendar)[0]
+        precondition(refined.entries[0].additionalMemoryKeys.isEmpty && refined.entries[1].additionalMemoryKeys == speech)
+        let other = RouteReviewEntry(journalKey: "overlap", memoryKey: RouteMemoryKey(owner: route.id, start: at(61)),
+                                     kind: .visit, followsGap: false, segments: [], stay: stay)
+        let ambiguous = RouteReview.attachMemories(speech, to: [.init(date: day.date, entries: [stop, other])], calendar: calendar)[0]
+        precondition(ambiguous.entries.allSatisfy { $0.additionalMemoryKeys.isEmpty })
+        let loaded = try DayMemories.load(keys: DayMemories.keys(for: day), in: store)
+        precondition(loaded.notes[original.value]?.text == "手写" && loaded.notes[original.value]?.draft == "草稿")
+        precondition(loaded.notes[first]?.text == "桥边的花开了" && loaded.notes[second]?.text == "看到了白鹭")
+        let search = try MemorySearch.read(term: "白鹭", filter: .all, in: reader)
+        precondition(MemorySearch.results(term: "白鹭", filter: .all, content: search, days: [day], calendar: calendar).first?.storageKey == second)
+        try SiriMemory.update(paused, in: store) { $0.text = "" }
+        try RecordedRoute.deleteWithMemories(id: route.id, in: store)
+        let remaining = try ModelContext(store).fetch(SiriMemory.list)
+        precondition(remaining.map(\.key) == [stale])
+
+        let auto = insertRoute(context: context, start: at(1800), samples: samples)
+        auto.isAutomatic = true
+        auto.automaticSessionStart = start
+        try context.save()
+        let trips = AutomaticTrips(context: context)
+        trips.sessionStart = start
+        try trips.restore(now: at(1863))
+        let source = SiriMemory.Source(routeID: trips.route?.id, fix: trips.memoryLocation, session: trips.sessionStart)
+        let live = try SiriMemory.save("正在走路", at: at(1863), source: source, in: store)
+        let liveDay = RouteReview(archive: [auto], visits: [], calendar: calendar).days[0]
+        precondition(liveDay.entries.contains { $0.kind == .trip && $0.additionalMemoryKeys.map(\.value) == [live] })
+        precondition(!auto.isFinished && auto.pointCount == 3)
+
+        let arrival = at(2400)
+        let site = location(longitude: 0, at: arrival).coordinate
+        let visit = try RecordedVisit.receive(arrival: arrival, departure: .distantFuture, coordinate: site, accuracy: 10,
+                                              receivedAt: at(3000), sessionStart: start, recordingSessionStart: start, in: context)!
+        let waiting = SiriMemory.Source(stationary: true, session: start, monitoring: start)
+        var away = waiting
+        away.fix = location(longitude: 0.005, at: at(2700))
+        let conflict = try SiriMemory.save("已经走远", at: at(3001), source: away, in: store)
+        let unplaced = try ModelContext(store).fetch(SiriMemory.list).first
+        precondition(unplaced?.key == conflict && unplaced?.systemVisit == nil && unplaced?.anchor?.coordinate == nil)
+        let visitKey = try SiriMemory.save("在公园休息", at: at(3010), source: waiting, in: store)
+        let closed = try RecordedVisit.receive(arrival: arrival, departure: at(3600), coordinate: site, accuracy: 10,
+                                               receivedAt: at(3700), sessionStart: start, recordingSessionStart: start, in: context)
+        precondition(visit.id == closed?.id)
+        let finished = RouteReview(archive: [], visits: [visit], calendar: calendar).days[0]
+        precondition(finished.entries.contains { $0.stay != nil && $0.additionalMemoryKeys.map(\.value) == [visitKey] })
+        let unmatched = try SiriMemory.save("离开以后", at: at(3800), source: waiting, in: store)
+        let last = try ModelContext(store).fetch(SiriMemory.list).first
+        precondition(last?.key == unmatched && last?.systemVisit == nil && last?.anchor?.coordinate == nil)
+        let waitingTrips = AutomaticTrips(context: context)
+        waitingTrips.sessionStart = at(3900)
+        try waitingTrips.receive(location(longitude: 0, at: at(3910)), stationary: true, receivedAt: at(3910))
+        precondition(waitingTrips.route == nil && waitingTrips.memoryLocation?.timestamp == at(3910))
+        waitingTrips.forget()
+        precondition(waitingTrips.memoryLocation == nil)
+    }
+
     private static func checkPhotoSelection() {
         typealias Photo = ReviewPhotoCandidate
         let now = Date.now
@@ -2821,6 +2920,7 @@ struct RouteChecks {
         checkWeeklyMemory()
         checkCalendarMatch()
         checkHealthPeriod()
+        try checkSiriMemories()
         checkPhotoSelection()
         checkNoteTranscripts()
         let drafts = NoteDraftSaver()

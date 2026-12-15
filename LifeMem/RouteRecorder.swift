@@ -89,6 +89,21 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         } else { setVisitMonitoring(false) }
     }
 
+    func saveSiriMemory(_ words: String) throws {
+        var source = SiriMemory.Source()
+        let access = locationManager.authorizationStatus
+        if !isDeletingRoute, access == .authorizedAlways || access == .authorizedWhenInUse {
+            if state == .recording {
+                source = .init(routeID: activeRoute?.id, fix: lastPoint?.location, stationary: lastPoint?.mode == .stationary)
+            } else if state == .idle, automaticEnabled, !automaticNeedsAuthorization, automaticFilter != nil {
+                source = .init(routeID: automaticTrips.route?.id, fix: automaticTrips.memoryLocation,
+                               stationary: !automaticTrips.showsMovement, session: automaticTrips.sessionStart,
+                               monitoring: access == .authorizedAlways ? visitMonitoringSince : nil)
+            }
+        }
+        try SiriMemory.save(words, at: .now, source: source, in: context.container)
+    }
+
     func setAutomatic(_ enabled: Bool) {
         guard enabled != automaticEnabled, !isDeletingRoute else { return }
         if enabled {

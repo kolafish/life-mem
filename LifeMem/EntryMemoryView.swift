@@ -5,7 +5,19 @@ import SwiftUI
 // SwiftUI can recreate a presented editor when a system permission alert closes.
 @Observable @MainActor
 private final class EntryNoteTarget: Identifiable {
-    let key: RouteMemoryKey
+    enum Source {
+        case entry(RouteMemoryKey)
+        case siri(String)
+
+        @MainActor func update(in container: ModelContainer, edit: (RouteMemory) -> Void) throws {
+            switch self {
+            case .entry(let key): try key.update(in: container) { memory, _ in edit(memory) }
+            case .siri(let key): try SiriMemory.update(key, in: container, edit: edit)
+            }
+        }
+    }
+
+    let source: Source
     let title: String
     let time: String
     var text: String
@@ -15,8 +27,8 @@ private final class EntryNoteTarget: Identifiable {
     let dictation = NoteDictation()
     var voiceStart: Task<Void, Never>?
 
-    init(key: RouteMemoryKey, title: String, time: String, initial: String) {
-        self.key = key
+    init(source: Source, title: String, time: String, initial: String) {
+        self.source = source
         self.title = title
         self.time = time
         text = initial
@@ -98,8 +110,73 @@ struct EntryMemoryView: View {
             let reader = ModelContext(context.container)
             let saved = try key.existingMemory(in: reader)
             MemoPlayback.stopActive()
-            editNote(EntryNoteTarget(key: key, title: title, time: time, initial: saved?.draft ?? saved?.text ?? ""))
+            let source: EntryNoteTarget.Source = key.isSiri ? .siri(key.value) : .entry(key)
+            editNote(EntryNoteTarget(source: source, title: title, time: time, initial: saved?.draft ?? saved?.text ?? ""))
         } catch { readFailed = true }
+    }
+}
+
+struct SiriMemoriesView: View {
+    @Query(SiriMemory.list) private var notes: [RouteMemory]
+    @Environment(\.modelContext) private var context
+    @State private var deletionFailed = false
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @Environment(\.editEntryNote) private var editNote
+
+    var body: some View {
+        List {
+            Section {
+                Text("「嘿 Siri，用 Life Mem 记一句话」")
+                    .font(.headline)
+                Text("等 Siri 询问后说出内容。只保存文字，优先使用记录中的位置和行程。没有定位也能在这里找到留言。")
+                Text("要在锁屏时使用，请在 iPhone 设置中允许锁定时使用 Siri。重启后请先解锁一次。")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                if notes.isEmpty {
+                    Text("还没有 Siri 留言").foregroundStyle(.secondary)
+                }
+                ForEach(notes, id: \.key) { note in
+                    let time = note.anchorEnd?.formatted(date: .abbreviated, time: .shortened) ?? ""
+                    let location = place(for: note)
+                    Button {
+                        MemoPlayback.stopActive()
+                        editNote(EntryNoteTarget(source: .siri(note.key), title: location, time: time, initial: note.draft ?? note.text))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(time + " · " + location).font(.caption).foregroundStyle(.secondary)
+                            Text(note.text.isEmpty ? "继续编辑草稿" : note.text).foregroundStyle(.primary)
+                                .lineLimit(4).multilineTextAlignment(.leading)
+                        }
+                    }
+                    .accessibilityIdentifier("siri-memory")
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("删除留言", role: .destructive) {
+                            do {
+                                try SiriMemory.update(note.key, in: context.container) {
+                                    $0.text = ""
+                                    $0.draft = nil
+                                }
+                            } catch { deletionFailed = true }
+                        }
+                    }
+                }
+            } header: {
+                Text("全部留言")
+            } footer: {
+                if !notes.isEmpty { Text("点按可编辑，向左滑动可删除。") }
+            }
+        }
+        .navigationTitle("Siri 留言")
+        .alert("未能删除留言", isPresented: $deletionFailed) {
+            Button("好") {}
+        } message: { Text("请检查可用空间，再试一次。") }
+    }
+
+    private func place(for note: RouteMemory) -> String {
+        guard let coordinate = note.anchor?.coordinate?.coordinate else { return "未记录位置" }
+        return resolver.label(near: coordinate, names: names) ?? "已记录位置"
     }
 }
 
@@ -214,7 +291,7 @@ private struct EntryNoteEditor: View {
     private func persist(_ value: String, operation: NoteDraftSaver.Write) {
         note.drafts.cancel()
         do {
-            try note.key.update(in: context.container) { memory, _ in
+            try note.source.update(in: context.container) { memory in
                 if operation != .publish {
                     memory.draft = value == memory.text ? nil : value
                 } else {
