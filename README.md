@@ -6,10 +6,32 @@ Life Mem 是一个 iPhone 路线记录工具，默认采用自动记录模式。
 
 ## 在 iPhone 上测试
 
+首次在这台 Mac 上构建真机版前，安装 CMake、Ninja 并运行 `./ThirdParty/MiniCPM/prepare.sh`，准备本机文本推理库。模拟器构建不需要这个步骤。详见[本机模型](#本机模型)。
+
 1. 用 Xcode 打开 `LifeMem.xcodeproj`。在 **Signing & Capabilities** 为 `LifeMem` 目标选择自己的团队，并启用自动签名。需要时设置唯一的 Bundle ID。
 2. 选中已配对且启用了开发者模式的 iPhone，运行 `LifeMem`。App 目标支持 iOS 27.0 或更新版本。新版本将使用系统的本机视频分析能力，旧系统设备无法安装新版。升级沿用原有本机数据库。
 3. 打开「今天」，点「允许定位」授予使用期间的定位权限并保留精确位置，此时会显示「等待出发」或「正在自动记录」。允许「运动与健身」可以更好地识别步行、骑行和乘车。
 4. 锁屏步行一段并中途停留，再解锁查看今天的路线和停留。如需测试手动记录，可在「今天 → 设置」关闭「自动记录」，再使用「开始记录」「暂停记录」和「继续记录」，关掉 App 再打开应能查到已保存的轨迹。
+
+## 本机模型
+
+在「今天 → 设置 → 本机模型 → MiniCPM5」单独试用「最快」模式。需要配备至少 12 GB 内存的 iPhone。模型只处理本页输入，不访问行程、照片、留言、健康数据或日记。每次点「发送」独立加载模型并生成最多 512 个 token，关闭思考，上下文为 8192 个 token。可点「停止」，离开页面或进入后台也会停止。问答不写入记录。使用系统键盘听写时，语音识别由 iOS 管理。请自行核对模型生成的内容。
+
+### 准备推理库
+
+真机版通过 Metal 运行 [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni/tree/eefebf4e399a3cc99119cb097d6f4c9e8f329365) 的文本后端，使用全量文件映射。运行[准备脚本](ThirdParty/MiniCPM/prepare.sh)会从 GitHub 获取固定提交，在 `~/Library/Developer/LifeMem/MiniCPM/` 下为本机编译静态库和头文件。可将已有的该 Git 仓库路径作为第一个参数进行离线构建。[MIT 许可](ThirdParty/MiniCPM/llama-license.txt)随 App 发布。无需更改签名权限或最低 iOS 版本。
+
+### 导入模型
+
+下载 [OpenBMB 的 Q3_gud-LCO GGUF](https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-Q3_gud-LCO-GGUF/tree/14ca103cf45a13b7d4bc0be0bf1958e907a40821)。在手机上点「从文件导入 GGUF 模型」，选择 `MiniCPM5-15B-A2_5B-Q3_gud-LCO.gguf`。源文件以外需再留出约 7.5 GB。也可以从已配对的 Mac 传入这个文件，省去手机上的源文件副本。将 `PHONE` 设置为设备名称，先安装 Life Mem，在模型所在文件夹执行以下命令，传输完成后再打开模型页。
+
+```sh
+xcrun devicectl device copy to --device "$PHONE" --domain-type appDataContainer \
+  --domain-identifier dev.kolafish.lifemem --source "$PWD/MiniCPM5-15B-A2_5B-Q3_gud-LCO.gguf" \
+  --destination Library/Caches/LifeMem-MiniCPM5.download
+```
+
+首次导入会校验 6,819,610,624 字节的文件及 SHA-256（`eaf2ebe86871055a18785b2dc2ab57879db6da36bf6d01bf0a5742aef5870e17`）。验证通过后模型保存在独立的 Application Support 目录，开启文件保护并排除云备份。模型页的「移除模型」只删除 Life Mem 内的模型。评测 App 独立存储，两个 App 同时使用会各占约 6.82 GB。权重无需提交到仓库或放进 App 安装包。
 
 ## Siri 留言
 

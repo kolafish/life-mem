@@ -66,6 +66,16 @@ struct SettingsView: View {
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
+            Section("本机模型") {
+                NavigationLink {
+                    MiniCPMView()
+                } label: {
+                    settingsRowLabel("MiniCPM5", symbol: "cpu", tint: DesignSystem.Colors.brandFill, showsChevron: false)
+                }
+                .accessibilityLabel("MiniCPM5")
+            }
+            .listRowBackground(DesignSystem.Colors.surface)
+
             Section("健康") {
                 Button {
                     showsHealth = true

@@ -88,6 +88,10 @@
 		AA0000000000000000000442 /* RouteMapProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000342 /* RouteMapProjection.swift */; };
 		AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000343 /* AMapMainlandCoverage.json */; };
 		AF0000000000000000000001 /* HHTCore in Frameworks */ = {isa = PBXBuildFile; productRef = AF0000000000000000000002 /* HHTCore */; };
+		C51200000000000000000000 /* MiniCPMView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51100000000000000000000 /* MiniCPMView.swift */; };
+		C51200000000000000000001 /* MiniCPMModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51100000000000000000001 /* MiniCPMModel.swift */; };
+		C51200000000000000000002 /* MiniCPM.mm in Sources */ = {isa = PBXBuildFile; fileRef = C51100000000000000000002 /* MiniCPM.mm */; };
+		C51200000000000000000004 /* llama-license.txt in Resources */ = {isa = PBXBuildFile; fileRef = C51100000000000000000004 /* llama-license.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -179,6 +183,11 @@
 		AA0000000000000000000340 /* RouteInsights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteInsights.swift; sourceTree = "<group>"; };
 		AA0000000000000000000342 /* RouteMapProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapProjection.swift; sourceTree = "<group>"; };
 		AA0000000000000000000343 /* AMapMainlandCoverage.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = AMapMainlandCoverage.json; sourceTree = "<group>"; };
+		C51100000000000000000000 /* MiniCPMView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MiniCPMView.swift"; sourceTree = "<group>"; };
+		C51100000000000000000001 /* MiniCPMModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MiniCPMModel.swift"; sourceTree = "<group>"; };
+		C51100000000000000000002 /* MiniCPM.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "MiniCPM.mm"; sourceTree = "<group>"; };
+		C51100000000000000000003 /* MiniCPM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "MiniCPM.h"; sourceTree = "<group>"; };
+		C51100000000000000000004 /* llama-license.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../ThirdParty/MiniCPM/llama-license.txt"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -212,6 +221,11 @@
 		AA0000000000000000000022 /* LifeMem */ = {
 			isa = PBXGroup;
 			children = (
+				C51100000000000000000000 /* MiniCPMView.swift */,
+				C51100000000000000000001 /* MiniCPMModel.swift */,
+				C51100000000000000000002 /* MiniCPM.mm */,
+				C51100000000000000000003 /* MiniCPM.h */,
+				C51100000000000000000004 /* llama-license.txt */,
 				AA0000000000000000000001 /* LifeMemApp.swift */,
 				CBDA9769415F407681742152 /* AppShortcuts.strings */,
 				CBDA9769415F407681742151 /* SiriMemoryIntent.swift */,
@@ -352,7 +366,7 @@
 		AA0000000000000000000042 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */, B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */);
+			files = (C51200000000000000000004 /* llama-license.txt in Resources */, AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */, B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -362,6 +376,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C51200000000000000000000 /* MiniCPMView.swift in Sources */,
+				C51200000000000000000001 /* MiniCPMModel.swift in Sources */,
+				C51200000000000000000002 /* MiniCPM.mm in Sources */,
 				AA0000000000000000000011 /* LifeMemApp.swift in Sources */,
 				B342BB77561A4202815682A1 /* SiriMemoryIntent.swift in Sources */,
 				B342BB77561A4202815682A0 /* SiriMemory.swift in Sources */,
@@ -501,7 +518,13 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 175;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				SWIFT_OBJC_BRIDGING_HEADER = LifeMem/MiniCPM.h;
+				MINICPM_ROOT = "$(HOME)/Library/Developer/LifeMem/MiniCPM/eefebf4e399a3cc99119cb097d6f4c9e8f329365";
+				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = "$(inherited) $(MINICPM_ROOT)/include";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
@@ -521,7 +544,13 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = LifeMem/LifeMem.entitlements;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 175;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				SWIFT_OBJC_BRIDGING_HEADER = LifeMem/MiniCPM.h;
+				MINICPM_ROOT = "$(HOME)/Library/Developer/LifeMem/MiniCPM/eefebf4e399a3cc99119cb097d6f4c9e8f329365";
+				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = "$(inherited) $(MINICPM_ROOT)/include";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
