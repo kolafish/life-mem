@@ -1,10 +1,12 @@
 import Foundation
+import SwiftData
 import SQLite3
 
 enum MemoryIndexChecks {
     static func run() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
+        try await documents(root)
         try await visits(root)
         try await checkpoint(root)
         try await resume(root)
@@ -15,6 +17,46 @@ enum MemoryIndexChecks {
         let rebuilt = try await recovered.current(source: "B")
         let retained = try Data(contentsOf: root.appending(path: "routes.store"))
         precondition(rebuilt == nil && retained == sentinel)
+    }
+
+    @MainActor private static func documents(_ directory: URL) async throws {
+        let container = try RouteStore.open(directory: directory.appending(path: "content"))
+        let writer = container.mainContext
+        let now = MemoryVisitFixture.date(8)
+        let key = try SiriMemory.save("靠窗把书看完了", at: now, source: .init(), in: container)
+        let other = try SiriMemory.save("草稿里没有这句话", at: now, source: .init(), in: container)
+        try SiriMemory.setHidden(true, key: other, in: container)
+        let note = RouteMemory(key: "photo-sample", owner: nil, previous: nil)
+        writer.insert(note)
+        note.text = "雨天漫步"
+        note.draft = "私人草稿"
+        note.setVoice(audio: Data([2]), duration: 1, transcript: "傍晚微风")
+        let photo = try note.attachment(for: nil, in: writer)
+        photo.setVoice(audio: Data([1]), duration: 1, transcript: "蓝色雨伞")
+        try writer.save()
+        let store = try MemoryIndexStore(directory: directory.appending(path: "fulltext"))
+        let seeds = try MemoryDocumentSeed.load(in: ModelContext(container), calendar: .current)
+        let pending = try await store.begin(source: "source")
+        let batch = try await store.append(pending, through: seeds.count) { db in
+            try MemoryIndexStore.writeDocuments(Array(seeds.values), to: pending, in: db)
+        }
+        try await store.publish(batch, expected: seeds.count)
+        precondition(seeds[key] != nil && seeds[other] == nil)
+        for term in ["靠窗", "雨天", "傍晚微风", "蓝色雨伞", "草稿", "不存在"] {
+            guard let matches = try await store.candidates(term, in: batch) else { preconditionFailure() }
+            if term == "草稿" { precondition(matches.keys.isEmpty) }
+            for filter in MemorySearchFilter.allCases {
+                let old = try MemorySearch.read(term: term, filter: filter, in: ModelContext(container))
+                let fresh = try MemorySearch.readCandidates(matches.keys, term: term, filter: filter, in: ModelContext(container))
+                precondition(old.notes == fresh.notes && old.recordings == fresh.recordings && old.spokenTimes == fresh.spokenTimes)
+                precondition(old.photos.map(\.transcript) == fresh.photos.map(\.transcript))
+            }
+        }
+        let fallback = try await store.candidates("窗", in: batch)
+        precondition(fallback == nil)
+        try SiriMemory.setHidden(true, key: key, in: container)
+        let current = try MemorySearch.readCandidates([key], term: "靠窗", filter: .all, in: ModelContext(container))
+        precondition(current.notes.isEmpty)
     }
 
     private static func visits(_ root: URL) async throws {

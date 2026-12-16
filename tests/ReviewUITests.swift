@@ -2017,6 +2017,11 @@ final class ReviewUITests: XCTestCase {
         scrollTo(link, in: app)
         link.tap()
         XCTAssertTrue(app.staticTexts["累计停留、181 分钟"].waitForExistence(timeout: 5))
+        let example = app.buttons["11 月 8 日 · 青禾咖啡东湖店"]
+        XCTAssertTrue(example.waitForExistence(timeout: 5))
+        example.tap()
+        XCTAssertTrue(app.staticTexts["很安静，靠窗把书看完了。"].waitForExistence(timeout: 5))
+        app.navigationBars["11 月 8 日"].buttons.firstMatch.tap()
         app.switches["仅下半月"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["累计停留、85 分钟"].waitForExistence(timeout: 5))
     }

@@ -103,6 +103,47 @@ enum MemorySearch {
         var query = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\MemoryPhoto.added)])
         query.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
         let matches = try context.fetch(query)
+        var spokenTimes: [String: Date] = [:]
+        for note in notes where note.isSiri { spokenTimes[note.key] = note.anchorEnd }
+        return try assemble(matches, notes: noteText, recordings: recordingMatches, spoken: spokenTimes, in: context)
+    }
+
+    /// Candidate keys never grant access. Re-read current visibility and match source text.
+    static func readCandidates(_ keys: Set<String>, term: String, filter: MemorySearchFilter,
+                               in context: ModelContext) throws -> MemorySearchContent {
+        let ids = Array(keys)
+        guard !ids.isEmpty else { return .init(notes: [:], photos: []) }
+        var query = FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.siriHiddenAt == nil && ids.contains($0.key) })
+        query.propertiesToFetch = [\.key, \.text, \.gapPlaceName, \.voiceTranscript, \.voiceDuration, \.anchorEnd]
+        let visible = try context.fetch(query)
+        var notes = [String: String](), recordings = [String: String](), spoken = [String: Date]()
+        for note in visible {
+            let text = note.text.localizedStandardContains(term)
+            if text || note.gapPlaceName?.localizedStandardContains(term) == true {
+                notes[note.key] = [note.gapPlaceName, note.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if note.isSiri { spoken[note.key] = note.anchorEnd }
+            }
+            if note.voiceDuration != nil && (text || note.voiceTranscript?.localizedStandardContains(term) == true) {
+                recordings[note.key] = notes[note.key] ?? note.voiceTranscript
+            }
+        }
+        let allowed = visible.map(\.key)
+        guard !allowed.isEmpty else { return .init(notes: [:], photos: []) }
+        var images = FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
+            !$0.hidden && ($0.memory.flatMap { allowed.contains($0.key) } ?? false)
+        }, sortBy: [SortDescriptor(\MemoryPhoto.added)])
+        images.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
+        let matches = try context.fetch(images).filter { photo in
+            guard let key = photo.memory?.key, filter != .voice || photo.voiceDuration != nil else { return false }
+            return photo.voiceTranscript?.localizedStandardContains(term) == true ||
+                (filter != .all && notes[key] != nil) || (filter == .photos && recordings[key] != nil)
+        }
+        return try assemble(matches, notes: notes, recordings: recordings, spoken: spoken, in: context)
+    }
+
+    private static func assemble(_ matches: [MemoryPhoto], notes noteText: [String: String],
+                                 recordings recordingMatches: [String: String], spoken spokenTimes: [String: Date],
+                                 in context: ModelContext) throws -> MemorySearchContent {
         let candidateIDs = matches.filter { $0.voiceDuration == nil }.map(\.id)
         // Project only IDs to check availability without loading external thumbnail data.
         var referenceQuery = FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
@@ -111,13 +152,11 @@ enum MemorySearch {
         referenceQuery.propertiesToFetch = [\.id]
         let references = candidateIDs.isEmpty ? Set<UUID>() : try Set(context.fetch(referenceQuery).map(\.id))
         let photos = matches.compactMap { photo -> MemorySearchContent.Photo? in
-            guard let key = photo.memory?.key else { return nil }
+            guard photo.memory?.siriHiddenAt == nil, let key = photo.memory?.key else { return nil }
             return .init(key: key, assetID: photo.assetID, taken: photo.taken,
                          transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
                          requiresLibraryAsset: references.contains(photo.id))
         }
-        var spokenTimes: [String: Date] = [:]
-        for note in notes where note.isSiri { spokenTimes[note.key] = note.anchorEnd }
         return MemorySearchContent(notes: noteText, photos: photos, recordings: recordingMatches, spokenTimes: spokenTimes)
     }
 
