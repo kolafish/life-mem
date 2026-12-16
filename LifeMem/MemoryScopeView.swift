@@ -66,7 +66,10 @@ private struct MemoryScopePicker: View {
     init(places: [RoutePlace], initial: MemoryScope, apply: @escaping (MemoryScope) -> Void) {
         self.places = places
         self.apply = apply
-        _selection = State(initialValue: initial.places)
+        let current = places.filter { group in
+            group.visits.contains { initial.places.contains($0.id) }
+        }
+        _selection = State(initialValue: Set(current.map(\.id)))
         _custom = State(initialValue: initial.window != nil)
         _start = State(initialValue: initial.window?.start ?? .now)
         _end = State(initialValue: initial.window?.end.addingTimeInterval(-1) ?? .now)

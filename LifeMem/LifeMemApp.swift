@@ -537,6 +537,14 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if scenario == "memory-pages" {
+            let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-43_200)
+            for i in 1...21 {
+                try SiriMemory.save("书架第\(i)排", at: start.addingTimeInterval(Double(i * 60)),
+                                    source: .init(), in: context.container)
+            }
+            return
+        }
         if scenario == "siri-trip" {
             let route = RecordedRoute(startedAt: Date.now.addingTimeInterval(-65))
             route.isAutomatic = true

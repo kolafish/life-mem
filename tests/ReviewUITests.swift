@@ -2376,6 +2376,31 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("last word"))
     }
 
+    func testMoreIndexedMemories() {
+        let app = launch(fixture: "memory-pages", indexed: true)
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("书架")
+        let indexed = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "value == %@", "索引")).firstMatch
+        XCTAssertTrue(indexed.waitForExistence(timeout: 10))
+        let more = app.buttons["memory-search-more"]
+        for _ in 0..<8 {
+            if more.isHittable { break }
+            app.swipeUp(velocity: .fast)
+        }
+        XCTAssertTrue(more.isHittable)
+        more.tap()
+        let last = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "label CONTAINS %@", "书架第21排")).firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertFalse(more.exists)
+        last.tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "entry-note").firstMatch.waitForExistence(timeout: 8))
+    }
+
     func testIndexedMemoryAndPlaceScope() {
         let app = launch(fixture: "photo-day", indexed: true)
         app.tabBars.buttons["回顾"].tap()

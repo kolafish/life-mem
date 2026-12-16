@@ -12,7 +12,6 @@ struct MemoryResults: View {
     let scope: MemoryScope
     let visitIDs: Set<RouteVisit.ID>
     @Environment(\.memoryIndexSnapshot) private var snapshot
-    @State private var limit = 20
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
@@ -38,6 +37,7 @@ struct MemoryResults: View {
         let request: Request
         let results: [MemorySearchResult]
         let indexed: Bool
+        var limit = 20
     }
 
     var body: some View {
@@ -46,7 +46,7 @@ struct MemoryResults: View {
                               source: usable?.batch.source, scope: scope, active: scenePhase == .active)
         Group {
             if let response, response.request == request {
-                resultList(response.results)
+                resultList(response.results, limit: response.limit)
             } else if failed == request {
                 ContentUnavailableView {
                     Label("暂时无法读取记忆", systemImage: "magnifyingglass")
@@ -54,10 +54,8 @@ struct MemoryResults: View {
             } else { ProgressView("正在搜索记忆") }
         }
         .task(id: request) {
-            response = nil
-            failed = nil
-            limit = 20
-            guard request.active else { return }
+            // A Group can attach this task again as the progress row turns into results.
+            guard request.active, response?.request != request, failed != request else { return }
             do {
                 try await Task.sleep(for: .milliseconds(180))
                 let page = try await reader.read(term: term, filter: filter, snapshot: usable, container: context.container)
@@ -89,7 +87,10 @@ struct MemoryResults: View {
         }
         .onChange(of: library.revision) { revision += 1 }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { revision += 1 } else { library.observe(false) }
+            if phase == .active { revision += 1 } else {
+                response = nil
+                library.observe(false)
+            }
         }
         .onDisappear { library.observe(false) }
     }
@@ -105,7 +106,7 @@ struct MemoryResults: View {
         }.value
     }
 
-    @ViewBuilder private func resultList(_ results: [MemorySearchResult]) -> some View {
+    @ViewBuilder private func resultList(_ results: [MemorySearchResult], limit: Int) -> some View {
         if results.isEmpty {
             Text(recent ? "还没有保存的留言或照片" : "没有找到记忆").foregroundStyle(.secondary)
         } else {
@@ -122,6 +123,10 @@ struct MemoryResults: View {
                 #if DEBUG && targetEnvironment(simulator)
                 .accessibilityValue(response?.indexed == true ? "索引" : "原始")
                 #endif
+            }
+            if !recent && limit < results.count {
+                Button("显示更多记忆") { response?.limit += 20 }
+                    .accessibilityIdentifier("memory-search-more")
             }
         }
     }
