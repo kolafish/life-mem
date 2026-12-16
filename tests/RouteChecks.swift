@@ -1478,6 +1478,22 @@ struct RouteChecks {
         precondition(slices.allSatisfy { $0.memoryKeys == mixed.memoryKeys && $0.journalKey == mixed.journalKey })
         precondition(abs(slices.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters } - track.distanceMeters) < 0.01)
         precondition(ReviewWalk.displayedEntries(in: outing, walks: [])[0].segments.count == 3)
+        // Training slices share the original keys, but every spoken note belongs on just one card.
+        var annotated = outing
+        let spoken = [0.05, 0.2, 0.5, 0.95].map { fraction in
+            let note = RouteMemory(key: RouteMemory.siriPrefix + UUID().uuidString, owner: nil, previous: nil)
+            note.text = "步行前后"
+            let time = moment(fraction)
+            let anchor = MemoryAnchor(start: time, end: time, kind: .trip)
+            note.anchor = anchor
+            annotated.entries[0].additionalMemoryKeys.append(.init(owner: route.id, value: note.key, previous: nil, anchor: anchor))
+            return note
+        }
+        let training = projected(partial, annotated)[0]
+        let cards = [SiriTimeline.Card(entries: training.entries)] + training.outside.map { .init(entries: [$0]) }
+        let notes = SiriTimeline(records: spoken, calendar: .current).place(on: day.start, cards: cards)
+        precondition(notes.separate.isEmpty && notes.attached[0]?.map(\.id) == [spoken[1].key, spoken[2].key])
+        precondition(notes.attached[1]?.map(\.id) == [spoken[0].key] && notes.attached[2]?.map(\.id) == [spoken[3].key])
         let pause = grouped[0].breaks[0]
         var long = edited.entries
         long[0].segments = [track.clipped(from: moment(0), to: moment(0.3))!]

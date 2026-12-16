@@ -73,25 +73,33 @@ struct SiriTimeline: Sendable {
 
     func place(on date: Date, cards: [Card]) -> Placement {
         guard let notes = days[date] else { return Placement() }
-        var linked: [String: Int] = [:]
+        var linked: [String: [(card: Int, entry: RouteReviewEntry)]] = [:]
         for (index, card) in cards.enumerated() {
-            for entry in card.entries where entry.originalID == nil || entry.originalID == entry.id {
-                for key in entry.memoryKeys where key.isSiri { linked[key.value] = index }
+            for entry in card.entries {
+                for key in entry.memoryKeys where key.isSiri {
+                    linked[key.value, default: []].append((index, entry))
+                }
             }
         }
         var result = Placement()
         for note in notes {
-            // Respect the archive's match first. Only use time for an unambiguous display match.
-            if let index = linked[note.id] {
-                result.attached[index, default: []].append(note)
+            let index: Int?
+            if let sources = linked[note.id] {
+                // Training windows can repeat the same key on several slices of a trip.
+                // At a shared boundary prefer the slice starting at that instant.
+                if sources.count == 1 {
+                    index = sources[0].card
+                } else {
+                    index = sources.filter { source in
+                        source.entry.segments.contains { $0.movementStartedAt <= note.time && note.time <= $0.endedAt }
+                    }.max { $0.entry.startedAt < $1.entry.startedAt }?.card
+                }
             } else {
                 let matches = cards.indices.filter { cards[$0].covers(note) }
-                if matches.count == 1 {
-                    result.attached[matches[0], default: []].append(note)
-                } else {
-                    result.separate.append(note)
-                }
+                index = matches.count == 1 ? matches[0] : nil
             }
+            if let index { result.attached[index, default: []].append(note) }
+            else { result.separate.append(note) }
         }
         return result
     }

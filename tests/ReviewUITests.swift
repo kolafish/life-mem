@@ -2107,7 +2107,10 @@ final class ReviewUITests: XCTestCase {
         let day = app.buttons["review-day"]
         XCTAssertTrue(day.waitForExistence(timeout: 8))
         XCTAssertTrue(day.label.contains("河边的花开了"))
-        day.tap()
+        XCTAssertTrue(app.staticTexts["已记录 0 天"].exists)
+        let calendarDay = app.buttons.matching(NSPredicate(format: "value == %@", "有 Siri 留言")).firstMatch
+        XCTAssertTrue(calendarDay.exists)
+        calendarDay.tap()
         XCTAssertTrue(revealTimelineControl(note, in: app))
         note.tap()
         let field = app.textViews["这次记录的一句话"]

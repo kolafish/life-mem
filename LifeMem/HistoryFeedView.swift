@@ -134,12 +134,13 @@ private struct HistoryFeedView: View {
             return (date, [started, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
         let noteDates = Set((siriTimeline?.days ?? [:]).keys)
-        let dates = Set(days.keys).union(workoutDates).union(noteDates).sorted(by: >)
-        let gaps = Set(days.values.filter(\.needsGapAccount).map(\.date)).subtracting(workoutDates).subtracting(noteDates)
-        let dateSet = Set(dates).subtracting(gaps)
+        let routeAndWorkoutDates = Set(days.keys).union(workoutDates)
+        let gaps = Set(days.values.filter(\.needsGapAccount).map(\.date)).subtracting(workoutDates)
+        let recordedDates = routeAndWorkoutDates.subtracting(gaps)
+        let dates = routeAndWorkoutDates.union(noteDates).sorted(by: >)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let onThisDayDates = dates.filter { date in
-            dateSet.contains(date) && !calendar.isDateInToday(date)
+            (recordedDates.contains(date) || noteDates.contains(date)) && !calendar.isDateInToday(date)
                 && calendar.component(.month, from: date) == calendar.component(.month, from: .now)
                 && calendar.component(.day, from: date) == calendar.component(.day, from: .now)
         }
@@ -196,9 +197,10 @@ private struct HistoryFeedView: View {
                                 month: $displayedMonth,
                                 emptyDate: $emptyDate,
                                 days: days,
-                                recordedDates: dateSet
+                                recordedDates: recordedDates,
+                                noteDates: noteDates
                             ) { target in
-                                if gaps.contains(target) { shortcut = .day(target) }
+                                if !recordedDates.contains(target) { shortcut = .day(target) }
                                 else { proxy.scrollTo(target, anchor: .top) }
                             }
                             // iOS 17 can repeatedly resize this row as the grid accepts the list's proposed height.
@@ -433,6 +435,7 @@ private struct MonthHeatmapCard: View {
     @Binding var emptyDate: Date?
     let days: [Date: RouteReviewDay]
     let recordedDates: Set<Date>
+    let noteDates: Set<Date>
     let select: (Date) -> Void
 
     @Environment(\.calendar) private var calendar
@@ -549,6 +552,8 @@ private struct MonthHeatmapCard: View {
     private func calendarCell(for date: Date) -> some View {
         let recorded = recordedDates.contains(date)
         let gap = !recorded && days[date]?.needsGapAccount == true
+        let hasNote = !recorded && noteDates.contains(date)
+        let available = recorded || gap || hasNote
         let meters = days[date]?.movingDistanceMeters ?? 0
         let intensity = recorded ? min(1.0, 0.22 + meters / 25_000) : 0
         let isToday = calendar.isDateInToday(date)
@@ -556,8 +561,8 @@ private struct MonthHeatmapCard: View {
         let dayNumber = calendar.component(.day, from: date)
 
         return Button {
-            emptyDate = recorded || gap ? nil : date
-            if gap || recorded { select(date) }
+            emptyDate = available ? nil : date
+            if available { select(date) }
         } label: {
             Text("\(dayNumber)")
                 .font(.caption2.monospacedDigit().weight(recorded ? .semibold : .regular))
@@ -586,10 +591,16 @@ private struct MonthHeatmapCard: View {
                             .strokeBorder(DesignSystem.Colors.brand, lineWidth: 1.5)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if hasNote {
+                        Circle().fill(DesignSystem.Colors.brand).frame(width: 4, height: 4).padding(.bottom, 2)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
-        .accessibilityValue(gap ? "仅有空档，可补记" : (recorded ? "有记录" : "没有记录"))
+        .accessibilityValue(hasNote ? (gap ? "有 Siri 留言，轨迹空档可补记" : "有 Siri 留言") :
+                            gap ? "仅有空档，可补记" : (recorded ? "有记录" : "没有记录"))
     }
 
     private func moveMonth(_ offset: Int) {

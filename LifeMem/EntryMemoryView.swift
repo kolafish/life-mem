@@ -187,8 +187,12 @@ struct SiriNoteRows: View {
                                                  time: time, initial: note.draft ?? note.text))
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Label(time, systemImage: "text.bubble")
-                                .font(.caption.monospacedDigit())
+                            Image(systemName: "text.bubble")
+                                .font(.caption)
+                                .foregroundStyle(DesignSystem.Colors.brand)
+                                .accessibilityHidden(true)
+                            Text(verbatim: time)
+                                .font(.caption.monospacedDigit().weight(.medium))
                                 .foregroundStyle(DesignSystem.Colors.brand)
                                 .fixedSize()
                             VStack(alignment: .leading, spacing: 3) {
