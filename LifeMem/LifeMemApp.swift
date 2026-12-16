@@ -89,7 +89,7 @@ struct LifeMemApp: App {
             #endif
             let index = RouteSummaryIndex(file: Self.storageDirectory.appending(path: "daily-summary.json"))
             #if DEBUG && targetEnvironment(simulator)
-            if ReviewTestFixture.scenario == "departure-wakeup" {
+            if ["departure-wakeup", "departure-rest"].contains(ReviewTestFixture.scenario) {
                 let recorder = ReviewTestFixture.replayDeparture(context: container.mainContext, index: index, preferences: preferences)
                 return AppStorage(container: container, recorder: recorder, index: index)
             }
@@ -433,7 +433,8 @@ enum ReviewTestFixture {
         let manager = ReplayLocationManager()
         manager.access = .authorizedAlways
         let departure = SyntheticDepartureManager()
-        let start = Date.now.addingTimeInterval(-900)
+        // Point counts reset at local midnight. Keep the entire synthetic trip on one day.
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
         preferences.set(start, forKey: "automaticRecordingSince")
         preferences.set(start, forKey: "visitMonitoringSince")
         preferences.set(true, forKey: "automaticRecordingEnabled")
@@ -450,6 +451,44 @@ enum ReviewTestFixture {
         recorder.locationManager(manager, didVisit: visit)
         recorder.locationManager(manager, didVisit: visit)
         precondition(departure.starts == 1 && departure.allowsBackgroundLocationUpdates)
+        if scenario == "departure-rest" {
+            func send(_ second: Int, meters: Double = 0) {
+                let time = visit.end.addingTimeInterval(Double(second))
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: meters / 111_319.49), altitude: 0,
+                                     horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: time)
+                recorder.receiveDepartureUpdates(departure, locations: [fix], receivedAt: time)
+            }
+            recorder.receiveAutomaticMotion(.stationary, since: visit.end)
+            for second in stride(from: 0, through: 600, by: 10) { send(second) }
+            precondition(departure.distanceFilter == 5 && departure.desiredAccuracy == kCLLocationAccuracyNearestTenMeters)
+            precondition(recorder.automaticTrips.recordedPointCount == 13)
+            // A movement fix can arrive before Core Motion or a visit departure.
+            send(720, meters: 9)
+            precondition(departure.distanceFilter == kCLDistanceFilterNone)
+            precondition(recorder.automaticTrips.recordedPointCount == 14)
+            for second in stride(from: 730, through: 1320, by: 10) { send(second, meters: 9) }
+            precondition(departure.distanceFilter == 5)
+            let next = SyntheticVisit()
+            next.start = visit.end.addingTimeInterval(730)
+            next.end = visit.end.addingTimeInterval(1321)
+            recorder.locationManager(manager, didVisit: next)
+            precondition(departure.distanceFilter == kCLDistanceFilterNone)
+            for second in stride(from: 1330, through: 1920, by: 10) { send(second, meters: 9) }
+            recorder.locationManager(manager, didVisit: next)
+            precondition(departure.distanceFilter == 5)
+            recorder.receiveAutomaticMotion(.walking, since: visit.end.addingTimeInterval(1921))
+            precondition(departure.distanceFilter == kCLDistanceFilterNone)
+            let before = recorder.automaticTrips.recordedPointCount
+            send(1925, meters: 12)
+            send(1940, meters: 21)
+            precondition(recorder.automaticTrips.recordedPointCount == before + 2)
+            precondition(departure.starts == 1 && departure.stops == 0)
+            recorder.resumeForegroundUpdates()
+            precondition(departure.stops == 1 && !departure.allowsBackgroundLocationUpdates)
+            send(1955, meters: 30)
+            precondition(recorder.automaticTrips.recordedPointCount == before + 2)
+            return recorder
+        }
         let fixes = [-30, 0, 30, 60].map { offset in
             CLLocation(coordinate: .init(latitude: 0, longitude: Double(offset) / 50_000), altitude: 0,
                        horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: visit.end.addingTimeInterval(Double(offset)))

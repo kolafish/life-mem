@@ -38,7 +38,8 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var lastReceiptFailure: RemovedVisitReceipt.ReadFailure?
     private var automaticFilter: OSAllocatedUnfairLock<AutomaticUpdateFilter>?
     private var departureManager: CLLocationManager?
-    private var departureTime: Date?
+    private var latestDeparture: Date?
+    private var departureUpdatesSince: Date?
     private let isBackground: @MainActor () -> Bool
     private let makeDepartureManager: @MainActor () -> CLLocationManager
     private var automaticTask: Task<Void, Never>?
@@ -231,15 +232,30 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 MainActor.assumeIsolated {
                     guard let self, self.automaticEnabled, self.automaticStreamID == streamID else { return }
                     let mode = activity.confidence == .low ? TravelMode.unknown : Self.detectedMode(for: activity)
-                    let previous = self.automaticTrips.motionActivity?.mode
-                    self.automaticTrips.receiveMotion(mode, since: activity.startDate)
-                    if self.automaticTrips.motionActivity?.mode != previous {
-                        filter.withLock { $0 = AutomaticUpdateFilter() }
-                    }
+                    self.receiveAutomaticMotion(mode, since: activity.startDate)
                 }
             }
         }
         startLiveUpdates()
+    }
+
+    func receiveAutomaticMotion(_ mode: TravelMode, since time: Date) {
+        let previous = automaticTrips.motionActivity?.mode
+        automaticTrips.receiveMotion(mode, since: time)
+        if automaticTrips.motionActivity?.mode != previous { resetAutomaticSampling() }
+    }
+
+    private func resetAutomaticSampling() {
+        automaticFilter?.withLock { $0 = AutomaticUpdateFilter() }
+        if let manager = departureManager, manager.distanceFilter != kCLDistanceFilterNone {
+            manager.distanceFilter = kCLDistanceFilterNone
+        }
+    }
+
+    private func updateFilter(_ filter: OSAllocatedUnfairLock<AutomaticUpdateFilter>) {
+        let movement = automaticTrips.latestMovement
+        let restingPoint = automaticTrips.restingPoint
+        filter.withLock { $0.update(movement: movement, restingPoint: restingPoint) }
     }
 
     private func startLiveUpdates() {
@@ -260,8 +276,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                         automaticFailure()
                         throw error
                     }
-                    let movement = automaticTrips.latestMovement
-                    filter.withLock { $0.movement = movement }
+                    updateFilter(filter)
                 }
                 if let liveLocations {
                     try await liveLocations(receive)
@@ -289,7 +304,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let location = update.location
             if let location, !LocationSampling.acceptsSource(location) { continue }
             let stationary = update.stationary
-            guard filter.withLock({ $0.shouldForward(location, stationary: stationary, receivedAt: .now) }) else { continue }
+            guard filter.withLock({ !Task.isCancelled && $0.shouldForward(location, stationary: stationary, receivedAt: .now) }) else { continue }
             try await receive(location, stationary)
         }
     }
@@ -314,11 +329,19 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func startDepartureUpdates(at departure: Date) {
         guard isBackground(), automaticEnabled, state == .idle, automaticFilter != nil,
               locationManager.authorizationStatus == .authorizedAlways, visits.since != nil,
-              departureManager == nil, departure > (departureTime ?? .distantPast) else { return }
+              departure > (latestDeparture ?? .distantPast) else { return }
+        latestDeparture = departure
+        if departureManager != nil {
+            // Wake the current subscription without discarding fixes still queued
+            // from before this visit or acting on a duplicate departure later.
+            resetAutomaticSampling()
+            return
+        }
         stopLiveUpdates()
+        resetAutomaticSampling()
         let manager = makeDepartureManager()
         departureManager = manager
-        departureTime = departure
+        departureUpdatesSince = departure
         manager.delegate = self
         manager.desiredAccuracy = LocationSampling(mode: .unknown).desiredAccuracy
         manager.distanceFilter = kCLDistanceFilterNone
@@ -331,6 +354,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func stopDepartureUpdates() {
         guard let manager = departureManager else { return }
         departureManager = nil
+        departureUpdatesSince = nil
         manager.delegate = nil
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
@@ -358,7 +382,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         motionManager.stopActivityUpdates()
         stopLiveUpdates()
         stopDepartureUpdates()
-        departureTime = nil
+        latestDeparture = nil
         automaticFilter = nil
         automaticEnabled = false
         automaticNeedsPermission = false
@@ -483,6 +507,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let since = Date.now
             preferences.set(since, forKey: "automaticRecordingSince")
             automaticTrips.forget(deletedAt: since)
+            resetAutomaticSampling()
         }
         if wasActive {
             activeRoute = nil
@@ -541,20 +566,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         if manager === departureManager {
-            guard automaticEnabled, state == .idle, !isDeletingRoute, let departureTime,
-                  locationManager.authorizationStatus == .authorizedAlways,
-                  let filter = automaticFilter else { return }
-            let now = Date.now
-            do {
-                for fix in locations where fix.timestamp >= departureTime && LocationSampling.acceptsSource(fix) {
-                    guard automaticTrips.acceptsUpdate(at: fix.timestamp, receivedAt: now),
-                          filter.withLock({ $0.shouldForward(fix, stationary: false, receivedAt: now) }) else { continue }
-                    try automaticTrips.receive(fix, stationary: false, receivedAt: now)
-                    locationUnavailable = false
-                    let movement = automaticTrips.latestMovement
-                    filter.withLock { $0.movement = movement }
-                }
-            } catch { automaticFailure() }
+            receiveDepartureUpdates(manager, locations: locations, receivedAt: .now)
             return
         }
         guard manager === locationManager, state == .recording, let route = activeRoute, let recordingStartedAt else { return }
@@ -596,9 +608,29 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
     }
 
+    func receiveDepartureUpdates(_ manager: CLLocationManager, locations: [CLLocation], receivedAt now: Date) {
+        guard manager === departureManager, automaticEnabled, state == .idle, !isDeletingRoute,
+              let departureUpdatesSince, locationManager.authorizationStatus == .authorizedAlways,
+              let filter = automaticFilter else { return }
+        do {
+            for fix in locations where fix.timestamp >= departureUpdatesSince && LocationSampling.acceptsSource(fix) {
+                guard automaticTrips.acceptsUpdate(at: fix.timestamp, receivedAt: now),
+                      filter.withLock({ $0.shouldForward(fix, stationary: false, receivedAt: now) }) else { continue }
+                try automaticTrips.receive(fix, stationary: false, receivedAt: now)
+                locationUnavailable = false
+                updateFilter(filter)
+            }
+            // Exit unrestricted delivery at a confirmed long rest. Keep the same
+            // precise subscription so even a departure without a CLVisit can wake us.
+            let distance = filter.withLock { $0.departureDistanceFilter }
+            if manager.distanceFilter != distance { manager.distanceFilter = distance }
+        } catch { automaticFailure() }
+    }
+
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if manager === departureManager {
             locationUnavailable = true
+            resetAutomaticSampling()
             if (error as? CLError)?.code == .denied {
                 stopDepartureUpdates()
                 updateAutomaticAuthorization()

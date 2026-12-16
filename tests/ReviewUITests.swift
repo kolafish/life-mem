@@ -657,6 +657,13 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "2")
     }
 
+    func testBackgroundDepartureResumesAfterLongRest() {
+        let app = launch(fixture: "departure-rest")
+        let recording = app.staticTexts["正在自动记录"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "40")
+    }
+
     func testDamagedVisitKeyKeepsSavingGPS() {
         let app = launch(fixture: "damaged-visit-key")
         let alert = app.alerts["Life Mem"]

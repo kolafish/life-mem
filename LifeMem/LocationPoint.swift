@@ -167,10 +167,32 @@ struct LocationSampling {
 struct AutomaticUpdateFilter {
     private var travel = SteadyTravel()
     var movement: (fix: CLLocation, mode: TravelMode)?
+    private var rest = RestSampling()
+    private var restingPoint: (fix: CLLocation, motionConfirmed: Bool)?
+
+    var departureDistanceFilter: CLLocationDistance {
+        rest.inStandby ? RestSampling.wakeDistance : kCLDistanceFilterNone
+    }
+
+    mutating func update(movement: (fix: CLLocation, mode: TravelMode)?,
+                         restingPoint: (fix: CLLocation, motionConfirmed: Bool)?) {
+        self.movement = movement
+        self.restingPoint = restingPoint
+        if restingPoint == nil { rest = RestSampling() }
+    }
 
     mutating func shouldForward(_ location: CLLocation?, stationary: Bool, receivedAt: Date) -> Bool {
-        guard !stationary, let location, let movement else {
+        guard !stationary, let location else {
             self = Self()
+            return true
+        }
+        if let restingPoint {
+            travel = SteadyTravel()
+            return rest.shouldForward(location, after: restingPoint.fix,
+                                      motionConfirmed: restingPoint.motionConfirmed, receivedAt: receivedAt)
+        }
+        guard let movement else {
+            travel = SteadyTravel()
             return true
         }
         let elapsed = location.timestamp.timeIntervalSince(movement.fix.timestamp)
@@ -180,6 +202,49 @@ struct AutomaticUpdateFilter {
             return true
         }
         return location.distance(from: movement.fix) >= distance
+    }
+}
+
+/// Only thin redundant observations of a saved stationary point. A fixed origin
+/// prevents a succession of tiny steps up a trail from looking like a rest.
+private struct RestSampling {
+    static let wakeDistance: CLLocationDistance = 5
+    private var origin: CLLocation?
+    private var last: Date?
+    private(set) var inStandby = false
+
+    private func supportsRest(_ fix: CLLocation, motionConfirmed: Bool) -> Bool {
+        if motionConfirmed {
+            return fix.speed < 0 || ((0...0.25).contains(fix.speed) && (0...1).contains(fix.speedAccuracy))
+        }
+        // An automatic-only installation may have no motion authorization.
+        // Require positive evidence of near-zero speed on every sample in that case.
+        return fix.horizontalAccuracy <= 10 && (0...0.1).contains(fix.speed) && (0...0.5).contains(fix.speedAccuracy)
+    }
+
+    mutating func shouldForward(_ fix: CLLocation, after saved: CLLocation,
+                                motionConfirmed: Bool, receivedAt: Date) -> Bool {
+        let time = fix.timestamp
+        let elapsed = time.timeIntervalSince(saved.timestamp)
+        guard elapsed > 0, (0...5).contains(receivedAt.timeIntervalSince(time)),
+              CLLocationCoordinate2DIsValid(fix.coordinate),
+              (0...15).contains(fix.horizontalAccuracy), saved.horizontalAccuracy <= 15,
+              supportsRest(fix, motionConfirmed: motionConfirmed),
+              fix.distance(from: saved) < Self.wakeDistance else {
+            self = Self()
+            return true
+        }
+        defer { last = time }
+        guard let origin, let last, time > last, time.timeIntervalSince(last) <= 30,
+              fix.distance(from: origin) < Self.wakeDistance else {
+            self.origin = fix
+            inStandby = false
+            return true
+        }
+        let duration = time.timeIntervalSince(origin.timestamp)
+        inStandby = duration >= AutomaticTrips.shortStop
+        // Keep the heartbeat plus one delivery interval inside the 90 s continuity limit.
+        return duration < 120 || elapsed >= 60
     }
 }
 

@@ -29,6 +29,15 @@ final class AutomaticTrips {
         return (lastFix, lastMode)
     }
 
+    var restingPoint: (fix: CLLocation, motionConfirmed: Bool)? {
+        guard showsMovement, lastMode == .stationary, let lastFix else { return nil }
+        switch motionActivity?.mode {
+        case .walking, .cycling, .automotive: return nil
+        case .stationary: return (lastFix, true)
+        case .unknown, nil: return (lastFix, false)
+        }
+    }
+
     private var expiredPause: RecordedRoute?
     private var waitingSince: Date?
     private var departureProbe: CLLocation?

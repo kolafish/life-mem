@@ -2734,6 +2734,94 @@ struct RouteChecks {
     }
 
     @MainActor
+    private static func checkRestSampling(at start: Date) throws {
+        let box = try ModelContainer(for: RecordedRoute.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        var saves = 0
+        let trips = AutomaticTrips(context: box.mainContext) {
+            try $0.save()
+            saves += 1
+        }
+        trips.sessionStart = start
+        var filter = AutomaticUpdateFilter()
+        func point(_ t: Int, _ meters: Double, speed: Double = 0, accuracy: Double = 5) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 0, longitude: meters / 111_319.49), altitude: 0,
+                       horizontalAccuracy: accuracy, verticalAccuracy: 5, course: -1, courseAccuracy: -1,
+                       speed: speed, speedAccuracy: 0.3, timestamp: start.addingTimeInterval(Double(t)))
+        }
+        func send(_ fix: CLLocation) throws {
+            guard filter.shouldForward(fix, stationary: false, receivedAt: fix.timestamp) else { return }
+            try trips.receive(fix, stationary: false, receivedAt: fix.timestamp)
+            filter.update(movement: trips.latestMovement, restingPoint: trips.restingPoint)
+        }
+        trips.receiveMotion(.stationary, since: start)
+        for t in 0...3600 {
+            try send(point(t, 0))
+            if t <= 480 { precondition(filter.departureDistanceFilter == kCLDistanceFilterNone) }
+        }
+        let resting = trips.route!.points.sorted { $0.timestamp < $1.timestamp }
+        precondition(saves == 63 && resting.count == saves && trips.route?.distanceMeters == 0)
+        precondition(zip(resting, resting.dropFirst()).allSatisfy { $1.timestamp.timeIntervalSince($0.timestamp) <= 60 })
+        precondition(filter.departureDistanceFilter == 5)
+
+        // Do not wait for the next heartbeat to reconsider any conflicting evidence.
+        for fix in [point(3601, 6), point(3601, 0, speed: 0.4), point(3601, 0, accuracy: 30),
+                    point(3631, 0), point(3599, 0)] {
+            var copy = filter
+            precondition(copy.shouldForward(fix, stationary: false, receivedAt: fix.timestamp))
+            precondition(copy.departureDistanceFilter == kCLDistanceFilterNone)
+        }
+        for stationary in [true, false] {
+            var copy = filter
+            precondition(copy.shouldForward(nil, stationary: stationary, receivedAt: start.addingTimeInterval(3601)))
+            precondition(copy.departureDistanceFilter == kCLDistanceFilterNone)
+        }
+        var delayed = filter
+        precondition(delayed.shouldForward(point(3601, 0), stationary: false, receivedAt: start.addingTimeInterval(3607)))
+        precondition(delayed.departureDistanceFilter == kCLDistanceFilterNone)
+
+        // A slow ascent can report nearly zero speed. Never slide the reference along the trail.
+        for t in 1...720 {
+            try send(point(3600 + t, Double(t) / 10))
+            if t >= 51 { precondition(filter.departureDistanceFilter == kCLDistanceFilterNone) }
+        }
+        // With a walking signal, even a long cluster of low speeds must keep normal delivery.
+        trips.receiveMotion(.walking, since: start.addingTimeInterval(4321))
+        filter = AutomaticUpdateFilter()
+        let before = saves
+        for t in 4321...4920 { try send(point(t, 72)) }
+        precondition(saves - before == 20 && filter.departureDistanceFilter == kCLDistanceFilterNone)
+        // Two hours out and back on switchbacks, below normal walking speed, with no GPS speed.
+        let priorHike = saves
+        for i in 1...480 {
+            let step = i % 40
+            let meters = 72 + Double(min(step, 40 - step)) * 9
+            try send(point(4920 + i * 15, meters, speed: -1))
+            precondition(filter.departureDistanceFilter == kCLDistanceFilterNone)
+        }
+        precondition(saves - priorHike == 480 && trips.recordedPointCount == saves)
+        let chunks = try RecordedRoute.chunks(of: trips.route!.recordingID, in: box.mainContext)
+        precondition(chunks.flatMap(\.points).filter { $0.startsRecordingRun == true }.count == 1)
+        precondition(abs(chunks.reduce(0) { $0 + $1.distanceMeters } - 479 * 9) < 1)
+
+        // No motion permission. Only a continuous, precise zero-speed trace qualifies.
+        let gpsOnly = AutomaticTrips(context: box.mainContext)
+        gpsOnly.sessionStart = start.addingTimeInterval(13000)
+        var gpsFilter = AutomaticUpdateFilter()
+        for t in 13000...13600 {
+            let fix = point(t, 0)
+            guard gpsFilter.shouldForward(fix, stationary: false, receivedAt: fix.timestamp) else { continue }
+            try gpsOnly.receive(fix, stationary: false, receivedAt: fix.timestamp)
+            gpsFilter.update(movement: gpsOnly.latestMovement, restingPoint: gpsOnly.restingPoint)
+        }
+        precondition(gpsFilter.departureDistanceFilter == 5 && gpsOnly.recordedPointCount < 16)
+        for fix in [point(13601, 0, speed: -1), point(13601, 0, speed: 0.2), point(13601, 0, accuracy: 12)] {
+            var copy = gpsFilter
+            precondition(copy.shouldForward(fix, stationary: false, receivedAt: fix.timestamp))
+            precondition(copy.departureDistanceFilter == kCLDistanceFilterNone)
+        }
+    }
+
+    @MainActor
     private static func checkLongAutomaticRecording(at date: Date) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -3405,6 +3493,7 @@ struct RouteChecks {
         try await checkCourtPlaceProjection(at: start)
         try checkArchiveEvidence(at: start)
         try checkSteadyTravel(at: start)
+        try checkRestSampling(at: start)
         try await checkLongAutomaticRecording(at: start)
         try await checkIncrementalHistory(at: start)
         try await checkArchiveReader(at: start)
