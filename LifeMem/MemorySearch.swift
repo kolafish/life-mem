@@ -50,12 +50,6 @@ struct MemorySearchContent: Sendable {
     var spokenTimes: [String: Date] = [:]
 }
 
-actor MemorySearchReader {
-    func read(term: String, filter: MemorySearchFilter, container: ModelContainer) throws -> MemorySearchContent {
-        try MemorySearch.read(term: term, filter: filter, in: ModelContext(container))
-    }
-}
-
 enum MemorySearch {
     static func read(term: String, filter: MemorySearchFilter, in context: ModelContext) throws -> MemorySearchContent {
         let notes: [RouteMemory]
@@ -127,17 +121,14 @@ enum MemorySearch {
                 recordings[note.key] = notes[note.key] ?? note.voiceTranscript
             }
         }
-        let allowed = visible.map(\.key)
-        guard !allowed.isEmpty else { return .init(notes: [:], photos: []) }
-        var images = FetchDescriptor<MemoryPhoto>(predicate: #Predicate {
-            !$0.hidden && ($0.memory.flatMap { allowed.contains($0.key) } ?? false)
-        }, sortBy: [SortDescriptor(\MemoryPhoto.added)])
-        images.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
-        let matches = try context.fetch(images).filter { photo in
-            guard let key = photo.memory?.key, filter != .voice || photo.voiceDuration != nil else { return false }
+        // Follow the inverse relationship only on matching owners. A predicate on
+        // photo.memory.key would otherwise traverse unrelated photo records.
+        let matches = visible.flatMap { $0.photos ?? [] }.filter { photo in
+            guard !photo.hidden, let key = photo.memory?.key, keys.contains(key),
+                  filter != .voice || photo.voiceDuration != nil else { return false }
             return photo.voiceTranscript?.localizedStandardContains(term) == true ||
                 (filter != .all && notes[key] != nil) || (filter == .photos && recordings[key] != nil)
-        }
+        }.sorted { $0.added < $1.added }
         return try assemble(matches, notes: notes, recordings: recordings, spoken: spoken, in: context)
     }
 
