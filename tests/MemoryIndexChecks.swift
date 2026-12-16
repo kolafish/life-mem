@@ -6,6 +6,8 @@ enum MemoryIndexChecks {
     static func run() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
+        try await reconcile(root)
+        try await synchronization(root)
         try await documents(root)
         try await visits(root)
         try await checkpoint(root)
@@ -57,6 +59,65 @@ enum MemoryIndexChecks {
         try SiriMemory.setHidden(true, key: key, in: container)
         let current = try MemorySearch.readCandidates([key], term: "靠窗", filter: .all, in: ModelContext(container))
         precondition(current.notes.isEmpty)
+    }
+
+    @MainActor private static func reconcile(_ root: URL) async throws {
+        let directory = root.appending(path: "persist")
+        let container = try RouteStore.open(directory: directory)
+        let day = MemoryVisitFixture.date(8)
+        let first = try SiriMemory.save("听见鸟鸣", at: day, source: .init(), in: container)
+        do {
+            let index = try MemoryIndexStore(directory: directory)
+            let initial = try await index.refresh(container: container, calendar: .current, places: [], labels: [],
+                                                  destinations: [:], changedKeys: nil, expected: nil)
+            let result = try await index.candidates("鸟鸣", in: initial.batch)
+            precondition(result?.keys == [first])
+            try SiriMemory.setHidden(true, key: first, in: container)
+            let hidden = try await index.refresh(container: container, calendar: .current, places: nil, labels: [],
+                                                 destinations: [:], changedKeys: [first], expected: initial.batch)
+            let empty = try await index.candidates("鸟鸣", in: hidden.batch)
+            precondition(empty?.keys.isEmpty == true)
+        }
+        // No index listener was alive for these two writes.
+        try SiriMemory.setHidden(false, key: first, in: container)
+        let second = try SiriMemory.save("草坪鸟鸣", at: day.addingTimeInterval(2), source: .init(), in: container)
+        let reopened = try MemoryIndexStore(directory: directory)
+        let refreshed = try await reopened.refresh(container: container, calendar: .current, places: [], labels: [],
+                                                  destinations: [:], changedKeys: nil, expected: nil)
+        let all = try await reopened.candidates("鸟鸣", in: refreshed.batch)
+        precondition(all?.keys == [first, second] && all?.dates == [Calendar.current.startOfDay(for: day)])
+    }
+
+    private static func synchronization(_ root: URL) async throws {
+        let index = try MemoryIndexStore(directory: root.appending(path: "sync"))
+        let places = MemoryVisitFixture.places
+        let one = MemoryDocumentSeed(key: "a", tokens: ["白鹭"])
+        let two = MemoryDocumentSeed(key: "b", tokens: ["湖边"])
+        let all = ["a": one, "b": two]
+        let first = try await index.synchronize(places: places, documents: all)
+        precondition(first.changedPlaces == 4 && first.changedDocuments == 2)
+        let unchanged = try await index.synchronize(places: places, documents: all)
+        precondition(unchanged.changedDocuments == 0 && unchanged.changedPlaces == 0 && unchanged.batch == first.batch)
+        let hidden = try await index.synchronize(places: nil, documents: [:], changedKeys: ["a"], expected: first.batch)
+        precondition(hidden.changedDocuments == 1 && hidden.changedPlaces == 0)
+        let missing = try await index.candidates("白鹭", in: hidden.batch)
+        precondition(missing?.keys.isEmpty == true)
+        do {
+            _ = try await index.synchronize(places: nil, documents: all, changedKeys: ["a"], expected: first.batch)
+            preconditionFailure()
+        } catch MemoryIndexError.stale {}
+        let edited = MemoryDocumentSeed(key: "b", tokens: ["读书"])
+        let new = try await index.synchronize(places: Array(places.dropFirst()), documents: ["b": edited])
+        let old = try await index.candidates("湖边", in: new.batch)
+        let hit = try await index.candidates("读书", in: new.batch)
+        let deleted = try await index.findPlaces("青禾咖啡东湖店", in: new.batch)
+        precondition(old?.keys.isEmpty == true && hit?.keys == ["b"] && deleted.isEmpty)
+        let clean = try MemoryIndexStore(directory: root.appending(path: "clean"))
+        let rebuilt = try await clean.synchronize(places: Array(places.dropFirst()), documents: ["b": edited])
+        let cleanHit = try await clean.candidates("读书", in: rebuilt.batch)
+        let cleanVisits = try await clean.visits(.init(), in: rebuilt.batch)
+        let updatedVisits = try await index.visits(.init(), in: new.batch)
+        precondition(cleanHit?.keys == hit?.keys && cleanVisits.map(\.member) == updatedVisits.map(\.member))
     }
 
     private static func visits(_ root: URL) async throws {

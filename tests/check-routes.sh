@@ -6,6 +6,6 @@ mkdir -p "$build"
 xcrun swiftc -parse-as-library -emit-library -static -emit-module -module-name HHTCore \
     -emit-module-path "$build/HHTCore.swiftmodule" ThirdParty/HHTCore/Sources/HHTCore/*.swift -o "$build/libHHTCore.a"
 xcrun swiftc -D DEBUG -parse-as-library -I "$build" -L "$build" -lHHTCore \
-    LifeMem/{WorkoutTiming,WorkoutLinks,CalendarMatch,HealthPeriod,Representative,LocationPoint,RouteModels,RouteStore,SiriMemory,DayMemories,MemorySearch,MemoryDocumentIndex,MemoryVisitReader,MemoryIndexStore,MemoryQuery,AutomaticTrips,SegmentBuilder,TimelineSegment,Routes,RouteSummary,SavedPlace,PlaceResolver,PlaceSuggestions,RouteAnalytics,RouteBehavior,RouteInsights,RouteMapProjection,NoteTranscript,JournalEdition}.swift \
+    LifeMem/{WorkoutTiming,WorkoutLinks,CalendarMatch,HealthPeriod,Representative,LocationPoint,RouteModels,RouteStore,SiriMemory,DayMemories,MemorySearch,MemoryIndexSync,MemoryDocumentIndex,MemoryVisitReader,MemoryIndexStore,MemoryQuery,AutomaticTrips,SegmentBuilder,TimelineSegment,Routes,RouteSummary,SavedPlace,PlaceResolver,PlaceSuggestions,RouteAnalytics,RouteBehavior,RouteInsights,RouteMapProjection,NoteTranscript,JournalEdition}.swift \
     tests/MemoryIndexChecks.swift tests/MemorySearchBenchmark.swift tests/ArchiveBenchmark.swift tests/RouteChecks.swift -o "$build/route-checks"
 "$build/route-checks" "$@"

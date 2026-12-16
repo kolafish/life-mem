@@ -2,8 +2,8 @@ import CoreLocation
 import Foundation
 import SQLite3
 
-struct MemoryPlaceSeed: Sendable {
-    struct Stop: Sendable {
+struct MemoryPlaceSeed: Sendable, Encodable {
+    struct Stop: Sendable, Encodable {
         let member: String
         let arrival: Date
         let departure: Date
