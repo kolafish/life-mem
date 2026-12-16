@@ -408,6 +408,7 @@ final class RouteMemory {
     @Attribute(.unique) var key: String
     var text: String
     var draft: String?
+    var siriHiddenAt: Date?
     @Attribute(.externalStorage) var voiceAudio: Data?
     var voiceDuration: Double?
     var voiceTranscript: String?

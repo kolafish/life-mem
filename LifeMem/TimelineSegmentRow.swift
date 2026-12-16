@@ -313,7 +313,11 @@ struct TimelineSegmentRow: View {
         if let key = entry.memoryKey { EntryVoiceMemo(key: key) }
         ForEach(entry.additionalMemoryKeys, id: \.self) { key in
             if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
-            if !key.isSiri || siriNotes == nil {
+            if key.isSiri {
+                if siriNotes == nil, let memory = memories.notes[key.value], let note = SiriTimeline.Note(memory) {
+                    SiriNoteRows(notes: [note])
+                }
+            } else {
                 EntryMemoryView(
                     entry: entry.displaying(key),
                     key: key,
@@ -446,7 +450,7 @@ struct TimelineSegmentRow: View {
     }
 
     private func hasMedia(for entry: RouteReviewEntry) -> Bool {
-        if !entry.additionalMemoryKeys.isEmpty { return true }
+        if entry.additionalMemoryKeys.contains(where: { !$0.isSiri || memories.notes[$0.value] != nil }) { return true }
         let keys = [entry.memoryKey, entry.editableNoteKey].compactMap { $0 }
         for key in keys {
             if let note = memories.notes[key.value],

@@ -9,7 +9,7 @@ struct DayMemories {
 
     init(notes: [RouteMemory] = [], photos: [MemoryPhoto] = [], reader: ModelContext? = nil) {
         self.reader = reader
-        self.notes = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, $0) })
+        self.notes = Dictionary(uniqueKeysWithValues: notes.filter { $0.siriHiddenAt == nil }.map { ($0.key, $0) })
         self.photos = Dictionary(grouping: photos, by: { $0.memory?.key ?? "" })
     }
 
@@ -26,7 +26,7 @@ struct DayMemories {
     }
 
     static func notes(for keys: [String]) -> FetchDescriptor<RouteMemory> {
-        FetchDescriptor(predicate: #Predicate { keys.contains($0.key) })
+        FetchDescriptor(predicate: #Predicate { $0.siriHiddenAt == nil && keys.contains($0.key) })
     }
 
     static func photos(for keys: [String]) -> FetchDescriptor<MemoryPhoto> {

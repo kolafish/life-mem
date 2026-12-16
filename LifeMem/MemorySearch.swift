@@ -60,9 +60,14 @@ enum MemorySearch {
     static func read(term: String, filter: MemorySearchFilter, in context: ModelContext) throws -> MemorySearchContent {
         let notes: [RouteMemory]
         if term.isEmpty {
-            notes = filter == .all ? try context.fetch(FetchDescriptor(predicate: #Predicate { !$0.text.isEmpty || $0.gapPlaceName != nil })) : []
+            notes = filter == .all ? try context.fetch(FetchDescriptor(predicate: #Predicate {
+                $0.siriHiddenAt == nil && (!$0.text.isEmpty || $0.gapPlaceName != nil)
+            })) : []
         } else {
-            notes = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.text.localizedStandardContains(term) || ($0.gapPlaceName.flatMap { $0.localizedStandardContains(term) } ?? false) }))
+            notes = try context.fetch(FetchDescriptor(predicate: #Predicate {
+                $0.siriHiddenAt == nil && ($0.text.localizedStandardContains(term) ||
+                    ($0.gapPlaceName.flatMap { $0.localizedStandardContains(term) } ?? false))
+            }))
         }
         let noteText = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, [$0.gapPlaceName, $0.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")) })
         let recordingMatches: [String: String]
@@ -71,9 +76,9 @@ enum MemorySearch {
         } else {
             let predicate: Predicate<RouteMemory>
             if term.isEmpty {
-                predicate = #Predicate { $0.voiceDuration != nil }
+                predicate = #Predicate { $0.siriHiddenAt == nil && $0.voiceDuration != nil }
             } else {
-                predicate = #Predicate { $0.voiceDuration != nil &&
+                predicate = #Predicate { $0.siriHiddenAt == nil && $0.voiceDuration != nil &&
                     ($0.text.localizedStandardContains(term) || ($0.voiceTranscript.flatMap { $0.localizedStandardContains(term) } ?? false)) }
             }
             var recordingsQuery = FetchDescriptor(predicate: predicate)

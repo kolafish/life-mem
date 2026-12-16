@@ -152,7 +152,10 @@ struct SiriTimelineSource: ViewModifier {
                     let result = try await reader.read(container: context.container, calendar: calendar)
                     if !Task.isCancelled { timeline = result }
                 } catch {
-                    if !Task.isCancelled { failed = true }
+                    if !Task.isCancelled {
+                        timeline = nil
+                        failed = true
+                    }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { notice in
@@ -165,6 +168,53 @@ struct SiriTimelineSource: ViewModifier {
                 Button("重试") { revision += 1 }
                 Button("关闭", role: .cancel) {}
             }
+    }
+}
+
+private extension View {
+    func confirmSiriDeletion(_ presented: Binding<Bool>, delete: @escaping () -> Void) -> some View {
+        alert("删除这条留言？", isPresented: presented) {
+            Button("删除", role: .destructive, action: delete)
+            Button("取消", role: .cancel) {}
+        } message: { Text("删除后无法恢复。行程和其他留言会保留。") }
+    }
+}
+
+private struct SiriNoteMenu: View {
+    let note: SiriTimeline.Note
+    var hidden = false
+    @Environment(\.modelContext) private var context
+    @State private var confirmsDelete = false
+    @State private var failed = false
+
+    var body: some View {
+        Menu {
+            Button {
+                do { try SiriMemory.setHidden(!hidden, key: note.id, in: context.container) }
+                catch { failed = true }
+            } label: {
+                Label(hidden ? "恢复显示" : "隐藏留言", systemImage: hidden ? "eye" : "eye.slash")
+            }
+            Button(role: .destructive) { confirmsDelete = true } label: {
+                Label("删除留言", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("留言选项")
+        .accessibilityValue(note.time.formatted(date: .abbreviated, time: .shortened))
+        .accessibilityIdentifier("siri-note-options")
+        .confirmSiriDeletion($confirmsDelete) {
+            do { try SiriMemory.delete(note.id, in: context.container) }
+            catch { failed = true }
+        }
+        .alert("未能更改留言", isPresented: $failed) {
+            Button("好", role: .cancel) {}
+        } message: { Text("请检查可用空间，再试一次。") }
     }
 }
 
@@ -181,34 +231,37 @@ struct SiriNoteRows: View {
                 ForEach(notes) { note in
                     let time = note.time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
                     let place = note.site.flatMap { resolver.label(near: $0.coordinate, names: names) }
-                    Button {
-                        MemoPlayback.stopActive()
-                        editNote(EntryNoteTarget(source: .siri(note.id), title: place ?? "Siri 留言",
-                                                 time: time, initial: note.draft ?? note.text))
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: "text.bubble")
-                                .font(.caption)
-                                .foregroundStyle(DesignSystem.Colors.brand)
-                                .accessibilityHidden(true)
-                            Text(verbatim: time)
-                                .font(.caption.monospacedDigit().weight(.medium))
-                                .foregroundStyle(DesignSystem.Colors.brand)
-                                .fixedSize()
-                            VStack(alignment: .leading, spacing: 3) {
-                                if standalone, let place { Text(place).font(.caption).foregroundStyle(.secondary) }
-                                Text(note.text.isEmpty ? "继续编辑草稿" : note.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(DesignSystem.Colors.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 4) {
+                        Button {
+                            MemoPlayback.stopActive()
+                            editNote(EntryNoteTarget(source: .siri(note.id), title: place ?? "Siri 留言",
+                                                     time: time, initial: note.draft ?? note.text))
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: "text.bubble")
+                                    .font(.caption)
+                                    .foregroundStyle(DesignSystem.Colors.brand)
+                                    .accessibilityHidden(true)
+                                Text(verbatim: time)
+                                    .font(.caption.monospacedDigit().weight(.medium))
+                                    .foregroundStyle(DesignSystem.Colors.brand)
+                                    .fixedSize()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    if standalone, let place { Text(place).font(.caption).foregroundStyle(.secondary) }
+                                    Text(note.text.isEmpty ? "继续编辑草稿" : note.text)
+                                        .font(.subheadline)
+                                        .foregroundStyle(DesignSystem.Colors.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("entry-note")
+                        SiriNoteMenu(note: note)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("entry-note")
                 }
             }
         }
@@ -216,13 +269,6 @@ struct SiriNoteRows: View {
 }
 
 struct SiriMemoriesView: View {
-    @State private var notes: [SiriTimeline.Note] = []
-    @State private var readFailed = false
-    @Environment(\.modelContext) private var context
-    @Environment(RoutePlaceNames.self) private var names
-    @Environment(PlaceResolver.self) private var resolver
-    @Environment(\.editEntryNote) private var editNote
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -242,39 +288,107 @@ struct SiriMemoriesView: View {
                     .font(.subheadline)
                     .padding(.top, 8)
                 }
-                Text("全部留言").font(.headline).padding(.top, 8)
-                if readFailed {
-                    Button("未能读取留言，点按重试") { reload() }
-                } else if notes.isEmpty {
-                    Text("还没有 Siri 留言").foregroundStyle(.secondary)
-                } else {
-                    Text("点按可编辑，清空后保存可删除。").font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Text("留言").font(.headline)
+                    Spacer()
+                    HiddenSiriNotesButton()
                 }
-                ForEach(notes) { note in
-                    let time = note.time.formatted(date: .abbreviated, time: .shortened)
-                    let location = place(for: note)
-                    Button {
-                        MemoPlayback.stopActive()
-                        editNote(EntryNoteTarget(source: .siri(note.id), title: location, time: time, initial: note.draft ?? note.text))
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(time + " · " + location).font(.caption).foregroundStyle(.secondary)
-                            Text(note.text.isEmpty ? "继续编辑草稿" : note.text).foregroundStyle(.primary)
-                                .lineLimit(4).multilineTextAlignment(.leading)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(DesignSystem.Colors.surface, in: .rect(cornerRadius: 14))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("siri-memory")
-                }
+                SiriNoteList(hidden: false)
             }
             .padding()
         }
         .background(RouteStyle.page)
         .navigationTitle("Siri 留言")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct HiddenSiriNotesButton: View {
+    var date: Date?
+    @Environment(\.scenePhase) private var phase
+    @State private var presented = false
+
+    var body: some View {
+        Button { presented = true } label: {
+            Label("已隐藏的留言", systemImage: "eye.slash")
+                .labelStyle(.titleAndIcon)
+                .font(.footnote)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("hidden-siri-notes")
+        .sheet(isPresented: $presented) {
+            NavigationStack {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        Text("仅在这里查看。恢复显示后，留言会回到时间线和搜索结果，并可按原有关联收录到日记。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        SiriNoteList(hidden: true, date: date)
+                    }
+                    .padding()
+                }
+                .accessibilityIdentifier("hidden-siri-list")
+                .background(RouteStyle.page)
+                .navigationTitle(date == nil ? "已隐藏的留言" : "当天隐藏的留言")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("完成") { presented = false } }
+            }
+            .privacySensitive()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { presented = false }
+        }
+    }
+}
+
+private struct SiriNoteList: View {
+    let hidden: Bool
+    var date: Date?
+    @Environment(\.siriTimeline) private var timeline
+    @Environment(\.calendar) private var calendar
+    @State private var notes: [SiriTimeline.Note] = []
+    @State private var readFailed = false
+    @Environment(\.modelContext) private var context
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+    @Environment(\.editEntryNote) private var editNote
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            if readFailed {
+                Button("未能读取留言，点按重试") { reload() }
+            } else if notes.isEmpty {
+                let emptyMessage = timeline?.hiddenDates.isEmpty == false ? "所有留言都已隐藏" : "还没有 Siri 留言"
+                Text(hidden ? "没有隐藏的留言" : emptyMessage).foregroundStyle(.secondary)
+            }
+            ForEach(notes) { note in
+                let time = note.time.formatted(date: .abbreviated, time: .shortened)
+                let location = place(for: note)
+                HStack(alignment: .top, spacing: 4) {
+                    let contents = VStack(alignment: .leading, spacing: 6) {
+                        Text(time + " · " + location).font(.caption).foregroundStyle(.secondary)
+                        Text(note.text.isEmpty ? "继续编辑草稿" : note.text).foregroundStyle(.primary)
+                            .lineLimit(hidden ? nil : 4).multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if hidden {
+                        contents
+                    } else {
+                        Button {
+                            MemoPlayback.stopActive()
+                            editNote(EntryNoteTarget(source: .siri(note.id), title: location, time: time, initial: note.draft ?? note.text))
+                        } label: { contents.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("siri-memory")
+                    }
+                    SiriNoteMenu(note: note, hidden: hidden)
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 6)
+                .padding(.vertical, 12)
+                .background(DesignSystem.Colors.surface, in: .rect(cornerRadius: 14))
+            }
+        }
         .onAppear { reload() }
         .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
             reload()
@@ -284,9 +398,16 @@ struct SiriMemoriesView: View {
     private func reload() {
         do {
             let reader = ModelContext(context.container)
-            notes = try reader.fetch(SiriMemory.list).compactMap(SiriTimeline.Note.init)
+            notes = try reader.fetch(SiriMemory.list).compactMap { memory in
+                guard (memory.siriHiddenAt != nil) == hidden, let note = SiriTimeline.Note(memory) else { return nil }
+                if let date, !calendar.isDate(note.time, inSameDayAs: date) { return nil }
+                return note
+            }
             readFailed = false
-        } catch { readFailed = true }
+        } catch {
+            notes = []
+            readFailed = true
+        }
     }
 
     private func place(for note: SiriTimeline.Note) -> String {
@@ -301,6 +422,7 @@ private struct EntryNoteEditor: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var note: EntryNoteTarget
     @FocusState private var typing: Bool
+    @State private var confirmsDelete = false
 
     var body: some View {
         NavigationStack {
@@ -356,11 +478,16 @@ private struct EntryNoteEditor: View {
                     if note.text == note.storedDraft { dismiss() } else { persist(note.text, operation: .close) }
                 } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { persist(note.text, operation: .publish) }
+                    Button("保存") {
+                        if case .siri = note.source, note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            confirmsDelete = true
+                        } else { persist(note.text, operation: .publish) }
+                    }
                         .disabled(note.dictation.phase != .idle)
                 }
             }
             .interactiveDismissDisabled(note.text != note.storedDraft)
+            .confirmSiriDeletion($confirmsDelete) { persist("", operation: .publish) }
             .alert("未能保存文字", isPresented: $note.saveError) {
                 Button("重试") { if let operation = note.drafts.retry { persist(note.text, operation: operation) } }
                 Button("继续编辑", role: .cancel) { note.drafts.clearRetry() }

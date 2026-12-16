@@ -2125,6 +2125,111 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("Spring"), note.label)
     }
 
+    func testSiriHideRestoreAndDelete() {
+        let app = launch(fixture: "siri-unlocated")
+        let row = app.buttons["entry-note"]
+        let menu = app.buttons["siri-note-options"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        menu.tap()
+        app.buttons["隐藏留言"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let hidden = app.buttons["hidden-siri-notes"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 5))
+        hidden.tap()
+        XCTAssertTrue(app.staticTexts["河边的花开了"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertFalse(row.exists)
+        app.tabBars.buttons["回顾"].tap()
+        XCTAssertTrue(app.staticTexts["还没有记录"].waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("河边")
+        XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
+        app.buttons["关闭"].tap()
+        openSettings(app)
+        app.buttons["Siri 留言"].tap()
+        XCTAssertTrue(hidden.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["siri-memory"].exists)
+        hidden.tap()
+        XCTAssertTrue(app.staticTexts["河边的花开了"].waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["恢复显示"].tap()
+        XCTAssertTrue(app.staticTexts["没有隐藏的留言"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["siri-memory"].waitForExistence(timeout: 5))
+        app.buttons["关闭"].tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["删除留言"].tap()
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(row.exists)
+        menu.tap()
+        app.buttons["删除留言"].tap()
+        app.alerts.buttons["删除"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(hidden.exists)
+    }
+
+    func testSiriHiddenNoteDoesNotAppearInJournal() {
+        let app = launch(fixture: "siri-trip")
+        let menu = app.buttons["siri-note-options"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        let journal = app.buttons["open-journal"].firstMatch
+        journal.tap()
+        let text = app.staticTexts["河边的花开了"]
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        app.buttons["完成"].tap()
+        menu.tap()
+        app.buttons["隐藏留言"].tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        journal.tap()
+        XCTAssertTrue(app.staticTexts["journal-entry-title"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(text.exists)
+    }
+
+    func testSiriHiddenAtHomeAfterRelaunch() {
+        let app = launch(fixture: "siri-home")
+        func openDay() {
+            app.tabBars.buttons["回顾"].tap()
+            let day = app.buttons["review-day"]
+            XCTAssertTrue(day.waitForExistence(timeout: 8))
+            day.tap()
+        }
+        openDay()
+        let firstMenu = app.buttons.matching(identifier: "siri-note-options").firstMatch
+        XCTAssertTrue(revealTimelineControl(firstMenu, in: app))
+        firstMenu.tap()
+        app.buttons["隐藏留言"].tap()
+        let hidden = app.buttons["hidden-siri-notes"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        openDay()
+        XCTAssertTrue(revealTimelineControl(hidden, in: app))
+        XCTAssertEqual(app.buttons.matching(identifier: "continuous-home-stay").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "entry-note").count, 1)
+        XCTAssertTrue(app.buttons["entry-note"].label.contains("午后读书"))
+        hidden.tap()
+        let list = app.scrollViews["hidden-siri-list"]
+        XCTAssertTrue(list.staticTexts["阳台浇花"].waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Synthetic hidden Siri notes"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertFalse(list.staticTexts["午后读书"].exists)
+        list.buttons["siri-note-options"].tap()
+        app.buttons["删除留言"].tap()
+        app.alerts.buttons["删除"].tap()
+        XCTAssertTrue(list.staticTexts["阳台浇花"].waitForNonExistence(timeout: 5))
+        if list.exists {
+            XCTAssertTrue(list.staticTexts["没有隐藏的留言"].exists)
+            app.buttons["完成"].tap()
+        }
+        XCTAssertTrue(hidden.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["entry-note"].label.contains("午后读书"))
+    }
+
     func testSiriMemoryWithoutLocation() {
         let app = launch(fixture: "siri-unlocated")
         openSettings(app)
@@ -2144,6 +2249,7 @@ final class ReviewUITests: XCTestCase {
         saved.tap()
         app.buttons["清空"].tap()
         app.buttons["保存"].tap()
+        app.alerts.buttons["删除"].tap()
         XCTAssertTrue(app.staticTexts["还没有 Siri 留言"].waitForExistence(timeout: 5))
     }
 

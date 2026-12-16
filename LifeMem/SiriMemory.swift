@@ -25,9 +25,14 @@ struct SiriTimeline: Sendable {
     }
 
     let days: [Date: [Note]]
+    let hiddenDates: Set<Date>
 
     init(records: [RouteMemory], calendar: Calendar) {
-        let notes = records.compactMap(Note.init).sorted {
+        hiddenDates = Set(records.compactMap { memory in
+            guard memory.isSiri, memory.siriHiddenAt != nil, let time = memory.anchorEnd else { return nil }
+            return calendar.startOfDay(for: time)
+        })
+        let notes = records.lazy.filter { $0.siriHiddenAt == nil }.compactMap(Note.init).sorted {
             $0.time == $1.time ? $0.id < $1.id : $0.time < $1.time
         }
         days = Dictionary(grouping: notes) { calendar.startOfDay(for: $0.time) }
@@ -177,6 +182,17 @@ enum SiriMemory {
         let prefix = RouteMemory.siriPrefix
         return FetchDescriptor(predicate: #Predicate { $0.key.starts(with: prefix) },
                                sortBy: [SortDescriptor(\.anchorEnd, order: .reverse)])
+    }
+
+    @MainActor static func setHidden(_ hidden: Bool, key: String, in container: ModelContainer) throws {
+        try update(key, in: container) { $0.siriHiddenAt = hidden ? .now : nil }
+    }
+
+    @MainActor static func delete(_ key: String, in container: ModelContainer) throws {
+        try update(key, in: container) { note in
+            note.text = ""
+            note.draft = nil
+        }
     }
 
     @MainActor static func update(_ key: String, in container: ModelContainer, edit: (RouteMemory) -> Void) throws {
