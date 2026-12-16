@@ -261,6 +261,7 @@ final class PlaceResolver {
     private let clock = ContinuousClock()
     private let minimumInterval: Duration
     private let initialBackoff: Duration
+    private(set) var labelRevision = UUID()
     private var entries: [Entry]
     @ObservationIgnored private var active: ActiveLookup?
     @ObservationIgnored private var cacheRevision = UUID()
@@ -316,6 +317,7 @@ final class PlaceResolver {
     func clearCache() throws {
         try Data("[]".utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         entries = []
+        labelRevision = UUID()
         cacheRevision = UUID()
         prefetchedVisits.removeAll()
         active?.demands.removeAll()
@@ -577,6 +579,7 @@ final class PlaceResolver {
         }
         entries += archivedCenters
         entries.append(refreshed)
+        labelRevision = UUID()
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }

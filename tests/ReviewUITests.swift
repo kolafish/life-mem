@@ -2141,8 +2141,16 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("Spring"), note.label)
     }
 
+    func testIndexedSiriHideRestoreAndDelete() {
+        checkSiriHideRestoreAndDelete(indexed: true)
+    }
+
     func testSiriHideRestoreAndDelete() {
-        let app = launch(fixture: "siri-unlocated")
+        checkSiriHideRestoreAndDelete(indexed: false)
+    }
+
+    private func checkSiriHideRestoreAndDelete(indexed: Bool) {
+        let app = launch(fixture: "siri-unlocated", indexed: indexed)
         let row = app.buttons["entry-note"]
         let menu = app.buttons["siri-note-options"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
@@ -2368,6 +2376,27 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(note.label.contains("last word"))
     }
 
+    func testIndexedMemoryAndPlaceScope() {
+        let app = launch(fixture: "photo-day", indexed: true)
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("风停了")
+        let indexed = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "value == %@", "索引")).firstMatch
+        XCTAssertTrue(indexed.waitForExistence(timeout: 10))
+        XCTAssertTrue(indexed.label.contains("转过街角"))
+        search.buttons.firstMatch.tap()
+        app.buttons["memory-scope-places"].tap()
+        let place = app.buttons.matching(identifier: "memory-scope-place").firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        place.tap()
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "memory-visit-stats")
+            .firstMatch.waitForExistence(timeout: 6))
+    }
+
     func testSearchPublishedNoteAndTranscriptText() {
         let app = launch(fixture: "photo-day")
         app.tabBars.buttons["回顾"].tap()
@@ -2388,8 +2417,16 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["没有找到记忆"].waitForExistence(timeout: 5))
     }
 
+    func testIndexedSearchAfterPublishingAnEdit() {
+        checkReturningToSearchAfterPublishingAnEdit(indexed: true)
+    }
+
     func testReturningToSearchAfterPublishingAnEdit() {
-        let app = launch(fixture: "photo-day")
+        checkReturningToSearchAfterPublishingAnEdit(indexed: false)
+    }
+
+    private func checkReturningToSearchAfterPublishingAnEdit(indexed: Bool) {
+        let app = launch(fixture: "photo-day", indexed: indexed)
         app.tabBars.buttons["回顾"].tap()
         let search = app.searchFields.firstMatch
         search.tap()
@@ -3554,11 +3591,12 @@ final class ReviewUITests: XCTestCase {
         }
     }
 
-    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false, locale: String = "zh_CN") -> XCUIApplication {
+    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false, locale: String = "zh_CN", indexed: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", locale == "en_US" ? "(en)" : "(zh-Hans)", "-AppleLocale", locale]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
+        if indexed { app.launchArguments += ["-memoryIndexEnabled", "YES"] }
         if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }
         app.launch()
         return app

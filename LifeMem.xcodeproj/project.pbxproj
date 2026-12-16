@@ -77,6 +77,8 @@
 		AA0000000000000000000411 /* RouteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000311 /* RouteModels.swift */; };
 		AA0000000000000000000465 /* DayMemories.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000365 /* DayMemories.swift */; };
 		AA0000000000000000000466 /* MemorySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000366 /* MemorySearch.swift */; };
+		BA0000000000000000000409 /* MemorySearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000309 /* MemorySearchService.swift */; };
+		BA0000000000000000000408 /* MemoryScopeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000308 /* MemoryScopeView.swift */; };
 		BA0000000000000000000407 /* MemoryIndexCoordinatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */; };
 		BA0000000000000000000406 /* MemoryIndexSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000306 /* MemoryIndexSync.swift */; };
 		BA0000000000000000000405 /* MemoryDocumentIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000305 /* MemoryDocumentIndex.swift */; };
@@ -180,6 +182,8 @@
 		AA0000000000000000000311 /* RouteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteModels.swift; sourceTree = "<group>"; };
 		AA0000000000000000000365 /* DayMemories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayMemories.swift; sourceTree = "<group>"; };
 		AA0000000000000000000366 /* MemorySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySearch.swift; sourceTree = "<group>"; };
+		BA0000000000000000000309 /* MemorySearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySearchService.swift; sourceTree = "<group>"; };
+		BA0000000000000000000308 /* MemoryScopeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryScopeView.swift; sourceTree = "<group>"; };
 		BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexCoordinatorView.swift; sourceTree = "<group>"; };
 		BA0000000000000000000306 /* MemoryIndexSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexSync.swift; sourceTree = "<group>"; };
 		BA0000000000000000000305 /* MemoryDocumentIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDocumentIndex.swift; sourceTree = "<group>"; };
@@ -265,6 +269,8 @@
 				AA0000000000000000000311 /* RouteModels.swift */,
 				AA0000000000000000000365 /* DayMemories.swift */,
 				AA0000000000000000000366 /* MemorySearch.swift */,
+				BA0000000000000000000309 /* MemorySearchService.swift */,
+				BA0000000000000000000308 /* MemoryScopeView.swift */,
 				BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */,
 				BA0000000000000000000306 /* MemoryIndexSync.swift */,
 				BA0000000000000000000305 /* MemoryDocumentIndex.swift */,
@@ -424,6 +430,8 @@
 				AA0000000000000000000411 /* RouteModels.swift in Sources */,
 				AA0000000000000000000465 /* DayMemories.swift in Sources */,
 				AA0000000000000000000466 /* MemorySearch.swift in Sources */,
+				BA0000000000000000000409 /* MemorySearchService.swift in Sources */,
+				BA0000000000000000000408 /* MemoryScopeView.swift in Sources */,
 				BA0000000000000000000407 /* MemoryIndexCoordinatorView.swift in Sources */,
 				BA0000000000000000000406 /* MemoryIndexSync.swift in Sources */,
 				BA0000000000000000000405 /* MemoryDocumentIndex.swift in Sources */,

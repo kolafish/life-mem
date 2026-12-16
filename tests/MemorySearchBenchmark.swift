@@ -28,7 +28,7 @@ enum MemorySearchBenchmark {
         precondition(MemoryPage.slice(rows, query: .init(), generation: generation, after: first.next) == nil)
     }
 
-    @MainActor static func run() throws {
+    @MainActor static func run() async throws {
         check()
         for days in [365, 3652] {
             let start = Date(timeIntervalSinceReferenceDate: 0)
@@ -64,6 +64,26 @@ enum MemorySearchBenchmark {
                 precondition(hits.map(MemoryHit.init).map(\.snippet) == ["靠窗把书看完了"])
             }
             print("Legacy search", visits.count, "rows", visits.count * 3, "photo references, P95", times.sorted()[18])
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let building = ContinuousClock.now
+            let index = try MemoryIndexStore(directory: root)
+            let update = try await index.refresh(container: store, calendar: .current, places: [], labels: [],
+                                                 destinations: [:], changedKeys: nil, expected: nil)
+            let file = root.appending(path: "Recall/memory.sqlite")
+            let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            print("First document index", building.duration(to: .now), bytes, "bytes")
+            let snapshot = MemoryIndexSnapshot(index: index, batch: update.batch, review: UUID(), places: [:])
+            let reader = MemorySearchService()
+            times = []
+            for _ in 0..<20 {
+                let clock = ContinuousClock.now
+                let page = try await reader.read(term: "靠窗", filter: .all, snapshot: snapshot, container: store)
+                let hits = MemorySearch.results(term: "靠窗", filter: .all, content: page.content, days: [], calendar: .current)
+                times.append(clock.duration(to: .now))
+                precondition(page.dates != nil && hits.map(MemoryHit.init).map(\.snippet) == ["靠窗把书看完了"])
+            }
+            print("Indexed search", visits.count, "rows, P95", times.sorted()[18])
         }
     }
 }

@@ -1,12 +1,6 @@
 import SwiftData
 import SwiftUI
 
-struct MemoryIndexSnapshot: Sendable {
-    let index: MemoryIndexStore
-    let batch: MemoryIndexStore.Batch
-    let review: UUID
-}
-
 extension EnvironmentValues {
     @Entry var memoryIndexSnapshot: MemoryIndexSnapshot?
 }
@@ -33,6 +27,7 @@ struct MemoryIndexCoordinatorView: ViewModifier {
         let revision: UUID
         let calendar: Calendar
         let names: UUID
+        let labels: UUID
     }
 
     private struct Published {
@@ -42,7 +37,7 @@ struct MemoryIndexCoordinatorView: ViewModifier {
 
     func body(content: Content) -> some View {
         let request = active && enabled && scene == .active ? review.map {
-            Request(review: $0.id, revision: revision, calendar: calendar, names: names.snapshot.revision)
+            Request(review: $0.id, revision: revision, calendar: calendar, names: names.snapshot.revision, labels: resolver.labelRevision)
         } : nil
         content
             .environment(\.memoryIndexSnapshot, request != nil && last?.request == request ? last?.snapshot : nil)
@@ -74,7 +69,7 @@ struct MemoryIndexCoordinatorView: ViewModifier {
                         index = store
                     }
                     let full = last == nil || pending == nil || last?.request.calendar != calendar
-                    let project = full || last?.request.review != review.id || last?.request.names != request.names
+                    let project = full || last?.request.review != review.id || last?.request.names != request.names || last?.request.labels != request.labels
                     let dates = project ? MemoryDocumentSeed.destinations(in: review.days) : destinations
                     var scope: Set<String>? = full ? nil : pending
                     if project, scope != nil {
@@ -97,11 +92,24 @@ struct MemoryIndexCoordinatorView: ViewModifier {
                     let update = try await store.refresh(container: context.container, calendar: calendar,
                         places: project ? review.places : nil, labels: labels, destinations: dates,
                         changedKeys: scope, expected: last?.snapshot.batch)
+                    let mapping: [RouteVisit.ID: UUID]
+                    if project {
+                        mapping = try await store.mapping(review.places, in: update.batch)
+                    } else {
+                        mapping = last?.snapshot.places ?? [:]
+                    }
                     try Task.checkCancellation()
                     guard revision == request.revision else { return }
                     destinations = dates
                     pending = []
-                    last = Published(request: request, snapshot: .init(index: store, batch: update.batch, review: review.id))
+                    last = Published(request: request, snapshot: .init(index: store, batch: update.batch, review: review.id, places: mapping))
+                } catch MemoryIndexError.stale where last != nil {
+                    if !Task.isCancelled && revision == request.revision {
+                        // A cancelled writer may have committed just before the main actor published it.
+                        last = nil
+                        pending = nil
+                        revision = UUID()
+                    }
                 } catch {
                     if !Task.isCancelled {
                         last = nil

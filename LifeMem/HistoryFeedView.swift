@@ -112,6 +112,7 @@ private struct HistoryFeedView: View {
     @State private var displayedMonth = Date.now
     @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
+    @State private var scope = MemoryScope()
     @State private var shortcut: Shortcut?
 
     private enum Shortcut: Hashable { case week(Date), day(Date), candidate(Date) }
@@ -152,7 +153,12 @@ private struct HistoryFeedView: View {
                         Picker("记忆筛选", selection: $filter) {
                             ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
-                        if !term.isEmpty {
+                        MemoryScopeBar(review: review, scope: $scope)
+                        let selected = scope.selected(in: review)
+                        if !scope.places.isEmpty {
+                            MemoryVisitSummary(reviewID: review.id, places: selected, window: scope.window, days: days)
+                        }
+                        if !term.isEmpty && scope.isEmpty {
                             let matches = review.places.filter { place in
                                 [place.visitName, names.name(for: place.coordinate), resolver.label(near: place.coordinate, names: names)]
                                     .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
@@ -174,15 +180,18 @@ private struct HistoryFeedView: View {
                                 || date.formatted(style.locale(Locale(identifier: "zh_CN"))).localizedStandardContains(term)
                                 || String(format: "%04d-%02d-%02d", calendar.component(.year, from: date), calendar.component(.month, from: date), calendar.component(.day, from: date)).contains(term)
                         }
-                        if !matchingDates.isEmpty {
+                        if scope.isEmpty && !matchingDates.isEmpty {
                             Section(term.isEmpty ? "那年今日" : "日期") {
                                 ForEach(matchingDates, id: \.self) { date in
                                     searchDayRow(date, day: days[date], workouts: workoutLabels[date])
                                 }
                             }
                         }
-                        Section(term.isEmpty && filter == .all ? "最近的留言与照片" : "记忆") {
-                            MemoryResults(days: review.days, term: term, filter: filter, recent: term.isEmpty && filter == .all)
+                        let recent = term.isEmpty && filter == .all && scope.isEmpty
+                        Section(recent ? "最近的留言与照片" : "记忆") {
+                            MemoryResults(days: review.days, daysByDate: days, reviewID: review.id, term: term,
+                                          filter: filter, recent: recent, scope: scope,
+                                          visitIDs: Set(selected.flatMap { $0.visits.map(\.id) }))
                         }
                     } else {
                         if dates.isEmpty {

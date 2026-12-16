@@ -55,6 +55,20 @@ struct IndexedVisit: Sendable {
 }
 
 extension MemoryIndexStore {
+    func mapping(_ places: [RoutePlace], in batch: Batch) throws -> [RouteVisit.ID: UUID] {
+        try requireLive(batch)
+        let lookup = try members(batch.generation)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var mapping = [RouteVisit.ID: UUID]()
+        for place in places {
+            let member = try encoder.encode(place.id).base64EncodedString()
+            guard let id = lookup[member] else { throw MemoryIndexError.stale }
+            mapping[place.id] = id
+        }
+        return mapping
+    }
+
     func members(_ generation: UUID) throws -> [String: UUID] {
         let rows = try database.rows("SELECT member,place FROM occurrence WHERE gen=?", [.text(generation.uuidString)]) { row in
             guard let id = UUID(uuidString: MemoryDatabase.text(row, 1)) else { throw MemoryIndexError.corrupt }

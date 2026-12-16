@@ -4,6 +4,7 @@ struct SettingsView: View {
     let recorder: RouteRecorder
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.openURL) private var openURL
+    @AppStorage("memoryIndexEnabled") private var memoryIndexEnabled = false
     @State private var showsHealth = false
     @State private var showsArchive = false
     @State private var showsSiriMemories = false
@@ -63,6 +64,16 @@ struct SettingsView: View {
                     }))
                 }
                 Button("清除地名建议缓存", role: .destructive) { confirmsCacheRemoval = true }
+            }
+            .listRowBackground(DesignSystem.Colors.surface)
+
+            Section {
+                Toggle("使用本机检索索引", isOn: $memoryIndexEnabled)
+                    .accessibilityIdentifier("memory-index-enabled")
+            } header: {
+                Text("记忆检索")
+            } footer: {
+                Text("在回顾页整理本机的地点、留言和转写。整理期间和关闭后，仍可使用原有搜索。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
