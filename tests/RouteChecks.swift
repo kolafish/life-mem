@@ -56,11 +56,30 @@ struct RouteChecks {
                                      kind: .visit, followsGap: false, segments: [], stay: stay)
         let ambiguous = RouteReview.attachMemories(speech, to: [.init(date: day.date, entries: [stop, other])], calendar: calendar)[0]
         precondition(ambiguous.entries.allSatisfy { $0.additionalMemoryKeys.isEmpty })
+        let timeline = SiriTimeline(records: notes, calendar: calendar)
+        let placed = timeline.place(on: day.date, cards: [.init(entries: day.entries), .init(entries: [stop])])
+        precondition(placed.attached[0]?.map(\.id) == [first, second])
+        precondition(placed.attached[1]?.map(\.id) == [stale, paused] && placed.separate.isEmpty)
+        let uncertain = timeline.place(on: day.date, cards: [.init(entries: [stop]), .init(entries: [other])])
+        precondition(uncertain.attached.isEmpty && uncertain.separate.map(\.id) == [first, second, stale, paused])
+        let unrelated = RouteReviewEntry(journalKey: "unrelated", memoryKey: RouteMemoryKey(owner: UUID(), start: at(60)),
+                                         kind: .visit, followsGap: false, segments: [], stay: stay)
+        let differentRoute = timeline.place(on: day.date, cards: [.init(entries: [unrelated])])
+        precondition(differentRoute.separate.map(\.id) == [first, second])
+        precondition(differentRoute.attached[0]?.map(\.id) == [stale, paused])
+        precondition(timeline.place(on: day.date, cards: []).separate.map(\.id) == [first, second, stale, paused])
+        precondition(timeline.place(on: calendar.date(byAdding: .day, value: 1, to: day.date)!, cards: []).separate.isEmpty)
+        precondition(day.entries.count == 1 && day.entries[0].memoryKeys.map(\.value) == [original.value, first, second])
         let loaded = try DayMemories.load(keys: DayMemories.keys(for: day), in: store)
         precondition(loaded.notes[original.value]?.text == "手写" && loaded.notes[original.value]?.draft == "草稿")
         precondition(loaded.notes[first]?.text == "桥边的花开了" && loaded.notes[second]?.text == "看到了白鹭")
         let search = try MemorySearch.read(term: "白鹭", filter: .all, in: reader)
-        precondition(MemorySearch.results(term: "白鹭", filter: .all, content: search, days: [day], calendar: calendar).first?.storageKey == second)
+        let hits = MemorySearch.results(term: "白鹭", filter: .all, content: search, days: [day], calendar: calendar)
+        precondition(hits.count == 1 && hits.first?.storageKey == second && hits.first?.start == at(64))
+        let text = try MemorySearch.read(term: "暂停时", filter: .all, in: reader)
+        let alone = MemorySearch.results(term: "暂停时", filter: .all, content: text, days: [], calendar: calendar)
+        precondition(alone.count == 1 && alone[0].storageKey == paused && alone[0].day.date == day.date && alone[0].entry == nil)
+        precondition(MemorySearch.results(term: "暂停时", filter: .voice, content: text, days: [], calendar: calendar).isEmpty)
         try SiriMemory.update(paused, in: store) { $0.text = "" }
         try RecordedRoute.deleteWithMemories(id: route.id, in: store)
         let remaining = try ModelContext(store).fetch(SiriMemory.list)
@@ -880,6 +899,22 @@ struct RouteChecks {
         precondition(!live[0].continuesVisitGroup(parts))
         precondition(home.stays.flatMap(\.sensorCoverage) == parts.compactMap(\.stay).flatMap(\.sensorCoverage))
 
+        // A note inside an indoor sampling gap, one at a known visit and one after the last fix.
+        try context.save()
+        let duringGap = try SiriMemory.save("浇花", at: start.addingTimeInterval(1_500), source: .init(), in: box)
+        let atHome = try SiriMemory.save("读书", at: start.addingTimeInterval(3_000),
+                                         source: .init(stationary: true, session: session, monitoring: session), in: box)
+        let ongoing = try SiriMemory.save("泡茶", at: start.addingTimeInterval(5_980), source: .init(), in: box)
+        let withNotes = homeReview().days[0]
+        precondition(withNotes.stopCount == 1 && withNotes.timelineGroups.count == 1)
+        precondition(withNotes.entries.map(\.id) == home.entries.map(\.id) && withNotes.gpsCoverage == home.gpsCoverage)
+        let notes = SiriTimeline(records: try ModelContext(box).fetch(SiriMemory.list), calendar: .current)
+        let card = SiriTimeline.Card(entries: withNotes.timelineGroups[0])
+        let history = notes.place(on: home.date, cards: [card])
+        precondition(history.attached[0]?.map(\.id) == [duringGap, atHome] && history.separate.map(\.id) == [ongoing])
+        let today = notes.place(on: home.date, cards: [.init(entries: card.entries, live: live[0])])
+        precondition(today.attached[0]?.map(\.id) == [duringGap, atHome, ongoing] && today.separate.isEmpty)
+
         try VisitCorrection.apply(parts[1].stay!, name: nil, in: context)
         let confirmed = homeReview().days[0]
         precondition(confirmed.stopCount == 1 && confirmed.stays.count == 3)
@@ -1443,6 +1478,22 @@ struct RouteChecks {
         precondition(slices.allSatisfy { $0.memoryKeys == mixed.memoryKeys && $0.journalKey == mixed.journalKey })
         precondition(abs(slices.flatMap(\.moves).reduce(0) { $0 + $1.distanceMeters } - track.distanceMeters) < 0.01)
         precondition(ReviewWalk.displayedEntries(in: outing, walks: [])[0].segments.count == 3)
+        // Training slices share the original keys, but every spoken note belongs on just one card.
+        var annotated = outing
+        let spoken = [0.05, 0.2, 0.5, 0.95].map { fraction in
+            let note = RouteMemory(key: RouteMemory.siriPrefix + UUID().uuidString, owner: nil, previous: nil)
+            note.text = "步行前后"
+            let time = moment(fraction)
+            let anchor = MemoryAnchor(start: time, end: time, kind: .trip)
+            note.anchor = anchor
+            annotated.entries[0].additionalMemoryKeys.append(.init(owner: route.id, value: note.key, previous: nil, anchor: anchor))
+            return note
+        }
+        let training = projected(partial, annotated)[0]
+        let cards = [SiriTimeline.Card(entries: training.entries)] + training.outside.map { .init(entries: [$0]) }
+        let notes = SiriTimeline(records: spoken, calendar: .current).place(on: day.start, cards: cards)
+        precondition(notes.separate.isEmpty && notes.attached[0]?.map(\.id) == [spoken[1].key, spoken[2].key])
+        precondition(notes.attached[1]?.map(\.id) == [spoken[0].key] && notes.attached[2]?.map(\.id) == [spoken[3].key])
         let pause = grouped[0].breaks[0]
         var long = edited.entries
         long[0].segments = [track.clipped(from: moment(0), to: moment(0.3))!]

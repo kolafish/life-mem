@@ -2058,12 +2058,71 @@ final class ReviewUITests: XCTestCase {
         let spoken = app.buttons.matching(identifier: "entry-note").matching(
             NSPredicate(format: "label CONTAINS %@", "河边的花开了")).firstMatch
         XCTAssertTrue(spoken.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "entry-note").count, 1)
         openSettings(app)
         app.buttons["Siri 留言"].tap()
         let saved = app.buttons["siri-memory"]
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertTrue(saved.label.contains("合成河畔"), saved.label)
         XCTAssertTrue(saved.label.contains("河边的花开了"))
+    }
+
+    func testSiriNotesStayTogetherAtHome() {
+        let app = launch(fixture: "siri-home")
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons.matching(identifier: "review-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        day.tap()
+        let group = app.buttons["continuous-home-stay"]
+        XCTAssertTrue(revealTimelineControl(group, in: app))
+        XCTAssertTrue(group.label.contains("家"))
+        XCTAssertEqual(group.value as? String, "已收起")
+        XCTAssertEqual(app.buttons.matching(identifier: "continuous-home-stay").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "timeline-entry").count, 0)
+        let notes = app.buttons.matching(identifier: "entry-note")
+        XCTAssertEqual(notes.count, 2)
+        let early = notes.element(boundBy: 0).label
+        let late = notes.element(boundBy: 1).label
+        XCTAssertTrue(early.contains("阳台浇花") && early.contains("12:25"), early)
+        XCTAssertTrue(late.contains("午后读书") && late.contains("13:23"), late)
+        XCTAssertTrue(revealTimelineControl(notes.element(boundBy: 1), in: app))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Synthetic home with two Siri notes"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        group.tap()
+        let part = app.buttons.matching(identifier: "timeline-entry").firstMatch
+        XCTAssertTrue(part.waitForExistence(timeout: 5))
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertLessThan(notes.element(boundBy: 1).frame.midY, part.frame.midY)
+    }
+
+    func testSiriOnlyDayInTodayAndHistory() {
+        let app = launch(fixture: "siri-unlocated")
+        let note = app.buttons["entry-note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertTrue(note.label.contains("河边的花开了"))
+        XCTAssertFalse(app.staticTexts["today-metrics"].exists)
+        app.tabBars.buttons["回顾"].tap()
+        let day = app.buttons["review-day"]
+        XCTAssertTrue(day.waitForExistence(timeout: 8))
+        XCTAssertTrue(day.label.contains("河边的花开了"))
+        XCTAssertTrue(app.staticTexts["已记录 0 天"].exists)
+        let calendarDay = app.buttons.matching(NSPredicate(format: "value == %@", "有 Siri 留言")).firstMatch
+        XCTAssertTrue(calendarDay.exists)
+        calendarDay.tap()
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        note.tap()
+        let field = app.textViews["这次记录的一句话"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(" Spring")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.contains("Spring"), note.label)
+        app.tabBars.buttons["今天"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.contains("Spring"), note.label)
     }
 
     func testSiriMemoryWithoutLocation() {
@@ -2086,6 +2145,22 @@ final class ReviewUITests: XCTestCase {
         app.buttons["清空"].tap()
         app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["还没有 Siri 留言"].waitForExistence(timeout: 5))
+    }
+
+    func testSiriOnlyDaySearch() {
+        let app = launch(fixture: "siri-unlocated")
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("河边")
+        let result = app.buttons["memory-search-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("Siri 留言"))
+        result.tap()
+        let note = app.buttons["entry-note"]
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        XCTAssertTrue(note.label.contains("河边的花开了"))
     }
 
     func testCurrentAndLegacyTripNotes() {

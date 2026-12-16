@@ -2,6 +2,109 @@ import CoreLocation
 import Foundation
 import SwiftData
 
+/// A display-only projection. A note never contributes points, boundaries or visit evidence.
+struct SiriTimeline: Sendable {
+    struct Note: Identifiable, Sendable {
+        let id: String
+        let time: Date
+        let site: StoredCoordinate?
+        let owner: UUID?
+        let text: String
+        let draft: String?
+
+        init?(_ memory: RouteMemory) {
+            guard memory.isSiri, let time = memory.anchorEnd,
+                  !memory.text.isEmpty || memory.draft != nil else { return nil }
+            id = memory.key
+            self.time = time
+            site = memory.anchor?.coordinate
+            owner = memory.owner?.id ?? memory.systemVisit?.id
+            text = memory.text
+            draft = memory.draft
+        }
+    }
+
+    let days: [Date: [Note]]
+
+    init(records: [RouteMemory], calendar: Calendar) {
+        let notes = records.compactMap(Note.init).sorted {
+            $0.time == $1.time ? $0.id < $1.id : $0.time < $1.time
+        }
+        days = Dictionary(grouping: notes) { calendar.startOfDay(for: $0.time) }
+    }
+
+    /// Match the cards people actually see, including a folded day at home and a live stay.
+    struct Card {
+        let entries: [RouteReviewEntry]
+        var live: TodayPlaceStay?
+
+        func covers(_ note: Note) -> Bool {
+            func nearby(_ coordinate: CLLocationCoordinate2D) -> Bool {
+                guard let site = note.site else { return true }
+                return site.coordinate.location.distance(from: coordinate.location) <= SegmentBuilder.stayRadius
+            }
+            if let live, live.startedAt <= note.time, note.time <= (live.end ?? .distantFuture),
+               nearby(live.center) { return true }
+            func belongsToRecording(_ entry: RouteReviewEntry) -> Bool {
+                guard let owner = note.owner else { return true }
+                return entry.memoryKey?.owner == owner || entry.sourceRoutes.contains(owner)
+            }
+            if let first = entries.first, let stay = first.stay, stay.isCandidate != true,
+               first.startedAt <= note.time, let last = entries.last, note.time <= last.endedAt,
+               entries.allSatisfy({ $0.stay?.visitID == stay.visitID }),
+               entries.contains(where: belongsToRecording) {
+                // The displayed visit can span several indoor sampling windows.
+                return nearby(stay.coordinate)
+            }
+            return entries.contains { entry in
+                guard belongsToRecording(entry), entry.startedAt <= note.time, note.time <= entry.endedAt else { return false }
+                if let stay = entry.stay { return stay.isCandidate != true && nearby(stay.coordinate) }
+                return entry.kind == .trip && entry.segments.contains { segment in
+                    segment.coordinate(at: note.time).map(nearby) == true
+                }
+            }
+        }
+    }
+
+    struct Placement {
+        var attached: [Int: [Note]] = [:]
+        var separate: [Note] = []
+    }
+
+    func place(on date: Date, cards: [Card]) -> Placement {
+        guard let notes = days[date] else { return Placement() }
+        var linked: [String: [(card: Int, entry: RouteReviewEntry)]] = [:]
+        for (index, card) in cards.enumerated() {
+            for entry in card.entries {
+                for key in entry.memoryKeys where key.isSiri {
+                    linked[key.value, default: []].append((index, entry))
+                }
+            }
+        }
+        var result = Placement()
+        for note in notes {
+            let index: Int?
+            if let sources = linked[note.id] {
+                // Training windows can repeat the same key on several slices of a trip.
+                // At a shared boundary prefer the slice starting at that instant.
+                if sources.count == 1 {
+                    index = sources[0].card
+                } else {
+                    index = sources.filter { source in
+                        source.entry.segments.contains { $0.movementStartedAt <= note.time && note.time <= $0.endedAt }
+                    }.max { $0.entry.startedAt < $1.entry.startedAt }?.card
+                }
+            } else {
+                let matches = cards.indices.filter { cards[$0].covers(note) }
+                index = matches.count == 1 ? matches[0] : nil
+            }
+            if let index { result.attached[index, default: []].append(note) }
+            else { result.separate.append(note) }
+        }
+        return result
+    }
+}
+
 /// A short, write-only operation. The recording session supplies observations, never a new GPS request.
 enum SiriMemory {
     struct Source {

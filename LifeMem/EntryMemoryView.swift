@@ -117,16 +117,106 @@ struct EntryMemoryView: View {
     }
 }
 
-struct SiriMemoriesView: View {
-    private struct Note {
-        let key: String
-        let time: Date?
-        let site: StoredCoordinate?
-        let text: String
-        let draft: String?
+extension EnvironmentValues {
+    @Entry var siriTimeline: SiriTimeline? = nil
+}
+
+/// Standalone saves do not change a route's revision. Refresh independently of GPS updates.
+struct SiriTimelineSource: ViewModifier {
+    private actor Reader {
+        func read(container: ModelContainer, calendar: Calendar) throws -> SiriTimeline {
+            let context = ModelContext(container)
+            return SiriTimeline(records: try context.fetch(SiriMemory.list), calendar: calendar)
+        }
     }
 
-    @State private var notes: [Note] = []
+    private struct Request: Equatable {
+        let calendar: Calendar
+        let revision: Int
+    }
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var phase
+    @State private var timeline: SiriTimeline?
+    @State private var reader = Reader()
+    @State private var revision = 0
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.siriTimeline, timeline)
+            .task(id: phase == .active ? Request(calendar: calendar, revision: revision) : nil) {
+                guard phase == .active else { return }
+                do {
+                    let result = try await reader.read(container: context.container, calendar: calendar)
+                    if !Task.isCancelled { timeline = result }
+                } catch {
+                    if !Task.isCancelled { failed = true }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { notice in
+                guard phase == .active else { return }
+                if let scope = RouteMemoryChange.scope(of: notice),
+                   !scope.keys.contains(where: { $0.hasPrefix(RouteMemory.siriPrefix) }) { return }
+                revision += 1
+            }
+            .alert("暂时无法读取 Siri 留言", isPresented: $failed) {
+                Button("重试") { revision += 1 }
+                Button("关闭", role: .cancel) {}
+            }
+    }
+}
+
+struct SiriNoteRows: View {
+    let notes: [SiriTimeline.Note]
+    var standalone = false
+    @Environment(\.editEntryNote) private var editNote
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
+    var body: some View {
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(notes) { note in
+                    let time = note.time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                    let place = note.site.flatMap { resolver.label(near: $0.coordinate, names: names) }
+                    Button {
+                        MemoPlayback.stopActive()
+                        editNote(EntryNoteTarget(source: .siri(note.id), title: place ?? "Siri 留言",
+                                                 time: time, initial: note.draft ?? note.text))
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "text.bubble")
+                                .font(.caption)
+                                .foregroundStyle(DesignSystem.Colors.brand)
+                                .accessibilityHidden(true)
+                            Text(verbatim: time)
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(DesignSystem.Colors.brand)
+                                .fixedSize()
+                            VStack(alignment: .leading, spacing: 3) {
+                                if standalone, let place { Text(place).font(.caption).foregroundStyle(.secondary) }
+                                Text(note.text.isEmpty ? "继续编辑草稿" : note.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(DesignSystem.Colors.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("entry-note")
+                }
+            }
+        }
+    }
+}
+
+struct SiriMemoriesView: View {
+    @State private var notes: [SiriTimeline.Note] = []
     @State private var readFailed = false
     @Environment(\.modelContext) private var context
     @Environment(RoutePlaceNames.self) private var names
@@ -160,12 +250,12 @@ struct SiriMemoriesView: View {
                 } else {
                     Text("点按可编辑，清空后保存可删除。").font(.footnote).foregroundStyle(.secondary)
                 }
-                ForEach(notes, id: \.key) { note in
-                    let time = note.time?.formatted(date: .abbreviated, time: .shortened) ?? ""
+                ForEach(notes) { note in
+                    let time = note.time.formatted(date: .abbreviated, time: .shortened)
                     let location = place(for: note)
                     Button {
                         MemoPlayback.stopActive()
-                        editNote(EntryNoteTarget(source: .siri(note.key), title: location, time: time, initial: note.draft ?? note.text))
+                        editNote(EntryNoteTarget(source: .siri(note.id), title: location, time: time, initial: note.draft ?? note.text))
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(time + " · " + location).font(.caption).foregroundStyle(.secondary)
@@ -194,14 +284,12 @@ struct SiriMemoriesView: View {
     private func reload() {
         do {
             let reader = ModelContext(context.container)
-            notes = try reader.fetch(SiriMemory.list).map {
-                Note(key: $0.key, time: $0.anchorEnd, site: $0.anchor?.coordinate, text: $0.text, draft: $0.draft)
-            }
+            notes = try reader.fetch(SiriMemory.list).compactMap(SiriTimeline.Note.init)
             readFailed = false
         } catch { readFailed = true }
     }
 
-    private func place(for note: Note) -> String {
+    private func place(for note: SiriTimeline.Note) -> String {
         guard let coordinate = note.site?.coordinate else { return "未记录位置" }
         return resolver.label(near: coordinate, names: names) ?? "已记录位置"
     }
