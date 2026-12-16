@@ -34,10 +34,10 @@ final class MemoryDatabase {
         try run("PRAGMA foreign_keys=ON")
         try run("PRAGMA journal_mode=DELETE")
         let version = try rows("PRAGMA user_version") { sqlite3_column_int($0, 0) }.first
-        guard version == 0 || version == 1 else { throw MemoryIndexError.corrupt }
+        guard version == 0 || version == 2 else { throw MemoryIndexError.corrupt }
         try transaction {
             for sql in MemoryIndexSchema.tables { try run(sql) }
-            try run("PRAGMA user_version=1")
+            try run("PRAGMA user_version=2")
         }
         fullText = try module("fts5", create: MemoryIndexSchema.fts)
         spatial = try module("rtree", create: MemoryIndexSchema.bounds)
@@ -107,11 +107,13 @@ final class MemoryDatabase {
 
 private enum MemoryIndexSchema {
     static let tables = [
+        "CREATE TABLE IF NOT EXISTS signature(gen TEXT, kind TEXT, item TEXT, digest TEXT, PRIMARY KEY(gen,kind,item))",
         "CREATE TABLE IF NOT EXISTS state(kind TEXT PRIMARY KEY, generation TEXT UNIQUE NOT NULL, source TEXT NOT NULL, progress INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS place(id INTEGER PRIMARY KEY, gen TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, x REAL, y REAL, UNIQUE(gen,key))",
         "CREATE TABLE IF NOT EXISTS alias(gen TEXT, name TEXT, place TEXT, PRIMARY KEY(gen,name,place))",
         "CREATE TABLE IF NOT EXISTS occurrence(gen TEXT, member TEXT, place TEXT, arrival REAL, departure REAL, spans BLOB, PRIMARY KEY(gen,member))",
         "CREATE INDEX IF NOT EXISTS byPlace ON occurrence(gen,place,arrival DESC)",
+        "CREATE INDEX IF NOT EXISTS byAliasPlace ON alias(gen,place)",
         "CREATE INDEX IF NOT EXISTS byDate ON occurrence(gen,arrival DESC)",
         "CREATE TABLE IF NOT EXISTS document(id INTEGER PRIMARY KEY, gen TEXT, key TEXT, UNIQUE(gen,key))",
         "CREATE TABLE IF NOT EXISTS destination(gen TEXT, key TEXT, day REAL, place TEXT, PRIMARY KEY(gen,key,day,place))",
@@ -177,7 +179,7 @@ actor MemoryIndexStore {
         if database.spatial {
             try database.run("DELETE FROM bounds WHERE id IN (SELECT id FROM place WHERE gen=?)", [batch.key])
         }
-        for table in ["destination", "attachment", "document", "occurrence", "alias", "place"] {
+        for table in ["destination", "attachment", "document", "occurrence", "alias", "place", "signature"] {
             try database.run("DELETE FROM \(table) WHERE gen=?", [batch.key])
         }
         try database.run("DELETE FROM state WHERE generation=?", [batch.key])

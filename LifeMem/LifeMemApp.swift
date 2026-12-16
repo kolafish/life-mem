@@ -279,6 +279,8 @@ private struct RootView: View {
             .tabItem { Label("洞察", systemImage: "chart.bar") }
             .tag(Tab.insights)
         }
+        .modifier(MemoryIndexCoordinatorView(review: displayedReview,
+                                             active: selection == .review && !recorder.isDeletingRoute))
         .environment(\.archiveRequest, archiveRequest)
         .environment(\.archiveSummary, displayedSummary)
         .environment(\.retryFailedArchive, automatic ? (archiveLoader.failed ? retry : nil) : (summaryFailed ? manualRetry : nil))
