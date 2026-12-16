@@ -3126,6 +3126,11 @@ struct RouteChecks {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--memory-benchmark" {
+            try MemorySearchBenchmark.run()
+            return
+        }
+        MemorySearchBenchmark.check()
         if CommandLine.arguments.dropFirst().first == "--archive-benchmark" {
             try await ArchiveBenchmark.run()
             return

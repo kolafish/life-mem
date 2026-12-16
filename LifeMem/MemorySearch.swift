@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-enum MemorySearchFilter: String, CaseIterable {
+enum MemorySearchFilter: String, CaseIterable, Sendable {
     case all = "全部"
     case photos = "有照片"
     case voice = "有语音"
