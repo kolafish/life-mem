@@ -433,7 +433,8 @@ enum ReviewTestFixture {
         let manager = ReplayLocationManager()
         manager.access = .authorizedAlways
         let departure = SyntheticDepartureManager()
-        let start = Date.now.addingTimeInterval(scenario == "departure-rest" ? -3000 : -900)
+        // Point counts reset at local midnight. Keep the entire synthetic trip on one day.
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3600)
         preferences.set(start, forKey: "automaticRecordingSince")
         preferences.set(start, forKey: "visitMonitoringSince")
         preferences.set(true, forKey: "automaticRecordingEnabled")
