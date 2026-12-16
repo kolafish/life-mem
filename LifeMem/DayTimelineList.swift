@@ -57,6 +57,9 @@ struct DayTimelineList<EntryRow: View>: View {
         }
         let spoken = rowsWithNotes(cards)
         let rows = spoken.rows
+        if fullDay, siriTimeline?.hiddenDates.contains(date) == true {
+            HiddenSiriNotesButton(date: date)
+        }
         if !rows.isEmpty || !(buckets[entries.count] ?? []).isEmpty {
             ForEach(rows) { row in
                 let notes = spoken.attached[row.id] ?? []

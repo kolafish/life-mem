@@ -84,6 +84,24 @@ import SwiftData
             precondition(spoken.count == 1 && spoken[0].owner?.id == note.owner?.id && spoken[0].text == "午夜后的留言")
             precondition(days[0].entries[0].memoryKeys.contains { $0.value == spoken[0].key })
             precondition(!crossing.memoryKeys.contains { $0.isSiri })
+            #if CURRENT_READER
+            let key = spoken[0].key
+            let keys = DayMemories.keys(for: days[0])
+            let visible = try DayMemories.load(keys: keys, in: store)
+            precondition(!note.owner!.isFinished && note.owner!.points.count == 41)
+            if CommandLine.arguments.last == "hide" {
+                precondition(spoken[0].siriHiddenAt == nil && visible.notes[key]?.text == "午夜后的留言")
+                try SiriMemory.setHidden(true, key: key, in: store)
+                print("Existing Siri note upgraded and hidden.")
+                return
+            }
+            if CommandLine.arguments.last == "restore" {
+                precondition(spoken[0].siriHiddenAt != nil && visible.notes[key] == nil)
+                try SiriMemory.setHidden(false, key: key, in: store)
+                let restored = try DayMemories.load(keys: keys, in: store)
+                precondition(restored.notes[key]?.text == "午夜后的留言")
+            }
+            #endif
             precondition(note.calendarDigest == "fixture" && note.privateActivity == "私人活动样本")
             let privateSearch = try MemorySearch.read(term: "私人活动样本", filter: .all, in: ModelContext(store))
             precondition(MemorySearch.results(term: "私人活动样本", filter: .all, content: privateSearch,
@@ -93,7 +111,8 @@ import SwiftData
                 try RecordedRoute.deleteWithMemories(id: route.id, in: store)
             }
             let reader = ModelContext(store)
-            let count = try reader.fetchCount(FetchDescriptor<RouteMemory>()) + reader.fetchCount(FetchDescriptor<MemoryPhoto>())
+            let count = try reader.fetchCount(FetchDescriptor<RouteMemory>()) + reader.fetchCount(FetchDescriptor<MemoryPhoto>()) +
+                reader.fetchCount(FetchDescriptor<RoutePoint>())
             precondition(count == 0)
         } else {
             precondition(memories.allSatisfy { $0.calendarDigest == nil && $0.privateActivity == nil })
