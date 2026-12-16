@@ -2010,6 +2010,17 @@ final class ReviewUITests: XCTestCase {
     #endif
 
     #if targetEnvironment(simulator)
+    func testMemoryIndexDiagnostics() {
+        let app = launch(fixture: "empty")
+        openSettings(app)
+        let link = app.buttons["记忆检索实验室"]
+        scrollTo(link, in: app)
+        link.tap()
+        XCTAssertTrue(app.staticTexts["累计停留、181 分钟"].waitForExistence(timeout: 5))
+        app.switches["仅下半月"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["累计停留、85 分钟"].waitForExistence(timeout: 5))
+    }
+
     func testMiniCPMIsAnIsolatedDeviceOnlySetting() {
         let app = launch(fixture: "empty")
         openSettings(app)
