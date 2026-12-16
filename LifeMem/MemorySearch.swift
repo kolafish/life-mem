@@ -18,7 +18,8 @@ struct MemorySearchResult: Identifiable, Hashable {
     let day: RouteReviewDay
     let entry: RouteReviewEntry?
     var gap: TimelineGap? = nil
-    var start: Date { gap?.interval.start ?? entry?.startedAt ?? day.date }
+    var spokenAt: Date? = nil
+    var start: Date { spokenAt ?? gap?.interval.start ?? entry?.startedAt ?? day.date }
     let fullPhotoDay: RouteReviewDay?
     let storageKey: String
     let snippet: String
@@ -46,6 +47,7 @@ struct MemorySearchContent: Sendable {
     let notes: [String: String]
     let photos: [Photo]
     var recordings: [String: String] = [:]
+    var spokenTimes: [String: Date] = [:]
 }
 
 actor MemorySearchReader {
@@ -109,7 +111,9 @@ enum MemorySearch {
                          transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
                          requiresLibraryAsset: references.contains(photo.id))
         }
-        return MemorySearchContent(notes: noteText, photos: photos, recordings: recordingMatches)
+        var spokenTimes: [String: Date] = [:]
+        for note in notes where note.isSiri { spokenTimes[note.key] = note.anchorEnd }
+        return MemorySearchContent(notes: noteText, photos: photos, recordings: recordingMatches, spokenTimes: spokenTimes)
     }
 
     private struct Destination {
@@ -161,13 +165,22 @@ enum MemorySearch {
                 guard let index = timed ?? sameDay.first, snippets[index] == nil else { continue }
                 snippets[index] = note ?? photoRecording ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
             }
-            for (index, content) in snippets {
+            for (index, snippet) in snippets {
                 let destination = rows[index]
                 results.append(MemorySearchResult(day: destination.day, entry: destination.row,
-                                                  fullPhotoDay: destination.fullPhotoDay, storageKey: key, snippet: excerpt(content, term: term)))
+                                                  spokenAt: content.spokenTimes[key],
+                                                  fullPhotoDay: destination.fullPhotoDay, storageKey: key, snippet: excerpt(snippet, term: term)))
             }
         }
         if filter == .all {
+            let byDate = Dictionary(days.map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
+            for (key, time) in content.spokenTimes where destinations[key] == nil {
+                guard let text = noteText[key], !text.isEmpty else { continue }
+                let date = calendar.startOfDay(for: time)
+                results.append(.init(day: byDate[date] ?? RouteReviewDay(date: date, entries: []),
+                                     entry: nil, spokenAt: time, fullPhotoDay: nil,
+                                     storageKey: key, snippet: excerpt(text, term: term)))
+            }
             var seen = Set<RouteMemoryKey>()
             for day in days.sorted(by: { $0.date < $1.date }) {
                 for gap in day.gaps where seen.insert(gap.key).inserted {

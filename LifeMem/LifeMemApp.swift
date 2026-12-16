@@ -154,6 +154,7 @@ struct LifeMemApp: App {
             switch storage {
             case let .success(store):
                 RootView(recorder: store.recorder, index: store.index)
+                    .modifier(SiriTimelineSource())
                     .modelContainer(store.container)
                     .defaultAppStorage(preferences)
                     .environment(\.journalDirectory, Self.storageDirectory)
@@ -550,7 +551,7 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live"].contains(scenario) {
+        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live", "siri-home"].contains(scenario) {
             let live = scenario == "continuous-home-live"
             let start = live ? Date.now.addingTimeInterval(-5_460) : Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
             let session = live ? staySession : start
@@ -570,13 +571,18 @@ enum ReviewTestFixture {
                 context.insert(RoutePoint(location: fix, mode: .stationary, startsNewSegment: true, route: route))
                 route.pointCount += 1
             }
-            if live || scenario == "continuous-home" {
+            if scenario != "fragmented-open-arrival" {
                 try names.save("家", category: .home, for: site)
             } else {
                 try names.save("合成停留地点", for: site)
             }
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
                                       accuracy: 130, receivedAt: start, sessionStart: session, in: context)
+            if scenario == "siri-home" {
+                try context.save()
+                try SiriMemory.save("午后读书", at: start.addingTimeInterval(5_000), source: .init(), in: context.container)
+                try SiriMemory.save("阳台浇花", at: start.addingTimeInterval(1_500), source: .init(), in: context.container)
+            }
             return
         }
         if scenario == "journal-three-trips" {

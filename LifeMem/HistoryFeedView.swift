@@ -97,6 +97,7 @@ private struct HistoryFeedView: View {
     @Environment(\.isSearching) private var searching
     @Environment(\.calendar) private var calendar
     @Environment(HealthWorkouts.self) private var health
+    @Environment(\.siriTimeline) private var siriTimeline
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @Environment(\.scenePhase) private var scenePhase
@@ -132,8 +133,9 @@ private struct HistoryFeedView: View {
             }
             return (date, [started, continuations.contains(date) ? "跨日训练" : nil].compactMap { $0 }.joined(separator: " · "))
         })
-        let dates = Set(days.keys).union(workoutDates).sorted(by: >)
-        let gaps = Set(days.values.filter(\.needsGapAccount).map(\.date)).subtracting(workoutDates)
+        let noteDates = Set((siriTimeline?.days ?? [:]).keys)
+        let dates = Set(days.keys).union(workoutDates).union(noteDates).sorted(by: >)
+        let gaps = Set(days.values.filter(\.needsGapAccount).map(\.date)).subtracting(workoutDates).subtracting(noteDates)
         let dateSet = Set(dates).subtracting(gaps)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let onThisDayDates = dates.filter { date in
@@ -205,7 +207,8 @@ private struct HistoryFeedView: View {
                             .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
 
                             if let pastDate = onThisDayDates.first {
-                                OnThisDayCard(date: pastDate, day: days[pastDate], workouts: workoutLabels[pastDate]) {
+                                OnThisDayCard(date: pastDate, day: days[pastDate], workouts: workoutLabels[pastDate],
+                                              note: notePreview(pastDate)) {
                                     shortcut = .day(pastDate)
                                 }
                                 .listRowBackground(Color.clear)
@@ -261,8 +264,10 @@ private struct HistoryFeedView: View {
             case .day(let date):
                 if let day = days[date] {
                     RouteDayReviewView(day: day)
-                } else {
+                } else if workoutDates.contains(date) && !noteDates.contains(date) {
                     WorkoutOnlyDay(date: date)
+                } else {
+                    RouteDayReviewView(day: RouteReviewDay(date: date, entries: []))
                 }
             case .candidate(let date):
                 if let day = days[date] {
@@ -275,6 +280,11 @@ private struct HistoryFeedView: View {
         }
     }
 
+    private func notePreview(_ date: Date) -> String? {
+        guard let first = siriTimeline?.days[date]?.first else { return nil }
+        return first.text.isEmpty ? "Siri 留言" : first.text
+    }
+
     @ViewBuilder
     private func dayFeedRow(_ date: Date, day: RouteReviewDay?, workouts: String?) -> some View {
         if let day {
@@ -285,8 +295,9 @@ private struct HistoryFeedView: View {
                             Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
                                 .font(.headline)
                             if let workouts { Label(workouts, systemImage: "figure.run") }
-                            Label(day.needsGapAccount ? (workouts == nil ? "仅有空档" : "手机轨迹空档") : "手动补记", systemImage: "clock.badge.questionmark")
+                            Label(day.needsGapAccount ? (workouts == nil && notePreview(date) == nil ? "仅有空档" : "手机轨迹空档") : "手动补记", systemImage: "clock.badge.questionmark")
                                 .foregroundStyle(.secondary)
+                            if let note = notePreview(date) { Label(note, systemImage: "text.bubble").lineLimit(2) }
                         }
                         .padding(.trailing, 54)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,6 +306,7 @@ private struct HistoryFeedView: View {
                         HistoryStoryCard(
                             day: day, firstVisits: index.firstVisits,
                             workouts: workouts,
+                            siriNote: notePreview(date),
                             cache: photoCache,
                             request: .init(
                                 review: review.id,
@@ -335,6 +347,18 @@ private struct HistoryFeedView: View {
                     }
                 }
             }
+        } else if workouts == nil, let note = notePreview(date) {
+            Button { shortcut = .day(date) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                        .font(.headline)
+                    Label(note, systemImage: "text.bubble").lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surfaceCard(padding: 16)
+            }
+            .buttonStyle(TactilePressButtonStyle())
+            .accessibilityIdentifier("review-day")
         } else {
             HStack(spacing: 12) {
                 Button { shortcut = .day(date) } label: {
@@ -346,12 +370,14 @@ private struct HistoryFeedView: View {
                             .background(DesignSystem.Colors.exercise.opacity(0.14), in: Circle())
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)) + " · 仅训练")
+                            let note = notePreview(date)
+                            Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)) + (note == nil ? " · 仅训练" : ""))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(DesignSystem.Colors.ink)
                             Text(workouts ?? "体能训练")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(DesignSystem.Colors.inkSecondary)
+                            if let note { Label(note, systemImage: "text.bubble").lineLimit(2) }
                         }
                         Spacer(minLength: 4)
                     }
@@ -390,7 +416,9 @@ private struct HistoryFeedView: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             } else {
-                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (workouts ?? "体能训练"), systemImage: "figure.run")
+                let hasNote = notePreview(date) != nil
+                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (hasNote ? "Siri 留言" : workouts ?? "体能训练"),
+                      systemImage: hasNote ? "text.bubble" : "figure.run")
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -576,6 +604,7 @@ private struct OnThisDayCard: View {
     let date: Date
     let day: RouteReviewDay?
     let workouts: String?
+    let note: String?
     let open: () -> Void
 
     @Environment(\.calendar) private var calendar
@@ -596,7 +625,7 @@ private struct OnThisDayCard: View {
                 let status = day.stationarySummary ?? routeDistance(day.movingDistanceMeters)
                 return [sequence, status].compactMap { $0 }.joined(separator: " · ")
             }
-            return workouts ?? "体能训练"
+            return note ?? workouts ?? "体能训练"
         }()
 
         Button(action: open) {
@@ -826,6 +855,7 @@ private struct HistoryStoryCard: View {
     let day: RouteReviewDay
     let firstVisits: Set<RouteVisit.ID>
     let workouts: String?
+    let siriNote: String?
     let cache: HistoryPhotoCache
     let request: HistoryPhotoRequest
     let active: Bool
@@ -889,7 +919,7 @@ private struct HistoryStoryCard: View {
                         .foregroundStyle(DesignSystem.Colors.exercise)
                 }
 
-                if let note = summary?.note {
+                if let note = summary?.note ?? siriNote {
                     HStack(alignment: .top, spacing: 10) {
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(DesignSystem.Colors.brand)

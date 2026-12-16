@@ -155,10 +155,10 @@ struct RouteDayReviewView: View {
                             .listRowSeparator(.hidden)
 
                             DayTimelineList(date: day.date, day: day, expandedStays: .constant([:]), workoutStays: todayStays,
-                                            includeWorkouts: currentReview != nil, walks: walks,
+                                            fullDay: currentReview != nil, walks: walks,
                                             focusedWalkID: focusedWalk?.id, showWalk: { selection.focus(nil, walkID: $0) },
-                                            focusedEntry: selection.id, focusRequest: selection.request) { entry in
-                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id,
+                                            focusedEntry: selection.id, focusRequest: selection.request) { entry, notes in
+                                TimelineSegmentRow(day: day, entry: entry, selected: selection.id == entry.id, siriNotes: notes,
                                                    walk: walks.first { $0.entries.contains { $0.id == entry.id } }) {
                                     withAnimation(reduceMotion ? nil : DesignSystem.Motion.spring) { selection.focus(entry.id) }
                                 } nameTarget: { namingTarget = $0 }

@@ -404,11 +404,12 @@ struct RecordView: View {
                                     if drawer == .full { changeDrawer(.half) }
                                 },
                                 focusedEntry: selection, focusRequest: focusRequest
-                            ) { entry in
+                            ) { entry, notes in
                                 TimelineSegmentRow(
                                     day: visibleDay,
                                     entry: entry,
                                     selected: selection == entry.id,
+                                    siriNotes: notes,
                                     walk: walks.first { $0.entries.contains { $0.id == entry.id } },
                                     photosReady: !preparingArchive,
                                     rowIdentifier: entry.stay == nil ? "today-entry" : "today-stop"

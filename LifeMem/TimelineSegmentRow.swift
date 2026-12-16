@@ -23,6 +23,7 @@ struct TimelineSegmentRow: View {
     let day: RouteReviewDay
     let entry: RouteReviewEntry
     let selected: Bool
+    var siriNotes: [SiriTimeline.Note]?
     var walk: ReviewWalk?
     var photosReady = true
     var showMemoryActions = false
@@ -61,7 +62,8 @@ struct TimelineSegmentRow: View {
                 }
             } else {
                 TimelineSpine.MoveConnector(mode: primaryMode) {
-                    if selected || ((entry.originalID == nil || entry.originalID == entry.id) && hasMedia(for: entry)) {
+                    if selected || siriNotes?.isEmpty == false ||
+                        ((entry.originalID == nil || entry.originalID == entry.id) && hasMedia(for: entry)) {
                         moveCard(category: category, moves: moves, color: color)
                     } else {
                         compactMoveRow(moves: moves, mode: primaryMode, color: color)
@@ -311,14 +313,17 @@ struct TimelineSegmentRow: View {
         if let key = entry.memoryKey { EntryVoiceMemo(key: key) }
         ForEach(entry.additionalMemoryKeys, id: \.self) { key in
             if photosReady { EntryPhotosView(day: day, entry: entry.displaying(key), key: key) }
-            EntryMemoryView(
-                entry: entry.displaying(key),
-                key: key,
-                title: title(for: entry),
-                time: clockRange(entry.startedAt, entry.endedAt)
-            )
+            if !key.isSiri || siriNotes == nil {
+                EntryMemoryView(
+                    entry: entry.displaying(key),
+                    key: key,
+                    title: title(for: entry),
+                    time: clockRange(entry.startedAt, entry.endedAt)
+                )
+            }
             EntryVoiceMemo(key: key)
         }
+        if let siriNotes { SiriNoteRows(notes: siriNotes) }
 
         if let stay = entry.stay {
             if stay.isCandidate == true {

@@ -7,7 +7,7 @@ struct DayTimelineList<EntryRow: View>: View {
     @Binding var expandedStays: [Date: Bool]
     var workoutStays: [TodayPlaceStay] = []
     var loading = false
-    var includeWorkouts = true
+    var fullDay = true
     var showsGaps = true
     var walks: [ReviewWalk] = []
     var focusedWalkID: RouteReviewEntry.ID?
@@ -15,26 +15,28 @@ struct DayTimelineList<EntryRow: View>: View {
     var focusedEntry: RouteReviewEntry.ID?
     var focusRequest: UUID?
     @State private var expandedWalks: Set<RouteReviewEntry.ID> = []
-    @ViewBuilder let entryContent: (RouteReviewEntry) -> EntryRow
+    @ViewBuilder let entryContent: (RouteReviewEntry, [SiriTimeline.Note]?) -> EntryRow
     @State private var expandedGroups: Set<RouteReviewEntry.ID> = []
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
+    @Environment(\.siriTimeline) private var siriTimeline
 
     private func hasContent(_ entry: RouteReviewEntry) -> Bool {
         entry.kind != .fragment || !entry.memoryKeys.isEmpty || !entry.moves.isEmpty
     }
 
     @ViewBuilder
-    private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap]) -> some View {
+    private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap],
+                          notes: [SiriTimeline.Note] = []) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(gaps) { gap in
                 TimelineGapRow(gap: gap, date: date)
                     .padding(.vertical, 4)
             }
-            if hasContent(entry) { entryContent(entry) }
+            if hasContent(entry) { entryContent(entry, fullDay && siriTimeline != nil ? notes : nil) }
             ForEach(placements?.attached[entry.id] ?? []) { item in
                 WorkoutTimelineCard(item: item, routeDay: day)
                     .padding(.leading, 16)
@@ -45,21 +47,28 @@ struct DayTimelineList<EntryRow: View>: View {
 
     @ViewBuilder
     var body: some View {
-        let placements = includeWorkouts ? DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar, todayStays: workoutStays, walks: walks) { resolver.label(near: $0, names: names) } : nil
+        let placements = fullDay ? DayWorkoutPlacements(date: date, entries: day?.entries ?? [], health: health, calendar: calendar, todayStays: workoutStays, walks: walks) { resolver.label(near: $0, names: names) } : nil
         let buckets = showsGaps ? day?.gapRows ?? [:] : [:]
         let entries = day?.entries ?? []
         let gaps = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.id, buckets[$0.offset] ?? []) })
-        let rows = timeline(placements).filter { row in
+        let cards = timeline(placements).filter { row in
             guard case let .entry(entry) = row else { return true }
             return hasContent(entry) || !(gaps[entry.id] ?? []).isEmpty || !(placements?.attached[entry.id] ?? []).isEmpty
         }
+        let spoken = rowsWithNotes(cards)
+        let rows = spoken.rows
         if !rows.isEmpty || !(buckets[entries.count] ?? []).isEmpty {
             ForEach(rows) { row in
+                let notes = spoken.attached[row.id] ?? []
                 switch row {
-                case let .walk(walk): walkRow(walk, placements: placements, gaps: gaps)
+                case let .note(note):
+                    SiriNoteRows(notes: [note], standalone: true)
+                        .surfaceCard(padding: 12)
+                        .padding(.bottom, 8)
+                case let .walk(walk): walkRow(walk, placements: placements, gaps: gaps, notes: notes)
                 case let .workout(item): WorkoutTimelineCard(item: item, routeDay: day)
                 case let .entry(entry):
-                    entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []).id(entry.id)
+                    entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? [], notes: notes).id(entry.id)
                 case let .stayGroup(first, entries, live):
                     let expanded = expandedGroups.contains(first.id)
                     let title = day?.title(for: first) { resolver.label(near: $0, names: names) } ?? "可能停留"
@@ -97,6 +106,7 @@ struct DayTimelineList<EntryRow: View>: View {
                         .buttonStyle(RouteRowButtonStyle())
                         .accessibilityValue(expanded ? "已展开" : "已收起")
                         .accessibilityIdentifier(home ? "continuous-home-stay" : "candidate-stay-group")
+                        SiriNoteRows(notes: notes).padding(.leading, 16)
                         if expanded {
                             ForEach(outages, id: \.self) { gap in
                                 ReviewTextRow(title: "定位空档", detail: nil, time: clockRange(gap.start, gap.end))
@@ -138,13 +148,17 @@ struct DayTimelineList<EntryRow: View>: View {
                         .buttonStyle(RouteRowButtonStyle())
                         .accessibilityValue(expanded ? "已展开" : "已收起")
                         .accessibilityIdentifier("today-place-stay")
+                        SiriNoteRows(notes: notes).padding(.leading, 16)
                         if expanded {
                             ForEach(visible) { entry in entryRow(entry, placements: placements, gaps: gaps[entry.id] ?? []) }
                                 .padding(.leading, 16)
                         }
-                    } else if stay.isSystemOnly {
-                        stayLabel(stay).accessibilityIdentifier("today-open-system-visit")
-                    } else { stayLabel(stay) }
+                    } else {
+                        if stay.isSystemOnly {
+                            stayLabel(stay).accessibilityIdentifier("today-open-system-visit")
+                        } else { stayLabel(stay) }
+                        SiriNoteRows(notes: notes).padding(.leading, 16)
+                    }
                     let closed = !(expandedStays[stay.id] ?? (stay.end == nil))
                     let workouts = (placements?.standalone ?? []).filter { $0.nearbyStay?.id == stay.id } +
                         (closed ? entries.flatMap { placements?.attached[$0.id] ?? [] } : [])
@@ -194,7 +208,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
     @ViewBuilder
     private func walkRow(_ walk: ReviewWalk, placements: DayWorkoutPlacements?,
-                         gaps: [RouteReviewEntry.ID: [TimelineGap]]) -> some View {
+                         gaps: [RouteReviewEntry.ID: [TimelineGap]], notes: [SiriTimeline.Note]) -> some View {
         let expanded = expandedWalks.contains(walk.id)
         let place = walk.locationLabel(names: names, resolver: resolver)
         let training = placements?.onWalk[walk.id]
@@ -254,6 +268,7 @@ struct DayTimelineList<EntryRow: View>: View {
             .buttonStyle(RouteRowButtonStyle())
             .accessibilityIdentifier("review-walk")
             .accessibilityValue(expanded ? "已展开" : "已收起")
+            SiriNoteRows(notes: notes).padding(.leading, 16)
             if expanded {
                 if let training {
                     WorkoutTimelineCard(item: training, routeDay: day)
@@ -281,6 +296,7 @@ struct DayTimelineList<EntryRow: View>: View {
     }
 
     private enum Row: Identifiable {
+        case note(SiriTimeline.Note)
         case walk(ReviewWalk)
         case workout(DayWorkout)
         case entry(RouteReviewEntry)
@@ -289,6 +305,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
         var id: AnyHashable {
             switch self {
+            case let .note(note): AnyHashable(note.id)
             case let .walk(walk): AnyHashable(walk.id)
             case let .workout(item): AnyHashable(item.id)
             case let .entry(entry): AnyHashable(entry.id)
@@ -299,6 +316,7 @@ struct DayTimelineList<EntryRow: View>: View {
 
         var start: Date {
             switch self {
+            case let .note(note): note.time
             case let .walk(walk): walk.interval.start
             case let .workout(item): item.interval.start
             case let .entry(entry): entry.startedAt
@@ -306,6 +324,24 @@ struct DayTimelineList<EntryRow: View>: View {
             case let .stayGroup(first, _, _): first.startedAt
             }
         }
+
+        var card: SiriTimeline.Card {
+            switch self {
+            case let .entry(entry): .init(entries: [entry])
+            case let .stay(stay, entries): .init(entries: entries, live: stay)
+            case let .stayGroup(_, entries, live): .init(entries: entries, live: live)
+            case let .walk(walk): .init(entries: walk.entries)
+            case .note, .workout: .init(entries: [])
+            }
+        }
+    }
+
+    private func rowsWithNotes(_ rows: [Row]) -> (rows: [Row], attached: [AnyHashable: [SiriTimeline.Note]]) {
+        guard fullDay, let siriTimeline, siriTimeline.days[date] != nil else { return (rows, [:]) }
+        let placement = siriTimeline.place(on: date, cards: rows.map(\.card))
+        let attached = Dictionary(uniqueKeysWithValues: placement.attached.map { (rows[$0.key].id, $0.value) })
+        let all = rows + placement.separate.map(Row.note)
+        return (all.sorted { $0.start < $1.start }, attached)
     }
 
     private func timeline(_ placements: DayWorkoutPlacements?) -> [Row] {
