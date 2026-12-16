@@ -163,6 +163,8 @@ actor MemoryIndexStore {
         }.first
     }
 
+    func live() throws -> Batch? { try state("live") }
+
     func current(source: String) throws -> Batch? {
         guard let live = try state("live"), live.source == source else { return nil }
         return live
