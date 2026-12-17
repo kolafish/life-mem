@@ -55,6 +55,7 @@ enum MemoryQuestionChecks {
             grouped[stop.place, default: []].append(visit)
         }
         let places = grouped.mapValues { RoutePlace(visits: $0) }
+        parser(fixture, calendar: calendar, places: places)
         precondition(fixture.cases.map(\.id) == Array(1...28))
         for example in fixture.cases {
             let expected = example.expect
@@ -152,5 +153,65 @@ enum MemoryQuestionChecks {
         precondition(grouped.count == 1)
         precondition(results.first?.snippet == "靠窗" && results.first?.source == .photoVoice)
         precondition(photos([next]).isEmpty && photos([]).isEmpty)
+    }
+
+    private static func parser(_ fixture: Fixture, calendar: Calendar, places: [String: RoutePlace]) {
+        let now = ISO8601DateFormatter().date(from: fixture.now)!
+        let catalog = places.map { MemoryQuestionPlace(id: $0.value.id, name: fixture.places[$0.key]!) }
+        let east = places["E"]!.id
+        let cafe = Set(["E", "R", "S"].map { places[$0]!.id })
+        func parse(_ text: String, _ scope: MemoryScope = .init()) -> MemoryQuestionResolution {
+            let query = MemoryQuestion(text: text, now: now, calendar: calendar, scope: scope)
+            return ChineseMemoryQuestionParser.resolve(query, places: catalog)
+        }
+        var prior = MemoryScope()
+        for example in fixture.cases {
+            var scope = MemoryScope()
+            if [4, 5].contains(example.id) { scope.places = cafe }
+            if example.id == 6 { scope = prior }
+            let outcome = parse(example.question, scope)
+            switch (example.id, outcome) {
+            case (3, .choose(let plan, let candidates)):
+                precondition(Set(candidates.map(\.id)) == cafe)
+                precondition(plan.scope.window == prior.window)
+            case (7, .clarify), (13, .noPlace), (22, .unsupported), (24, .unsupported): break
+            case (_, .ready(let plan)):
+                precondition(![3, 7, 13, 22, 24].contains(example.id))
+                if example.id == 1 {
+                    prior = plan.scope
+                    precondition(plan.metrics == [.count, .duration] && plan.scope.places == [east])
+                }
+                if let names = example.expect.places {
+                    precondition(plan.scope.places == Set(names.map { places[$0]!.id }))
+                }
+                if let month = example.expect.month {
+                    let start = plan.scope.window!.start
+                    precondition(calendar.dateInterval(of: .month, for: start) == plan.scope.window)
+                    let key = String(format: "%04d-%02d", calendar.component(.year, from: start),
+                                     calendar.component(.month, from: start))
+                    precondition(key == month)
+                }
+                if example.id == 11 { precondition(plan.lookup?.term == "靠窗把书看完了") }
+                if example.id == 12 { precondition(plan.lookup?.term == "明天打算去" && plan.scope.window == nil) }
+                if example.id == 16 { precondition(plan.lookup?.photoVoiceOnly == true) }
+                if example.id == 21 { precondition(plan.lookup?.term == "靠窗") }
+                if [26, 27].contains(example.id) { precondition(plan.lookup?.lastVisitOnly == true) }
+                if example.id == 28 { precondition(plan.lookup?.term == "靠窗" && plan.metrics == [.count]) }
+            default: preconditionFailure("Unexpected resolution for synthetic question \(example.id)")
+            }
+        }
+        guard case .ready(let range) = parse("从11月8日到11月22日去青禾咖啡东湖店几回？"),
+              case .ready(let quote) = parse("十一月我在什么地方说过“靠窗把书看完了”？"),
+              case .ready(let december) = parse("今年12月去青禾咖啡东湖店几次？"),
+              case .ready(let latest) = parse("上次去青禾咖啡东湖店待了多久？"),
+              case .clarify = parse("今年2月30日去青禾咖啡东湖店几回？"),
+              case .clarify = parse("上个月别算青禾咖啡东湖店去了几次？", prior),
+              case .clarify = parse("今年去了几次？", prior),
+              case .choose(_, let stores) = parse("上个月东湖店去了几回？") else { preconditionFailure() }
+        precondition(range.scope.window?.duration == 15 * 86400)
+        precondition(quote.lookup?.term == "靠窗把书看完了" && quote.scope.window == prior.window)
+        precondition(december.scope.window == calendar.dateInterval(of: .month, for: now))
+        precondition(latest.metrics.contains(.latestDuration))
+        precondition(Set(stores.map(\.id)) == [east, places["B"]!.id])
     }
 }
