@@ -665,10 +665,14 @@ final class ReviewUITests: XCTestCase {
         app.buttons["开始记录"].tap()
         let pause = app.buttons["暂停记录"]
         XCTAssertTrue(pause.waitForExistence(timeout: 8))
+        let pauseFrame = pause.frame
         pause.tap()
-        app.buttons["继续记录"].tap()
+        let resume = app.buttons["继续记录"]
+        resume.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         pause.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertTrue(resume.frame.contains(CGPoint(x: pauseFrame.midX, y: pauseFrame.midY)))
         app.buttons["记录选项"].tap()
         app.buttons["结束这次记录"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
