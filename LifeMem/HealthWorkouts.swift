@@ -554,6 +554,12 @@ final class HealthWorkouts {
 
     private func loadFixture() throws -> [HealthWorkout] {
         fixtureReads += 1
+        if ["health-moment-run", "health-moment-watch"].contains(ReviewTestFixture.scenario) {
+            let start = ReviewTestFixture.momentStart
+            return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000009")!, activity: .running,
+                                  start: start, end: start.addingTimeInterval(900), duration: 900,
+                                  meters: 2670, source: "合成手表", indoor: false)]
+        }
         if ["health-retry", "health-insights-retry"].contains(ReviewTestFixture.scenario), fixtureReads == 2 {
             throw HKError(.errorHealthDataUnavailable)
         }

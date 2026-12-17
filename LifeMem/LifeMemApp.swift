@@ -573,9 +573,63 @@ enum ReviewTestFixture {
         return try Data(contentsOf: url)
     }
 
+    // Fixed local time keeps the route, note, photo and Watch sample on the same day.
+    static let momentStart = Calendar.current.startOfDay(for: .now).addingTimeInterval(18 * 3600)
+
+    @MainActor
+    private static func seedRun(context: ModelContext, directory: URL) throws {
+        let route = RecordedRoute(startedAt: momentStart)
+        route.isFinished = true
+        context.insert(route)
+        for i in 0...30 {
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(i) * 0.0008),
+                                 altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                 timestamp: momentStart.addingTimeInterval(Double(i * 30)))
+            context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
+            route.pointCount += 1
+        }
+        try context.save()
+        guard scenario == "health-moment-run" else { return }
+        let day = RouteReview(routes: [route], calendar: .current).days.first
+        guard let key = day?.entries.first(where: { $0.kind == .trip })?.memoryKey else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let memory = try key.memory(in: context)
+        memory.text = "今天开始学画画，画了石桥。"
+        let photo = MemoryPhoto(memory: memory, assetID: nil)
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 300)).jpegData(withCompressionQuality: 0.9) { frame in
+            UIColor(red: 1, green: 0.85, blue: 0.64, alpha: 1).setFill()
+            frame.fill(CGRect(x: 0, y: 0, width: 480, height: 300))
+            UIColor.systemOrange.setFill()
+            frame.cgContext.fillEllipse(in: CGRect(x: 320, y: 38, width: 74, height: 74))
+            UIColor(red: 0.18, green: 0.38, blue: 0.37, alpha: 1).setFill()
+            frame.fill(CGRect(x: 0, y: 186, width: 480, height: 114))
+            UIColor.darkGray.setStroke()
+            frame.cgContext.setLineWidth(18)
+            frame.cgContext.move(to: CGPoint(x: -20, y: 198))
+            frame.cgContext.addQuadCurve(to: CGPoint(x: 500, y: 198), control: CGPoint(x: 240, y: 20))
+            frame.cgContext.strokePath()
+        }
+        photo.image = sample
+        photo.thumbnail = sample
+        photo.taken = momentStart.addingTimeInterval(400)
+        photo.setVoice(audio: try sampleRecording(in: directory), duration: 4, transcript: "桥边的水声")
+        context.insert(photo)
+        try context.save()
+        try SiriMemory.save("晚跑时又看见了那座桥。", at: momentStart.addingTimeInterval(420),
+                            source: .init(), in: context.container)
+    }
+
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if ["health-moment-run", "moment-route"].contains(scenario) {
+            return try seedRun(context: context, directory: directory)
+        }
+        if scenario == "moment-note" {
+            try SiriMemory.save("想学画画", at: .now, source: .init(), in: context.container)
+            return
+        }
         if scenario == "memory-pages" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-43_200)
             for i in 1...21 {
