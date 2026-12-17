@@ -63,14 +63,7 @@ struct RouteHistoryView: View {
         }
         .navigationTitle("回顾")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点、留言、语音或日期")
-        .navigationDestination(for: MemorySearchResult.self) { result in
-            if let gap = result.gap {
-                GapAccountEditor(gap: gap)
-            } else if let full = result.fullPhotoDay {
-                RouteDayReviewView(day: result.day, focus: result.entry?.id, fullPhotoDay: full)
-                    .environment(\.currentRouteReview, nil)
-            } else { RouteDayReviewView(day: result.day, focus: result.entry?.id) }
-        }
+        .navigationDestination(for: MemorySearchResult.self) { MemorySearchDestination(result: $0) }
     }
 }
 
@@ -113,6 +106,7 @@ private struct HistoryFeedView: View {
     @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
     @State private var scope = MemoryScope()
+    @State private var asking = false
     @State private var shortcut: Shortcut?
 
     private enum Shortcut: Hashable { case week(Date), day(Date), candidate(Date) }
@@ -154,6 +148,8 @@ private struct HistoryFeedView: View {
                             ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
                         MemoryScopeBar(review: review, scope: $scope)
+                        Button("问问记忆", systemImage: "text.bubble") { asking = true }
+                            .accessibilityIdentifier("memory-ask-search")
                         let selected = scope.selected(in: review)
                         if !scope.places.isEmpty {
                             MemoryVisitSummary(reviewID: review.id, places: selected, window: scope.window, days: days)
@@ -270,6 +266,15 @@ private struct HistoryFeedView: View {
             Button("重试") { photoVersion += 1 }
             Button("关闭", role: .cancel) {}
         }
+        .toolbar {
+            if !searching {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("问问记忆") { asking = true }
+                        .accessibilityIdentifier("memory-ask")
+                }
+            }
+        }
+        .sheet(isPresented: $asking) { MemoryQuestionView(scope: scope) }
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
             case .day(let date):

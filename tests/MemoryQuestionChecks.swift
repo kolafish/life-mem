@@ -166,6 +166,20 @@ enum MemoryQuestionChecks {
             let query = MemoryQuestion(text: text, now: now, calendar: calendar, scope: scope)
             return ChineseMemoryQuestionParser.resolve(query, places: catalog)
         }
+        let version = UUID()
+        let selected = MemoryScope(window: calendar.dateInterval(of: .month, for: now), places: [east])
+        var session = MemoryQuestionSession(scope: selected)
+        session.update(version)
+        session.update(nil)
+        session.update(version)
+        precondition(!session.needsConfirmation && session.scope == selected)
+        session.labelsChanged()
+        precondition(session.needsConfirmation && session.scope == selected)
+        session.needsConfirmation = false
+        session.update(UUID())
+        precondition(session.needsConfirmation && session.scope == selected)
+        session.clear()
+        precondition(!session.needsConfirmation && session.scope.isEmpty)
         var prior = MemoryScope()
         for example in fixture.cases {
             var scope = MemoryScope()
