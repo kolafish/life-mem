@@ -163,7 +163,8 @@ struct LifeMemShortcuts: AppShortcutsProvider {
             intent: AskMemoryIntent(),
             phrases: [
                 "\(.applicationName) ask my memories",
-                "Ask \(.applicationName) about a memory"
+                "Ask \(.applicationName) about a memory",
+                "Search my memories with \(.applicationName)"
             ],
             shortTitle: "问问记忆",
             systemImageName: "text.bubble.fill"

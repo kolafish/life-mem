@@ -20,6 +20,7 @@ struct DayPhotoActions {
     var pick: (RouteMemoryKey) -> Void = { _ in }
     var importing = false
     var view: (RouteReviewDay, RouteReviewEntry, RouteMemoryKey, GalleryPhoto) -> Void = { _, _, _, _ in }
+    var recordVoice: (RouteMemoryKey, GalleryPhoto) -> Void = { _, _ in }
     var destinations: (Date?) -> [RouteReviewEntry] = { _ in [] }
     var name: (RouteReviewEntry) -> String = { _ in "" }
     var showMap: (PhotoMapRequest) -> Void = { _ in }
@@ -261,6 +262,12 @@ struct EntryPhotosView: View {
                                         .frame(minWidth: 44, minHeight: 44)
                                 }
                                 .buttonStyle(.borderless)
+                            } else if photo.saved?.voiceDuration == nil {
+                                Button { actions.recordVoice(key, photo) } label: {
+                                    Label("给照片录音", systemImage: "mic.fill")
+                                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -285,6 +292,13 @@ struct DayPhotoPicker: ViewModifier {
     @Environment(\.dayMemories) private var memories
     @Environment(\.dayLibrary) private var library
     @Environment(\.calendar) private var calendar
+    private struct VoiceTarget: Identifiable {
+        let key: RouteMemoryKey
+        let photo: GalleryPhoto
+        var id: String { photo.id }
+    }
+
+    @State private var voice: VoiceTarget?
     @State private var viewing: Gallery?
     @State private var mapRequest: PhotoMapRequest?
     @Environment(\.modelContext) private var context
@@ -299,10 +313,17 @@ struct DayPhotoPicker: ViewModifier {
             .transformEnvironment(\.dayPhotoActions) { actions in
                 actions.importing = importing
                 actions.view = { day, entry, key, photo in viewing = Gallery(day: day, entry: entry, key: key, first: photo) }
+                actions.recordVoice = { key, photo in
+                    MemoPlayback.stopActive()
+                    voice = VoiceTarget(key: key, photo: photo)
+                }
                 actions.pick = { key in
                     destination = key
                     showing = true
                 }
+            }
+            .sheet(item: $voice) { target in
+                PhotoVoiceEditor(photo: target.photo, key: target.key, startOnOpen: true)
             }
             .fullScreenCover(item: $viewing, onDismiss: {
                 if let request = mapRequest { mapRequest = nil; actions.showMap(request) }
@@ -402,7 +423,7 @@ private struct MemoryPhotoViewer: View {
                     Button("隐藏并移除留言", role: .destructive) { change(photo, to: nil) }
                 } message: { _ in Text("这张照片会从记录中隐藏，随照片保存的原声和转写将永久删除。") }
                 .sheet(item: $voicePhoto) { photo in
-                    if let key = entry.memoryKey { PhotoVoiceEditor(photo: photo, key: key) }
+                    if let key = entry.memoryKey { PhotoVoiceEditor(photo: photo, key: key, startOnOpen: true) }
                 }
         }
         .alert("未能更新照片", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -481,7 +502,7 @@ private struct MemoryPhotoViewer: View {
     private func photoActions(_ photo: GalleryPhoto) -> some View {
         if entry.memoryKey != nil {
             Button { voicePhoto = photo } label: {
-                Label(photo.saved?.voiceDuration == nil ? "添加语音留言" : "查看语音留言", systemImage: "waveform")
+                Label(photo.saved?.voiceDuration == nil ? "给照片录音" : "查看语音留言", systemImage: photo.saved?.voiceDuration == nil ? "mic.fill" : "waveform")
                     .frame(minHeight: 44)
             }
         }

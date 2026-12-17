@@ -17,7 +17,6 @@ struct RecordView: View {
     @Environment(PlaceResolver.self) private var resolver
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
-    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
     @State private var showsMap = false
     @State private var walkID: RouteReviewEntry.ID?
     @State private var selection: RouteReviewEntry.ID?
@@ -90,7 +89,7 @@ struct RecordView: View {
         })
 
         Group {
-            if momentHomeEnabled && !showsMap {
+            if !showsMap {
                 MomentHome(day: visibleDay, stays: stays, walks: walks, loading: loading,
                            preview: preparingArchive || loading, recorder: recorder) { id in
                     focus(id)
@@ -104,7 +103,6 @@ struct RecordView: View {
                     selected: selected, hasMetrics: hasMetrics)
             }
         }
-        .onChange(of: momentHomeEnabled) { showsMap = false }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
         }
@@ -239,35 +237,15 @@ struct RecordView: View {
 
             Spacer(minLength: 4)
 
-            if momentHomeEnabled {
-                Button {
-                    showsMap = false
-                } label: {
-                    Label("回到片段", systemImage: "rectangle.stack")
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .accessibilityIdentifier("back-to-moments")
-            } else if !textSize.isAccessibilitySize {
-                HStack(spacing: 6) {
-                    Text(date, format: .dateTime.month().day())
-                        .font(DesignSystem.Typography.serif(.subheadline, weight: .semibold))
-                        .foregroundStyle(DesignSystem.Colors.ink)
-                    Text(date, format: .dateTime.weekday(.abbreviated))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(DesignSystem.Colors.inkSecondary)
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 40)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(DesignSystem.Colors.hairline, lineWidth: 0.5)
-                }
-                .floatingShadow()
-                .accessibilityElement(children: .combine)
-                .allowsHitTesting(false)
+            Button {
+                showsMap = false
+            } label: {
+                Label("回到片段", systemImage: "rectangle.stack")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(.ultraThinMaterial, in: Capsule())
             }
+            .accessibilityIdentifier("back-to-moments")
 
             Spacer(minLength: 4)
 

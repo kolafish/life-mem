@@ -56,6 +56,8 @@ struct PlacesView: View {
     @State private var revision = UUID()
     @State private var showAll = false
     @State private var organizing = false
+    @State private var organizationTarget: PlaceNamingTarget?
+    @State private var organizationDestination: PlaceDestination?
     @State private var placeSearch = ""
     @State private var selectedCategory: PlaceCategory?
     @State private var selectedDestination: PlaceDestination?
@@ -67,7 +69,7 @@ struct PlacesView: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        if review.places.isEmpty && placeNames.snapshot.uncategorizedPlaces.isEmpty && !placeNames.snapshot.hasDuplicateHomeNames {
+        if !organizing && review.places.isEmpty && placeNames.snapshot.uncategorizedPlaces.isEmpty && !placeNames.snapshot.hasDuplicateHomeNames {
             ContentUnavailableView("暂无停留地点", systemImage: "mappin.circle", description: Text("停留后可查看历次到访。"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RouteStyle.page)
@@ -161,6 +163,20 @@ struct PlacesView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 6, leading: RouteStyle.pageMargin, bottom: 8, trailing: RouteStyle.pageMargin))
 
+                if query.isEmpty, effectiveCategory == nil, !aliases.isEmpty || !suggestions.isEmpty {
+                    Button { organizing = true } label: {
+                        HStack {
+                            Label("待分类与常用地点建议", systemImage: "tag")
+                            Spacer()
+                            Text("\(aliases.count + suggestions.count)").monospacedDigit()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("organize-places")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(rowInsets)
+                }
                 if !activeCategories.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -277,61 +293,9 @@ struct PlacesView: View {
                         sectionHeader("其他到访")
                     }
                 }
-                if query.isEmpty, effectiveCategory == nil, !aliases.isEmpty || !suggestions.isEmpty {
-                    Button {
-                        organizing.toggle()
-                    } label: {
-                        Label("待分类与常用地点建议", systemImage: organizing ? "chevron.down" : "chevron.right")
-                            .frame(minHeight: 44)
-                    }
-                    .accessibilityIdentifier("organize-places")
-                    .accessibilityValue(organizing ? "已展开" : "已收起")
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(rowInsets)
+                if !aliases.isEmpty && !query.isEmpty {
+                    aliasSection(aliases, target: $namingTarget, rowInsets: rowInsets)
                 }
-                if !aliases.isEmpty && (organizing || !query.isEmpty) {
-                    Section {
-                        ForEach(aliases, id: \.self) { point in
-                            if let name = placeNames.name(for: point.coordinate) {
-                                let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
-                                let hint = placeResolver.cached(near: point.coordinate)?.displayName
-                                Button {
-                                    namingTarget = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
-                                } label: {
-                                    ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
-                                        .surfaceCard(padding: 14)
-                                }
-                                .buttonStyle(TactilePressButtonStyle())
-                                .accessibilityElement(children: .combine)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(rowInsets)
-                            }
-                        }
-                    } header: {
-                        sectionHeader("已命名地点待分类")
-                    }
-                }
-
-                if organizing, query.isEmpty, effectiveCategory == nil, !suggestions.isEmpty {
-                    Section {
-                        ForEach(suggestions) { item in
-                            Button {
-                                selectedDestination = PlaceDestination(place: item.place, suggestedCategory: item.category)
-                            } label: {
-                                suggestionBanner(item)
-                            }
-                            .buttonStyle(TactilePressButtonStyle())
-                            .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(rowInsets)
-                        }
-                    } header: {
-                        sectionHeader("常用地点建议")
-                    }
-                }
-
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -364,6 +328,9 @@ struct PlacesView: View {
                 PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
                                 category: placeNames.category(for: target.coordinate) ?? target.suggestedCategory)
             }
+            .navigationDestination(isPresented: $organizing) {
+                organizer(aliases: placeNames.snapshot.uncategorizedPlaces, suggestions: suggestions, rowInsets: rowInsets)
+            }
             .navigationDestination(item: $selectedDestination) { destination in
                 RoutePlaceReviewView(place: destination.place, days: review.days, suggestedCategory: destination.suggestedCategory)
             }
@@ -372,6 +339,75 @@ struct PlacesView: View {
                     .navigationTitle("地点地图")
                     .navigationBarTitleDisplayMode(.inline)
             }
+        }
+    }
+
+    private func aliasSection(_ aliases: [StoredCoordinate], target: Binding<PlaceNamingTarget?>,
+                              rowInsets: EdgeInsets) -> some View {
+        Section {
+            ForEach(aliases, id: \.self) { point in
+                if let name = placeNames.name(for: point.coordinate) {
+                    let position = String(format: "%.4f, %.4f", point.latitude, point.longitude)
+                    let hint = placeResolver.cached(near: point.coordinate)?.displayName
+                    Button {
+                        target.wrappedValue = PlaceNamingTarget(title: "确认地点分类", coordinate: point.coordinate)
+                    } label: {
+                        ReviewTextRow(title: name, detail: [hint, position].compactMap { $0 }.joined(separator: " · "))
+                            .surfaceCard(padding: 14)
+                    }
+                    .buttonStyle(TactilePressButtonStyle())
+                    .accessibilityElement(children: .combine)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(rowInsets)
+                }
+            }
+        } header: {
+            sectionHeader("已命名地点待分类")
+        }
+    }
+
+    // Own the destination independently of the row that disappears on save.
+    private func organizer(aliases: [StoredCoordinate], suggestions: [PlaceSuggestion], rowInsets: EdgeInsets) -> some View {
+        List {
+            if !aliases.isEmpty {
+                aliasSection(aliases, target: $organizationTarget, rowInsets: rowInsets)
+            }
+            if !suggestions.isEmpty {
+                Section {
+                    ForEach(suggestions) { item in
+                        Button {
+                            organizationDestination = PlaceDestination(place: item.place, suggestedCategory: item.category)
+                        } label: {
+                            suggestionBanner(item)
+                        }
+                        .buttonStyle(TactilePressButtonStyle())
+                        .accessibilityIdentifier("place-suggestion-\(item.category.rawValue)")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(rowInsets)
+                    }
+                } header: {
+                    sectionHeader("常用地点建议")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RouteStyle.page)
+        .overlay {
+            if aliases.isEmpty && suggestions.isEmpty {
+                ContentUnavailableView("地点已整理完", systemImage: "checkmark.circle")
+            }
+        }
+        .navigationTitle("待分类与建议")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $organizationTarget) { target in
+            PlaceNamingView(target: target, initialName: placeNames.name(for: target.coordinate),
+                            category: placeNames.category(for: target.coordinate))
+        }
+        .navigationDestination(item: $organizationDestination) { destination in
+            RoutePlaceReviewView(place: destination.place, days: review.days, suggestedCategory: destination.suggestedCategory)
         }
     }
 

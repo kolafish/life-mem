@@ -4,8 +4,7 @@ struct SettingsView: View {
     let recorder: RouteRecorder
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.openURL) private var openURL
-    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
-    @AppStorage("memoryIndexEnabled") private var memoryIndexEnabled = false
+    @AppStorage("memoryIndexEnabled") private var memoryIndexEnabled = true
     @AppStorage(SiriMemoryQuery.setting) private var siriMemoryQuestions = false
     @State private var showsHealth = false
     @State private var showsArchive = false
@@ -43,17 +42,20 @@ struct SettingsView: View {
                 Button {
                     showsSiriMemories = true
                 } label: {
-                    settingsRowLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
+                    settingsRowLabel("随记与 Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
                 }
-                .accessibilityLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言")
+                .accessibilityLabel("随记与 Siri 留言")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
             Section {
                 Toggle("允许 Siri 查询记忆", isOn: $siriMemoryQuestions)
                     .accessibilityIdentifier("siri-memory-questions")
+                DisclosureGroup("Siri 口令与快捷指令") {
+                    SiriShortcutGuide()
+                }
             } footer: {
-                Text("说「嘿 Siri，生活记忆问一问」，再问「上个月去书店几次」。需要本机认证。Siri 处理问题并决定朗读或显示简短结果。查询不会保存为留言，关闭后仍可用 Siri 留句话。")
+                Text("解锁后说「嘿 Siri，用 Life Mem 查询记忆」。听到「想问哪段记忆？」再提问。Siri 处理问题并决定朗读或显示简短结果。关闭后仍可留言和在回顾中提问。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
@@ -83,7 +85,7 @@ struct SettingsView: View {
             } header: {
                 Text("记忆检索")
             } footer: {
-                Text("在回顾页整理本机的地点、留言和转写。整理期间和关闭后，仍可使用原有搜索。")
+                Text("默认在回顾页自动整理地点、留言和转写，加快中文搜索。索引占用少量本机空间。关闭后保留已有索引，仍可直接搜索原记录。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
@@ -146,14 +148,6 @@ struct SettingsView: View {
             } footer: {
                 Text("路线保存在这台 iPhone，不参与 iCloud 备份。")
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
-            }
-            .listRowBackground(DesignSystem.Colors.surface)
-
-            Section {
-                Toggle("今天的片段（试用）", isOn: $momentHomeEnabled)
-                    .accessibilityIdentifier("moment-home-toggle")
-            } footer: {
-                Text("在今天一起看留言、照片、原声和训练，点底部话筒随记。关闭后回到地图首页，已保存的随记仍可查看。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
         }

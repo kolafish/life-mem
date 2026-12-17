@@ -86,7 +86,8 @@ struct PlaceNamingView: View {
                             Label(item.title, systemImage: item.symbol).tag(Optional(item))
                         }
                     }
-                    .pickerStyle(.navigationLink)
+                    .pickerStyle(.menu)
+                    .accessibilityValue(selectedCategory?.title ?? "未分类")
                     if duplicateHome {
                         Label("其他地址也叫「家」。请核对名称和分类。", systemImage: "exclamationmark.triangle")
                             .font(.footnote)

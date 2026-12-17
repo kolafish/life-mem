@@ -19,7 +19,18 @@ final class NoteDictation {
     private var sessionActive = false
     private var timeout: Task<Void, Never>?
 
-    func start(append: @escaping (String) -> Void) async {
+    private var starting: Task<Void, Never>?
+
+    func begin(prefix: String, update: @escaping (String) -> Void) {
+        guard phase == .idle else { return }
+        starting?.cancel()
+        starting = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.start { update(NoteTranscript.join(prefix, $0)) }
+        }
+    }
+
+    private func start(append: @escaping (String) -> Void) async {
         MemoPlayback.stopActive()
         guard !Task.isCancelled, phase == .idle else { return }
         let id = UUID()
@@ -150,6 +161,8 @@ final class NoteDictation {
     }
 
     func interrupt() {
+        starting?.cancel()
+        starting = nil
         guard phase != .idle else { return }
         end(message: "语音输入已结束，已识别的文字保留在草稿中。")
     }
@@ -173,6 +186,7 @@ final class NoteDictation {
     }
 
     private func end(message: String?) {
+        starting = nil
         generation = UUID()
         timeout?.cancel()
         timeout = nil

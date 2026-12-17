@@ -26,7 +26,6 @@ private final class EntryNoteTarget: Identifiable {
     var saveError = false
     let drafts = NoteDraftSaver()
     let dictation = NoteDictation()
-    var voiceStart: Task<Void, Never>?
 
     init(source: Source, title: String, time: String, initial: String) {
         self.source = source
@@ -37,8 +36,6 @@ private final class EntryNoteTarget: Identifiable {
     }
 
     func endInput() {
-        voiceStart?.cancel()
-        voiceStart = nil
         dictation.interrupt()
     }
 }
@@ -276,9 +273,25 @@ struct SiriNoteRows: View {
     }
 }
 
-struct SiriMemoriesView: View {
-    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
+struct SiriShortcutGuide: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("下列口令中的 Life Mem 也可换成「生活记忆」。")
+            Text("记一句话").font(.headline)
+            Text("Life Mem 留句话、Life Mem 记一句话、用 Life Mem 记一句话、在 Life Mem 记一笔、用 Life Mem 记一笔、用 Life Mem 记录一句话。")
+            Text("问问记忆").font(.headline)
+            Text("用 Life Mem 查询记忆、Life Mem 问一问、问问 Life Mem 里的记忆。请先开启「允许 Siri 查询记忆」，按提示完成本机认证。")
+            Text("如果 Siri 提示不支持，请在「快捷指令」中先点按 Life Mem 的对应操作。")
+            ShortcutsLink()
+                .accessibilityIdentifier("siri-shortcuts-link")
+            Text("也可以新建快捷指令，添加「问问记忆」，将「问题」设为「每次均询问」，命名为「随便问」。说「嘿 Siri，随便问」即可单独提问。留言可另建一条，选择「记一句话」并将「留言」设为「每次均询问」。")
+        }
+        .font(.subheadline)
+        .padding(.vertical, 8)
+    }
+}
 
+struct SiriMemoriesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -289,14 +302,7 @@ struct SiriMemoriesView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 DisclosureGroup("Siri 没听懂？") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("点下方按钮，在「快捷指令」里试运行 Life Mem 的「记一句话」。")
-                        ShortcutsLink()
-                            .accessibilityIdentifier("siri-shortcuts-link")
-                        Text("也可以新建一条快捷指令，添加 Life Mem 的「记一句话」操作，在「留言」参数中选择「每次均询问」变量，将快捷指令命名为「沿途随记」。以后说「嘿 Siri，沿途随记」。")
-                    }
-                    .font(.subheadline)
-                    .padding(.top, 8)
+                    SiriShortcutGuide()
                 }
                 HStack {
                     Text("留言").font(.headline)
@@ -308,7 +314,7 @@ struct SiriMemoriesView: View {
             .padding()
         }
         .background(RouteStyle.page)
-        .navigationTitle(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言")
+        .navigationTitle("随记与 Siri 留言")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -352,7 +358,6 @@ struct HiddenSiriNotesButton: View {
 }
 
 private struct SiriNoteList: View {
-    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
     let hidden: Bool
     var date: Date?
     @Environment(\.siriTimeline) private var timeline
@@ -369,7 +374,7 @@ private struct SiriNoteList: View {
             if readFailed {
                 Button("未能读取留言，点按重试") { reload() }
             } else if notes.isEmpty {
-                let none = momentHomeEnabled ? "还没有留言" : "还没有 Siri 留言"
+                let none = "还没有留言"
                 let emptyMessage = timeline?.hiddenDates.isEmpty == false ? "所有留言都已隐藏" : none
                 Text(hidden ? "没有隐藏的留言" : emptyMessage).foregroundStyle(.secondary)
             }
@@ -448,36 +453,10 @@ private struct EntryNoteEditor: View {
                             .disabled(note.dictation.phase != .idle || note.text.isEmpty)
                     }
                 }
-                TextEditor(text: $note.text)
-                    .focused($typing)
-                    .allowsHitTesting(note.dictation.phase != .listening && note.dictation.phase != .finishing)
-                    .accessibilityLabel("这次记录的一句话")
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(.background, in: .rect(cornerRadius: 12))
+                DictationInput(text: $note.text, typing: $typing, voice: note.dictation,
+                               prompt: "这次记录的一句话", fieldID: "这次记录的一句话", buttonID: "note-dictation")
                     .onChange(of: note.text) { scheduleDraft() }
-                if note.dictation.phase == .listening { CaptureStatus(text: "正在听写") }
-                if let message = note.dictation.message {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("note-dictation-message")
-                }
-                Button {
-                    if note.dictation.phase == .idle {
-                        note.voiceStart = Task {
-                            var prefix: String?
-                            await note.dictation.start { words in
-                                let original = prefix ?? note.text
-                                prefix = original
-                                note.text = NoteTranscript.join(original, words)
-                            }
-                        }
-                    } else { note.dictation.stop() }
-                } label: {
-                    Label(voiceButtonTitle, systemImage: note.dictation.phase == .idle ? "mic" : "stop.circle")
-                        .frame(minHeight: 44)
-                }
-                .disabled(note.dictation.phase == .finishing)
-                .accessibilityIdentifier("note-dictation")
+                Spacer(minLength: 0)
             }
             .padding()
             .background(Color(uiColor: .systemGroupedBackground))
@@ -520,15 +499,6 @@ private struct EntryNoteEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                AVAudioSession.InterruptionType(rawValue: raw) == .began { note.endInput() }
-        }
-    }
-
-    private var voiceButtonTitle: String {
-        switch note.dictation.phase {
-        case .idle: "语音输入"
-        case .authorizing: "取消启动语音"
-        case .listening: "停止转写"
-        case .finishing: "正在整理文字…"
         }
     }
 

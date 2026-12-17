@@ -6,3 +6,4 @@
 "Record a memory with ${applicationName}" = "用${applicationName}记录一句话";
 "${applicationName} ask my memories" = "${applicationName}问一问";
 "Ask ${applicationName} about a memory" = "问问${applicationName}里的记忆";
+"Search my memories with ${applicationName}" = "用${applicationName}查询记忆";

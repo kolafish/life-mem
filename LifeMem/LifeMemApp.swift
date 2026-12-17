@@ -226,8 +226,7 @@ private struct RootView: View {
     let recorder: RouteRecorder
     @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var selection = Tab.record
-    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
-    @State private var quickNote: QuickNoteInput?
+    @State private var quickNote: VoiceInputMode?
     @State private var todayRoot = UUID()
 
     private var tabSelection: Binding<Tab> {
@@ -309,14 +308,12 @@ private struct RootView: View {
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
 
-            if momentHomeEnabled {
-                Color.clear
-                    .tabItem {
-                        Label("随记", systemImage: "mic.circle.fill")
-                            .accessibilityLabel("说一句，存为文字")
-                    }
-                    .tag(Tab.compose)
-            }
+            Color.clear
+                .tabItem {
+                    Label("随记", systemImage: "mic.circle.fill")
+                        .accessibilityLabel("说一句，存为文字")
+                }
+                .tag(Tab.compose)
 
             NavigationStack {
                 PlacesTabView(review: displayedReview, archiveFailed: automatic && archiveLoader.failed, retry: retry)
@@ -334,7 +331,7 @@ private struct RootView: View {
         }
         .environment(\.quickNoteInput, $quickNote)
         .sheet(item: $quickNote) { input in
-            QuickNoteView(recorder: recorder, input: input) {
+            QuickNoteView(recorder: recorder, input: input, offersToday: selection != .record) {
                 today = .now
                 todayRoot = UUID()
                 selection = .record
