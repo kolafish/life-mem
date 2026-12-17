@@ -85,7 +85,7 @@ struct RouteMapContainer: View {
                                 photoActions.view(walkDay, pin.entry, pin.key, pin.photo)
                             } label: {
                                 Image(systemName: "camera.fill").foregroundStyle(.white)
-                                    .frame(width: 30, height: 30).background(.purple, in: .circle)
+                                    .frame(width: 30, height: 30).background(RouteStyle.accentFill, in: .circle)
                                     .frame(width: 44, height: 44).contentShape(.circle)
                             }
                             .buttonStyle(.plain)
@@ -106,9 +106,9 @@ struct RouteMapContainer: View {
                                 .font(.caption.weight(.semibold))
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 9).padding(.vertical, 6)
-                                .foregroundStyle(.white).background(.purple, in: .capsule)
-                            Rectangle().fill(.purple).frame(width: 2, height: 8)
-                            Circle().fill(.purple).frame(width: 6, height: 6)
+                                .foregroundStyle(.white).background(RouteStyle.accentFill, in: .capsule)
+                            Rectangle().fill(RouteStyle.accentFill).frame(width: 2, height: 8)
+                            Circle().fill(RouteStyle.accentFill).frame(width: 6, height: 6)
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("拍摄位置")

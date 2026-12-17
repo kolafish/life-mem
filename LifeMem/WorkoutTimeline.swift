@@ -324,7 +324,7 @@ private struct WorkoutRoutePreview: View {
                     Text("全程训练路线").font(.caption.weight(.medium))
                     Map {
                         ForEach(lines.indices, id: \.self) { index in
-                            MapPolyline(coordinates: lines[index]).stroke(.teal, lineWidth: 4)
+                            MapPolyline(coordinates: lines[index]).stroke(RouteStyle.accent, lineWidth: 4)
                         }
                     }
                     .id(load)

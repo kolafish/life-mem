@@ -1100,7 +1100,7 @@ private struct HomeOrganizer: View {
                         ForEach(homes.indices, id: \.self) { index in
                             let location = homes[index]
                             Marker("住址 \(index + 1)", coordinate: RouteMapProjection.standard.coordinate(for: location.coordinate))
-                                .tint(selected == location ? .green : .indigo)
+                                .tint(selected == location ? RouteStyle.accentFill : DesignSystem.Colors.cycle)
                         }
                     }
                     .mapStyle(.standard(emphasis: .muted))

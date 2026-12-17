@@ -606,6 +606,7 @@
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
 				APP_DISPLAY_NAME = "海马卷卷";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				MARKETING_VERSION = 0.1.0;
@@ -632,6 +633,7 @@
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
 				APP_DISPLAY_NAME = "海马卷卷";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LifeMem/Info.plist;
 				MARKETING_VERSION = 0.1.0;

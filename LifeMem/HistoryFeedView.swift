@@ -688,7 +688,7 @@ private struct OnThisDayCard: View {
                 LinearGradient(
                     colors: colorScheme == .dark
                         ? [DesignSystem.Colors.surface, DesignSystem.Colors.surfaceElevated]
-                        : [Color(red: 1.0, green: 0.965, blue: 0.925), Color(red: 0.992, green: 0.925, blue: 0.894)],
+                        : [DesignSystem.Colors.surfaceElevated, DesignSystem.Colors.brandSoft],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),

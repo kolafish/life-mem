@@ -3,44 +3,41 @@ import UIKit
 
 enum DesignSystem {
     enum Colors {
-        static let canvas = adaptive(light: 0xF5F3EE, dark: 0x101214)
-        static let surface = adaptive(light: 0xFFFFFF, dark: 0x1B1E21)
-        static let surfaceElevated = adaptive(light: 0xFFFFFF, dark: 0x23272B)
+        static let canvas = adaptive(light: 0xF4F1F4, dark: 0x201F28)
+        static let surface = adaptive(light: 0xFFFFFF, dark: 0x302E39)
+        static let surfaceElevated = adaptive(light: 0xFAF8FB, dark: 0x3B3744)
 
-        static let ink = adaptive(light: 0x1C1B19, dark: 0xF2F0EA)
-        static let inkSecondary = adaptive(light: 0x6E6A61, dark: 0x9A968D)
-        static let inkTertiary = adaptive(light: 0xA9A59C, dark: 0x6E6B64)
-        static let hairline = Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.10)
-                : UIColor.black.withAlphaComponent(0.07)
-        })
+        static let ink = adaptive(light: 0x39313F, dark: 0xF4EEF2)
+        static let inkSecondary = adaptive(light: 0x6F6573, dark: 0xBDB1C0)
+        static let inkTertiary = adaptive(light: 0x8E8393, dark: 0x998EA0)
+        static let hairline = ink.opacity(0.12)
 
-        static let brand = adaptive(light: 0x1F7A6B, dark: 0x3FB59E)
-        static let brandFill = adaptive(light: 0x1F7A6B, dark: 0x21806F)
-        static let brandSoft = adaptive(light: 0xE3F0EC, dark: 0x183630)
-        static let stay = adaptive(light: 0x2D6A8E, dark: 0x5EA4CA)
-        static let record = adaptive(light: 0xF2554A, dark: 0xFF6B5F)
+        // Use the app accent for text and controls, and a deeper fill behind white labels in both appearances.
+        static let brand = Color("AccentColor")
+        static let brandFill = Color(uiColor: uiColor(hex: 0x6C5D72))
+        static let brandSoft = adaptive(light: 0xE1DCE4, dark: 0x453D4B)
+        static let stay = adaptive(light: 0x566786, dark: 0xA1B5D8)
+        static let record = adaptive(light: 0xC64F55, dark: 0xEB8489)
         static let recordSoft = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
-                ? uiColor(hex: 0xFF6B5F, alpha: 0.20)
-                : uiColor(hex: 0xF2554A, alpha: 0.11)
+                ? uiColor(hex: 0xEB8489, alpha: 0.20)
+                : uiColor(hex: 0xC64F55, alpha: 0.11)
         })
 
-        // Travel mode colors (brightened in dark mode for map contrast).
-        static let walk = adaptive(light: 0x2FA36B, dark: 0x46BD84)
-        static let cycle = adaptive(light: 0xF29B30, dark: 0xFFAE47)
-        static let drive = adaptive(light: 0x3D7BF2, dark: 0x5991FF)
-        static let unknown = adaptive(light: 0x8A8F98, dark: 0x9DA2AB)
+        // Distinct route colors on both appearances of the muted base map.
+        static let walk = adaptive(light: 0x80618E, dark: 0xD1AEDC)
+        static let cycle = adaptive(light: 0xC77939, dark: 0xEFB277)
+        static let drive = adaptive(light: 0x497AB3, dark: 0x86B2E2)
+        static let unknown = adaptive(light: 0x86828C, dark: 0xACA5B2)
 
         // Place category colors.
-        static let home = adaptive(light: 0xE07A5F, dark: 0xEC8E74)
-        static let work = adaptive(light: 0x3D5A80, dark: 0x6382AB)
-        static let dining = adaptive(light: 0xF2A541, dark: 0xFFB759)
-        static let shopping = adaptive(light: 0xC46BAE, dark: 0xD982C3)
-        static let exercise = adaptive(light: 0x2FA36B, dark: 0x46BD84)
-        static let leisure = adaptive(light: 0x8E7DBE, dark: 0xA696D4)
-        static let other = adaptive(light: 0x8A8F98, dark: 0x9DA2AB)
+        static let home = adaptive(light: 0xB66B59, dark: 0xE4A28D)
+        static let work = stay
+        static let dining = cycle
+        static let shopping = adaptive(light: 0xA3577B, dark: 0xD99BBA)
+        static let exercise = walk
+        static let leisure = adaptive(light: 0x706CAD, dark: 0xB6AEE3)
+        static let other = unknown
 
         private static func adaptive(light: UInt32, dark: UInt32) -> Color {
             Color(uiColor: UIColor { traits in

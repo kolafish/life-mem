@@ -1,5 +1,6 @@
 import CoreLocation
 import CoreText
+import SwiftUI
 import UIKit
 
 struct JournalCard: Identifiable {
@@ -8,23 +9,18 @@ struct JournalCard: Identifiable {
 }
 
 enum JournalPalette {
-    static let paper = UIColor(red: 0.985, green: 0.98, blue: 0.966, alpha: 1)
-    static let ink = UIColor(red: 0.13, green: 0.16, blue: 0.15, alpha: 1)
-    static let accent = UIColor(red: 0.18, green: 0.34, blue: 0.30, alpha: 1)
+    static let readingSheet = UIColor(DesignSystem.Colors.surface)
+    static let readingPaper = UIColor(DesignSystem.Colors.canvas)
+    static let readingAccent = UIColor(DesignSystem.Colors.brand)
 
-    static let muted = UIColor(red: 0.32, green: 0.36, blue: 0.33, alpha: 1)
-    static let tint = UIColor(red: 0.93, green: 0.95, blue: 0.92, alpha: 1)
-    static let rule = UIColor(red: 0.83, green: 0.84, blue: 0.79, alpha: 1)
-    static let readingSheet = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.14, green: 0.15, blue: 0.14, alpha: 1) : .white
-    }
-
-    static let readingPaper = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.09, green: 0.10, blue: 0.09, alpha: 1) : paper
-    }
-    static let readingAccent = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.65, green: 0.81, blue: 0.72, alpha: 1) : accent
-    }
+    // Shared images and videos always use the light paper palette, regardless of the viewer's appearance.
+    private static let light = UITraitCollection(userInterfaceStyle: .light)
+    static let paper = readingPaper.resolvedColor(with: light)
+    static let ink = UIColor(DesignSystem.Colors.ink).resolvedColor(with: light)
+    static let accent = readingAccent.resolvedColor(with: light)
+    static let muted = UIColor(DesignSystem.Colors.inkSecondary).resolvedColor(with: light)
+    static let tint = UIColor(DesignSystem.Colors.brandSoft).resolvedColor(with: light)
+    static let rule = accent.withAlphaComponent(0.24)
 }
 
 // Render and release one page at a time. Only flattened pixels leave the app.

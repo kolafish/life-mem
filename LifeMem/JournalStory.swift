@@ -91,7 +91,7 @@ actor JournalStory {
                         context.fill(box)
                     }
                     let ink = backdrop == nil ? JournalPalette.ink : UIColor.white
-                    let accent = backdrop == nil ? JournalPalette.accent : UIColor(red: 0.83, green: 0.90, blue: 0.84, alpha: 1)
+                    let accent = backdrop == nil ? JournalPalette.accent : JournalPalette.tint
                     let inset: CGFloat = 22
                     Self.text(time, in: CGRect(x: inset, y: 32, width: 316, height: 20),
                               font: .monospacedDigitSystemFont(ofSize: 13, weight: .medium), color: accent)
