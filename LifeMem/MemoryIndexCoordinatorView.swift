@@ -15,7 +15,7 @@ struct MemoryIndexCoordinatorView: ViewModifier {
     @Environment(\.scenePhase) private var scene
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
-    @AppStorage("memoryIndexEnabled") private var enabled = false
+    @AppStorage("memoryIndexEnabled") private var enabled = true
     @State private var index: MemoryIndexStore?
     @State private var revision = UUID()
     @State private var pending: Set<String>?

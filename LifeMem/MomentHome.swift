@@ -1,13 +1,8 @@
 import SwiftData
 import SwiftUI
 
-enum QuickNoteInput: String, Identifiable {
-    case speech, keyboard
-    var id: String { rawValue }
-}
-
 extension EnvironmentValues {
-    @Entry var quickNoteInput: Binding<QuickNoteInput?> = .constant(nil)
+    @Entry var quickNoteInput: Binding<VoiceInputMode?> = .constant(nil)
 }
 
 struct MomentHome<Controls: View>: View {
@@ -100,6 +95,8 @@ struct MomentHome<Controls: View>: View {
             .disabled(preview)
             .accessibilityIdentifier("moment-date")
             Spacer(minLength: 0)
+            JournalLink(day: day, date: day.date, title: "今日日记", floating: true)
+                .disabled(preview)
             Button { openMap(nil) } label: { icon("map") }
                 .accessibilityLabel("今天的地图").accessibilityIdentifier("moment-map")
             NavigationLink { SettingsView(recorder: recorder) } label: { icon("person") }
@@ -179,7 +176,10 @@ private struct MomentCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if let cover {
                 let place = cover.photo.coordinate.flatMap { resolver.label(near: $0, names: names) }
-                Button { expanded.toggle() } label: {
+                Button {
+                    playback?.stop()
+                    actions.view(day, cover.source.entry, cover.source.key, cover.photo)
+                } label: {
                     Color.clear.aspectRatio(1.65, contentMode: .fit)
                         .overlay { cover.photo.image(full: false) }
                         .overlay(alignment: .bottomLeading) {
@@ -190,10 +190,19 @@ private struct MomentCard: View {
                         }
                         .clipped()
                 }
-                .buttonStyle(.plain).accessibilityLabel((place ?? title) + "，片段详情")
+                .buttonStyle(.plain).accessibilityLabel((place ?? title) + "，查看照片")
                 .disabled(preview)
                 .accessibilityIdentifier("moment-cover")
-                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .overlay(alignment: .topTrailing) {
+                    if !preview && cover.photo.saved?.voiceDuration == nil {
+                        Button { actions.recordVoice(cover.source.key, cover.photo) } label: {
+                            Label("给照片录音", systemImage: "mic.fill").labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .foregroundStyle(.white).background(.black.opacity(0.55), in: Circle())
+                        }
+                        .padding(10)
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: 12) {
                 if cover == nil && (moment.entry != nil || moment.stay != nil) {

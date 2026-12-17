@@ -116,6 +116,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     var duration: Double?
     var transcript: String
     var message: String?
+    private(set) var recordedNewAudio = false
     private(set) var recording = false
     private(set) var requestingMic = false
     private(set) var transcribing = false
@@ -188,8 +189,9 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         }
     }
 
-    func finish(transcribe: Bool, interrupted: Bool = false) {
-        guard let recorder else { return }
+    @discardableResult
+    func finish(transcribe: Bool, interrupted: Bool = false) -> Bool {
+        guard let recorder else { return false }
         self.recorder = nil
         recorder.stop()
         let file = recorder.url
@@ -198,17 +200,22 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if interrupted {
             message = audio == nil ? "录音已中断，请重新录制。" : "录音已中断，已保留此前的原声和文字。"
-            return
+            return false
         }
         do {
             let data = try Data(contentsOf: file)
             let seconds = try AVAudioPlayer(data: data).duration
             guard seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
             audio = data
+            recordedNewAudio = true
             duration = seconds
             transcript = ""
             if transcribe { beginTranscription() }
-        } catch { message = "未能读取这次录音，可以重新录制。" }
+            return true
+        } catch {
+            message = "未能读取这次录音，可以重新录制。"
+            return false
+        }
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
@@ -293,10 +300,6 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         requestingMic = false
         finish(transcribe: false, interrupted: true)
     }
-
-    func close() {
-        interrupt()
-    }
 }
 
 private struct EntryVoiceTarget: Identifiable {
@@ -316,22 +319,29 @@ struct PhotoVoiceEditor: View {
     @State private var failure = false
     @State private var confirmRemove = false
     @State private var micStart: Task<Void, Never>?
+    @FocusState private var typing: Bool
+    @State private var opened = false
+    @State private var saveAfterTranscription = false
+    @State private var committed = false
+    private let startOnOpen: Bool
     let photo: GalleryPhoto?
     let key: RouteMemoryKey
     private let hadRecording: Bool
 
-    init(photo: GalleryPhoto, key: RouteMemoryKey) {
+    init(photo: GalleryPhoto, key: RouteMemoryKey, startOnOpen: Bool = false) {
+        self.startOnOpen = startOnOpen
         self.photo = photo
         self.key = key
-        hadRecording = photo.saved?.voiceDuration != nil
+        hadRecording = photo.saved?.voiceDuration != nil || photo.saved?.voiceAudio != nil
         _draft = State(initialValue: VoiceMemoDraft(audio: photo.saved?.voiceAudio, duration: photo.saved?.voiceDuration,
                                                    transcript: photo.saved?.voiceTranscript))
     }
 
     fileprivate init(entry: EntryVoiceTarget) {
+        startOnOpen = true
         photo = nil
         key = entry.key
-        hadRecording = entry.duration != nil
+        hadRecording = entry.duration != nil || entry.audio != nil
         _draft = State(initialValue: VoiceMemoDraft(audio: entry.audio, duration: entry.duration, transcript: entry.transcript))
     }
 
@@ -339,58 +349,57 @@ struct PhotoVoiceEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let photo { photo.image(full: true).frame(height: 180) }
-                    if let duration = draft.duration, !draft.recording {
-                        MemoPlayButton(playback: playback, id: photo?.id ?? key.value, duration: duration) { draft.audio }
+                    if let photo {
+                        photo.image(full: true, fitPreview: true)
+                            .frame(height: 142).clipShape(.rect(cornerRadius: 16))
                     }
-                    Button {
-                        playback.stop()
-                        if draft.recording { draft.finish(transcribe: true) }
-                        else { micStart = Task { await draft.start() } }
-                    } label: {
-                        Label(draft.recording ? "结束录音" : (draft.audio == nil ? "开始录音" : "重新录音"),
-                              systemImage: draft.recording ? "stop.fill" : "mic.fill")
-                            .frame(minHeight: 44)
-                    }
-                    .disabled(draft.requestingMic)
+                    VoiceInputPanel(text: $draft.transcript, typing: $typing, phase: inputPhase,
+                                    prompt: "录音结束后自动转写，也可补写文字",
+                                    fieldID: "photo-voice-transcript", buttonID: "photo-voice-dictate",
+                                    message: draft.message, originalAudio: true, hasAudio: draft.audio != nil,
+                                    toggle: toggleRecording, keyboard: editTranscript)
                     if draft.recording {
                         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                             let sample = draft.recordingSample()
-                            VStack(alignment: .leading, spacing: 8) {
+                            HStack {
                                 CaptureStatus(text: "正在录音")
+                                ProgressView(value: sample.level).tint(.red).accessibilityHidden(true)
                                 Text(String(format: "%d:%02d / 1:00", sample.seconds / 60, sample.seconds % 60))
-                                    .font(.title3.monospacedDigit()).accessibilityLabel("已录制 \(sample.seconds) 秒，最多一分钟")
-                                ProgressView(value: sample.level)
-                                    .tint(.red)
-                                    .accessibilityHidden(true)
+                                    .font(.subheadline.monospacedDigit())
+                                    .accessibilityLabel("已录制 \(sample.seconds) 秒，最多一分钟")
                             }
                         }
-                    } else if draft.audio == nil {
-                        Text("最多录一分钟，结束后在本机转写普通话。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } else {
+                    } else if let duration = draft.duration, !draft.requestingMic {
+                        MemoPlayButton(playback: playback, id: photo?.id ?? key.value, duration: duration) { draft.audio }
                         if draft.transcribing {
-                            HStack { ProgressView(); Text("正在转写普通话…"); Spacer(); Button("停止转写") { draft.cancelRecognition() } }
-                        } else {
-                            TextField("转写或补写文字", text: $draft.transcript, axis: .vertical)
-                                .lineLimit(2...12).textFieldStyle(.roundedBorder)
-                                .accessibilityIdentifier("photo-voice-transcript")
-                            if draft.transcript.isEmpty {
-                                Button("转写普通话") { draft.beginTranscription() }.frame(minHeight: 44)
+                            Button("只存原声") {
+                                saveAfterTranscription = false
+                                draft.cancelRecognition()
+                                save(remove: false)
                             }
+                            .frame(minHeight: 44)
+                        } else if draft.transcript.isEmpty {
+                            Button("转写普通话") { draft.beginTranscription() }.frame(minHeight: 44)
                         }
                     }
-                    if let message = draft.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                    if hadRecording, !draft.recording, !draft.requestingMic {
+                    Text("最多录一分钟。点保存会结束录音，在本机转写并保存原声。想先校对，可点停止录音。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if hadRecording, inputPhase == .idle {
                         Button("移除留言", role: .destructive) { confirmRemove = true }.frame(minHeight: 44)
                     }
-                }.padding(20)
+                }
+                .padding(DesignSystem.Spacing.pageMargin)
             }
+            .background(DesignSystem.Colors.canvas)
             .navigationTitle(photo == nil ? "记录原声" : "照片语音留言").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { interrupt(); dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save(remove: false) }.disabled(draft.audio == nil || draft.recording || draft.requestingMic || draft.transcribing)
+                    Button(saveAfterTranscription ? "保存中…" : "保存", action: confirm)
+                        .disabled(saveAfterTranscription || draft.requestingMic || (!draft.recording && draft.audio == nil))
+                        .accessibilityIdentifier("photo-voice-save")
                 }
             }
             .confirmationDialog("移除原声和转写？", isPresented: $confirmRemove, titleVisibility: .visible) {
@@ -400,18 +409,70 @@ struct PhotoVoiceEditor: View {
                 Text("请确认这段记录仍然存在，并检查可用空间后重试。")
             }
         }
+        .tint(DesignSystem.Colors.brand)
         .modifier(MemoPlaybackLifecycle(playback: playback))
+        .interactiveDismissDisabled(inputPhase != .idle || draft.recordedNewAudio)
+        .onAppear {
+            guard !opened else { return }
+            opened = true
+            if startOnOpen && !hadRecording && scenePhase == .active { toggleRecording() }
+        }
+        // Authorization can finish before SwiftUI observes the busy state.
+        .onChange(of: saveAfterTranscription && !draft.transcribing && scenePhase == .active) { _, ready in
+            guard ready else { return }
+            saveAfterTranscription = false
+            save(remove: false)
+        }
         .onChange(of: scenePhase) {
-            if scenePhase == .background || (scenePhase == .inactive && draft.recording) { micStart?.cancel(); draft.interrupt() }
+            if scenePhase == .background || (scenePhase == .inactive && draft.recording) { interrupt() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-               AVAudioSession.InterruptionType(rawValue: raw) == .began { draft.interrupt() }
+               AVAudioSession.InterruptionType(rawValue: raw) == .began { interrupt() }
         }
-        .onDisappear { micStart?.cancel(); draft.close() }
+        .onDisappear(perform: interrupt)
+    }
+
+    private var inputPhase: NoteDictation.Phase {
+        if draft.requestingMic { return .authorizing }
+        if draft.recording { return .listening }
+        return draft.transcribing ? .finishing : .idle
+    }
+
+    private func interrupt() {
+        saveAfterTranscription = false
+        micStart?.cancel()
+        draft.interrupt()
+    }
+
+    private func toggleRecording() {
+        playback.stop()
+        switch inputPhase {
+        case .idle:
+            micStart?.cancel()
+            micStart = Task { await draft.start() }
+        case .authorizing: interrupt()
+        case .listening: draft.finish(transcribe: true)
+        case .finishing: break
+        }
+    }
+
+    private func editTranscript() {
+        saveAfterTranscription = false
+        if draft.recording { draft.finish(transcribe: false) }
+        else { draft.cancelRecognition() }
+    }
+
+    private func confirm() {
+        typing = false
+        if draft.recording && !draft.finish(transcribe: true) { return }
+        guard draft.audio != nil else { return }
+        if draft.transcribing { saveAfterTranscription = true }
+        else { save(remove: false) }
     }
 
     private func save(remove: Bool) {
+        guard !committed else { return }
         do {
             try key.update(in: context.container) { memory, writer in
                 let words = draft.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -431,10 +492,14 @@ struct PhotoVoiceEditor: View {
                     attachment = try memory.attachment(for: asset.localIdentifier, in: writer)
                     guard !attachment.hidden else { throw VisitCorrection.Failure.sourceUnavailable }
                 } else { throw VisitCorrection.Failure.sourceUnavailable }
+                guard hadRecording || (attachment.voiceDuration == nil && attachment.voiceAudio == nil) else {
+                    throw VisitCorrection.Failure.sourceUnavailable
+                }
                 attachment.retainLocation(photo.coordinate)
                 if attachment.taken == nil { attachment.taken = photo.taken }
                 attachment.setVoice(audio: audio, duration: duration, transcript: transcript)
             }
+            committed = true
             playback.stop()
             dismiss()
         } catch { failure = true }

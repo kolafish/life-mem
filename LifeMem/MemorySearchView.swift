@@ -46,6 +46,13 @@ struct MemoryResults: View {
                               source: usable?.batch.source, scope: scope, active: scenePhase == .active)
         Group {
             if let response, response.request == request {
+                #if DEBUG
+                if !term.isEmpty {
+                    Text(response.indexed ? "记忆搜索 · 本机索引" : "记忆搜索 · 原始检索")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("memory-search-method")
+                }
+                #endif
                 resultList(response.results, limit: response.limit)
             } else if failed == request {
                 ContentUnavailableView {

@@ -106,7 +106,7 @@ private struct HistoryFeedView: View {
     @State private var emptyDate: Date?
     @State private var filter = MemorySearchFilter.all
     @State private var scope = MemoryScope()
-    @State private var asking = false
+    @State private var asking: VoiceInputMode?
     @State private var shortcut: Shortcut?
 
     private enum Shortcut: Hashable { case week(Date), day(Date), candidate(Date) }
@@ -148,7 +148,7 @@ private struct HistoryFeedView: View {
                             ForEach(MemorySearchFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
                         MemoryScopeBar(review: review, scope: $scope)
-                        Button("问问记忆", systemImage: "text.bubble") { asking = true }
+                        Button("问问记忆", systemImage: "text.bubble") { asking = .keyboard }
                             .accessibilityIdentifier("memory-ask-search")
                         let selected = scope.selected(in: review)
                         if !scope.places.isEmpty {
@@ -268,13 +268,15 @@ private struct HistoryFeedView: View {
         }
         .toolbar {
             if !searching {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("问问记忆") { asking = true }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("问问记忆") { asking = .keyboard }
                         .accessibilityIdentifier("memory-ask")
+                    Button("语音提问", systemImage: "mic.fill") { asking = .speech }
+                        .accessibilityIdentifier("memory-ask-voice")
                 }
             }
         }
-        .sheet(isPresented: $asking) { MemoryQuestionView(scope: scope) }
+        .sheet(item: $asking) { MemoryQuestionView(scope: scope, input: $0) }
         .navigationDestination(item: $shortcut) { destination in
             switch destination {
             case .day(let date):

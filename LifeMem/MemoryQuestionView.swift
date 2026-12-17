@@ -36,7 +36,6 @@ struct MemoryQuestionView: View {
     @State private var selection: Choices?
     @State private var running: Task<Void, Never>?
     @State private var requestID: UUID?
-    @State private var dictating: Task<Void, Never>?
     @State private var voice = NoteDictation()
     @State private var library = DayPhotoLibrary()
     @State private var limit = 20
@@ -50,7 +49,10 @@ struct MemoryQuestionView: View {
         var checked: Set<RouteVisit.ID> = []
     }
 
-    init(scope: MemoryScope) {
+    @State private var startWithVoice: Bool
+
+    init(scope: MemoryScope, input: VoiceInputMode) {
+        _startWithVoice = State(initialValue: input == .speech)
         _session = State(initialValue: MemoryQuestionSession(scope: scope))
     }
 
@@ -72,34 +74,12 @@ struct MemoryQuestionView: View {
         NavigationStack {
             List {
                 Section {
-                    TextField("例如，上个月去书店几次？", text: $words, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($editing)
-                        .disabled(voice.phase != .idle)
-                        .accessibilityIdentifier("memory-question-field")
-                    HStack {
-                        Button {
-                            if voice.phase == .listening { voice.stop() }
-                            else {
-                                editing = false
-                                reset(clearScope: false)
-                                let initial = words
-                                dictating = Task { await voice.start { words = initial + $0 } }
-                            }
-                        } label: {
-                            Label(voice.phase == .idle ? "语音输入" : "停止听写",
-                                  systemImage: voice.phase == .idle ? "mic" : "stop.circle")
-                        }
-                        .disabled(voice.phase == .authorizing || voice.phase == .finishing || running != nil)
-                        .accessibilityIdentifier("memory-question-dictate")
-                        Spacer()
-                        Button("提问") { submit() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!canSubmit)
-                            .accessibilityIdentifier("memory-question-submit")
-                    }
-                    .buttonStyle(.borderless)
-                    if let status = voice.message { Text(status).foregroundStyle(.secondary) }
+                    DictationInput(text: $words, typing: $editing, voice: voice,
+                                   prompt: "例如，上个月去书店几次？",
+                                   fieldID: "memory-question-field", buttonID: "memory-question-dictate",
+                                   voiceDisabled: running != nil, onStart: { reset(clearScope: false) })
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 } footer: {
                     Text("按本机已有记录查询。问题不会保存为留言。")
                 }
@@ -145,10 +125,26 @@ struct MemoryQuestionView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("问问记忆")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .scrollContentBackground(.hidden)
+            .background(DesignSystem.Colors.canvas)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { endSession(); dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("提问") { submit() }
+                        .disabled(!canSubmit || running != nil)
+                        .accessibilityIdentifier("memory-question-submit")
+                }
+            }
             .navigationDestination(for: MemorySearchResult.self) { MemorySearchDestination(result: $0) }
         }
         .privacySensitive()
+        .onAppear {
+            guard startWithVoice else { return }
+            startWithVoice = false
+            if scene == .active { voice.begin(prefix: words) { words = $0 } }
+        }
         .onChange(of: words) { reset(clearScope: false) }
         .onChange(of: readyID, initial: true) { _, id in
             reset(clearScope: false)
@@ -170,7 +166,6 @@ struct MemoryQuestionView: View {
     }
 
     private func endSession() {
-        dictating?.cancel()
         voice.interrupt()
         voice = NoteDictation()
         reset(clearScope: true)
