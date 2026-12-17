@@ -71,6 +71,20 @@ struct SiriTimeline: Sendable {
         }
     }
 
+    /// Original keys can span several training slices. A timestamp on a shared
+    /// boundary belongs to the slice that starts there. Never duplicate the source.
+    struct Link {
+        let card: Int
+        let entry: RouteReviewEntry
+
+        static func owner(in sources: [Self], at time: Date?) -> Self? {
+            guard sources.count > 1, let time else { return sources.first }
+            return sources.filter { source in
+                source.entry.segments.contains { $0.movementStartedAt <= time && time <= $0.endedAt }
+            }.max { $0.entry.startedAt < $1.entry.startedAt }
+        }
+    }
+
     struct Placement {
         var attached: [Int: [Note]] = [:]
         var separate: [Note] = []
@@ -78,11 +92,11 @@ struct SiriTimeline: Sendable {
 
     func place(on date: Date, cards: [Card]) -> Placement {
         guard let notes = days[date] else { return Placement() }
-        var linked: [String: [(card: Int, entry: RouteReviewEntry)]] = [:]
+        var linked: [String: [Link]] = [:]
         for (index, card) in cards.enumerated() {
             for entry in card.entries {
                 for key in entry.memoryKeys where key.isSiri {
-                    linked[key.value, default: []].append((index, entry))
+                    linked[key.value, default: []].append(Link(card: index, entry: entry))
                 }
             }
         }
@@ -90,15 +104,7 @@ struct SiriTimeline: Sendable {
         for note in notes {
             let index: Int?
             if let sources = linked[note.id] {
-                // Training windows can repeat the same key on several slices of a trip.
-                // At a shared boundary prefer the slice starting at that instant.
-                if sources.count == 1 {
-                    index = sources[0].card
-                } else {
-                    index = sources.filter { source in
-                        source.entry.segments.contains { $0.movementStartedAt <= note.time && note.time <= $0.endedAt }
-                    }.max { $0.entry.startedAt < $1.entry.startedAt }?.card
-                }
+                index = Link.owner(in: sources, at: note.time)?.card
             } else {
                 let matches = cards.indices.filter { cards[$0].covers(note) }
                 index = matches.count == 1 ? matches[0] : nil
