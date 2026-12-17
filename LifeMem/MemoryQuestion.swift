@@ -12,6 +12,28 @@ struct MemoryScope: Equatable, Sendable {
     }
 }
 
+/// A temporarily unavailable archive (e.g. a permission sheet) cannot widen a query.
+struct MemoryQuestionSession {
+    var scope: MemoryScope
+    var needsConfirmation = false
+    private(set) var reviewID: UUID?
+
+    mutating func update(_ id: UUID?) {
+        guard let id else { return }
+        if let reviewID, id != reviewID { labelsChanged() }
+        reviewID = id
+    }
+
+    mutating func labelsChanged() {
+        if !scope.isEmpty { needsConfirmation = true }
+    }
+
+    mutating func clear() {
+        scope = MemoryScope()
+        needsConfirmation = false
+    }
+}
+
 /// Transient. The UI owns the conversation, not the database or Siri.
 struct MemoryQuestion {
     enum Channel { case app, siri }
@@ -24,7 +46,7 @@ struct MemoryQuestion {
 }
 
 struct MemoryQuestionPlan: Equatable {
-    enum Metric: Hashable { case count, days, duration, latest }
+    enum Metric: Hashable { case count, days, duration, latest, latestDuration }
 
     struct Lookup: Equatable {
         var term = ""
@@ -52,6 +74,8 @@ struct MemoryQuestionPlan: Equatable {
 struct MemoryQuestionPlace: Identifiable, Equatable {
     let id: RouteVisit.ID
     let name: String
+    var aliases: [String] = []
+    var labels: [String] { [name] + aliases }
 }
 
 enum MemoryQuestionResolution {
