@@ -29,7 +29,8 @@ struct MemoryQuestionView: View {
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
     @State private var words = ""
-    @State private var scope: MemoryScope
+    @State private var session: MemoryQuestionSession
+    private var scope: MemoryScope { session.scope }
     @State private var message: String?
     @State private var answer: MemoryAnswer?
     @State private var selection: Choices?
@@ -50,11 +51,21 @@ struct MemoryQuestionView: View {
     }
 
     init(scope: MemoryScope) {
-        _scope = State(initialValue: scope)
+        _session = State(initialValue: MemoryQuestionSession(scope: scope))
     }
 
     private var ready: Bool {
         scene == .active && review != nil && readyID == review?.id
+    }
+
+    private var validScope: Bool {
+        guard let review else { return false }
+        return scope.places == Set(scope.selected(in: review).map(\.id))
+    }
+
+    private var canSubmit: Bool {
+        ready && !session.needsConfirmation && validScope && voice.phase == .idle &&
+        !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -71,6 +82,7 @@ struct MemoryQuestionView: View {
                             if voice.phase == .listening { voice.stop() }
                             else {
                                 editing = false
+                                reset(clearScope: false)
                                 let initial = words
                                 dictating = Task { await voice.start { words = initial + $0 } }
                             }
@@ -83,7 +95,7 @@ struct MemoryQuestionView: View {
                         Spacer()
                         Button("提问") { submit() }
                             .buttonStyle(.borderedProminent)
-                            .disabled(!ready || words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.phase != .idle)
+                            .disabled(!canSubmit)
                             .accessibilityIdentifier("memory-question-submit")
                     }
                     .buttonStyle(.borderless)
@@ -99,11 +111,19 @@ struct MemoryQuestionView: View {
                         ForEach(scope.selected(in: review)) { place in
                             Text(place.visitName ?? resolver.label(near: place.coordinate, names: names) ?? "停留地点")
                         }
+                        if ready && !validScope {
+                            Text("已选地点发生变化，请清除范围并重新选择。")
+                        } else if ready && session.needsConfirmation {
+                            Text("记录或地名已更新，请确认查询范围。")
+                            Button("继续使用这个范围") { session.needsConfirmation = false }
+                        }
                         Button("清除范围") { reset(clearScope: true) }
                             .accessibilityIdentifier("memory-question-clear")
                     }
                 }
-                if !ready {
+                if voice.phase != .idle {
+                    Text("听写结束后可修改问题再提交。")
+                } else if !ready {
                     Text("记录整理中，请稍后再试。")
                 } else if running != nil {
                     ProgressView("正在查找记忆")
@@ -130,29 +150,36 @@ struct MemoryQuestionView: View {
         }
         .privacySensitive()
         .onChange(of: words) { reset(clearScope: false) }
-        .onChange(of: readyID) { previous, _ in
-            if previous != nil { reset(clearScope: true) }
+        .onChange(of: readyID, initial: true) { _, id in
+            reset(clearScope: false)
+            session.update(id)
         }
-        .onChange(of: calendar) { reset(clearScope: true) }
-        .onChange(of: names.snapshot.revision) { reset(clearScope: true) }
-        .onChange(of: resolver.labelRevision) { reset(clearScope: true) }
+        .onChange(of: calendar) { endSession() }
+        .onChange(of: names.snapshot.revision) { labelsChanged() }
+        .onChange(of: resolver.labelRevision) { labelsChanged() }
         .onChange(of: library.revision) { reset(clearScope: false) }
         .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { _ in
             reset(clearScope: false)
         }
         .onChange(of: scene) { _, phase in
             if phase == .background || (phase == .inactive && voice.phase != .authorizing) {
-                dictating?.cancel()
-                voice.interrupt()
-                reset(clearScope: true)
-                words = ""
+                endSession()
             }
         }
-        .onDisappear {
-            dictating?.cancel()
-            voice.interrupt()
-            reset(clearScope: true)
-        }
+        .onDisappear { endSession() }
+    }
+
+    private func endSession() {
+        dictating?.cancel()
+        voice.interrupt()
+        voice = NoteDictation()
+        reset(clearScope: true)
+        words = ""
+    }
+
+    private func labelsChanged() {
+        reset(clearScope: false)
+        session.labelsChanged()
     }
 
     @ViewBuilder private func choices(_ options: Choices) -> some View {
@@ -243,11 +270,11 @@ struct MemoryQuestionView: View {
         library.observe(false)
         historyLimit = 10
         limit = 20
-        if clearScope { scope = MemoryScope() }
+        if clearScope { session.clear() }
     }
 
     private func submit() {
-        guard ready, let review, voice.phase == .idle else { return }
+        guard canSubmit, let review else { return }
         editing = false
         reset(clearScope: false)
         let question = MemoryQuestion(text: words, now: .now, calendar: calendar, scope: scope)
@@ -265,7 +292,7 @@ struct MemoryQuestionView: View {
     }
 
     private func execute(_ question: MemoryQuestion, _ plan: MemoryQuestionPlan) {
-        guard ready, let review, words == question.text else { return }
+        guard canSubmit, let review, words == question.text else { return }
         selection = nil
         requestID = question.id
         let source = MemoryQuestionContext(review: review, coverage: .complete, container: context.container,
@@ -282,10 +309,10 @@ struct MemoryQuestionView: View {
                 guard current() else { return }
                 switch outcome {
                 case .answer(let value):
-                    scope = plan.scope
+                    session.scope = plan.scope
                     answer = value
                 case .noMatch:
-                    scope = plan.scope
+                    session.scope = plan.scope
                     message = plan.lookup?.lastVisitOnly == true
                         ? "最近一次到访没有匹配的可见记录。"
                         : "在这个范围内没有找到匹配的可见记录。"
