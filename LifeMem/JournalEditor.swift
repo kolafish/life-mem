@@ -49,6 +49,7 @@ struct JournalEditor: View {
             Form {
                 Section("日记标题") {
                     TextField("默认使用日期", text: $draft.title, axis: .vertical)
+                        .accessibilityIdentifier("journal-title-field")
                 }
                 Section {
                     Toggle("跟随全天行程", isOn: Binding(get: { draft.selected == nil }, set: { follow in
