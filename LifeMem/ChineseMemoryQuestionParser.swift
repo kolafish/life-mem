@@ -66,8 +66,8 @@ enum ChineseMemoryQuestionParser {
             return .clarify("请给出一个有效的日期范围，例如上个月或11月1日到11月20日。")
         }
         let last = contains(["上次", "上一次", "最后一次", "最后一趟", "最近一次", "最近一回", "上回"])
-        let voice = contains(["语音", "录音", "原声"])
         let photo = contains(["照片", "相片"])
+        let voice = contains(["语音", "录音", "原声"]) || (photo && term != nil && contains(["说了", "说过", "提到", "提过"]))
         let content = term != nil || photo || voice || contains(["留言", "写了什么", "说过什么", "说了什么", "写过什么", "原话", "记录了什么"])
         var metrics = Set<MemoryQuestionPlan.Metric>()
         if contains(["几次", "几回", "几趟", "多少次", "多少回", "多少趟", "次数", "去过吗", "有没有去过"]) {
@@ -76,6 +76,7 @@ enum ChineseMemoryQuestionParser {
         if contains(["几天", "多少天", "天数"]) { metrics.insert(.days) }
         if contains(["多久", "多长时间", "时长", "几小时", "多少分钟", "多少小时", "次数和时间"]) { metrics.insert(.duration) }
         if !content && (last || contains(["哪天", "几号", "哪一天", "什么时候", "何时"])) { metrics.insert(.latest) }
+        if last && contains(["那上次", "那上一次"]) && !content { metrics.insert(.latestDuration) }
         if last && metrics.contains(.duration) && !metrics.contains(.count) {
             metrics.remove(.duration)
             metrics.insert(.latestDuration)
@@ -128,7 +129,8 @@ enum ChineseMemoryQuestionParser {
             matches.removeAll { $0.id == remove[0].id }
             if matches.isEmpty { return .clarify("排除后没有选中的地点，请重新选择。") }
         }
-        if target.isEmpty && matches.isEmpty && (last || !metrics.isEmpty || text.contains("那家") || text.contains("这里") || text.contains("那里") || text.contains("这家")) {
+        let refersToPlace = contains(["那家", "这家", "那里", "这里", "这几家", "这三家"])
+        if target.isEmpty && matches.isEmpty && (last || !metrics.isEmpty || refersToPlace) {
             return .clarify("你想查询哪个地点？请说出地点名称。")
         }
         if !target.isEmpty {
@@ -142,9 +144,29 @@ enum ChineseMemoryQuestionParser {
 
     // Strip grammar only at boundaries. Preserve words inside names, including “店”.
     private static func subject(_ phrase: String) -> String {
-        let prefixes = ["帮我查一下", "帮我查查", "我想知道", "我记得之前", "帮我", "请问", "请", "找找", "查一下", "找一下", "能找到", "读出",
-                        "我什么时候去过", "我什么时候去", "我哪天去过", "我哪天去", "我最后一次去", "我上次去", "最后一趟去", "最后一次到", "最后一次去", "我上一次去", "最近一次去", "我之前在", "我之前", "我在什么地方", "我在哪里", "我在哪儿", "我在哪", "我一共去过", "我去过几趟", "去过几趟", "我去过", "我去了", "我去", "我在", "我到", "我有没有去过", "上一次去", "上次去", "上回去", "我说过", "我提到过", "我提过", "说过", "在哪里", "在哪儿", "我", "什么时候去过", "哪天去过", "我最近一次去", "到过", "去了", "去过", "去", "在", "到", "从", "那上次", "那上一次"]
-        let suffixes = ["帮我统计下", "帮我算一下", "能找到原话吗", "那次的原话", "那里哪张照片说了", "时我写了什么", "时我说了什么", "的时候", "的照片", "哪张照片", "带语音", "有哪些", "有过", "带", "提到过", "提过", "写过什么", "说过什么", "记录了什么", "说了什么", "写了什么", "有什么", "说过", "照片", "相片", "语音", "录音", "原声", "留言", "原话", "哪些", "有拍", "拍了", "有", "吗", "呢", "来着", "是什么时候", "什么时候", "哪一天", "哪天", "几号", "是", "上一次", "上次", "最后一次", "最近一次", "最近一回", "上回", "几回", "几次", "几趟", "几天", "多少次", "多少回", "多少天", "多少趟", "多久", "多长时间", "多少分钟", "多少小时", "几小时", "次数和时间", "次数", "天数", "时长", "时间", "停留了", "停留", "待了", "待", "呆了", "呆", "泡了", "加起来", "总共", "一共", "累计", "跑了", "去过", "去了", "我", "的", "这几家店", "这三家", "这家店", "那里", "那家店"]
+        let prefixes = [
+            "帮我查一下", "帮我查查", "我想知道", "我记得之前", "帮我", "请问", "请", "找找",
+            "查一下", "找一下", "能找到", "读出", "我什么时候去过", "我什么时候去", "我哪天去过", "我哪天去",
+            "我最后一次去", "我上次去", "最后一趟去", "最后一次到", "最后一次去", "我上一次去", "最近一次去", "我之前在",
+            "我之前", "我在什么地方", "我在哪里", "我在哪儿", "我在哪", "我一共去过", "我去过几趟", "去过几趟",
+            "我去过", "我去了", "我去", "我在", "我到", "我有没有去过", "上一次去", "上次去",
+            "上回去", "我说过", "我提到过", "我提过", "说过", "在哪里", "在哪儿", "我",
+            "什么时候去过", "哪天去过", "我最近一次去", "到过", "去了", "去过", "去", "在",
+            "到", "从", "那上次", "那上一次"
+        ]
+        let suffixes = [
+            "帮我统计下", "帮我算一下", "能找到原话吗", "那次的原话", "那里哪张照片说了", "时我写了什么", "时我说了什么", "的时候",
+            "的照片", "哪张照片", "带语音", "有哪些", "有过", "带", "提到过", "提过",
+            "写过什么", "说过什么", "记录了什么", "说了什么", "写了什么", "有什么", "说过", "照片",
+            "相片", "语音", "录音", "原声", "留言", "原话", "哪些", "有拍",
+            "拍了", "有", "吗", "呢", "来着", "是什么时候", "什么时候", "哪一天",
+            "哪天", "几号", "是", "上一次", "上次", "最后一次", "最近一次", "最近一回",
+            "上回", "几回", "几次", "几趟", "几天", "多少次", "多少回", "多少天",
+            "多少趟", "多久", "多长时间", "多少分钟", "多少小时", "几小时", "次数和时间", "次数",
+            "天数", "时长", "时间", "停留了", "停留", "待了", "待", "呆了",
+            "呆", "泡了", "加起来", "总共", "一共", "累计", "跑了", "去过",
+            "去了", "我", "的", "这几家店", "这三家", "这家店", "那里", "那家店"
+        ]
         var result = phrase
         while let prefix = prefixes.first(where: result.hasPrefix) { result.removeFirst(prefix.count) }
         while let suffix = suffixes.first(where: result.hasSuffix) { result.removeLast(suffix.count) }

@@ -19,6 +19,7 @@ enum MemoryQuestionChecks {
                 let minutes: Int?
                 let days: Int?
                 let last: String?
+                let lastMinutes: Int?
             }
 
             let id: Int
@@ -148,6 +149,7 @@ enum MemoryQuestionChecks {
         let results = photos([first])
         precondition(Set(results.map(\.id)).count == 2 && results.map(\.attachmentID) == [photo, other])
         precondition(photos([first], "小雨").map(\.attachmentID) == [other])
+        precondition(photos([first], "手写").isEmpty)
         let grouped = page.matches(.init(filter: .voice), days: [projected], daysByDate: [date: projected],
                                    window: nil, visits: [first], calendar: calendar, assets: [:])
         precondition(grouped.count == 1)
@@ -196,7 +198,17 @@ enum MemoryQuestionChecks {
                 if example.id == 16 { precondition(plan.lookup?.photoVoiceOnly == true) }
                 if example.id == 21 { precondition(plan.lookup?.term == "靠窗") }
                 if [26, 27].contains(example.id) { precondition(plan.lookup?.lastVisitOnly == true) }
-                if example.id == 28 { precondition(plan.lookup?.term == "靠窗" && plan.metrics == [.count]) }
+                if example.id == 28 {
+                    precondition(plan.lookup?.term == "靠窗" && plan.metrics == [.count])
+                    precondition(plan.lookup?.photoVoiceOnly == true && plan.lookup?.filter == .voice)
+                }
+                if let minutes = example.expect.lastMinutes {
+                    let selected = places.values.filter { plan.scope.places.contains($0.id) }
+                    let report = MemoryVisitReport(visits: selected.flatMap(\.visits), window: plan.scope.window, calendar: calendar)
+                    let value = MemoryAnswer(requestID: UUID(), reviewID: UUID(), plan: plan, visits: report, records: [])
+                    let text = MemoryAnswerRenderer.summary(value, calendar: calendar)
+                    precondition(text.contains("2026年11月22日") && text.contains("当次停留\(minutes / 60)小时\(minutes % 60)分钟"))
+                }
             default: preconditionFailure("Unexpected resolution for synthetic question \(example.id)")
             }
         }
@@ -207,6 +219,8 @@ enum MemoryQuestionChecks {
               case .clarify = parse("今年2月30日去青禾咖啡东湖店几回？"),
               case .clarify = parse("上个月别算青禾咖啡东湖店去了几次？", prior),
               case .clarify = parse("今年去了几次？", prior),
+              case .clarify = parse("这几家店有哪些照片？"),
+              case .clarify = parse("这三家有哪些语音？"),
               case .choose(_, let stores) = parse("上个月东湖店去了几回？") else { preconditionFailure() }
         precondition(range.scope.window?.duration == 15 * 86400)
         precondition(quote.lookup?.term == "靠窗把书看完了" && quote.scope.window == prior.window)
