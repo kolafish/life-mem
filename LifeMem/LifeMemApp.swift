@@ -39,7 +39,8 @@ struct LifeMemApp: App {
         }
         #endif
         _activityCalendar = State(initialValue: ActivityCalendar(defaults: preferences))
-        _health = State(initialValue: HealthWorkouts(defaults: preferences, directory: Self.storageDirectory))
+        let health = HealthWorkouts(defaults: preferences, directory: Self.storageDirectory)
+        _health = State(initialValue: health)
         self.preferences = preferences
         _placeNames = State(initialValue: names)
         let lookup: PlaceResolver.Lookup?
@@ -62,11 +63,12 @@ struct LifeMemApp: App {
         #else
         lookup = nil
         #endif
-        _placeResolver = State(initialValue: PlaceResolver(
+        let resolver = PlaceResolver(
             file: Self.storageDirectory.appending(path: "place-suggestions.json"),
             defaults: preferences,
             lookup: lookup
-        ))
+        )
+        _placeResolver = State(initialValue: resolver)
         storage = Result {
             #if DEBUG && targetEnvironment(simulator)
             let shouldSeed = ReviewTestFixture.scenario != nil && !FileManager.default.fileExists(atPath: Self.storageDirectory.path)
@@ -137,7 +139,32 @@ struct LifeMemApp: App {
         }
         let writer = SiriMemoryWriter(recorder: try? storage.get().recorder)
         AppDependencyManager.shared.add(dependency: writer)
+        let reader = SiriMemoryReader(container: try? storage.get().container, recorder: writer.recorder,
+                                      names: names, resolver: resolver, health: health, preferences: preferences)
+        AppDependencyManager.shared.add(dependency: reader)
         #if DEBUG && targetEnvironment(simulator)
+        if ReviewTestFixture.scenario == "siri-question", preferences !== UserDefaults.standard {
+            let isolated = preferences
+            Task { @MainActor in
+                let intent = AskMemoryIntent()
+                intent.question = "我在哪里说过河边"
+                do {
+                    let disabled = try await reader.answer(intent.question) { _ in preconditionFailure() }
+                    precondition(disabled == SiriMemoryQuery.disabled)
+                    let save = SaveMemoryIntent()
+                    save.words = "河边的花开了"
+                    _ = try await save.perform()
+                    isolated.set(true, forKey: SiriMemoryQuery.setting)
+                    let date = try await reader.answer(intent.question) { _ in preconditionFailure() }
+                    precondition(date.contains("最近一条匹配记录在") && !date.contains("河边"))
+                    let result = try await intent.perform()
+                    precondition(result.dialog != nil)
+                    isolated.set(false, forKey: SiriMemoryQuery.setting)
+                    save.words = "合成问答已完成"
+                    _ = try await save.perform()
+                } catch { assertionFailure("Synthetic Siri question failed") }
+            }
+        }
         if ["siri-trip", "siri-unlocated"].contains(ReviewTestFixture.scenario) {
             Task { @MainActor in
                 let intent = SaveMemoryIntent()

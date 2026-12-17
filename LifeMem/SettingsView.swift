@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.openURL) private var openURL
     @AppStorage("memoryIndexEnabled") private var memoryIndexEnabled = false
+    @AppStorage(SiriMemoryQuery.setting) private var siriMemoryQuestions = false
     @State private var showsHealth = false
     @State private var showsArchive = false
     @State private var showsSiriMemories = false
@@ -44,6 +45,14 @@ struct SettingsView: View {
                     settingsRowLabel("Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
                 }
                 .accessibilityLabel("Siri 留言")
+            }
+            .listRowBackground(DesignSystem.Colors.surface)
+
+            Section {
+                Toggle("允许 Siri 查询记忆", isOn: $siriMemoryQuestions)
+                    .accessibilityIdentifier("siri-memory-questions")
+            } footer: {
+                Text("说「嘿 Siri，生活记忆问一问」，再问「上个月去书店几次」。需要本机认证。Siri 处理问题并决定朗读或显示简短结果。查询不会保存为留言，关闭后仍可用 Siri 留句话。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
