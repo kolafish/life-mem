@@ -1,17 +1,5 @@
 import SwiftUI
 
-struct MemoryScope: Equatable {
-    var window: DateInterval?
-    var places: Set<RouteVisit.ID> = []
-
-    var isEmpty: Bool { window == nil && places.isEmpty }
-
-    func selected(in review: RouteReview) -> [RoutePlace] {
-        guard !places.isEmpty else { return [] }
-        return review.places.filter { place in place.visits.contains { places.contains($0.id) } }
-    }
-}
-
 struct MemoryScopeBar: View {
     let review: RouteReview
     @Binding var scope: MemoryScope
@@ -161,7 +149,7 @@ struct MemoryVisitSummary: View {
                 Text("地点已更新，请重新选择。").foregroundStyle(.secondary)
             } else {
                 let visits = places.flatMap(\.visits)
-                let stats = loaded.flatMap { $0.input == input && current != nil ? $0.stats : nil } ?? fallback(visits)
+                let stats = loaded.flatMap { $0.input == input && current != nil ? $0.stats : nil } ?? MemoryVisitReport.statistics(visits, window: window, calendar: calendar)
                 DisclosureGroup(isExpanded: $expanded) {
                     let inRange = visits.filter { MemoryQuery(window: window).includes($0.startedAt) }
                         .sorted { $0.startedAt > $1.startedAt }
@@ -198,13 +186,5 @@ struct MemoryVisitSummary: View {
                 }
             }
         }
-    }
-
-    private func fallback(_ visits: [RouteVisit]) -> VisitStats {
-        let id = UUID()
-        let rows = visits.map {
-            MemoryVisit(place: id, arrival: $0.startedAt, departure: $0.endedAt, observed: $0.observedSpans)
-        }
-        return VisitStats(visits: rows, query: .init(window: window), calendar: calendar)
     }
 }

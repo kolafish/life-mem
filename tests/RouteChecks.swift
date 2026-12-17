@@ -3220,6 +3220,7 @@ struct RouteChecks {
         }
         MemorySearchBenchmark.check()
         try await MemoryIndexChecks.run()
+        try await MemoryQuestionChecks.run()
         if CommandLine.arguments.dropFirst().first == "--archive-benchmark" {
             try await ArchiveBenchmark.run()
             return
