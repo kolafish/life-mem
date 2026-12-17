@@ -42,7 +42,7 @@ struct SettingsView: View {
                 Button {
                     showsSiriMemories = true
                 } label: {
-                    settingsRowLabel("随记与 Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
+                    settingsRowLabel("随记与 Siri 留言", symbol: "text.bubble")
                 }
                 .accessibilityLabel("随记与 Siri 留言")
             }
@@ -93,7 +93,7 @@ struct SettingsView: View {
                 NavigationLink {
                     MiniCPMView()
                 } label: {
-                    settingsRowLabel("MiniCPM5", symbol: "cpu", tint: DesignSystem.Colors.brandFill, showsChevron: false)
+                    settingsRowLabel("MiniCPM5", symbol: "cpu", showsChevron: false)
                 }
                 .accessibilityLabel("MiniCPM5")
             }
@@ -126,7 +126,7 @@ struct SettingsView: View {
                 Button {
                     showsArchive = true
                 } label: {
-                    settingsRowLabel("管理记录", symbol: "internaldrive", tint: DesignSystem.Colors.brandFill)
+                    settingsRowLabel("管理记录", symbol: "internaldrive")
                 }
                 .accessibilityLabel("管理记录")
 
@@ -190,14 +190,14 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsRowLabel(_ title: String, symbol: String, tint: Color, showsChevron: Bool = true) -> some View {
+    private func settingsRowLabel(_ title: String, symbol: String, tint: Color? = nil, showsChevron: Bool = true) -> some View {
         let size = min(badgeSize, 40)
         return HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.52, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(tint == nil ? Color.white : DesignSystem.Colors.symbolOnColor)
                 .frame(width: size, height: size)
-                .background(tint, in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
+                .background(tint ?? DesignSystem.Colors.brandFill, in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
                 .accessibilityHidden(true)
             Text(title)
                 .foregroundStyle(DesignSystem.Colors.ink)

@@ -38,6 +38,8 @@ enum DesignSystem {
         static let exercise = walk
         static let leisure = adaptive(light: 0x706CAD, dark: 0xB6AEE3)
         static let other = unknown
+        // Category and status fills get lighter in dark mode, so their symbols need a dark foreground.
+        static let symbolOnColor = surface
 
         private static func adaptive(light: UInt32, dark: UInt32) -> Color {
             Color(uiColor: UIColor { traits in
@@ -469,7 +471,7 @@ enum TimelineSpine {
                     .overlay {
                         Image(systemName: symbol)
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(DesignSystem.Colors.symbolOnColor)
                     }
                     .background {
                         if isActive {

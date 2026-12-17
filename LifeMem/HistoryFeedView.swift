@@ -574,6 +574,8 @@ private struct MonthHeatmapCard: View {
         let available = recorded || gap || hasNote
         let meters = days[date]?.movingDistanceMeters ?? 0
         let intensity = recorded ? min(1.0, 0.22 + meters / 25_000) : 0
+        // On a white card, the smoke-violet heatmap crosses equal black/white contrast at 87.5% opacity.
+        let recordedInk: Color = colorScheme == .dark || intensity >= 0.875 ? .white : .black
         let isToday = calendar.isDateInToday(date)
         let isFuture = date > calendar.startOfDay(for: .now)
         let dayNumber = calendar.component(.day, from: date)
@@ -588,7 +590,7 @@ private struct MonthHeatmapCard: View {
                 .lineLimit(1)
                 .foregroundStyle(
                     recorded
-                        ? ((colorScheme == .dark || intensity > 0.78) ? Color.white : DesignSystem.Colors.ink)
+                        ? recordedInk
                         : (isFuture ? DesignSystem.Colors.inkTertiary : DesignSystem.Colors.inkSecondary)
                 )
                 .frame(maxWidth: .infinity)

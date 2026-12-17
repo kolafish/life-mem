@@ -465,7 +465,7 @@ struct PlacesView: View {
         return HStack(spacing: 12) {
             Image(systemName: item.category.symbol)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DesignSystem.Colors.symbolOnColor)
                 .frame(width: 40, height: 40)
                 .background(item.category.mapColor, in: Circle())
                 .accessibilityHidden(true)
@@ -513,7 +513,7 @@ struct PlacesView: View {
         return HStack(spacing: 12) {
             Image(systemName: category?.symbol ?? "mappin.circle.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DesignSystem.Colors.symbolOnColor)
                 .frame(width: 38, height: 38)
                 .background(color, in: Circle())
                 .accessibilityHidden(true)
@@ -584,7 +584,7 @@ struct PlacesView: View {
                         } else {
                             Image(systemName: category?.symbol ?? "mappin")
                                 .font(.system(size: diameter * 0.44, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(DesignSystem.Colors.symbolOnColor)
                                 .frame(width: diameter, height: diameter)
                                 .background(pinColor, in: Circle())
                                 .overlay { Circle().strokeBorder(Color.white, lineWidth: 2.5) }

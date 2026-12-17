@@ -593,7 +593,7 @@ struct RecordView: View {
                         Image(systemName: primarySymbol)
                             .font(.title2.weight(.bold))
                             .offset(x: primarySymbol == "play.fill" ? 2 : 0)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(isRecording ? DesignSystem.Colors.symbolOnColor : Color.white)
                     }
                     .frame(width: 64, height: 64)
                 }
