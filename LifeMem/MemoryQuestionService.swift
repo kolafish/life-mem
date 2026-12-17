@@ -48,13 +48,17 @@ struct MemoryQuestionContext {
 }
 
 extension MemorySearchService.Page {
-    var assetIDs: Set<String> {
-        Set(content.photos.compactMap { $0.requiresLibraryAsset || $0.taken == nil ? $0.assetID : nil })
+    func assetIDs(for lookup: MemoryQuestionPlan.Lookup) -> Set<String> {
+        if lookup.notesOnly { return [] }
+        return Set(content.photos.compactMap { photo in
+            if lookup.photoVoiceOnly && !photo.hasVoice { return nil }
+            return photo.requiresLibraryAsset || photo.taken == nil ? photo.assetID : nil
+        })
     }
 
     func matches(_ lookup: MemoryQuestionPlan.Lookup, days: [RouteReviewDay], daysByDate: [Date: RouteReviewDay],
                  window: DateInterval?, visits: Set<RouteVisit.ID>?, calendar: Calendar,
-                 assets: [String: MemorySearchContent.LibraryAsset]) -> [MemorySearchResult] {
+                 assets: [String: MemorySearchContent.LibraryAsset], individualPhotos: Bool = false) -> [MemorySearchResult] {
         let matchedDays = dates.map { dates in dates.compactMap { daysByDate[$0] } } ?? days
         let selected: MemorySearchContent
         if lookup.photoVoiceOnly {
@@ -65,7 +69,8 @@ extension MemorySearchService.Page {
             selected = content
         }
         let results = MemorySearch.results(term: lookup.term, filter: lookup.filter, content: selected,
-                                           days: matchedDays, calendar: calendar, libraryAssets: assets)
+                                           days: matchedDays, calendar: calendar, libraryAssets: assets,
+                                           individualPhotos: individualPhotos || lookup.photoVoiceOnly)
         return results.filter { result in
             if let window, result.day.date < window.start || result.day.date >= window.end { return false }
             guard let visits else { return true }
@@ -102,13 +107,14 @@ struct MemoryQuestionService {
                                              container: context.container)
             try Task.checkCancellation()
             guard current() else { return .blocked }
-            if question.channel == .siri && !page.assetIDs.isEmpty { return .needsForeground }
-            let library = page.assetIDs.isEmpty ? [:] : await assets(page.assetIDs)
+            let references = page.assetIDs(for: lookup)
+            if question.channel == .siri && !references.isEmpty { return .needsForeground }
+            let library = references.isEmpty ? [:] : await assets(references)
             try Task.checkCancellation()
             guard current() else { return .blocked }
             records = page.matches(lookup, days: review.days, daysByDate: Dictionary(uniqueKeysWithValues:
                 review.days.map { ($0.date, $0) }), window: plan.scope.window, visits: ids, calendar: question.calendar,
-                assets: library)
+                assets: library, individualPhotos: lookup.filter != .all)
             if plan.metrics.isEmpty && records.isEmpty { return .noMatch }
         }
         return .answer(.init(requestID: question.id, reviewID: review.id, plan: plan, visits: report, records: records))

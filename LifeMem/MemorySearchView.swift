@@ -60,9 +60,10 @@ struct MemoryResults: View {
                 try await Task.sleep(for: .milliseconds(180))
                 let page = try await reader.read(term: term, filter: filter, snapshot: usable, container: context.container)
                 try Task.checkCancellation()
-                let assets = await Self.libraryAssets(for: page.assetIDs, observing: library)
+                let lookup = MemoryQuestionPlan.Lookup(term: term, filter: filter)
+                let assets = await Self.libraryAssets(for: page.assetIDs(for: lookup), observing: library)
                 try Task.checkCancellation()
-                let filtered = page.matches(.init(term: term, filter: filter), days: days, daysByDate: daysByDate,
+                let filtered = page.matches(lookup, days: days, daysByDate: daysByDate,
                                             window: scope.window, visits: scope.places.isEmpty ? nil : visitIDs,
                                             calendar: calendar, assets: assets)
                 try Task.checkCancellation()

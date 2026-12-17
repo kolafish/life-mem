@@ -124,19 +124,32 @@ enum MemoryQuestionChecks {
         let memory = RouteMemoryKey(owner: a.id, start: day)
         let row = RouteReviewEntry(journalKey: "test", memoryKey: memory, kind: .visit, followsGap: false, segments: [], stay: stay)
         let projected = RouteReviewDay(date: date, entries: [row])
-        let photo = UUID()
+        let photo = UUID(), other = UUID()
         let content = MemorySearchContent(notes: [memory.value: "手写"], photos: [
             .init(key: memory.value, assetID: nil, taken: day, transcript: "靠窗", hasVoice: true,
-                  requiresLibraryAsset: false, id: photo)
+                  requiresLibraryAsset: false, id: photo),
+            .init(key: memory.value, assetID: nil, taken: day, transcript: "小雨", hasVoice: true,
+                  requiresLibraryAsset: false, id: other),
+            .init(key: memory.value, assetID: "unrelated", taken: day, transcript: "", hasVoice: false,
+                  requiresLibraryAsset: true)
         ])
         let page = MemorySearchService.Page(content: content, dates: [date])
         let lookup = MemoryQuestionPlan.Lookup(filter: .voice, photoVoiceOnly: true)
-        func photos(_ visits: Set<RouteVisit.ID>) -> [MemorySearchResult] {
-            page.matches(lookup, days: [projected], daysByDate: [date: projected], window: nil,
+        precondition(page.assetIDs(for: .init(notesOnly: true)).isEmpty)
+        precondition(page.assetIDs(for: lookup).isEmpty)
+        precondition(page.assetIDs(for: .init(filter: .photos)) == ["unrelated"])
+        func photos(_ visits: Set<RouteVisit.ID>, _ term: String = "") -> [MemorySearchResult] {
+            var request = lookup
+            request.term = term
+            return page.matches(request, days: [projected], daysByDate: [date: projected], window: nil,
                          visits: visits, calendar: calendar, assets: [:])
         }
         let results = photos([first])
-        precondition(results.count == 1 && results.first?.attachmentID == photo)
+        precondition(Set(results.map(\.id)).count == 2 && results.map(\.attachmentID) == [photo, other])
+        precondition(photos([first], "小雨").map(\.attachmentID) == [other])
+        let grouped = page.matches(.init(filter: .voice), days: [projected], daysByDate: [date: projected],
+                                   window: nil, visits: [first], calendar: calendar, assets: [:])
+        precondition(grouped.count == 1)
         precondition(results.first?.snippet == "靠窗" && results.first?.source == .photoVoice)
         precondition(photos([next]).isEmpty && photos([]).isEmpty)
     }
