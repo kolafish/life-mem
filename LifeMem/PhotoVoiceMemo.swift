@@ -164,7 +164,7 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         guard token == generation else { return }
         requestingMic = false
         guard !Task.isCancelled else { return }
-        guard allowed else { message = "请在系统设置中允许 Life Mem 使用麦克风，然后重试。"; return }
+        guard allowed else { message = "请在系统设置中允许海马卷卷使用麦克风，然后重试。"; return }
         var draftFile: URL?
         do {
             let file = try temporaryFile()

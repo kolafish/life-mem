@@ -8,7 +8,7 @@ struct SiriMemoryWriter: Sendable {
 }
 
 struct SaveMemoryIntent: AppIntent {
-    static let title: LocalizedStringResource = "记一句话"
+    static let title: LocalizedStringResource = "海马卷卷记录"
     static let description = IntentDescription("把说的话保存为文字，自动关联当时的地点和行程。")
     static var supportedModes: IntentModes { .background }
     static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
@@ -19,7 +19,7 @@ struct SaveMemoryIntent: AppIntent {
     @Dependency private var writer: SiriMemoryWriter
 
     static var parameterSummary: some ParameterSummary {
-        Summary("记下\(\.$words)")
+        Summary("海马卷卷记录 \(\.$words)")
     }
 
     @MainActor
@@ -38,7 +38,7 @@ struct SaveMemoryIntent: AppIntent {
 
     private enum SaveError: LocalizedError {
         case unavailable
-        var errorDescription: String? { "没有保存成功。请解锁后打开 Life Mem，检查存储空间再试。" }
+        var errorDescription: String? { "没有保存成功。请解锁后打开海马卷卷，检查存储空间再试。" }
     }
 }
 
@@ -110,8 +110,8 @@ final class SiriMemoryReader {
 }
 
 struct AskMemoryIntent: AppIntent {
-    static let title: LocalizedStringResource = "问问记忆"
-    static let description = IntentDescription("查询已保存的到访记录或查找留言日期。需要先在生活记忆中开启查询。")
+    static let title: LocalizedStringResource = "海马卷卷提问"
+    static let description = IntentDescription("查询已保存的到访记录或查找留言日期。需要先在海马卷卷中开启查询。")
     static var supportedModes: IntentModes { .background }
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
 
@@ -121,7 +121,7 @@ struct AskMemoryIntent: AppIntent {
     @Dependency private var reader: SiriMemoryReader
 
     static var parameterSummary: some ParameterSummary {
-        Summary("问问记忆 \(\.$question)")
+        Summary("海马卷卷提问 \(\.$question)")
     }
 
     @MainActor
@@ -149,6 +149,7 @@ struct LifeMemShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: SaveMemoryIntent(),
             phrases: [
+                "\(.applicationName) record",
                 "\(.applicationName) take a note",
                 "\(.applicationName) save a memory",
                 "Save a memory in \(.applicationName)",
@@ -156,17 +157,18 @@ struct LifeMemShortcuts: AppShortcutsProvider {
                 "Add a note to \(.applicationName)",
                 "Record a memory with \(.applicationName)"
             ],
-            shortTitle: "记一句话",
+            shortTitle: "海马卷卷记录",
             systemImageName: "text.bubble"
         )
         AppShortcut(
             intent: AskMemoryIntent(),
             phrases: [
+                "\(.applicationName) ask",
                 "\(.applicationName) ask my memories",
                 "Ask \(.applicationName) about a memory",
                 "Search my memories with \(.applicationName)"
             ],
-            shortTitle: "问问记忆",
+            shortTitle: "海马卷卷提问",
             systemImageName: "text.bubble.fill"
         )
     }

@@ -192,7 +192,7 @@ struct LifeMemApp: App {
                 ContentUnavailableView(
                     "暂时无法打开路线存储",
                     systemImage: "externaldrive.badge.exclamationmark",
-                    description: Text("请检查可用存储空间，再重新打开 Life Mem。")
+                    description: Text("请检查可用存储空间，再重新打开海马卷卷。")
                 )
             }
         }
@@ -429,7 +429,7 @@ private struct RootView: View {
             let visits = snapshot.places.flatMap(\.visits).filter { $0.endedAt >= oldest }.sorted { $0.endedAt > $1.endedAt }
             await placeResolver.prefetch(visits, names: placeNames)
         }
-        .alert("Life Mem", isPresented: Binding(
+        .alert("海马卷卷", isPresented: Binding(
             get: { recorder.notice != nil },
             set: { if !$0 { recorder.notice = nil } }
         )) {

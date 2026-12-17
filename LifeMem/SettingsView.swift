@@ -55,7 +55,7 @@ struct SettingsView: View {
                     SiriShortcutGuide()
                 }
             } footer: {
-                Text("解锁后说「嘿 Siri，用 Life Mem 查询记忆」。听到「想问哪段记忆？」再提问。Siri 处理问题并决定朗读或显示简短结果。关闭后仍可留言和在回顾中提问。")
+                Text("说「嘿 Siri，海马卷卷提问」，再问「上个月去书店几次」。需要本机认证。Siri 处理问题并决定朗读或显示结果。关闭后仍可用「海马卷卷记录」留言。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 

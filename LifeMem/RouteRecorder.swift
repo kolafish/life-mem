@@ -449,7 +449,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         case .authorizedAlways, .authorizedWhenInUse:
             beginRecording()
         case .denied, .restricted:
-            notice = "请在系统设置中允许 Life Mem 使用定位，然后重新开始记录。"
+            notice = "请在系统设置中允许海马卷卷使用定位，然后重新开始记录。"
         @unknown default:
             notice = "暂时无法读取定位权限。"
         }

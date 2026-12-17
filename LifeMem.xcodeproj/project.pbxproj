@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CE0000000000000000000821 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CE0000000000000000000820 /* Assets.xcassets */; };
 		B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742152 /* AppShortcuts.strings */; };
 		B342BB77561A4202815682A1 /* SiriMemoryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742151 /* SiriMemoryIntent.swift */; };
 		B342BB77561A4202815682A0 /* SiriMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDA9769415F407681742150 /* SiriMemory.swift */; };
@@ -124,6 +125,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		CE0000000000000000000820 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C54B71BDB3164FEEA1A2BFE1 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/AppShortcuts.strings"; sourceTree = "<group>"; };
 		CBDA9769415F407681742151 /* SiriMemoryIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriMemoryIntent.swift; sourceTree = "<group>"; };
 		CBDA9769415F407681742150 /* SiriMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriMemory.swift; sourceTree = "<group>"; };
@@ -265,6 +267,7 @@
 				C51100000000000000000003 /* MiniCPM.h */,
 				C51100000000000000000004 /* llama-license.txt */,
 				AA0000000000000000000001 /* LifeMemApp.swift */,
+				CE0000000000000000000820 /* Assets.xcassets */,
 				CBDA9769415F407681742152 /* AppShortcuts.strings */,
 				CBDA9769415F407681742151 /* SiriMemoryIntent.swift */,
 				CBDA9769415F407681742150 /* SiriMemory.swift */,
@@ -423,7 +426,7 @@
 		AA0000000000000000000042 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (C51200000000000000000004 /* llama-license.txt in Resources */, AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */, B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */);
+			files = (CE0000000000000000000821 /* Assets.xcassets in Resources */, C51200000000000000000004 /* llama-license.txt in Resources */, AA0000000000000000000443 /* AMapMainlandCoverage.json in Resources */, B342BB77561A4202815682A2 /* AppShortcuts.strings in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -601,10 +604,10 @@
 				MINICPM_ROOT = "$(HOME)/Library/Developer/LifeMem/MiniCPM/eefebf4e399a3cc99119cb097d6f4c9e8f329365";
 				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = "$(inherited) $(MINICPM_ROOT)/include";
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
-				GENERATE_INFOPLIST_FILE = YES;
+				APP_DISPLAY_NAME = "海马卷卷";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LifeMem/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.kolafish.lifemem;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -627,10 +630,10 @@
 				MINICPM_ROOT = "$(HOME)/Library/Developer/LifeMem/MiniCPM/eefebf4e399a3cc99119cb097d6f4c9e8f329365";
 				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = "$(inherited) $(MINICPM_ROOT)/include";
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-force_load", "$(MINICPM_ROOT)/libMiniCPM.a", "-framework", Metal, "-framework", Accelerate);
-				GENERATE_INFOPLIST_FILE = YES;
+				APP_DISPLAY_NAME = "海马卷卷";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LifeMem/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Life Mem";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.kolafish.lifemem;
 				PRODUCT_NAME = "$(TARGET_NAME)";
