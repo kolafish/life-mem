@@ -64,7 +64,10 @@ run_check test-build "${xc[@]}" build-for-testing
 app="$build/Build/Products/Debug-iphonesimulator/LifeMem.app"
 run_check shortcuts python3 tests/acceptance-results.py shortcuts "$app" || :
 xcrun simctl install "$sim" "$app"
+# The recording controls assume both prompts have already been handled.
+# The focused suite can start recording before any other test asks for motion.
 xcrun simctl privacy "$sim" grant location dev.kolafish.lifemem
+xcrun simctl privacy "$sim" grant motion dev.kolafish.lifemem
 
 selection=(AcceptanceTests JournalMovieTests)
 if [[ ${1:-} == --full ]]; then
