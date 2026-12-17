@@ -24,10 +24,6 @@ struct DayTimelineList<EntryRow: View>: View {
     @Environment(PlaceResolver.self) private var resolver
     @Environment(\.siriTimeline) private var siriTimeline
 
-    private func hasContent(_ entry: RouteReviewEntry) -> Bool {
-        entry.kind != .fragment || !entry.memoryKeys.isEmpty || !entry.moves.isEmpty
-    }
-
     @ViewBuilder
     private func entryRow(_ entry: RouteReviewEntry, placements: DayWorkoutPlacements?, gaps: [TimelineGap],
                           notes: [SiriTimeline.Note] = []) -> some View {
@@ -36,7 +32,7 @@ struct DayTimelineList<EntryRow: View>: View {
                 TimelineGapRow(gap: gap, date: date)
                     .padding(.vertical, 4)
             }
-            if hasContent(entry) { entryContent(entry, fullDay && siriTimeline != nil ? notes : nil) }
+            if DayTimelineProjection.hasContent(entry) { entryContent(entry, fullDay && siriTimeline != nil ? notes : nil) }
             ForEach(placements?.attached[entry.id] ?? []) { item in
                 WorkoutTimelineCard(item: item, routeDay: day)
                     .padding(.leading, 16)
@@ -51,11 +47,9 @@ struct DayTimelineList<EntryRow: View>: View {
         let buckets = showsGaps ? day?.gapRows ?? [:] : [:]
         let entries = day?.entries ?? []
         let gaps = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.id, buckets[$0.offset] ?? []) })
-        let cards = timeline(placements).filter { row in
-            guard case let .entry(entry) = row else { return true }
-            return hasContent(entry) || !(gaps[entry.id] ?? []).isEmpty || !(placements?.attached[entry.id] ?? []).isEmpty
-        }
-        let spoken = rowsWithNotes(cards)
+        let projection = DayTimelineProjection(date: date, day: day, stays: stays, walks: walks,
+                                               siriTimeline: fullDay ? siriTimeline : nil)
+        let spoken = projection.rows(placements, gaps: gaps)
         let rows = spoken.rows
         if fullDay, siriTimeline?.hiddenDates.contains(date) == true {
             HiddenSiriNotesButton(date: date)
@@ -131,7 +125,7 @@ struct DayTimelineList<EntryRow: View>: View {
                         }
                     }
                 case let .stay(stay, entries):
-                    let visible = entries.filter { hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
+                    let visible = entries.filter { DayTimelineProjection.hasContent($0) || !(gaps[$0.id] ?? []).isEmpty || !(placements?.attached[$0.id] ?? []).isEmpty }
                     if !visible.isEmpty {
                         let expanded = expandedStays[stay.id] ?? (stay.end == nil)
                         Button {
@@ -296,76 +290,6 @@ struct DayTimelineList<EntryRow: View>: View {
         }
         .padding(.vertical, 6)
         .id(walk.id)
-    }
-
-    private enum Row: Identifiable {
-        case note(SiriTimeline.Note)
-        case walk(ReviewWalk)
-        case workout(DayWorkout)
-        case entry(RouteReviewEntry)
-        case stay(TodayPlaceStay, [RouteReviewEntry])
-        case stayGroup(RouteReviewEntry, [RouteReviewEntry], TodayPlaceStay?)
-
-        var id: AnyHashable {
-            switch self {
-            case let .note(note): AnyHashable(note.id)
-            case let .walk(walk): AnyHashable(walk.id)
-            case let .workout(item): AnyHashable(item.id)
-            case let .entry(entry): AnyHashable(entry.id)
-            case let .stay(stay, _): AnyHashable(stay.id)
-            case let .stayGroup(first, _, _): AnyHashable(first.id)
-            }
-        }
-
-        var start: Date {
-            switch self {
-            case let .note(note): note.time
-            case let .walk(walk): walk.interval.start
-            case let .workout(item): item.interval.start
-            case let .entry(entry): entry.startedAt
-            case let .stay(stay, _): stay.startedAt
-            case let .stayGroup(first, _, _): first.startedAt
-            }
-        }
-
-        var card: SiriTimeline.Card {
-            switch self {
-            case let .entry(entry): .init(entries: [entry])
-            case let .stay(stay, entries): .init(entries: entries, live: stay)
-            case let .stayGroup(_, entries, live): .init(entries: entries, live: live)
-            case let .walk(walk): .init(entries: walk.entries)
-            case .note, .workout: .init(entries: [])
-            }
-        }
-    }
-
-    private func rowsWithNotes(_ rows: [Row]) -> (rows: [Row], attached: [AnyHashable: [SiriTimeline.Note]]) {
-        guard fullDay, let siriTimeline, siriTimeline.days[date] != nil else { return (rows, [:]) }
-        let placement = siriTimeline.place(on: date, cards: rows.map(\.card))
-        let attached = Dictionary(uniqueKeysWithValues: placement.attached.map { (rows[$0.key].id, $0.value) })
-        let all = rows + placement.separate.map(Row.note)
-        return (all.sorted { $0.start < $1.start }, attached)
-    }
-
-    private func timeline(_ placements: DayWorkoutPlacements?) -> [Row] {
-        let groups = day?.timelineGroups(outside: walks) ?? []
-        var entries = groups.filter { $0.count == 1 }.compactMap(\.first)
-        var rows = (placements?.standalone ?? []).filter { $0.nearbyStay == nil || stays.isEmpty }.map(Row.workout)
-        var remainingStays = stays
-        for group in groups where group.count > 1 {
-            let live = remainingStays.firstIndex { $0.continuesVisitGroup(group) }.map { remainingStays.remove(at: $0) }
-            rows.append(.stayGroup(group[0], group, live))
-        }
-        entries += walks.flatMap(\.outside)
-        rows += walks.map(Row.walk)
-        for stay in remainingStays {
-            let covered = entries.filter(stay.covers)
-            let ids = Set(covered.map(\.id))
-            entries.removeAll { ids.contains($0.id) }
-            if covered.isEmpty, walks.contains(where: { $0.entries.contains(where: stay.covers) }) { continue }
-            rows.append(.stay(stay, covered))
-        }
-        return (rows + entries.map(Row.entry)).sorted { $0.start < $1.start }
     }
 
     private func stayLabel(_ stay: TodayPlaceStay, startingAt: Date? = nil) -> some View {

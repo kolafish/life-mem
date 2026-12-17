@@ -109,7 +109,9 @@ struct MemoryResults: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(result.day.date, format: .dateTime.year().month().day()).font(.caption).foregroundStyle(.secondary)
                         let title = result.entry.map { entry in result.day.title(for: entry) { resolver.label(near: $0, names: names) } }
-                        Text(title ?? (result.spokenAt == nil ? "轨迹空档补记" : "Siri 留言")).font(.headline)
+                        let source = QuickNoteSource(key: result.storageKey)?.title
+                        Text(title ?? source ?? "轨迹空档补记").font(.headline)
+                        if title != nil, let source { Text(source).font(.caption).foregroundStyle(.secondary) }
                         Text(result.snippet).font(.subheadline).lineLimit(2)
                     }
                 }

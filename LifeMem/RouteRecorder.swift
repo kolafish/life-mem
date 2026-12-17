@@ -91,6 +91,10 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func saveSiriMemory(_ words: String) throws {
+        try saveQuickNote(words, origin: .siri)
+    }
+
+    func saveQuickNote(_ words: String, origin: QuickNoteSource) throws {
         var source = SiriMemory.Source()
         let access = locationManager.authorizationStatus
         if !isDeletingRoute, access == .authorizedAlways || access == .authorizedWhenInUse {
@@ -102,7 +106,7 @@ final class RouteRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                                monitoring: access == .authorizedAlways ? visitMonitoringSince : nil)
             }
         }
-        try SiriMemory.save(words, at: .now, source: source, in: context.container)
+        try SiriMemory.save(words, at: .now, source: source, origin: origin, in: context.container)
     }
 
     func setAutomatic(_ enabled: Bool) {
