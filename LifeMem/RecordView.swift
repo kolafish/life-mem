@@ -17,6 +17,8 @@ struct RecordView: View {
     @Environment(PlaceResolver.self) private var resolver
     @Environment(HealthWorkouts.self) private var health
     @Environment(\.calendar) private var calendar
+    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
+    @State private var showsMap = false
     @State private var walkID: RouteReviewEntry.ID?
     @State private var selection: RouteReviewEntry.ID?
     @State private var expandedStays: [Date: Bool] = [:]
@@ -81,11 +83,82 @@ struct RecordView: View {
         let photoActions = DayPhotoActions(destinations: visibleDay.photoDestinations(at:), name: { entry in
             visibleDay.title(for: entry) { resolver.label(near: $0, names: names) }
         }, showMap: { request in
+            showsMap = true
             focus(request.entryID)
             photoCoordinate = request.coordinate
             changeDrawer(.compact)
         })
 
+        Group {
+            if momentHomeEnabled && !showsMap {
+                MomentHome(day: visibleDay, stays: stays, walks: walks, loading: loading, recorder: recorder) { id in
+                    focus(id)
+                    changeDrawer(.half)
+                    showsMap = true
+                } controls: {
+                    momentControls
+                }
+            } else {
+                map(visibleDay: visibleDay, walks: walks, entries: entries, focusedWalk: focusedWalk,
+                    selected: selected, hasMetrics: hasMetrics)
+            }
+        }
+        .onChange(of: momentHomeEnabled) { showsMap = false }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
+        }
+        .modifier(DayPhotoPicker())
+        .modifier(EntryNotePresentation())
+        .modifier(EntryVoicePresentation())
+        .sheet(item: $namingTarget) { target in
+            PlaceNamingView(
+                target: target,
+                initialName: resolver.label(near: target.coordinate, names: names),
+                category: names.category(for: target.coordinate)
+            )
+        }
+        .environment(\.dayPhotoActions, photoActions)
+        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
+        .modifier(ItineraryPlaceNames(
+            day: day,
+            additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }
+        ))
+        .onChange(of: stays.filter { $0.end == nil }.map(\.id), initial: true) { _, current in
+            for id in current where expandedStays[id] == nil { expandedStays[id] = true }
+        }
+        .onChange(of: draggingDrawer) {
+            if !draggingDrawer && drawerDrag != 0 { changeDrawer(drawer) }
+        }
+        .onChange(of: date) {
+            expandedStays = Dictionary(uniqueKeysWithValues: stays.filter { $0.end == nil }.map { ($0.id, true) })
+            focus(nil)
+            changeDrawer(.half)
+        }
+        .navigationTitle("今天")
+        .toolbar(.hidden, for: .navigationBar)
+        .confirmationDialog("丢弃这次记录？", isPresented: Binding(
+            get: { routeToDiscard != nil },
+            set: { if !$0 { routeToDiscard = nil } }
+        ), titleVisibility: .visible, presenting: routeToDiscard) { route in
+            Button("丢弃记录", role: .destructive) {
+                Task {
+                    do { try await recorder.delete(route) }
+                    catch { discardFailed = true }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("这条记录及其定位点将从手机中删除。")
+        }
+        .alert("暂时无法丢弃记录", isPresented: $discardFailed) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请检查设备的可用存储空间后重试。")
+        }
+    }
+
+    private func map(visibleDay: RouteReviewDay, walks: [ReviewWalk], entries: [RouteReviewEntry],
+                     focusedWalk: ReviewWalk?, selected: RouteReviewEntry?, hasMetrics: Bool) -> some View {
         GeometryReader { area in
             let available = area.size.height
             let fullHeight = max(240, available - topChromeHeight)
@@ -143,57 +216,6 @@ struct RecordView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topChromeHeight = $0 }
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let retryFailedArchive { ArchiveRetryBanner(retry: retryFailedArchive) }
-        }
-        .modifier(DayPhotoPicker())
-        .modifier(EntryNotePresentation())
-        .modifier(EntryVoicePresentation())
-        .sheet(item: $namingTarget) { target in
-            PlaceNamingView(
-                target: target,
-                initialName: resolver.label(near: target.coordinate, names: names),
-                category: names.category(for: target.coordinate)
-            )
-        }
-        .environment(\.dayPhotoActions, photoActions)
-        .modifier(DayPhotoSource(day: visibleDay, library: library, enabled: matchPhotos && !preparingArchive))
-        .modifier(ItineraryPlaceNames(
-            day: day,
-            additional: stays.filter { !$0.isSystemOnly && $0.name == nil }.map { StoredCoordinate($0.center) }
-        ))
-        .onChange(of: stays.filter { $0.end == nil }.map(\.id), initial: true) { _, current in
-            for id in current where expandedStays[id] == nil { expandedStays[id] = true }
-        }
-        .onChange(of: draggingDrawer) {
-            if !draggingDrawer && drawerDrag != 0 { changeDrawer(drawer) }
-        }
-        .onChange(of: date) {
-            expandedStays = Dictionary(uniqueKeysWithValues: stays.filter { $0.end == nil }.map { ($0.id, true) })
-            focus(nil)
-            changeDrawer(.half)
-        }
-        .navigationTitle("今天")
-        .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog("丢弃这次记录？", isPresented: Binding(
-            get: { routeToDiscard != nil },
-            set: { if !$0 { routeToDiscard = nil } }
-        ), titleVisibility: .visible, presenting: routeToDiscard) { route in
-            Button("丢弃记录", role: .destructive) {
-                Task {
-                    do { try await recorder.delete(route) }
-                    catch { discardFailed = true }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("这条记录及其定位点将从手机中删除。")
-        }
-        .alert("暂时无法丢弃记录", isPresented: $discardFailed) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("请检查设备的可用存储空间后重试。")
-        }
     }
 
     private var floatingTopBar: some View {
@@ -216,7 +238,17 @@ struct RecordView: View {
 
             Spacer(minLength: 4)
 
-            if !textSize.isAccessibilitySize {
+            if momentHomeEnabled {
+                Button {
+                    showsMap = false
+                } label: {
+                    Label("回到片段", systemImage: "rectangle.stack")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .accessibilityIdentifier("back-to-moments")
+            } else if !textSize.isAccessibilitySize {
                 HStack(spacing: 6) {
                     Text(date, format: .dateTime.month().day())
                         .font(DesignSystem.Typography.serif(.subheadline, weight: .semibold))
@@ -606,34 +638,63 @@ struct RecordView: View {
             .contentShape(Rectangle())
             .gesture(drawerGesture(available: available, fullHeight: fullHeight))
 
-            if recorder.state == .paused, let route = recorder.activeRoute {
-                HStack(spacing: 4) {
-                    if !textSize.isAccessibilitySize {
-                        PillButton(title: "结束", style: .subtle) { recorder.finish() }
-                            .disabled(recorder.isDeletingRoute)
-                    }
-                    Menu {
-                        if route.pointCount > 0 {
-                            NavigationLink("回看当前路线") { RouteDetailView(routeID: route.id) }
-                        }
-                        Button("结束这次记录", action: recorder.finish).disabled(recorder.isDeletingRoute)
-                        Button("丢弃这次记录", role: .destructive) { routeToDiscard = route }
-                            .disabled(!recorder.canDelete(route))
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DesignSystem.Colors.ink)
-                            .frame(width: 36, height: 36)
-                            .background(DesignSystem.Colors.surface, in: Circle())
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("记录选项")
-                }
-            }
+            pausedActions
         }
         .padding(.horizontal, DesignSystem.Spacing.pageMargin)
         .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private var pausedActions: some View {
+        if recorder.state == .paused, let route = recorder.activeRoute {
+            HStack(spacing: 4) {
+                if !textSize.isAccessibilitySize {
+                    PillButton(title: "结束", style: .subtle) { recorder.finish() }
+                        .disabled(recorder.isDeletingRoute)
+                }
+                Menu {
+                    if route.pointCount > 0 {
+                        NavigationLink("回看当前路线") { RouteDetailView(routeID: route.id) }
+                    }
+                    Button("结束这次记录", action: recorder.finish).disabled(recorder.isDeletingRoute)
+                    Button("丢弃这次记录", role: .destructive) { routeToDiscard = route }
+                        .disabled(!recorder.canDelete(route))
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.ink)
+                        .frame(width: 36, height: 36)
+                        .background(DesignSystem.Colors.surface, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("记录选项")
+            }
+        }
+    }
+
+    private var momentControls: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            layout {
+                Label(status, systemImage: statusSymbol)
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !recorder.automaticEnabled {
+                    Button(action: primaryAction) {
+                        Label(primaryTitle, systemImage: primarySymbol)
+                            .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    }
+                    .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
+                    pausedActions
+                }
+            }
+            if recorder.locationUnavailable || recorder.state == .paused || recorder.state == .recording {
+                Text(statusDetail).font(.caption).foregroundStyle(.secondary)
+            }
+            LocationPermissionHint(recorder: recorder, banner: true)
+        }
+        .foregroundStyle(DesignSystem.Colors.inkSecondary)
     }
 
     private var statusDetail: String {

@@ -1,0 +1,263 @@
+import SwiftUI
+
+enum QuickNoteInput: String, Identifiable {
+    case speech, keyboard
+    var id: String { rawValue }
+}
+
+extension EnvironmentValues {
+    @Entry var composeQuickNote: (QuickNoteInput) -> Void = { _ in }
+}
+
+struct MomentHome<Controls: View>: View {
+    let day: RouteReviewDay
+    let stays: [TodayPlaceStay]
+    let walks: [ReviewWalk]
+    let loading: Bool
+    let recorder: RouteRecorder
+    let openMap: (RouteReviewEntry.ID?) -> Void
+    @ViewBuilder let controls: () -> Controls
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dayMemories) private var memories
+    @Environment(\.dayLibrary) private var library
+    @Environment(\.siriTimeline) private var timeline
+    @Environment(\.currentRouteReview) private var review
+    @Environment(\.composeQuickNote) private var compose
+    @Environment(HealthWorkouts.self) private var health
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
+
+    private var moments: [MemoryMoment] {
+        let projection = DayTimelineProjection(date: day.date, day: day, stays: stays, walks: walks, siriTimeline: timeline)
+        let placements = DayWorkoutPlacements(date: day.date, entries: day.entries, health: health, calendar: calendar,
+                                               todayStays: stays.filter { !$0.isSystemOnly }, walks: walks) {
+            resolver.label(near: $0, names: names)
+        }
+        return MemoryMoment.assemble(day: day, projection: projection, placements: placements,
+                                     memories: memories, library: library, calendar: calendar)
+    }
+
+    var body: some View {
+        let cards = moments
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 8) {
+                    header
+                    controls()
+                }
+                ForEach(cards) { card in
+                    MomentCard(day: day, moment: card, openMap: openMap)
+                }
+                if cards.isEmpty {
+                    if loading {
+                        ProgressView("正在读取今天的记录")
+                    } else if !day.entries.isEmpty || !stays.isEmpty {
+                        routeSummary
+                    } else {
+                        empty
+                    }
+                }
+                if timeline?.hiddenDates.contains(day.date) == true {
+                    HiddenSiriNotesButton(date: day.date)
+                }
+                if !cards.isEmpty || !day.entries.isEmpty || !day.gaps.isEmpty {
+                    NavigationLink { RouteDayReviewView(day: day) } label: {
+                        Label("查看完整时间线", systemImage: "list.bullet")
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .accessibilityIdentifier("moment-timeline")
+                }
+            }
+            .padding(DesignSystem.Spacing.pageMargin)
+        }
+        .background(DesignSystem.Colors.canvas)
+        .tint(DesignSystem.Colors.brand)
+        .accessibilityIdentifier("moment-home")
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            NavigationLink {
+                RouteDayReviewView(day: day)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("今天").font(DesignSystem.Typography.serif(.largeTitle, weight: .bold))
+                    HStack(spacing: 4) {
+                        Text(day.date, format: .dateTime.month().day().weekday(.wide))
+                        Image(systemName: "chevron.right").font(.caption2.bold())
+                    }
+                    .font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
+                }
+            }
+            .accessibilityIdentifier("moment-date")
+            Spacer(minLength: 0)
+            Button { openMap(nil) } label: { icon("map") }
+                .accessibilityLabel("今天的地图").accessibilityIdentifier("moment-map")
+            NavigationLink { SettingsView(recorder: recorder) } label: { icon("person") }
+                .accessibilityLabel("设置")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(DesignSystem.Colors.ink)
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .frame(width: 44, height: 44)
+            .background(DesignSystem.Colors.surface, in: Circle())
+    }
+
+    private var routeSummary: some View {
+        Button { openMap(nil) } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let review, !day.entries.isEmpty {
+                    FootprintSnapshot(days: [day], reviewID: review.id, wide: true)
+                        .frame(height: 190).clipShape(.rect(cornerRadius: 16))
+                }
+                Label("今天的足迹", systemImage: "map").font(.headline)
+                Text(day.stationarySummary ?? (routeDistance(day.movingDistanceMeters) + " · " + day.stopCountLabel))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surfaceCard(padding: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("moment-route")
+    }
+
+    private var empty: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "quote.opening")
+                .font(.largeTitle).foregroundStyle(DesignSystem.Colors.brand)
+            Text("今天想记住什么？").font(DesignSystem.Typography.serif(.title2))
+            Text("一句话，也可以是今天的第一个片段。")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Button { compose(.speech) } label: {
+                Label("说一句", systemImage: "mic.fill").frame(minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            Button("写下来") { compose(.keyboard) }.frame(minHeight: 44)
+        }
+        .padding(.vertical, 32).frame(maxWidth: .infinity)
+        .surfaceCard(padding: 16)
+    }
+}
+
+private struct MomentCard: View {
+    let day: RouteReviewDay
+    let moment: MemoryMoment
+    let openMap: (RouteReviewEntry.ID?) -> Void
+    @Environment(\.dayPhotoActions) private var actions
+    @Environment(\.timelinePlayback) private var playback
+    @State private var expanded = false
+
+    private var title: String {
+        if let entry = moment.entry { return actions.name(entry) }
+        if let stay = moment.stay { return stay.name ?? "可能停留" }
+        if let workout = moment.workouts.first { return workout.workout.title }
+        return moment.gap == nil ? "随记" : "空档补记"
+    }
+
+    var body: some View {
+        let cover = moment.cover
+        VStack(alignment: .leading, spacing: 0) {
+            if let cover {
+                Button { expanded.toggle() } label: {
+                    Color.clear.aspectRatio(1.65, contentMode: .fit)
+                        .overlay { cover.photo.image(full: false) }
+                        .overlay(alignment: .bottomLeading) {
+                            heading.foregroundStyle(.white).padding(16)
+                                .background(LinearGradient(colors: [.clear, .black.opacity(0.72)],
+                                                           startPoint: .top, endPoint: .bottom))
+                        }
+                        .clipped()
+                }
+                .buttonStyle(.plain).accessibilityLabel(title + "，片段详情")
+                .accessibilityIdentifier("moment-cover")
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                if cover == nil && (moment.notes.isEmpty || moment.entry != nil || moment.stay != nil) {
+                    heading
+                }
+                SiriNoteRows(notes: moment.notes, standalone: moment.entry == nil, moment: true)
+                ForEach(moment.attachments) { source in
+                    let entry = source.entry
+                    EntryMemoryView(entry: entry, key: source.key, title: actions.name(entry),
+                                    time: clockRange(entry.startedAt, entry.endedAt), moment: true)
+                        .tint(DesignSystem.Colors.ink)
+                    EntryVoiceMemo(key: source.key)
+                }
+                if let playback {
+                    ForEach(moment.pictures) { item in
+                        if let saved = item.photo.saved, let duration = saved.voiceDuration {
+                            MemoPlayButton(playback: playback, id: item.id, duration: duration, journal: true) { saved.voiceAudio }
+                                .accessibilityHint("照片原声")
+                        }
+                    }
+                }
+                ForEach(moment.workouts) { workout in
+                    WorkoutTimelineCard(item: workout, routeDay: day)
+                }
+                if let gap = moment.gap {
+                    TimelineGapRow(gap: gap, date: day.date, initiallyExpanded: true)
+                }
+                if expanded {
+                    gallery
+                }
+                if moment.entry != nil || cover != nil || !moment.pictures.isEmpty {
+                    HStack {
+                        Button(expanded ? "收起详情" : "片段详情") { expanded.toggle() }
+                            .accessibilityIdentifier("moment-detail")
+                        Spacer()
+                        if let entry = moment.entry {
+                            Button { openMap(entry.id) } label: { Label("地图", systemImage: "map") }
+                                .accessibilityIdentifier("moment-source-map")
+                        }
+                    }
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                }
+            }
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignSystem.Colors.surface)
+        .clipShape(.rect(cornerRadius: 24))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("memory-moment")
+    }
+
+    private var heading: some View {
+        HStack {
+            Text(title).font(.headline)
+            Spacer()
+            Text(moment.start, format: .dateTime.hour().minute()).font(.subheadline.monospacedDigit())
+        }
+    }
+
+    private var gallery: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !moment.pictures.isEmpty {
+                Text("照片 · \(moment.pictures.count)").font(.caption.bold()).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96))]) {
+                    ForEach(moment.pictures) { item in
+                        Button {
+                            playback?.stop()
+                            actions.view(day, item.source.entry, item.source.key, item.photo)
+                        } label: {
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .overlay { item.photo.image(full: false) }.clipShape(.rect(cornerRadius: 10))
+                        }
+                        .accessibilityLabel("查看照片").accessibilityIdentifier("moment-photo")
+                    }
+                }
+            }
+            if let entry = moment.entry {
+                NavigationLink {
+                    RouteDayReviewView(day: day, focus: entry.id)
+                } label: {
+                    Label("查看原始记录", systemImage: "clock.arrow.circlepath").frame(minHeight: 44)
+                }
+            }
+        }
+    }
+}

@@ -78,6 +78,7 @@ struct EntryMemoryView: View {
     let title: String
     let time: String
     var compact = false
+    var moment = false
     @Environment(\.dayMemories) private var memories
     @Environment(\.modelContext) private var context
     @State private var readFailed = false
@@ -86,11 +87,11 @@ struct EntryMemoryView: View {
     var body: some View {
         let memory = memories.notes[key.value]
         let note = memory?.text ?? ""
-        if compact || !note.isEmpty || memory?.draft != nil {
+        if compact || !note.isEmpty || (!moment && memory?.draft != nil) {
             Button(action: openEditor) {
                 Label(compact ? "留言" : note.isEmpty ? (memory?.draft == nil ? "留一句话" : "继续编辑草稿") : note,
                       systemImage: note.isEmpty ? "square.and.pencil" : "quote.opening")
-                    .font(.subheadline)
+                    .font(moment ? DesignSystem.Typography.serif(.title3) : .subheadline)
                     .multilineTextAlignment(.leading)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -221,6 +222,7 @@ private struct SiriNoteMenu: View {
 struct SiriNoteRows: View {
     let notes: [SiriTimeline.Note]
     var standalone = false
+    var moment = false
     @Environment(\.editEntryNote) private var editNote
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
@@ -238,18 +240,24 @@ struct SiriNoteRows: View {
                                                      time: time, initial: note.draft ?? note.text))
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: "text.bubble")
+                                if !moment {
+                                    Image(systemName: "text.bubble")
                                     .font(.caption)
                                     .foregroundStyle(DesignSystem.Colors.brand)
                                     .accessibilityHidden(true)
-                                Text(verbatim: time)
-                                    .font(.caption.monospacedDigit().weight(.medium))
-                                    .foregroundStyle(DesignSystem.Colors.brand)
-                                    .fixedSize()
+                                    Text(verbatim: time)
+                                        .font(.caption.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(DesignSystem.Colors.brand)
+                                        .fixedSize()
+                                }
                                 VStack(alignment: .leading, spacing: 3) {
+                                    if moment {
+                                        Text("Siri 留言 · " + time)
+                                            .font(.caption.weight(.medium)).foregroundStyle(DesignSystem.Colors.brand)
+                                    }
                                     if standalone, let place { Text(place).font(.caption).foregroundStyle(.secondary) }
                                     Text(note.text.isEmpty ? "继续编辑草稿" : note.text)
-                                        .font(.subheadline)
+                                        .font(moment ? DesignSystem.Typography.serif(.title3) : .subheadline)
                                         .foregroundStyle(DesignSystem.Colors.ink)
                                         .multilineTextAlignment(.leading)
                                         .fixedSize(horizontal: false, vertical: true)

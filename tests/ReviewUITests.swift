@@ -556,6 +556,92 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["暂无可读取的训练"].waitForExistence(timeout: 5))
     }
 
+    func testMomentSourcesAndReturnFromMap() {
+        let app = launch(fixture: "health-moment-run", moments: true)
+        let cover = app.buttons["moment-cover"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 15))
+        let notes = app.buttons.matching(identifier: "entry-note")
+        XCTAssertTrue(notes.element(boundBy: 1).waitForExistence(timeout: 8))
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertTrue(notes.element(boundBy: 0).label.contains("晚跑时又看见了那座桥"))
+        XCTAssertTrue(notes.element(boundBy: 1).label.contains("今天开始学画画"))
+        let play = app.buttons["memo-play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons.matching(identifier: "memo-play").count, 1)
+        let workout = app.buttons["workout-card"]
+        XCTAssertTrue(workout.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons.matching(identifier: "workout-card").count, 1)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Synthetic run, voice, notes and photo"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        play.tap()
+        XCTAssertTrue(play.label.contains("停止播放"), play.label)
+        play.tap()
+        workout.tap()
+        XCTAssertEqual(workout.value as? String, "已展开")
+        workout.tap()
+        cover.tap()
+        XCTAssertTrue(app.buttons["moment-photo"].waitForExistence(timeout: 5))
+        let map = app.buttons["moment-source-map"]
+        scrollTo(map, in: app)
+        map.tap()
+        let back = app.buttons["back-to-moments"]
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+    }
+
+    func testMomentSingleSources() {
+        let note = launch(fixture: "moment-note", moments: true)
+        let text = note.buttons["entry-note"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertTrue(text.label.contains("想学画画"))
+        XCTAssertFalse(note.buttons["memo-play"].exists)
+        XCTAssertFalse(note.buttons["moment-route"].exists)
+        note.terminate()
+        let watch = launch(fixture: "health-moment-watch", moments: true)
+        XCTAssertTrue(watch.buttons["workout-card"].waitForExistence(timeout: 10))
+        XCTAssertFalse(watch.buttons["moment-route"].exists)
+        watch.terminate()
+        let route = launch(fixture: "moment-route", moments: true)
+        XCTAssertTrue(route.buttons["moment-route"].waitForExistence(timeout: 10))
+        XCTAssertFalse(route.buttons["entry-note"].exists)
+        route.buttons["moment-route"].tap()
+        XCTAssertTrue(route.buttons["back-to-moments"].waitForExistence(timeout: 5))
+    }
+
+    func testMomentRecordingControls() {
+        let app = launch(fixture: "empty", moments: true)
+        XCTAssertTrue(app.buttons["写下来"].waitForExistence(timeout: 10))
+        app.buttons["开始记录"].tap()
+        let pause = app.buttons["暂停记录"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 8))
+        pause.tap()
+        app.buttons["继续记录"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        app.buttons["记录选项"].tap()
+        app.buttons["结束这次记录"].tap()
+        XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+    }
+
+    func testMomentLaunchComparison() {
+        for trial in [false, true] {
+            let start = ProcessInfo.processInfo.systemUptime
+            let app = launch(fixture: "moment-note", moments: trial)
+            let note = app.buttons["entry-note"]
+            XCTAssertTrue(note.waitForExistence(timeout: 15))
+            XCTAssertTrue(note.isHittable)
+            print("Launch to interactive note (trial \(trial)) = \(ProcessInfo.processInfo.systemUptime - start)s")
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = trial ? "Moment home" : "Map baseline"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            app.terminate()
+        }
+    }
+
     func testManualRecordingControlsOnTodayMap() {
         let app = launch(fixture: "empty")
         app.buttons["开始记录"].tap()
