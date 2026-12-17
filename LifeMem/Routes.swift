@@ -458,7 +458,7 @@ struct RouteReview {
         var spoken: [Date: [RouteMemoryKey]] = [:]
         for memory in Set(memories) {
             guard let anchor = memory.anchor else { continue }
-            if memory.isSiri {
+            if memory.isQuickNote {
                 spoken[calendar.startOfDay(for: anchor.end), default: []].append(memory)
                 continue
             }
@@ -954,9 +954,9 @@ struct RouteReview {
                 let id = visit.id
                 records = (try? ModelContext(container).fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.systemVisit?.id == id }))) ?? visit.memories ?? []
             } else { records = visit.memories ?? [] }
-            annotatedKeys.formUnion(records.lazy.filter { !$0.isSiri && $0.isAnnotated }.map(\.key))
-            if records.contains(where: { !$0.isSiri && ($0.isAnnotated || $0.stayDecision != nil) }) { editedVisits.insert(visit.persistentModelID) }
-            for memory in records where !memory.isSiri || memory.isAnnotated {
+            annotatedKeys.formUnion(records.lazy.filter { !$0.isQuickNote && $0.isAnnotated }.map(\.key))
+            if records.contains(where: { !$0.isQuickNote && ($0.isAnnotated || $0.stayDecision != nil) }) { editedVisits.insert(visit.persistentModelID) }
+            for memory in records where !memory.isQuickNote || memory.isAnnotated {
                 if let value = memory.stayDecision, let anchor = memory.anchor {
                     choices.append((visit.id, .init(anchor: anchor, value: value, name: memory.customName, previous: nil)))
                 } else if let key = memory.anchoredKey { annotations.append(key) }
@@ -1022,7 +1022,7 @@ struct RouteReview {
                     SegmentBuilder.contradictsVisit(at: $0, site: site, accuracy: visit.horizontalAccuracy, points: ordered)
                 }
             }
-            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.filter { !$0.isSiri }.compactMap { key in key.anchor.map { (key.owner, $0) } }
+            let anchors = choices.map { ($0.0, $0.1.anchor) } + annotations.filter { !$0.isQuickNote }.compactMap { key in key.anchor.map { (key.owner, $0) } }
             let sessionOwners = shardIDs.union(rawVisits.map(\.id))
             let protected = anchors.compactMap { owner, anchor -> DateInterval? in
                 guard sessionOwners.contains(owner), anchor.start <= anchor.end else { return nil }

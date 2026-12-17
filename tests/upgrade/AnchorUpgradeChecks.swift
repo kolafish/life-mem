@@ -100,6 +100,17 @@ import SwiftData
                 try SiriMemory.setHidden(false, key: key, in: store)
                 let restored = try DayMemories.load(keys: keys, in: store)
                 precondition(restored.notes[key]?.text == "午夜后的留言")
+                let fix = CLLocation(coordinate: .init(latitude: 0, longitude: 0), altitude: 0, horizontalAccuracy: 5,
+                                     verticalAccuracy: 5, timestamp: midnight.addingTimeInterval(30))
+                for origin in [QuickNoteSource.keyboard, .dictation] {
+                    try SiriMemory.save("升级后的随记", at: midnight.addingTimeInterval(45),
+                                        source: .init(routeID: note.owner!.id, fix: fix, stationary: true),
+                                        origin: origin, in: store)
+                }
+                let all = try ModelContext(store).fetch(SiriMemory.list)
+                precondition(all.count == 3 && all.contains { $0.key == key })
+                precondition(Set(all.compactMap { QuickNoteSource(key: $0.key) }) == Set(QuickNoteSource.allCases))
+                precondition(all.allSatisfy { $0.owner?.id == note.owner?.id })
             }
             #endif
             precondition(note.calendarDigest == "fixture" && note.privateActivity == "私人活动样本")

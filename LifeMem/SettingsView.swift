@@ -42,9 +42,9 @@ struct SettingsView: View {
                 Button {
                     showsSiriMemories = true
                 } label: {
-                    settingsRowLabel("Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
+                    settingsRowLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
                 }
-                .accessibilityLabel("Siri 留言")
+                .accessibilityLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 

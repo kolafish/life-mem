@@ -592,6 +592,19 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
     }
 
+    func testMomentHomeGroupsSources() {
+        let app = launch(fixture: "moment-home", moments: true)
+        let notes = app.buttons.matching(identifier: "entry-note")
+        XCTAssertTrue(notes.element(boundBy: 2).waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["moment-source-map"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "moment-source-map").count, 1)
+        XCTAssertEqual(notes.count, 3)
+        XCTAssertTrue(notes.element(boundBy: 0).label.contains("阳台浇花"))
+        XCTAssertTrue(notes.element(boundBy: 1).label.contains("口述随记"))
+        XCTAssertTrue(notes.element(boundBy: 2).label.contains("午后读书"))
+        XCTAssertFalse(app.buttons["memo-play"].exists)
+    }
+
     func testMomentSingleSources() {
         let note = launch(fixture: "moment-note", moments: true)
         let text = note.buttons["entry-note"]
@@ -624,6 +637,98 @@ final class ReviewUITests: XCTestCase {
         app.buttons["记录选项"].tap()
         app.buttons["结束这次记录"].tap()
         XCTAssertTrue(app.buttons["开始记录"].waitForExistence(timeout: 5))
+    }
+
+    func testMomentIndexedKeyboardNote() {
+        let app = launch(fixture: "empty", indexed: true, moments: true)
+        app.buttons["写下来"].tap()
+        let text = app.textViews["quick-note-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        text.tap()
+        text.typeText("桥边的花开了")
+        app.buttons["quick-note-save"].tap()
+        app.buttons["完成"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("桥边")
+        let result = app.buttons.matching(identifier: "memory-search-result")
+            .matching(NSPredicate(format: "value == %@", "索引")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 12))
+        XCTAssertTrue(result.label.contains("文字随记") && result.label.contains("桥边的花开了"), result.label)
+        result.tap()
+        let note = app.buttons["entry-note"]
+        XCTAssertTrue(revealTimelineControl(note, in: app))
+        XCTAssertTrue(note.label.contains("桥边的花开了"))
+    }
+
+    func testMomentQuickNote() {
+        let app = launch(fixture: "empty", moments: true)
+        app.buttons["写下来"].tap()
+        let text = app.textViews["quick-note-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        let save = app.buttons["quick-note-save"]
+        XCTAssertFalse(save.isEnabled)
+        text.tap()
+        text.typeText("Painting day")
+        save.tap()
+        XCTAssertTrue(app.buttons["回到今天"].waitForExistence(timeout: 5))
+        XCTAssertFalse(save.exists)
+        app.buttons["完成"].tap()
+        let note = app.buttons["entry-note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        XCTAssertTrue(note.label.contains("文字随记") && note.label.contains("Painting day"), note.label)
+        XCTAssertFalse(app.buttons["memo-play"].exists)
+        app.tabBars.buttons["回顾"].tap()
+        let review = app.buttons["review-day"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        let mic = app.tabBars.buttons.element(boundBy: 2)
+        mic.tap()
+        XCTAssertTrue(app.buttons["键盘输入"].waitForExistence(timeout: 8))
+        app.buttons["键盘输入"].tap()
+        text.tap()
+        text.typeText("Unsaved")
+        app.buttons["取消"].tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.buttons["回顾"].isSelected)
+        app.tabBars.buttons["今天"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "entry-note").count, 1)
+        app.buttons["siri-note-options"].tap()
+        app.buttons["隐藏留言"].tap()
+        XCTAssertTrue(app.buttons["hidden-siri-notes"].waitForExistence(timeout: 8))
+        XCTAssertFalse(note.exists)
+    }
+
+    func testMomentToggleAndRepeatedNotes() {
+        let app = launch(fixture: "moment-note")
+        XCTAssertEqual(app.tabBars.buttons.count, 4)
+        openSettings(app)
+        let toggle = app.switches["moment-home-toggle"]
+        scrollTo(toggle, in: app)
+        toggle.switches.firstMatch.tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(app.buttons["moment-map"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.tabBars.buttons.count, 5)
+        app.tabBars.buttons["地点"].tap()
+        app.tabBars.buttons.element(boundBy: 2).tap()
+        XCTAssertTrue(app.buttons["键盘输入"].waitForExistence(timeout: 8))
+        app.buttons["键盘输入"].tap()
+        let text = app.textViews["quick-note-text"]
+        text.tap()
+        text.typeText("New drawing")
+        app.buttons["quick-note-save"].tap()
+        app.buttons["回到今天"].tap()
+        let notes = app.buttons.matching(identifier: "entry-note")
+        XCTAssertTrue(notes.element(boundBy: 1).waitForExistence(timeout: 8))
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertTrue(notes.firstMatch.label.contains("New drawing"), notes.firstMatch.label)
+        openSettings(app)
+        scrollTo(toggle, in: app)
+        toggle.switches.firstMatch.tap()
+        app.navigationBars.buttons["今天"].tap()
+        XCTAssertTrue(notes.element(boundBy: 1).waitForExistence(timeout: 8))
+        XCTAssertEqual(app.tabBars.buttons.count, 4)
     }
 
     func testMomentLaunchComparison() {
@@ -3714,6 +3819,7 @@ final class ReviewUITests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", locale == "en_US" ? "(en)" : "(zh-Hans)", "-AppleLocale", locale]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
+        if fixture.hasPrefix("health-moment-") { app.launchArguments += ["-readsHealthWorkouts", "YES"] }
         if moments { app.launchArguments += ["-momentHomeEnabled", "YES"] }
         if indexed { app.launchArguments += ["-memoryIndexEnabled", "YES"] }
         if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }

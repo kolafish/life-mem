@@ -678,6 +678,7 @@ struct RecordView: View {
             let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {
                 Label(status, systemImage: statusSymbol)
+                    .foregroundStyle(DesignSystem.Colors.inkSecondary)
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !recorder.automaticEnabled {
@@ -694,7 +695,6 @@ struct RecordView: View {
             }
             LocationPermissionHint(recorder: recorder, banner: true)
         }
-        .foregroundStyle(DesignSystem.Colors.inkSecondary)
     }
 
     private var statusDetail: String {

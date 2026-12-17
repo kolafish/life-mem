@@ -154,10 +154,11 @@ struct MemoryMoment: Identifiable {
             }
             let unique = workouts.filter { seenWorkouts.insert($0.id).inserted }
             moments.append(Self(id: row.id, start: row.start, entry: card.entries.first, stay: card.live,
-                                notes: notes, workouts: unique.sorted { $0.interval.start < $1.interval.start }))
+                                notes: notes.filter { !$0.text.isEmpty },
+                                workouts: unique.sorted { $0.interval.start < $1.interval.start }))
             for entry in card.entries {
                 let owner = entry.originalID.flatMap { entries[$0] } ?? entry
-                for key in owner.memoryKeys where !key.isSiri {
+                for key in owner.memoryKeys where !key.isQuickNote {
                     originals[key.value] = Attachment(entry: owner.displaying(key), key: key)
                     sources[key.value, default: []].append(.init(card: index, entry: entry))
                 }

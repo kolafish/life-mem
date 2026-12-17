@@ -112,7 +112,7 @@ struct EntryMemoryView: View {
             let reader = ModelContext(context.container)
             let saved = try key.existingMemory(in: reader)
             MemoPlayback.stopActive()
-            let source: EntryNoteTarget.Source = key.isSiri ? .siri(key.value) : .entry(key)
+            let source: EntryNoteTarget.Source = key.isQuickNote ? .siri(key.value) : .entry(key)
             editNote(EntryNoteTarget(source: source, title: title, time: time, initial: saved?.draft ?? saved?.text ?? ""))
         } catch { readFailed = true }
     }
@@ -162,10 +162,10 @@ struct SiriTimelineSource: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .routeMemoriesChanged, object: context.container)) { notice in
                 guard phase == .active else { return }
                 if let scope = RouteMemoryChange.scope(of: notice),
-                   !scope.keys.contains(where: { $0.hasPrefix(RouteMemory.siriPrefix) }) { return }
+                   !scope.keys.contains(where: { QuickNoteSource(key: $0) != nil }) { return }
                 revision += 1
             }
-            .alert("暂时无法读取 Siri 留言", isPresented: $failed) {
+            .alert("暂时无法读取留言", isPresented: $failed) {
                 Button("重试") { revision += 1 }
                 Button("关闭", role: .cancel) {}
             }
@@ -236,23 +236,23 @@ struct SiriNoteRows: View {
                     HStack(alignment: .top, spacing: 4) {
                         Button {
                             MemoPlayback.stopActive()
-                            editNote(EntryNoteTarget(source: .siri(note.id), title: place ?? "Siri 留言",
+                            editNote(EntryNoteTarget(source: .siri(note.id), title: place ?? note.source.title,
                                                      time: time, initial: note.draft ?? note.text))
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 if !moment {
                                     Image(systemName: "text.bubble")
-                                    .font(.caption)
-                                    .foregroundStyle(DesignSystem.Colors.brand)
-                                    .accessibilityHidden(true)
+                                        .font(.caption)
+                                        .foregroundStyle(DesignSystem.Colors.brand)
+                                        .accessibilityHidden(true)
                                     Text(verbatim: time)
                                         .font(.caption.monospacedDigit().weight(.medium))
                                         .foregroundStyle(DesignSystem.Colors.brand)
                                         .fixedSize()
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
-                                    if moment {
-                                        Text("Siri 留言 · " + time)
+                                    if moment || note.source != .siri {
+                                        Text(moment ? note.source.title + " · " + time : note.source.title)
                                             .font(.caption.weight(.medium)).foregroundStyle(DesignSystem.Colors.brand)
                                     }
                                     if standalone, let place { Text(place).font(.caption).foregroundStyle(.secondary) }
@@ -277,6 +277,8 @@ struct SiriNoteRows: View {
 }
 
 struct SiriMemoriesView: View {
+    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -306,7 +308,7 @@ struct SiriMemoriesView: View {
             .padding()
         }
         .background(RouteStyle.page)
-        .navigationTitle("Siri 留言")
+        .navigationTitle(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -350,6 +352,7 @@ struct HiddenSiriNotesButton: View {
 }
 
 private struct SiriNoteList: View {
+    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
     let hidden: Bool
     var date: Date?
     @Environment(\.siriTimeline) private var timeline
@@ -366,7 +369,8 @@ private struct SiriNoteList: View {
             if readFailed {
                 Button("未能读取留言，点按重试") { reload() }
             } else if notes.isEmpty {
-                let emptyMessage = timeline?.hiddenDates.isEmpty == false ? "所有留言都已隐藏" : "还没有 Siri 留言"
+                let none = momentHomeEnabled ? "还没有留言" : "还没有 Siri 留言"
+                let emptyMessage = timeline?.hiddenDates.isEmpty == false ? "所有留言都已隐藏" : none
                 Text(hidden ? "没有隐藏的留言" : emptyMessage).foregroundStyle(.secondary)
             }
             ForEach(notes) { note in
@@ -374,7 +378,7 @@ private struct SiriNoteList: View {
                 let location = place(for: note)
                 HStack(alignment: .top, spacing: 4) {
                     let contents = VStack(alignment: .leading, spacing: 6) {
-                        Text(time + " · " + location).font(.caption).foregroundStyle(.secondary)
+                        Text(note.source.title + " · " + time + " · " + location).font(.caption).foregroundStyle(.secondary)
                         Text(note.text.isEmpty ? "继续编辑草稿" : note.text).foregroundStyle(.primary)
                             .lineLimit(hidden ? nil : 4).multilineTextAlignment(.leading)
                     }

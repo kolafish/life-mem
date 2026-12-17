@@ -103,7 +103,7 @@ enum MemorySearch {
         query.propertiesToFetch = [\.id, \.assetID, \.taken, \.voiceTranscript, \.voiceDuration, \.memory]
         let matches = try context.fetch(query)
         var spokenTimes: [String: Date] = [:]
-        for note in notes where note.isSiri { spokenTimes[note.key] = note.anchorEnd }
+        for note in notes where note.isQuickNote { spokenTimes[note.key] = note.anchorEnd }
         return try assemble(matches, notes: noteText, recordings: recordingMatches, spoken: spokenTimes, in: context)
     }
 
@@ -120,7 +120,7 @@ enum MemorySearch {
             let text = note.text.localizedStandardContains(term)
             if text || note.gapPlaceName?.localizedStandardContains(term) == true {
                 notes[note.key] = [note.gapPlaceName, note.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                if note.isSiri { spoken[note.key] = note.anchorEnd }
+                if note.isQuickNote { spoken[note.key] = note.anchorEnd }
             }
             if note.voiceDuration != nil && (text || note.voiceTranscript?.localizedStandardContains(term) == true) {
                 recordings[note.key] = notes[note.key] ?? note.voiceTranscript

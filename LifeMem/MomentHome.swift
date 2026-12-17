@@ -6,7 +6,7 @@ enum QuickNoteInput: String, Identifiable {
 }
 
 extension EnvironmentValues {
-    @Entry var composeQuickNote: (QuickNoteInput) -> Void = { _ in }
+    @Entry var quickNoteInput: Binding<QuickNoteInput?> = .constant(nil)
 }
 
 struct MomentHome<Controls: View>: View {
@@ -22,7 +22,7 @@ struct MomentHome<Controls: View>: View {
     @Environment(\.dayLibrary) private var library
     @Environment(\.siriTimeline) private var timeline
     @Environment(\.currentRouteReview) private var review
-    @Environment(\.composeQuickNote) private var compose
+    @Environment(\.quickNoteInput) private var quickNote
     @Environment(HealthWorkouts.self) private var health
     @Environment(RoutePlaceNames.self) private var names
     @Environment(PlaceResolver.self) private var resolver
@@ -131,11 +131,11 @@ struct MomentHome<Controls: View>: View {
             Text("今天想记住什么？").font(DesignSystem.Typography.serif(.title2))
             Text("一句话，也可以是今天的第一个片段。")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Button { compose(.speech) } label: {
+            Button { quickNote.wrappedValue = .speech } label: {
                 Label("说一句", systemImage: "mic.fill").frame(minHeight: 32)
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            Button("写下来") { compose(.keyboard) }.frame(minHeight: 44)
+            Button("写下来") { quickNote.wrappedValue = .keyboard }.frame(minHeight: 44)
         }
         .padding(.vertical, 32).frame(maxWidth: .infinity)
         .surfaceCard(padding: 16)
@@ -148,10 +148,17 @@ private struct MomentCard: View {
     let openMap: (RouteReviewEntry.ID?) -> Void
     @Environment(\.dayPhotoActions) private var actions
     @Environment(\.timelinePlayback) private var playback
+    @Environment(RoutePlaceNames.self) private var names
+    @Environment(PlaceResolver.self) private var resolver
     @State private var expanded = false
 
     private var title: String {
-        if let entry = moment.entry { return actions.name(entry) }
+        if let entry = moment.entry {
+            if entry.stay == nil, moment.workouts.count == 1, let workout = moment.workouts.first {
+                return workout.workout.title
+            }
+            return actions.name(entry)
+        }
         if let stay = moment.stay { return stay.name ?? "可能停留" }
         if let workout = moment.workouts.first { return workout.workout.title }
         return moment.gap == nil ? "随记" : "空档补记"
@@ -161,23 +168,25 @@ private struct MomentCard: View {
         let cover = moment.cover
         VStack(alignment: .leading, spacing: 0) {
             if let cover {
+                let place = cover.photo.coordinate.flatMap { resolver.label(near: $0, names: names) }
                 Button { expanded.toggle() } label: {
                     Color.clear.aspectRatio(1.65, contentMode: .fit)
                         .overlay { cover.photo.image(full: false) }
                         .overlay(alignment: .bottomLeading) {
-                            heading.foregroundStyle(.white).padding(16)
+                            heading(place: place, taken: cover.photo.taken)
+                                .foregroundStyle(.white).padding(16)
                                 .background(LinearGradient(colors: [.clear, .black.opacity(0.72)],
                                                            startPoint: .top, endPoint: .bottom))
                         }
                         .clipped()
                 }
-                .buttonStyle(.plain).accessibilityLabel(title + "，片段详情")
+                .buttonStyle(.plain).accessibilityLabel((place ?? title) + "，片段详情")
                 .accessibilityIdentifier("moment-cover")
                 .accessibilityValue(expanded ? "已展开" : "已收起")
             }
             VStack(alignment: .leading, spacing: 12) {
-                if cover == nil && (moment.notes.isEmpty || moment.entry != nil || moment.stay != nil) {
-                    heading
+                if cover == nil && (moment.entry != nil || moment.stay != nil) {
+                    heading()
                 }
                 SiriNoteRows(notes: moment.notes, standalone: moment.entry == nil, moment: true)
                 ForEach(moment.attachments) { source in
@@ -226,11 +235,15 @@ private struct MomentCard: View {
         .accessibilityIdentifier("memory-moment")
     }
 
-    private var heading: some View {
-        HStack {
-            Text(title).font(.headline)
+    private func heading(place: String? = nil, taken: Date? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            if let place {
+                Label(place, systemImage: "mappin.and.ellipse").font(.headline)
+            } else {
+                Text(title).font(.headline)
+            }
             Spacer()
-            Text(moment.start, format: .dateTime.hour().minute()).font(.subheadline.monospacedDigit())
+            Text(taken ?? moment.start, format: .dateTime.hour().minute()).font(.subheadline.monospacedDigit())
         }
     }
 
