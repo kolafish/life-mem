@@ -28,6 +28,7 @@ run_check() {
     fi
 }
 
+run_check update-script python3 tests/check-iphone-update.py || :
 if run_check routes ./tests/check-routes.sh && [[ ${1:-} == --full ]]; then
     # Reuse exactly the executable just compiled by check-routes.sh.
     run_check archive-benchmark DerivedData/route-checks-build/route-checks --archive-benchmark || :
