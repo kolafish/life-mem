@@ -33,6 +33,7 @@ struct VoiceInputPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             TextEditor(text: $text)
+                .focused(typing)
                 .font(DesignSystem.Typography.serif(.title3, weight: .regular))
                 .scrollContentBackground(.hidden)
                 .frame(height: 142)
@@ -46,7 +47,6 @@ struct VoiceInputPanel: View {
                 }
                 .padding(12)
                 .background(DesignSystem.Colors.surface, in: .rect(cornerRadius: 18))
-                .focused(typing)
                 .disabled(phase != .idle || (originalAudio && !hasAudio))
                 .accessibilityLabel(prompt).accessibilityIdentifier(fieldID)
             HStack {
@@ -62,13 +62,20 @@ struct VoiceInputPanel: View {
                 .accessibilityIdentifier(buttonID)
                 Spacer()
                 if !originalAudio || hasAudio || phase == .listening {
-                    Button("键盘输入") {
+                    Button {
                         keyboard()
-                        typing.wrappedValue = true
+                        // Wait until ending capture has re-enabled the editor.
+                        Task { @MainActor in
+                            await Task.yield()
+                            typing.wrappedValue = true
+                        }
+                    } label: {
+                        Text("键盘输入")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .disabled(originalAudio && phase == .authorizing)
-                    .frame(minHeight: 44)
                 }
             }
             if let message {

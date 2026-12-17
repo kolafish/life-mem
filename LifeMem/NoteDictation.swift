@@ -39,6 +39,13 @@ final class NoteDictation {
         generation = id
         message = nil
         phase = .authorizing
+        #if DEBUG && targetEnvironment(simulator)
+        if let words = ReviewTestFixture.simulatedDictation {
+            phase = .listening
+            receive(words, range: nil, settled: true, finished: false, error: nil, append: append)
+            return
+        }
+        #endif
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
             end(message: "这台设备当前无法离线转写中文，可以先打字。")
@@ -134,6 +141,12 @@ final class NoteDictation {
 
     func stop() {
         guard phase == .listening else { interrupt(); return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ReviewTestFixture.simulatedDictation != nil {
+            end(message: nil)
+            return
+        }
+        #endif
         phase = .finishing
         stopCapture()
         recognition?.finish()

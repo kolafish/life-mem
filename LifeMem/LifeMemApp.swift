@@ -461,6 +461,12 @@ enum ReviewTestFixture {
     static let scenario = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_FIXTURE"]
     static let storageID = ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_STORAGE_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
 
+    // Opt in only for the dedicated simulator fixture, never for ordinary DEBUG runs.
+    static var simulatedDictation: String? {
+        guard scenario == "health-moment-journey" else { return nil }
+        return ProcessInfo.processInfo.environment["LIFEMEM_UI_TEST_DICTATION"]
+    }
+
     static let staySession = scenario == "health-overnight-court"
         ? Calendar.current.startOfDay(for: .now).addingTimeInterval(-7200)
         : Date.now.addingTimeInterval(-12 * 3600)
@@ -619,7 +625,7 @@ enum ReviewTestFixture {
         })
     }
 
-    private static func sampleRecording(in directory: URL, seconds: Int = 4) throws -> Data {
+    static func sampleRecording(in directory: URL, seconds: Int = 4) throws -> Data {
         let url = directory.appending(path: "test-tone.m4a")
         defer { try? FileManager.default.removeItem(at: url) }
         // Use the same AAC container as an iPhone microphone recording.
@@ -655,7 +661,7 @@ enum ReviewTestFixture {
             route.pointCount += 1
         }
         try context.save()
-        guard scenario == "health-moment-run" else { return }
+        guard scenario == "health-moment-run" || scenario == "health-moment-journey" else { return }
         let day = RouteReview(routes: [route], calendar: .current).days.first
         guard let key = day?.entries.first(where: { $0.kind == .trip })?.memoryKey else {
             throw CocoaError(.fileReadCorruptFile)
@@ -683,7 +689,9 @@ enum ReviewTestFixture {
         photo.latitude = bridge.latitude
         photo.longitude = bridge.longitude
         photo.taken = momentStart.addingTimeInterval(390)
-        photo.setVoice(audio: try sampleRecording(in: directory), duration: 4, transcript: "桥边的水声")
+        if scenario == "health-moment-run" {
+            photo.setVoice(audio: try sampleRecording(in: directory), duration: 4, transcript: "桥边的水声")
+        }
         context.insert(photo)
         try context.save()
         try SiriMemory.save("晚跑时又看见了那座桥。", at: momentStart.addingTimeInterval(420),
@@ -693,7 +701,13 @@ enum ReviewTestFixture {
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
-        if ["health-moment-run", "moment-route"].contains(scenario) {
+        if scenario == "classification-queue" {
+            for i in 1...24 {
+                try names.save("合成地点第\(i)处", for: .init(latitude: 0, longitude: Double(i) * 0.01))
+            }
+            return
+        }
+        if ["health-moment-run", "health-moment-journey", "moment-route"].contains(scenario) {
             return try seedRun(context: context, names: names, directory: directory)
         }
         if scenario == "moment-note" {

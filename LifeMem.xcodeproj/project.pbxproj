@@ -34,6 +34,7 @@
 		AA000000000000000000001C /* RouteBehavior.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000C /* RouteBehavior.swift */; };
 		AA000000000000000000001B /* AnalyticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* AnalyticsView.swift */; };
 		AA0000000000000000000081 /* ReviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000080 /* ReviewUITests.swift */; };
+		C21A1CE2A8394544AE442DDC /* AcceptanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52CCBA0B99C3448B87CC2C50 /* AcceptanceTests.swift */; };
 		AA0000000000000000000400 /* DailySummaryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000300 /* DailySummaryCard.swift */; };
 		AA0000000000000000000401 /* RouteMapContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000301 /* RouteMapContainer.swift */; };
 		AA0000000000000000000A77 /* WorkoutLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000A76 /* WorkoutLinks.swift */; };
@@ -149,6 +150,7 @@
 		AA000000000000000000000C /* RouteBehavior.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteBehavior.swift; sourceTree = "<group>"; };
 		AA000000000000000000000B /* AnalyticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000080 /* ReviewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/ReviewUITests.swift; sourceTree = "<group>"; };
+		52CCBA0B99C3448B87CC2C50 /* AcceptanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tests/AcceptanceTests.swift; sourceTree = "<group>"; };
 		AA0000000000000000000082 /* LifeMemUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = LifeMemUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000300 /* DailySummaryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySummaryCard.swift; sourceTree = "<group>"; };
 		AA0000000000000000000301 /* RouteMapContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapContainer.swift; sourceTree = "<group>"; };
@@ -251,6 +253,7 @@
 			children = (
 				AA0000000000000000000022 /* LifeMem */,
 				AA0000000000000000000080 /* ReviewUITests.swift */,
+				52CCBA0B99C3448B87CC2C50 /* AcceptanceTests.swift */,
 				AA0000000000000000000363 /* JournalMovieTests.swift */,
 				AA0000000000000000000023 /* Products */,
 			);
@@ -533,6 +536,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000081 /* ReviewUITests.swift in Sources */,
+				C21A1CE2A8394544AE442DDC /* AcceptanceTests.swift in Sources */,
 				AA0000000000000000000463 /* JournalMovieTests.swift in Sources */,
 				AA000000000000000000E262 /* HealthDetail.swift in Sources */,
 				AA0000000000000000000464 /* JournalMovie.swift in Sources */,

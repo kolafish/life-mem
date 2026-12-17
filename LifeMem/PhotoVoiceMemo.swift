@@ -159,6 +159,12 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
         cancelRecognition()
         let token = generation
         message = nil
+        #if DEBUG && targetEnvironment(simulator)
+        if ReviewTestFixture.simulatedDictation != nil {
+            recording = true
+            return
+        }
+        #endif
         requestingMic = true
         let allowed = await AVAudioApplication.requestRecordPermission()
         guard token == generation else { return }
@@ -191,6 +197,16 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
 
     @discardableResult
     func finish(transcribe: Bool, interrupted: Bool = false) -> Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ReviewTestFixture.simulatedDictation != nil, recording {
+            recording = false
+            guard !interrupted else { return false }
+            return readRecording(transcribe: transcribe) {
+                let file = try temporaryFile()
+                return try ReviewTestFixture.sampleRecording(in: file.deletingLastPathComponent())
+            }
+        }
+        #endif
         guard let recorder else { return false }
         self.recorder = nil
         recorder.stop()
@@ -202,8 +218,12 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
             message = audio == nil ? "录音已中断，请重新录制。" : "录音已中断，已保留此前的原声和文字。"
             return false
         }
+        return readRecording(transcribe: transcribe) { try Data(contentsOf: file) }
+    }
+
+    private func readRecording(transcribe: Bool, load: () throws -> Data) -> Bool {
         do {
-            let data = try Data(contentsOf: file)
+            let data = try load()
             let seconds = try AVAudioPlayer(data: data).duration
             guard seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
             audio = data
@@ -232,6 +252,19 @@ private final class VoiceMemoDraft: NSObject, AVAudioRecorderDelegate {
     func beginTranscription() {
         guard let audio else { return }
         cancelRecognition()
+        #if DEBUG && targetEnvironment(simulator)
+        if ReviewTestFixture.simulatedDictation != nil {
+            let token = generation
+            transcribing = true
+            timeout = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.transcript = "石桥下听见了风铃声"
+                self.cancelRecognition()
+            }
+            return
+        }
+        #endif
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
             message = "普通话离线识别当前不可用。可以保存原声，也可以补写文字。"

@@ -179,6 +179,27 @@ xcrun devicectl device copy to --device "$PHONE" --domain-type appDataContainer 
 
 ## 本地检查
 
+### 更新手机前的自动验收
+
+每次更新已配对的 iPhone 都用 [更新脚本](scripts/update-iphone.sh)，它会先执行 [四类验收](AGENTS.md#每次更新-iphone-前的四类验收)。请在已同步、工作区干净的 `main` 上运行。`SIGNED_APP` 指向上一次为此应用签名的本机产物，供核对签名团队和 Bundle ID。首次安装仍按[在 iPhone 上测试](#在-iphone-上测试)配置。需要保留旧版升级检查所用的 Git 历史。
+
+```sh
+PHONE="已配对的设备名称或标识" SIGNED_APP="/绝对路径/LifeMem.app" ./scripts/update-iphone.sh
+```
+
+只想验收时运行以下任一命令，不会安装到手机。
+
+```sh
+./tests/acceptance.sh
+./tests/acceptance.sh --full
+```
+
+默认检查路线和记忆逻辑、升级、合成轨迹回放、模型导入清理、模拟器构建与编译后的中文快捷指令。随后在共享 scheme 中运行四类验收用例、日记导出和重点界面回归。`--full` 会把界面范围扩大到全部用例，并运行持续归档与记忆检索两组性能对照。脚本默认创建临时 iPhone 17 模拟器，用完删除。也可用 `SIMULATOR_ID` 指定已启动的专用测试模拟器 UUID，脚本会在该模拟器上安装应用并授予定位权限。
+
+在 `DerivedData/acceptance/` 下查看每次的 `results.txt`、分项日志和 `All.xcresult`。结果检查会逐项核对用例，失败、跳过或缺失都阻止安装。更新脚本还会在验收和构建后复核提交、签名及设备上的版本，以更高构建号原位安装，并回读构建号。更新日志保存在 `DerivedData/iphone/`。日志和截图只供本机排查，分享前须脱敏。
+
+模拟器使用合成轨迹、照片、训练、音频与转写，经过实际界面、存储、搜索和日记流程。Siri 口语唤起、锁屏、真实收音与蓝牙切换、后台定位、相册与健康授权、功耗仍需真机验证。
+
 在装有完整 Xcode 的 Mac 上，从仓库根目录运行以下命令。如果当前开发者目录指向 Command Line Tools，可以先在当前终端运行 `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，并按实际安装位置调整路径。
 
 停留检测复用 [TripLibre 的 HHTCore](https://github.com/hhtdiary/TripLibre/tree/9e8442141735fd4629976cca36c2f3128847a5b6/Packages/HHTCore)，仓库内固定了检测器及所需的值类型，按 Apache 2.0 许可分发。它直接读取本机已保存的路线点。升级后会根据原始路线自动重建所有历史摘要。

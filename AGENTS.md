@@ -1,6 +1,6 @@
-# Life Mem 工程规范
+# 海马卷卷工程规范
 
-Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 27.0。日常开发使用仓库共享的 `LifeMem` scheme。本地构建、路线回归和真机配置见 [README](README.md)。
+海马卷卷是面向 iPhone 的生活记忆 App，最低支持 iOS 27.0。日常开发使用仓库共享的 `LifeMem` scheme。本地构建、路线回归和真机配置见 [README](README.md)。
 
 ## 代码职责
 
@@ -20,7 +20,7 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 27.0。日常�
 | `LifeMem/HealthWorkouts.swift`、`LifeMem/WorkoutTiming.swift`、`LifeMem/WorkoutTimeline.swift`、`LifeMem/WorkoutLinks.swift` | 健康授权、训练时间计算、时间线与手动关联 |
 | `LifeMem/RouteSummary.swift`、`LifeMem/RouteAnalytics.swift`、`LifeMem/RouteBehavior.swift`、`LifeMem/RouteInsights.swift`、`LifeMem/AnalyticsView.swift` | 每日摘要、时间覆盖与出行规律、多周期洞察、训练统计和同期对比 |
 | `tests/RouteChecks.swift` | 可在 Mac 上运行的路线逻辑与持久化回归检查 |
-| `tests/ReviewUITests.swift`、`tests/JournalMovieTests.swift` | 模拟器界面流程与日记图文、视频导出回归 |
+| `tests/AcceptanceTests.swift`、`tests/ReviewUITests.swift`、`tests/JournalMovieTests.swift` | 模拟器界面流程与日记图文、视频导出回归 |
 | `tests/replay/TripReplay.swift`、`tests/upgrade/AnchorUpgradeChecks.swift` | 行程分段回放评分与旧版合成数据库升级检查 |
 
 - 视图调用记录器执行采集操作。采样和分段由 `LocationPoint.swift` 与 `SegmentBuilder.swift` 提供，按日投影和地点分组集中在 `Routes.swift`，保证界面和检查程序使用同一套逻辑。
@@ -48,10 +48,21 @@ Life Mem 是面向 iPhone 的路线记录 App，最低支持 iOS 27.0。日常�
 
 变更说明记录实际运行过的检查、结果和待验证场景。涉及后台定位或系统传感器的行为以真机结果为准。
 
+## 每次更新 iPhone 前的四类验收
+
+每次更新真机，包括只要求「更新手机」的场景，都先在将要安装的版本上运行 [自动验收](README.md#更新手机前的自动验收)。使用 `./scripts/update-iphone.sh` 串联验收、签名构建、原位安装和版本核对。验收未完成、有失败、必测项缺失或跳过、验收后代码改变时停止安装。查明原因并复测，不能沿用上一次更新的结果。完整排查 App 时另跑 `./tests/acceptance.sh --full`，覆盖共享 scheme 下全部测试，记录失败和复测结果。
+
+1. **操作效率**。在权限已处理、入口可见时，从主栏开始随记、从照片开始录音、录音中保存、从回顾开始语音提问、从今天打开日记和点封面看大图，各只需一次点击。自动断言点击后的实际状态，不用额外点击或重试掩盖步骤增加。
+2. **导航返回**。检查保存、取消、删除、编辑完成与系统返回。验证来源页、选中项、滚动位置、搜索词和筛选条件，覆盖连续分类、最后一项消失和跨标签随记。删除当前项后检查下一项或空状态。
+3. **UI 一致性**。横向检查随记、照片原声、留言编辑、问问记忆的输入框、录音与键盘切换、取消和提交位置，检查可点击区域、遮挡、空态、失败提示和大字号。保留合成截图供对照。业务差异要明确，例如提问不写入留言、照片保留原声。
+4. **用户完整流程**。用同一天、同一份隔离存储串联路线、照片、补录原声、随记、健康训练、地点整理、搜索、问答及日记，复核返回、重启后的来源与内容。检索同时检查索引和回退，排除草稿、隐藏和删除的内容。
+
+新增或调整入口时，同时补充可重复的断言与合成样本。测试报告区分产品缺陷、脚本问题、环境阻塞和真机待验。不得把模拟音频、注入的转写、合成定位或健康记录当作真实设备验证。实际 Siri 唤起、锁屏认证、麦克风与蓝牙中断、后台定位、真实相册和健康授权、耗电发热仍在真机确认。
+
 ## 开发、PR 与合并
 
 1. 从最新的 `main` 建立独立分支。开发完成后运行适用的检查，用 `git diff --cached` 核对暂存范围，用 `git diff --cached --check` 检查空白错误，然后提交到开发分支。提交标题沿用 `feat:`、`fix:`、`refactor:`、`test:`、`docs:` 等前缀。提交中排除构建产物、本机 Xcode 状态、签名凭证和路线数据库。
 2. 推送开发分支，向 `main` 提交 PR，说明改动原因、用户可见行为和实际验证结果。涉及权限、持久化数据或最低系统版本时，注明兼容性影响。
 3. 每次创建 PR 后，新开一个独立的 Codex 会话，由该会话审查最新的 PR 差异，并在 PR 上记录所审提交和审查结论。开发会话逐条处理审查意见，在 PR 上说明修复方式或处理理由。每次推送新提交后，由审查会话复查最新差异并更新结论。
 4. 确认所有审查意见均已处理、独立审查会话已确认最新提交可以合并，且适用检查和仓库要求的批准均已通过后，通过 GitHub 合并 PR，再同步本地 `main`。开发改动统一通过 PR 进入 `main`。
-5. 每次 PR 合并后，从同步后的 `main` 构建最新版本，并更新配对的 iPhone。沿用现有 App 的 Bundle ID 和签名团队，用更高的构建号原位安装，以保留本机轨迹。安装后核对 iPhone 上的构建号，并在交付时报告结果。若设备暂时无法连接，报告真机更新待完成。
+5. 每次 PR 合并后，在同步后的 `main` 按上述四类验收要求更新配对的 iPhone。沿用现有 App 的 Bundle ID 和签名团队，用更高的构建号原位安装，以保留本机轨迹。安装后核对 iPhone 上的构建号，并在交付时报告结果。若设备暂时无法连接，报告真机更新待完成。

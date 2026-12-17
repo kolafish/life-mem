@@ -554,7 +554,7 @@ final class HealthWorkouts {
 
     private func loadFixture() throws -> [HealthWorkout] {
         fixtureReads += 1
-        if ["health-moment-run", "health-moment-watch"].contains(ReviewTestFixture.scenario) {
+        if ["health-moment-run", "health-moment-journey", "health-moment-watch"].contains(ReviewTestFixture.scenario) {
             let start = ReviewTestFixture.momentStart
             return [HealthWorkout(id: UUID(uuidString: "AC500000-0000-0000-0000-000000000009")!, activity: .running,
                                   start: start, end: start.addingTimeInterval(900), duration: 900,

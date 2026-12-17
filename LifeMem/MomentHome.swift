@@ -189,6 +189,9 @@ private struct MomentCard: View {
                                                            startPoint: .top, endPoint: .bottom))
                         }
                         .clipped()
+                        // A portrait scaled to fill can extend well beyond the
+                        // visible crop. Keep the header and adjacent cards tappable.
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel((place ?? title) + "，查看照片")
                 .disabled(preview)

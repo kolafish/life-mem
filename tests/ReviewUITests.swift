@@ -11,6 +11,7 @@ final class ReviewUITests: XCTestCase {
     private func openSettings(_ app: XCUIApplication) {
         app.tabBars.buttons["今天"].tap()
         if !app.navigationBars["设置"].exists { app.buttons["设置"].tap() }
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
     }
 
     private func openHealth(_ app: XCUIApplication) {
@@ -202,7 +203,9 @@ final class ReviewUITests: XCTestCase {
         openSettings(app)
         scrollTo(app.buttons["管理记录"], in: app)
         app.buttons["管理记录"].tap()
-        app.cells.firstMatch.swipeLeft()
+        let route = app.buttons.matching(identifier: "managed-route").firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 8))
+        route.swipeLeft()
         app.buttons["删除"].tap()
         app.buttons["删除路线"].tap()
         XCTAssertTrue(app.staticTexts["没有可管理的记录"].waitForExistence(timeout: 5))
@@ -945,7 +948,7 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["播放照片原声"].exists)
     }
 
-    func testMoveTripPhotoToPossibleStopAndBack() {
+    func testMoveTripPhotoToPossibleStopAndBack() throws {
         let app = launch(fixture: "paused-photo")
         app.tabBars.buttons["回顾"].tap()
         let day = app.buttons.matching(identifier: "review-day").firstMatch
@@ -970,7 +973,7 @@ final class ReviewUITests: XCTestCase {
         photo.tap()
         XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS %@", "可能停留"))
             .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["给照片录音"].tap()
+        try photoViewerRecordButton(app).tap()
         XCTAssertTrue(app.buttons["photo-voice-dictate"].waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
         app.buttons["关闭"].tap()
@@ -1154,11 +1157,14 @@ final class ReviewUITests: XCTestCase {
         for history in [false, true] {
             let app = launch(fixture: "midnight-attachment")
             if history { app.tabBars.buttons["回顾"].tap() }
-            app.buttons.matching(identifier: "open-journal").firstMatch.tap()
+            let journal = app.buttons.matching(identifier: "open-journal").firstMatch
+            XCTAssertTrue(journal.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            journal.tap()
             app.buttons["编辑日记"].tap()
-            let title = app.textViews.firstMatch
-            title.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.55)).tap()
-            app.typeText("Keep")
+            let title = app.descendants(matching: .any).matching(identifier: "journal-title-field").firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 8))
+            title.tap()
+            title.typeText("Keep")
             app.buttons["清空选择"].tap()
             let signal = "dev.kolafish.lifemem.test." + (try XCTUnwrap(app.launchEnvironment["LIFEMEM_UI_TEST_STORAGE_ID"]))
             func appendPoint() {
@@ -1171,6 +1177,7 @@ final class ReviewUITests: XCTestCase {
                 wait(for: [delivered], timeout: 12)
             }
             appendPoint()
+            XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(title.value as? String, "Keep")
             app.buttons["保存"].tap()
             XCTAssertTrue(app.staticTexts["日记里还没有行程"].waitForExistence(timeout: 5))
@@ -1213,9 +1220,19 @@ final class ReviewUITests: XCTestCase {
             journal.tap()
             let share = app.buttons["分享日记"]
             XCTAssertTrue(share.waitForExistence(timeout: 12), app.debugDescription)
-            let transcript = app.staticTexts["语音转写，午夜前的照片留言"]
-            if historyIndex == 1 { scrollTo(transcript, in: app) }
-            XCTAssertEqual(transcript.exists, historyIndex == 1)
+            let paper = app.scrollViews["journal-paper"]
+            let transcript = paper.staticTexts["语音转写，午夜前的照片留言"]
+            if historyIndex == 1 {
+                // Scroll the page rather than long-pressing the interactive photo.
+                XCTAssertTrue(paper.buttons["查看照片和语音留言"].firstMatch.waitForExistence(timeout: 5))
+                paper.swipeUp()
+                XCTAssertFalse(app.buttons["photo-voice-dictate"].exists)
+                XCTAssertTrue(transcript.waitForExistence(timeout: 5))
+                XCTAssertLessThan(transcript.frame.maxY, share.frame.minY, app.debugDescription)
+            } else {
+                XCTAssertFalse(transcript.exists)
+            }
+            XCTAssertTrue(share.isHittable)
             share.tap()
             let card = app.buttons["journal-system-share"]
             expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: card)
@@ -1490,7 +1507,7 @@ final class ReviewUITests: XCTestCase {
         let name = app.textFields["地点名称"]
         XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(name.value as? String, "家")
-        let category = app.buttons["分类"]
+        let category = app.buttons["place-category"]
         XCTAssertTrue(category.staticTexts["家"].exists || category.value as? String == "家", app.debugDescription)
         app.buttons["取消"].tap()
         XCTAssertTrue(home.waitForExistence(timeout: 5))
@@ -1966,7 +1983,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalKeepsCoffeeAliasAndRecognizesHomeName() {
         let app = launch(fixture: "journal-home-alias")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         let titles = app.staticTexts.matching(identifier: "journal-entry-title")
         let cafe = titles.matching(NSPredicate(format: "label == %@", "楼下咖啡馆")).firstMatch
         scrollTo(cafe, in: app)
@@ -2034,7 +2051,8 @@ final class ReviewUITests: XCTestCase {
         visit.tap()
         XCTAssertFalse(app.navigationBars["当天地图"].exists)
         let card = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label CONTAINS %@ AND label BEGINSWITH %@", "08:35", "测试之家,")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label BEGINSWITH %@ AND NOT label CONTAINS %@",
+                                  "08:35", "测试之家", "→")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.isSelected, app.debugDescription)
     }
@@ -2108,7 +2126,8 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let stay = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@ AND NOT label CONTAINS %@",
+                                  "测试之家", "08:00", "→")).firstMatch
         XCTAssertTrue(revealTimelineControl(stay, in: app))
         stay.tap()
         let play = app.buttons["memo-play"].firstMatch
@@ -2132,7 +2151,8 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let stay = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@ AND NOT label CONTAINS %@",
+                                  "测试之家", "08:00", "→")).firstMatch
         XCTAssertTrue(revealTimelineControl(stay, in: app))
         stay.tap()
         app.buttons["展开地图"].tap()
@@ -2177,7 +2197,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
         let office = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label BEGINSWITH %@", "测试办公室,")).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT label CONTAINS %@", "测试办公室", "→")).firstMatch
         XCTAssertTrue(revealTimelineControl(office, in: app))
         office.tap()
         app.buttons["展开地图"].tap()
@@ -2208,15 +2228,21 @@ final class ReviewUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, app.debugDescription)
     }
 
+    private func dismissMemoryReadFailure(_ app: XCUIApplication) {
+        let readError = app.alerts["暂时无法读取这一天的文字和照片"]
+        XCTAssertTrue(readError.waitForExistence(timeout: 8))
+        readError.buttons["关闭"].tap()
+    }
+
     func testOpensSavedVoiceWhenTimelineMemoryReadFails() {
         let app = launch(fixture: "voice-day", failDayRead: true)
+        dismissMemoryReadFailure(app)
         app.tabBars.buttons["回顾"].tap()
         app.buttons.matching(identifier: "review-day").firstMatch.tap()
-        let readError = app.alerts["暂时无法读取这一天的文字和照片"]
-        XCTAssertTrue(readError.waitForExistence(timeout: 5))
-        readError.buttons["关闭"].tap()
+        dismissMemoryReadFailure(app)
         let stay = app.buttons.matching(identifier: "timeline-entry")
-            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "测试之家,", "08:00")).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@ AND NOT label CONTAINS %@",
+                                  "测试之家", "08:00", "→")).firstMatch
         XCTAssertTrue(revealTimelineControl(stay, in: app), app.debugDescription)
         stay.tap()
         let record = app.buttons["录制原声"]
@@ -2592,11 +2618,11 @@ final class ReviewUITests: XCTestCase {
 
     func testEditingAfterDayReadFailurePreservesTheNoteAndDraft() {
         let app = launch(fixture: "photo-day", failDayRead: true)
+        // Today loads memories before the user opens the map. Handle its alert
+        // explicitly, before XCTest treats it as an interruption.
+        dismissMemoryReadFailure(app)
         openTodayMap(app)
         let entry = app.buttons.matching(identifier: "today-entry").firstMatch
-        let readFailure = app.alerts["暂时无法读取这一天的文字和照片"]
-        XCTAssertTrue(readFailure.waitForExistence(timeout: 8))
-        readFailure.buttons["关闭"].tap()
         entry.tap()
         let note = app.buttons.matching(identifier: "entry-note").firstMatch
         XCTAssertTrue(revealTimelineControl(note, in: app))
@@ -2609,8 +2635,9 @@ final class ReviewUITests: XCTestCase {
         app.launchEnvironment.removeValue(forKey: "LIFEMEM_UI_TEST_FAIL_DAY_READ")
         app.launch()
         openTodayMap(app)
-        entry.tap()
-        XCTAssertTrue(revealTimelineControl(note, in: app))
+        app.buttons["today-drawer"].tap()
+        scrollTo(note, in: app)
+        XCTAssertTrue(note.isHittable, app.debugDescription)
         XCTAssertTrue(note.label.contains("窗外的树影"))
         note.tap()
         XCTAssertEqual(editor.value as? String, "未发布的草稿")
@@ -2646,6 +2673,7 @@ final class ReviewUITests: XCTestCase {
         field.tap()
         field.typeText("last word")
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         app.terminate()
         app.launch()
         openTodayMap(app)
@@ -2877,9 +2905,17 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    // Today can briefly display a read-only preview while its archive loads.
+    private func openTodayJournal(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let journal = app.buttons["open-journal"]
+        XCTAssertTrue(journal.wait(for: \.isEnabled, toEqual: true, timeout: 10), file: file, line: line)
+        journal.tap()
+        XCTAssertTrue(app.navigationBars["当日日记"].waitForExistence(timeout: 8), file: file, line: line)
+    }
+
     func testDisjointJournalMapKeepsEndpointsAndSelectedVoice() {
         let app = launch(fixture: "journal-three-trips")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         app.buttons["编辑日记"].tap()
         app.buttons["清空选择"].tap()
         let choices = app.buttons.matching(identifier: "journal-pick-entry")
@@ -2908,7 +2944,7 @@ final class ReviewUITests: XCTestCase {
 
     func testDamagedJournalCanBeRebuiltFromEmptySelection() {
         let app = launch(fixture: "damaged-journal")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         let repair = app.buttons["重新选择行程"]
         XCTAssertTrue(repair.waitForExistence(timeout: 5))
         repair.tap()
@@ -2922,10 +2958,10 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalSharesSingleCard() {
         let app = launch(fixture: "photo-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         app.buttons["编辑日记"].tap()
         let title = "沿河走回家 · A long walk through the old town and home again"
-        let field = app.descendants(matching: .any).matching(identifier: "默认使用日期").firstMatch
+        let field = app.descendants(matching: .any).matching(identifier: "journal-title-field").firstMatch
         field.tap()
         field.typeText(title)
         app.buttons["保存"].tap()
@@ -2943,7 +2979,7 @@ final class ReviewUITests: XCTestCase {
 
     func testLongImageUsesNextReadableVoicedPhotoOnCover() throws {
         let app = launch(fixture: "journal-cover-order")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         app.buttons["分享日记"].tap()
         let poster = app.images["日记长图"]
         XCTAssertTrue(poster.waitForExistence(timeout: 20))
@@ -2961,7 +2997,7 @@ final class ReviewUITests: XCTestCase {
 
     func testOversizedJournalCanSwitchToCards() {
         let app = launch(fixture: "long-share-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         app.buttons["分享日记"].tap()
         let change = app.buttons["改为多张图片"]
         XCTAssertTrue(change.waitForExistence(timeout: 30))
@@ -3026,7 +3062,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalVoiceMoviePreviewAndShare() {
         let app = launch(fixture: "photo-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         app.buttons["分享日记"].tap()
         XCTAssertTrue(app.buttons["视频"].waitForExistence(timeout: 15))
         let hint = app.staticTexts["journal-voice-hint"]
@@ -3045,7 +3081,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalShowsPhotoVoiceAndSavesEditedTranscript() {
         let app = launch(fixture: "photo-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         XCTAssertTrue(app.navigationBars["当日日记"].waitForExistence(timeout: 5))
         let cover = XCTAttachment(screenshot: app.screenshot())
         cover.name = "Journal cover"; cover.lifetime = .keepAlways; add(cover)
@@ -3083,9 +3119,9 @@ final class ReviewUITests: XCTestCase {
 
     func testArrivalPhotoFollowsDestinationOnlyWhenTripIsIncluded() {
         let app = launch(fixture: "arrival-photo")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         XCTAssertTrue(app.staticTexts["08:10–08:35"].waitForExistence(timeout: 8))
-        let play = app.buttons["memo-play"].firstMatch
+        let play = app.scrollViews["journal-paper"].buttons["memo-play"].firstMatch
         scrollTo(play, in: app)
         XCTAssertTrue(play.isHittable)
         let office = app.staticTexts.matching(identifier: "journal-entry-title")
@@ -3097,7 +3133,8 @@ final class ReviewUITests: XCTestCase {
         app.buttons.matching(identifier: "journal-pick-entry")
             .matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS %@", "测试办公室", "→")).firstMatch.tap()
         app.buttons["保存"].tap()
-        XCTAssertFalse(play.exists)
+        XCTAssertTrue(app.scrollViews["journal-paper"].waitForExistence(timeout: 5))
+        XCTAssertTrue(play.waitForNonExistence(timeout: 5))
         app.buttons["分享日记"].tap()
         let share = app.buttons["journal-system-share"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: share)
@@ -3157,7 +3194,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalPreservesPortraitAndLoneLandscape() {
         let app = launch(fixture: "photo-composition")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         let paper = app.scrollViews["journal-paper"]
         let photos = paper.buttons.matching(identifier: "查看照片和语音留言")
         let all = paper.buttons["photo-selection-toggle"]
@@ -3178,7 +3215,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalPairsPhotosAfterVoice() {
         let app = launch(fixture: "photo-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         let paper = app.scrollViews["journal-paper"]
         let photos = paper.buttons.matching(identifier: "查看照片和语音留言")
         let all = paper.buttons["photo-selection-toggle"]
@@ -3199,7 +3236,7 @@ final class ReviewUITests: XCTestCase {
 
     func testJournalKeepsVoicesWhenSharedAssetIsUnavailable() {
         let app = launch(fixture: "voice-day")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         let controls = app.buttons.matching(identifier: "memo-play")
         let first = controls.element(boundBy: 0)
         let second = controls.element(boundBy: 1)
@@ -3215,14 +3252,17 @@ final class ReviewUITests: XCTestCase {
 
     func testEmptyJournalAndRouteWithoutPhotos() {
         let app = launch(fixture: "empty")
-        app.buttons["open-journal"].tap()
+        openTodayJournal(app)
         XCTAssertTrue(app.staticTexts["今天的日记还是空白"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         app.terminate()
         let route = launch(fixture: "day")
-        route.buttons["open-journal"].tap()
-        XCTAssertTrue(route.staticTexts["测试之家"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(route.buttons["memo-play"].exists)
+        openTodayJournal(route)
+        let paper = route.scrollViews["journal-paper"]
+        let home = paper.staticTexts.matching(identifier: "journal-entry-title")
+            .matching(NSPredicate(format: "label CONTAINS %@", "测试之家")).firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8), route.debugDescription)
+        XCTAssertFalse(paper.buttons["memo-play"].firstMatch.exists)
     }
 
     func testPhotoOpensItsLocationAndReturnsToEntry() {
@@ -3393,6 +3433,7 @@ final class ReviewUITests: XCTestCase {
         app.tabBars.buttons["回顾"].tap()
         XCTAssertTrue(app.staticTexts["还没有记录"].waitForExistence(timeout: 5))
         openSettings(app)
+        scrollTo(app.switches["自动地名"], in: app)
         XCTAssertTrue(app.switches["自动地名"].waitForExistence(timeout: 5))
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
@@ -3436,15 +3477,18 @@ final class ReviewUITests: XCTestCase {
         let labeledDay = days.matching(NSPredicate(format: "label CONTAINS %@", "测试街道附近")).firstMatch
         XCTAssertTrue(labeledDay.waitForExistence(timeout: 8))
         openSettings(app)
+        scrollTo(app.switches["提前准备地名"], in: app)
         app.switches["提前准备地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.alerts.buttons["开启"].tap()
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.terminate()
         app.launch()
         openSettings(app)
+        scrollTo(app.switches["自动地名"], in: app)
         XCTAssertTrue(app.switches["自动地名"].waitForExistence(timeout: 5))
         app.switches["自动地名"].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.alerts["开启自动地名？"].buttons["开启"].tap()
+        scrollTo(app.switches["提前准备地名"], in: app)
         XCTAssertTrue(app.switches["提前准备地名"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -3957,7 +4001,7 @@ final class ReviewUITests: XCTestCase {
             let frame = element.exists ? element.frame : .zero
             let mapBottom = map.exists ? map.frame.maxY + 12 : 0
             let tabTop = tabs.exists ? tabs.frame.minY : app.frame.maxY
-            if element.isHittable && frame.midY > mapBottom && frame.midY < tabTop { return true }
+            if !frame.isEmpty && element.isHittable && frame.midY > mapBottom && frame.midY < tabTop { return true }
             // Drag along the margin to scroll the timeline outside the interactive map.
             let aboveMap = !frame.isEmpty && frame.midY <= mapBottom
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: aboveMap ? 0.62 : 0.77))
@@ -3971,16 +4015,28 @@ final class ReviewUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: horizontalOffset, dy: 0.73))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: horizontalOffset, dy: 0.49))
         for _ in 0..<12 {
-            if element.isHittable { return }
+            if element.exists && element.isHittable { return }
             start.press(forDuration: 0.15, thenDragTo: end)
         }
     }
 
-    private func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false, locale: String = "zh_CN", indexed: Bool? = nil) -> XCUIApplication {
+}
+
+extension XCTestCase {
+    // The underlying timeline can expose its own identically named microphone.
+    func photoViewerRecordButton(_ app: XCUIApplication) throws -> XCUIElement {
+        let candidates = app.buttons.matching(identifier: "给照片录音").allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertEqual(candidates.count, 1)
+        return try XCTUnwrap(candidates.first)
+    }
+
+    func launch(fixture: String, failDayRead: Bool = false, largeType: Bool = false, locale: String = "zh_CN",
+                indexed: Bool? = nil, dictation: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", locale == "en_US" ? "(en)" : "(zh-Hans)", "-AppleLocale", locale]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment = ["LIFEMEM_UI_TEST_FIXTURE": fixture, "LIFEMEM_UI_TEST_STORAGE_ID": UUID().uuidString]
+        if let dictation { app.launchEnvironment["LIFEMEM_UI_TEST_DICTATION"] = dictation }
         if fixture.hasPrefix("health-moment-") { app.launchArguments += ["-readsHealthWorkouts", "YES"] }
         if let indexed { app.launchArguments += ["-memoryIndexEnabled", indexed ? "YES" : "NO"] }
         if failDayRead { app.launchEnvironment["LIFEMEM_UI_TEST_FAIL_DAY_READ"] = "1" }
