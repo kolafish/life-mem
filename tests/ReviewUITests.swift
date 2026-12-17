@@ -605,6 +605,32 @@ final class ReviewUITests: XCTestCase {
         XCTAssertFalse(app.buttons["memo-play"].exists)
     }
 
+    func testMomentReadOnlyArchivePreview() {
+        let app = launch(fixture: "moment-preview", moments: true)
+        XCTAssertTrue(app.staticTexts["moment-preview"].waitForExistence(timeout: 8))
+        let detail = app.buttons["moment-detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
+        XCTAssertFalse(detail.isEnabled)
+        XCTAssertFalse(app.buttons["moment-date"].isEnabled)
+        XCTAssertFalse(app.buttons["moment-timeline"].isEnabled)
+        XCTAssertTrue(app.buttons["moment-map"].isEnabled)
+        XCTAssertTrue(app.buttons["设置"].isEnabled)
+        XCTAssertTrue(app.tabBars.buttons.element(boundBy: 2).isEnabled)
+        app.buttons["moment-map"].tap()
+        XCTAssertTrue(app.buttons["back-to-moments"].waitForExistence(timeout: 8))
+    }
+
+    func testMomentFullHistoryFromDate() {
+        let app = launch(fixture: "history-many", moments: true)
+        XCTAssertTrue(app.buttons["moment-route"].waitForExistence(timeout: 15))
+        app.buttons["moment-date"].tap()
+        let previous = app.buttons["前一天"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 10))
+        for _ in 0..<3 { previous.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["day-metrics"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["这一天没有行程"].exists)
+    }
+
     func testMomentSingleSources() {
         let note = launch(fixture: "moment-note", moments: true)
         let text = note.buttons["entry-note"]

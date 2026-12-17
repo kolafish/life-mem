@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 enum QuickNoteInput: String, Identifiable {
@@ -14,6 +15,7 @@ struct MomentHome<Controls: View>: View {
     let stays: [TodayPlaceStay]
     let walks: [ReviewWalk]
     let loading: Bool
+    let preview: Bool
     let recorder: RouteRecorder
     let openMap: (RouteReviewEntry.ID?) -> Void
     @ViewBuilder let controls: () -> Controls
@@ -45,8 +47,13 @@ struct MomentHome<Controls: View>: View {
                     header
                     controls()
                 }
+                if preview {
+                    Text("正在读取完整记录，片段暂时只能预览。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("moment-preview")
+                }
                 ForEach(cards) { card in
-                    MomentCard(day: day, moment: card, openMap: openMap)
+                    MomentCard(day: day, moment: card, preview: preview, openMap: openMap)
                 }
                 if cards.isEmpty {
                     if loading {
@@ -61,10 +68,11 @@ struct MomentHome<Controls: View>: View {
                     HiddenSiriNotesButton(date: day.date)
                 }
                 if !cards.isEmpty || !day.entries.isEmpty || !day.gaps.isEmpty {
-                    NavigationLink { RouteDayReviewView(day: day) } label: {
+                    NavigationLink { MomentDayDetail(date: day.date) } label: {
                         Label("查看完整时间线", systemImage: "list.bullet")
                             .frame(maxWidth: .infinity, minHeight: 48)
                     }
+                    .disabled(preview)
                     .accessibilityIdentifier("moment-timeline")
                 }
             }
@@ -78,7 +86,7 @@ struct MomentHome<Controls: View>: View {
     private var header: some View {
         HStack(spacing: 8) {
             NavigationLink {
-                RouteDayReviewView(day: day)
+                MomentDayDetail(date: day.date)
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("今天").font(DesignSystem.Typography.serif(.largeTitle, weight: .bold))
@@ -89,6 +97,7 @@ struct MomentHome<Controls: View>: View {
                     .font(.subheadline).foregroundStyle(DesignSystem.Colors.inkSecondary)
                 }
             }
+            .disabled(preview)
             .accessibilityIdentifier("moment-date")
             Spacer(minLength: 0)
             Button { openMap(nil) } label: { icon("map") }
@@ -145,6 +154,7 @@ struct MomentHome<Controls: View>: View {
 private struct MomentCard: View {
     let day: RouteReviewDay
     let moment: MemoryMoment
+    let preview: Bool
     let openMap: (RouteReviewEntry.ID?) -> Void
     @Environment(\.dayPhotoActions) private var actions
     @Environment(\.timelinePlayback) private var playback
@@ -181,6 +191,7 @@ private struct MomentCard: View {
                         .clipped()
                 }
                 .buttonStyle(.plain).accessibilityLabel((place ?? title) + "，片段详情")
+                .disabled(preview)
                 .accessibilityIdentifier("moment-cover")
                 .accessibilityValue(expanded ? "已展开" : "已收起")
             }
@@ -194,7 +205,8 @@ private struct MomentCard: View {
                     EntryMemoryView(entry: entry, key: source.key, title: actions.name(entry),
                                     time: clockRange(entry.startedAt, entry.endedAt), moment: true)
                         .tint(DesignSystem.Colors.ink)
-                    EntryVoiceMemo(key: source.key)
+                        .disabled(preview)
+                    EntryVoiceMemo(key: source.key).disabled(preview)
                 }
                 if let playback {
                     ForEach(moment.pictures) { item in
@@ -205,17 +217,18 @@ private struct MomentCard: View {
                     }
                 }
                 ForEach(moment.workouts) { workout in
-                    WorkoutTimelineCard(item: workout, routeDay: day)
+                    WorkoutTimelineCard(item: workout, routeDay: day).disabled(preview)
                 }
                 if let gap = moment.gap {
-                    TimelineGapRow(gap: gap, date: day.date, initiallyExpanded: true)
+                    TimelineGapRow(gap: gap, date: day.date, initiallyExpanded: true).disabled(preview)
                 }
-                if expanded {
+                if expanded && !preview {
                     gallery
                 }
                 if moment.entry != nil || cover != nil || !moment.pictures.isEmpty {
                     HStack {
                         Button(expanded ? "收起详情" : "片段详情") { expanded.toggle() }
+                            .disabled(preview)
                             .accessibilityIdentifier("moment-detail")
                         Spacer()
                         if let entry = moment.entry {
@@ -266,11 +279,45 @@ private struct MomentCard: View {
             }
             if let entry = moment.entry {
                 NavigationLink {
-                    RouteDayReviewView(day: day, focus: entry.id)
+                    MomentDayDetail(date: day.date, focus: entry.id)
                 } label: {
                     Label("查看原始记录", systemImage: "clock.arrow.circlepath").frame(minHeight: 44)
                 }
             }
+        }
+    }
+}
+
+/// Resolve history only after navigation. The manual recorder's map cache includes
+/// today and boundary neighbors, which cannot answer the detail view's date picker.
+private struct MomentDayDetail: View {
+    let date: Date
+    var focus: RouteReviewEntry.ID?
+    @Environment(\.journalArchive) private var archive
+    @Environment(\.calendar) private var calendar
+    @Environment(HealthWorkouts.self) private var health
+    @Query(filter: #Predicate<RecordedRoute> { $0.pointCount > 0 }, sort: \RecordedRoute.startedAt, order: .reverse)
+    private var routes: [RecordedRoute]
+    @State private var manualCache = RouteReviewCache()
+    @State private var missingSource = false
+
+    var body: some View {
+        switch archive {
+        case .loading:
+            ProgressView("正在读取完整记录")
+        case let .ready(automatic):
+            let review = automatic ?? manualCache.review(routes: routes, calendar: calendar)
+            let day = review.days.first { $0.date == date } ?? RouteReviewDay(date: date, entries: [])
+            let target = focus.flatMap { id -> RouteReviewEntry.ID? in
+                let walks = ReviewWalk.groups(in: day, health: health, calendar: calendar)
+                return ReviewWalk.displayedEntries(in: day, walks: walks).contains { $0.id == id } ? id : nil
+            }
+            RouteDayReviewView(day: day, focus: target)
+                .environment(\.currentRouteReview, review)
+                .onAppear { missingSource = focus != nil && target == nil }
+                .alert("原记录已变化，已打开当天时间线", isPresented: $missingSource) {
+                    Button("好", role: .cancel) {}
+                }
         }
     }
 }

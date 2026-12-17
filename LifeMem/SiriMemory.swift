@@ -73,20 +73,6 @@ struct SiriTimeline: Sendable {
         }
     }
 
-    /// Original keys can span several training slices. A timestamp on a shared
-    /// boundary belongs to the slice that starts there. Never duplicate the source.
-    struct Link {
-        let card: Int
-        let entry: RouteReviewEntry
-
-        static func owner(in sources: [Self], at time: Date?) -> Self? {
-            guard sources.count > 1, let time else { return sources.first }
-            return sources.filter { source in
-                source.entry.segments.contains { $0.movementStartedAt <= time && time <= $0.endedAt }
-            }.max { $0.entry.startedAt < $1.entry.startedAt }
-        }
-    }
-
     struct Placement {
         var attached: [Int: [Note]] = [:]
         var separate: [Note] = []
@@ -94,11 +80,11 @@ struct SiriTimeline: Sendable {
 
     func place(on date: Date, cards: [Card]) -> Placement {
         guard let notes = days[date] else { return Placement() }
-        var linked: [String: [Link]] = [:]
+        var linked: [String: [TimelineSourceLink]] = [:]
         for (index, card) in cards.enumerated() {
             for entry in card.entries {
                 for key in entry.memoryKeys where key.isQuickNote {
-                    linked[key.value, default: []].append(Link(card: index, entry: entry))
+                    linked[key.value, default: []].append(.init(card: index, entry: entry))
                 }
             }
         }
@@ -106,7 +92,7 @@ struct SiriTimeline: Sendable {
         for note in notes {
             let index: Int?
             if let sources = linked[note.id] {
-                index = Link.owner(in: sources, at: note.time)?.card
+                index = TimelineSourceLink.owner(in: sources, at: note.time)?.card
             } else {
                 let matches = cards.indices.filter { cards[$0].covers(note) }
                 index = matches.count == 1 ? matches[0] : nil

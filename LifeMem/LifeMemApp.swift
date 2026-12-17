@@ -341,6 +341,9 @@ private struct RootView: View {
         }
         .onChange(of: archiveRequest, initial: true) { _, visible in
             guard let visible else { archiveLoader.suspend(); return }
+            #if DEBUG && targetEnvironment(simulator)
+            if ReviewTestFixture.scenario == "moment-preview" { return }
+            #endif
             archiveLoader.submit(automatic ? visible : nil, in: modelContext.container)
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -691,9 +694,10 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live", "siri-home", "moment-home"].contains(scenario) {
+        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live", "siri-home", "moment-home", "moment-preview"].contains(scenario) {
             let live = scenario == "continuous-home-live"
-            let noon = Calendar.current.startOfDay(for: .now).addingTimeInterval(scenario == "moment-home" ? 43_200 : -43_200)
+            let today = ["moment-home", "moment-preview"].contains(scenario)
+            let noon = Calendar.current.startOfDay(for: .now).addingTimeInterval(today ? 43_200 : -43_200)
             let start = live ? Date.now.addingTimeInterval(-5_460) : noon
             let session = live ? staySession : start
             let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -719,11 +723,11 @@ enum ReviewTestFixture {
             }
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
                                       accuracy: 130, receivedAt: start, sessionStart: session, in: context)
-            if scenario == "siri-home" || scenario == "moment-home" {
+            if scenario == "siri-home" || today {
                 try context.save()
                 try SiriMemory.save("午后读书", at: start.addingTimeInterval(5_000), source: .init(), in: context.container)
                 try SiriMemory.save("阳台浇花", at: start.addingTimeInterval(1_500), source: .init(), in: context.container)
-                if scenario == "moment-home" {
+                if today {
                     try SiriMemory.save("泡了一杯茶", at: start.addingTimeInterval(3_000), source: .init(),
                                         origin: .dictation, in: context.container)
                 }

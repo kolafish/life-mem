@@ -1524,12 +1524,17 @@ struct RouteChecks {
         let training = projected(partial, annotated)[0]
         let cards = [SiriTimeline.Card(entries: training.entries)] + training.outside.map { .init(entries: [$0]) }
         let links = cards.enumerated().flatMap { index, card in
-            card.entries.map { SiriTimeline.Link(card: index, entry: $0) }
+            card.entries.map { TimelineSourceLink(card: index, entry: $0) }
         }
-        precondition(SiriTimeline.Link.owner(in: links, at: moment(0.05))?.card == 1)
-        precondition(SiriTimeline.Link.owner(in: links, at: partial.start)?.card == 0)
-        precondition(SiriTimeline.Link.owner(in: links, at: moment(0.95))?.card == 2)
-        precondition(SiriTimeline.Link.owner(in: links, at: nil)?.card == links.first?.card)
+        precondition(TimelineSourceLink.owner(in: links, at: moment(0.05))?.card == 1)
+        precondition(TimelineSourceLink.owner(in: links, at: partial.start)?.card == 0)
+        precondition(TimelineSourceLink.owner(in: links, at: moment(0.95))?.card == 2)
+        precondition(TimelineSourceLink.owner(in: links, at: nil)?.card == links.first?.card)
+        for (time, expected) in [(moment(0.05), 0), (partial.start, 1), (moment(0.95), 2)] {
+            let target = TimelineSourceLink.photoTarget(original: mixed.id, taken: time, displayed: slices)
+            precondition(target == slices[expected].id)
+        }
+        precondition(TimelineSourceLink.photoTarget(original: mixed.id, taken: nil, displayed: []) == nil)
         let notes = SiriTimeline(records: spoken, calendar: .current).place(on: day.start, cards: cards)
         precondition(notes.separate.isEmpty && notes.attached[0]?.map(\.id) == [spoken[1].key, spoken[2].key])
         precondition(notes.attached[1]?.map(\.id) == [spoken[0].key] && notes.attached[2]?.map(\.id) == [spoken[3].key])

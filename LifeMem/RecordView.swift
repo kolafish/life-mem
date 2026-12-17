@@ -84,14 +84,15 @@ struct RecordView: View {
             visibleDay.title(for: entry) { resolver.label(near: $0, names: names) }
         }, showMap: { request in
             showsMap = true
-            focus(request.entryID)
+            focus(request.target(in: entries))
             photoCoordinate = request.coordinate
             changeDrawer(.compact)
         })
 
         Group {
             if momentHomeEnabled && !showsMap {
-                MomentHome(day: visibleDay, stays: stays, walks: walks, loading: loading, recorder: recorder) { id in
+                MomentHome(day: visibleDay, stays: stays, walks: walks, loading: loading,
+                           preview: preparingArchive || loading, recorder: recorder) { id in
                     focus(id)
                     changeDrawer(.half)
                     showsMap = true

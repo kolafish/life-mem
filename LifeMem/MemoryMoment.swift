@@ -133,7 +133,7 @@ struct MemoryMoment: Identifiable {
         let byEntry = Dictionary(uniqueKeysWithValues: day.entries.enumerated().map { ($0.element.id, gaps[$0.offset] ?? []) })
         let timeline = projection.rows(placements, gaps: byEntry)
         var moments: [Self] = []
-        var sources: [String: [SiriTimeline.Link]] = [:]
+        var sources: [String: [TimelineSourceLink]] = [:]
         var originals: [String: Attachment] = [:]
         var seenWorkouts = Set<UUID>()
         let entries = Dictionary(uniqueKeysWithValues: day.entries.map { ($0.id, $0) })
@@ -175,7 +175,7 @@ struct MemoryMoment: Identifiable {
             let photos = GalleryPhoto.visible(attachments: memories.photos[source.id] ?? [], key: source.key,
                                               libraryContext: library, on: day, calendar: calendar, ownerDays: dates[source.key])
             for photo in photos where seenPhotos.insert(photo.id).inserted {
-                let owner = SiriTimeline.Link.owner(in: links, at: photo.taken) ?? first
+                let owner = TimelineSourceLink.owner(in: links, at: photo.taken) ?? first
                 moments[owner.card].pictures.append(Picture(source: source, photo: photo))
             }
         }

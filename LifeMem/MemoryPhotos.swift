@@ -9,6 +9,11 @@ struct PhotoMapRequest: Identifiable {
     let id = UUID()
     let entryID: RouteReviewEntry.ID
     let coordinate: CLLocationCoordinate2D?
+    let taken: Date?
+
+    func target(in displayed: [RouteReviewEntry]) -> RouteReviewEntry.ID? {
+        TimelineSourceLink.photoTarget(original: entryID, taken: taken, displayed: displayed)
+    }
 }
 
 struct DayPhotoActions {
@@ -468,7 +473,7 @@ private struct MemoryPhotoViewer: View {
                     .frame(minHeight: 44)
             }
         }
-        Button { onMap(.init(entryID: entry.id, coordinate: photo.coordinate)) } label: {
+        Button { onMap(.init(entryID: entry.originalID ?? entry.id, coordinate: photo.coordinate, taken: photo.taken)) } label: {
             Label(photo.coordinate == nil ? "在地图上看这段记录" : "在地图上看拍摄位置", systemImage: "map")
                 .frame(minHeight: 44)
         }

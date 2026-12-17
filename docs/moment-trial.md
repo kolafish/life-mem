@@ -14,6 +14,9 @@
 | `empty` | 可直接写字，取消口述保留原标签，保存只新增一条，隐藏后正文不再出现 | `testMomentQuickNote` |
 | `empty` | 手动开始、暂停、继续和结束，切换首页不改变记录模式 | `testMomentRecordingControls` |
 | `moment-note` | 从旧首页打开试用，从地点新建后回到今天，关闭试用仍能找到新旧留言 | `testMomentToggleAndRepeatedNotes` |
+| `empty`，启用索引 | 键盘保存中文随记，在回顾中命中索引并可打开原文 | `testMomentIndexedKeyboardNote` |
+| `moment-preview` | 暂不完成自动归档。片段详情和跨日入口不可编辑，地图、设置和中央话筒仍可用 | `testMomentReadOnlyArchivePreview` |
+| `history-many` | 从首页日期进入详情，连续向前翻三天仍显示已记录的路线 | `testMomentFullHistoryFromDate` |
 
 ## 2026 年 12 月 17 日的基线
 

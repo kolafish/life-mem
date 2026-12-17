@@ -192,6 +192,29 @@ struct RouteReviewEntry: Identifiable, Sendable {
 
 }
 
+/// Original keys can span several training slices. A timestamp on a shared
+/// boundary belongs to the slice that starts there. Never duplicate the source.
+struct TimelineSourceLink {
+    let card: Int
+    let entry: RouteReviewEntry
+
+    static func owner(in sources: [Self], at time: Date?) -> Self? {
+        guard sources.count > 1, let time else { return sources.first }
+        return sources.filter { source in
+            source.entry.segments.contains { $0.movementStartedAt <= time && time <= $0.endedAt }
+        }.max { $0.entry.startedAt < $1.entry.startedAt }
+    }
+
+    /// A gallery may be swiped to a different photo before opening the map.
+    /// Keep the editing ID intact and resolve the displayed slice only at that point.
+    static func photoTarget(original: RouteReviewEntry.ID, taken: Date?,
+                            displayed: [RouteReviewEntry]) -> RouteReviewEntry.ID? {
+        let matches = displayed.filter { ($0.originalID ?? $0.id) == original }
+        let links = matches.enumerated().map { Self(card: $0.offset, entry: $0.element) }
+        return (owner(in: links, at: taken) ?? links.first)?.entry.id
+    }
+}
+
 /// Kept separate from presentation rows so regrouping a trip does not change its gaps.
 struct TimelineGap: Identifiable, Sendable {
     /// Brief signal drops shorter than a visit belong inside the surrounding trip or stay,
