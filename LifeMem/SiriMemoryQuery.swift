@@ -7,9 +7,9 @@ struct SiriMemoryQuery {
     enum Choice { case latestPlace, all, openApp }
 
     static let setting = "siriMemoryQuestions"
-    static let disabled = "请先在生活记忆的设置里开启「允许 Siri 查询记忆」。"
-    static let unavailable = "暂时无法读取记录，请解锁后打开生活记忆再试。"
-    static let foreground = "请打开生活记忆，在「回顾」里点「问问记忆」继续。"
+    static let disabled = "请先在海马卷卷的设置里开启「允许 Siri 查询记忆」。"
+    static let unavailable = "暂时无法读取记录，请解锁后打开海马卷卷再试。"
+    static let foreground = "请打开海马卷卷，在「回顾」里点「问问记忆」继续。"
     static let noMatch = "没有找到匹配的可见记录。"
 
     let provider: MemoryQuestionContextProvider

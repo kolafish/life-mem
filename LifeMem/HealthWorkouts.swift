@@ -701,7 +701,7 @@ struct HealthWorkoutSettings: View {
         .navigationTitle("健康与运动")
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         .alert("暂时无法保存显示设置", isPresented: $saveFailed) { Button("好", role: .cancel) {} }
-        .confirmationDialog("从 Life Mem 清除运动数据？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+        .confirmationDialog("从海马卷卷清除运动数据？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
             Button("断开并清除", role: .destructive) { health.disconnect() }
         } message: { Text("原始训练仍保存在 Apple 健康中。") }
     }

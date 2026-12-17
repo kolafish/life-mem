@@ -874,10 +874,11 @@ final class ReviewUITests: XCTestCase {
 
     func testDamagedVisitKeyKeepsSavingGPS() {
         let app = launch(fixture: "damaged-visit-key")
-        let alert = app.alerts["Life Mem"]
+        let alert = app.alerts["海马卷卷"]
         XCTAssertTrue(alert.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "删除标记无法读取")).firstMatch.exists)
         alert.buttons["好"].tap()
+        openTodayMap(app)
         let recording = app.staticTexts["正在自动记录"]
         XCTAssertTrue(recording.waitForExistence(timeout: 8))
         XCTAssertEqual((recording.value as? String)?.filter(\.isNumber), "3")
@@ -885,7 +886,7 @@ final class ReviewUITests: XCTestCase {
 
     func testRevokingAutomaticLocationStopsRecordingAndKeepsHistory() {
         let app = launch(fixture: "automatic-revocation")
-        let alert = app.alerts["Life Mem"]
+        let alert = app.alerts["海马卷卷"]
         XCTAssertTrue(alert.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(alert.staticTexts["自动记录已关闭。允许使用定位后，可以重新开启。"].exists)
         alert.buttons["好"].tap()
@@ -2262,20 +2263,22 @@ final class ReviewUITests: XCTestCase {
     #endif
 
     #if targetEnvironment(simulator)
-    func testMemoryIndexDiagnostics() {
-        let app = launch(fixture: "empty")
+    func testMemorySearchWithoutIndex() {
+        let app = launch(fixture: "photo-day", indexed: false)
         openSettings(app)
-        let link = app.buttons["记忆检索实验室"]
-        scrollTo(link, in: app)
-        link.tap()
-        XCTAssertTrue(app.staticTexts["累计停留、181 分钟"].waitForExistence(timeout: 5))
-        let example = app.buttons["11 月 8 日 · 青禾咖啡东湖店"]
-        XCTAssertTrue(example.waitForExistence(timeout: 5))
-        example.tap()
-        XCTAssertTrue(app.staticTexts["很安静，靠窗把书看完了。"].waitForExistence(timeout: 5))
-        app.navigationBars["11 月 8 日"].buttons.firstMatch.tap()
-        app.switches["仅下半月"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["累计停留、85 分钟"].waitForExistence(timeout: 5))
+        let toggle = app.switches["memory-index-enabled"]
+        scrollTo(toggle, in: app)
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("风停了")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertTrue(result.label.contains("转过街角"))
+        XCTAssertEqual(app.staticTexts["memory-search-method"].label, "记忆搜索 · 原始检索")
     }
 
     func testMiniCPMIsAnIsolatedDeviceOnlySetting() {
@@ -2296,7 +2299,7 @@ final class ReviewUITests: XCTestCase {
         let app = launch(fixture: "empty")
         openSettings(app)
         app.buttons["随记与 Siri 留言"].tap()
-        XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["「嘿 Siri，海马卷卷记录」"].waitForExistence(timeout: 5))
         app.buttons["Siri 没听懂？"].tap()
         let link = app.buttons["siri-shortcuts-link"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
@@ -2304,7 +2307,7 @@ final class ReviewUITests: XCTestCase {
         let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
         XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 10))
         let action = shortcuts.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "记一句话")).firstMatch
+            NSPredicate(format: "label CONTAINS %@", "海马卷卷记录")).firstMatch
         // Shortcuts may show its release notes on the first launch and drop the deep link.
         let releaseNotes = shortcuts.staticTexts.matching(
             NSPredicate(format: "label IN %@", ["“快捷指令”新功能", "What’s New in Shortcuts", "What's New in Shortcuts"])).firstMatch
@@ -2318,8 +2321,12 @@ final class ReviewUITests: XCTestCase {
         }
         XCTAssertTrue(action.waitForExistence(timeout: 10))
         let question = shortcuts.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "问问记忆")).firstMatch
+            NSPredicate(format: "label CONTAINS %@", "海马卷卷提问")).firstMatch
         XCTAssertTrue(question.waitForExistence(timeout: 8))
+        let capture = XCTAttachment(screenshot: shortcuts.screenshot())
+        capture.name = "海马卷卷快捷指令"
+        capture.lifetime = .keepAlways
+        add(capture)
         app.activate()
     }
     #endif
@@ -2336,7 +2343,7 @@ final class ReviewUITests: XCTestCase {
         consent.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(consent.value as? String, "1")
         app.buttons["随记与 Siri 留言"].tap()
-        XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["「嘿 Siri，海马卷卷记录」"].waitForExistence(timeout: 5))
     }
 
     func testSiriMemoryOnActiveTrip() {

@@ -55,7 +55,7 @@ struct SettingsView: View {
                     SiriShortcutGuide()
                 }
             } footer: {
-                Text("解锁后说「嘿 Siri，用 Life Mem 查询记忆」。听到「想问哪段记忆？」再提问。Siri 处理问题并决定朗读或显示简短结果。关闭后仍可留言和在回顾中提问。")
+                Text("说「嘿 Siri，海马卷卷提问」，再问「上个月去书店几次」。需要本机认证。Siri 处理问题并决定朗读或显示结果。关闭后仍可用「海马卷卷记录」留言。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
@@ -88,13 +88,6 @@ struct SettingsView: View {
                 Text("默认在回顾页自动整理地点、留言和转写，加快中文搜索。索引占用少量本机空间。关闭后保留已有索引，仍可直接搜索原记录。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
-
-            #if DEBUG
-            Section("开发测试") {
-                NavigationLink("记忆检索实验室") { MemoryIndexDiagnosticsView() }
-            }
-            .listRowBackground(DesignSystem.Colors.surface)
-            #endif
 
             Section("本机模型") {
                 NavigationLink {

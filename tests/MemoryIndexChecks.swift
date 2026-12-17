@@ -34,7 +34,7 @@ enum MemoryIndexChecks {
         note.draft = "私人草稿"
         note.setVoice(audio: Data([2]), duration: 1, transcript: "傍晚微风")
         let photo = try note.attachment(for: nil, in: writer)
-        photo.setVoice(audio: Data([1]), duration: 1, transcript: "蓝色雨伞")
+        photo.setVoice(audio: Data([1]), duration: 1, transcript: "蓝色雨伞，很安静，靠窗把书看完了。")
         try writer.save()
         let store = try MemoryIndexStore(directory: directory.appending(path: "fulltext"))
         let seeds = try MemoryDocumentSeed.load(in: ModelContext(container), calendar: .current)
@@ -52,6 +52,9 @@ enum MemoryIndexChecks {
                 let fresh = try MemorySearch.readCandidates(matches.keys, term: term, filter: filter, in: ModelContext(container))
                 precondition(old.notes == fresh.notes && old.recordings == fresh.recordings && old.spokenTimes == fresh.spokenTimes)
                 precondition(old.photos.map(\.transcript) == fresh.photos.map(\.transcript))
+                if term == "靠窗", filter == .all {
+                    precondition(fresh.photos.map(\.transcript) == ["蓝色雨伞，很安静，靠窗把书看完了。"])
+                }
             }
         }
         let fallback = try await store.candidates("窗", in: batch)
@@ -136,6 +139,13 @@ enum MemoryIndexChecks {
             precondition(stats.count == count && stats.duration == Double(minutes * 60))
             precondition(stats.latest == records.first?.visit.arrival)
         }
+        let calendar = MemoryVisitFixture.calendar
+        let start = calendar.startOfDay(for: MemoryVisitFixture.date(16))
+        let lateNovember = DateInterval(start: start, end: calendar.dateInterval(of: .month, for: start)!.end)
+        let lateQuery = MemoryQuery(window: lateNovember, places: [brand[0].id])
+        let lateRecords = try await index.visits(lateQuery, in: batch)
+        let lateStats = VisitStats(visits: lateRecords.map(\.visit), query: lateQuery, calendar: calendar)
+        precondition(lateStats.count == 1 && lateStats.duration == 85 * 60)
         let amended = MemoryPlaceSeed(names: ["新名称"], latitude: 0, longitude: 0, stops: Array(places[0].stops.dropFirst()))
         places[0] = amended
         let next = try await index.buildVisits(places, source: "updated")
@@ -194,5 +204,29 @@ enum MemoryIndexChecks {
         let after = try await index.current(source: "B")
         let stale = try await index.current(source: "A")
         precondition(after == b && stale == nil)
+    }
+}
+
+enum MemoryVisitFixture {
+    static var calendar: Calendar {
+        var result = Calendar(identifier: .gregorian)
+        result.timeZone = TimeZone(secondsFromGMT: 0)!
+        return result
+    }
+
+    static func date(_ day: Int) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: 12))!
+    }
+
+    static var places: [MemoryPlaceSeed] {
+        func seed(_ name: String, _ x: Double, _ visits: [(Int, Int)]) -> MemoryPlaceSeed {
+            let names = name.hasPrefix("青禾咖啡") ? [name, "青禾咖啡"] : [name]
+            return MemoryPlaceSeed(names: names, latitude: 0, longitude: x, stops: visits.map { day, minutes in
+                let start = date(day)
+                return .init(member: "stop-\(day)", arrival: start, departure: start.addingTimeInterval(Double(minutes * 60)))
+            })
+        }
+        return [seed("青禾咖啡东湖店", 0, [(8, 96), (22, 85)]), seed("青禾咖啡车站店", 0.02, [(18, 12), (28, 9)]),
+                seed("青禾咖啡东湖路店", 0.01, [(14, 54)]), seed("青禾书屋东湖店", 0.0001, [(10, 63)])]
     }
 }

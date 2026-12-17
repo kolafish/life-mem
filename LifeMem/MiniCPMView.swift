@@ -115,11 +115,11 @@ struct MiniCPMView: View {
             do { start(.prepare(try result.get())) }
             catch { notice = "无法打开文件，请重新选择。" }
         }
-        .confirmationDialog(ready ? "移除 Life Mem 中的模型？" : "清理未导入的模型文件？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+        .confirmationDialog(ready ? "移除海马卷卷中的模型？" : "清理未导入的模型文件？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button(ready ? "移除模型" : "清理暂存文件", role: .destructive) { start(.remove) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("只删除 Life Mem 内的模型文件，不影响外部源文件、路线和留言。再次使用需要重新导入。")
+            Text("只删除海马卷卷内的模型文件，不影响外部源文件、路线和留言。再次使用需要重新导入。")
         }
     }
 

@@ -276,15 +276,13 @@ struct SiriNoteRows: View {
 struct SiriShortcutGuide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("下列口令中的 Life Mem 也可换成「生活记忆」。")
-            Text("记一句话").font(.headline)
-            Text("Life Mem 留句话、Life Mem 记一句话、用 Life Mem 记一句话、在 Life Mem 记一笔、用 Life Mem 记一笔、用 Life Mem 记录一句话。")
-            Text("问问记忆").font(.headline)
-            Text("用 Life Mem 查询记忆、Life Mem 问一问、问问 Life Mem 里的记忆。请先开启「允许 Siri 查询记忆」，按提示完成本机认证。")
-            Text("如果 Siri 提示不支持，请在「快捷指令」中先点按 Life Mem 的对应操作。")
+            Text("海马卷卷记录").font(.headline)
+            Text("说「嘿 Siri，海马卷卷记录」，等 Siri 问「想记下什么？」再说内容。")
+            Text("海马卷卷提问").font(.headline)
+            Text("开启「允许 Siri 查询记忆」后，说「嘿 Siri，海马卷卷提问」，按提示完成本机认证再提问。")
             ShortcutsLink()
                 .accessibilityIdentifier("siri-shortcuts-link")
-            Text("也可以新建快捷指令，添加「问问记忆」，将「问题」设为「每次均询问」，命名为「随便问」。说「嘿 Siri，随便问」即可单独提问。留言可另建一条，选择「记一句话」并将「留言」设为「每次均询问」。")
+            Text("点上方按钮，在「快捷指令」中试运行这两个操作。如果打开了其他指令的编辑页，先返回，再从这里打开。自己建的快捷指令需在系统里单独改名。")
         }
         .font(.subheadline)
         .padding(.vertical, 8)
@@ -295,7 +293,7 @@ struct SiriMemoriesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Text("「嘿 Siri，生活记忆留句话」")
+                Text("「嘿 Siri，海马卷卷记录」")
                     .font(.headline)
                 Text("等 Siri 问「想记下什么？」后再说内容。只保存文字，优先关联当前地点和行程。没有定位也可以留言。")
                 Text("要在锁屏时使用，请在 iPhone 设置中允许锁定时使用 Siri。重启后请先解锁一次。")

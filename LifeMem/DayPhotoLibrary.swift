@@ -240,9 +240,9 @@ struct PhotoAssociationSettings: View {
             }
         } message: {
             if includeVideos {
-                Text("Life Mem 在本机根据拍摄时间和可用的位置关联照片。选中行程时还会关联视频并精选片段。你可以只允许部分访问，或单独关闭视频关联。")
+                Text("海马卷卷在本机根据拍摄时间和可用的位置关联照片。选中行程时还会关联视频并精选片段。你可以只允许部分访问，或单独关闭视频关联。")
             } else {
-                Text("Life Mem 在本机根据拍摄时间和可用的位置关联照片。你可以只允许部分照片，随时关闭。")
+                Text("海马卷卷在本机根据拍摄时间和可用的位置关联照片。你可以只允许部分照片，随时关闭。")
             }
         }
         .alert("没有照片访问权限", isPresented: $denied) {

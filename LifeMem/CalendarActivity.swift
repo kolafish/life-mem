@@ -156,7 +156,7 @@ struct CalendarActivitySettings: View {
                 }
             }
         } message: {
-            Text("系统需要日历完全访问权限。Life Mem 只读取你选定的日历，用时间和地点建议名称，不改写日历，也不分享活动名称。")
+            Text("系统需要日历完全访问权限。海马卷卷只读取你选定的日历，用时间和地点建议名称，不改写日历，也不分享活动名称。")
         }
         .alert("未能更新日历设置", isPresented: $failed) {
             Button("好", role: .cancel) {}
