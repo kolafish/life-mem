@@ -4,3 +4,5 @@
 "Take a note with ${applicationName}" = "在${applicationName}记一笔";
 "Add a note to ${applicationName}" = "用${applicationName}记一笔";
 "Record a memory with ${applicationName}" = "用${applicationName}记录一句话";
+"${applicationName} ask my memories" = "${applicationName}问一问";
+"Ask ${applicationName} about a memory" = "问问${applicationName}里的记忆";

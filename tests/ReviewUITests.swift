@@ -2293,6 +2293,21 @@ final class ReviewUITests: XCTestCase {
     }
     #endif
 
+    func testSiriQuestionIntentAndConsent() {
+        let app = launch(fixture: "siri-question")
+        let completed = app.buttons.matching(identifier: "entry-note")
+            .matching(NSPredicate(format: "label CONTAINS %@", "合成问答已完成")).firstMatch
+        XCTAssertTrue(completed.waitForExistence(timeout: 12))
+        openSettings(app)
+        let consent = app.switches["siri-memory-questions"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 5))
+        XCTAssertEqual(consent.value as? String, "0")
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(consent.value as? String, "1")
+        app.buttons["Siri 留言"].tap()
+        XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))
+    }
+
     func testSiriMemoryOnActiveTrip() {
         let app = launch(fixture: "siri-trip")
         let spoken = app.buttons.matching(identifier: "entry-note").matching(

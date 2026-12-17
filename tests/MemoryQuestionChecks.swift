@@ -116,6 +116,7 @@ enum MemoryQuestionChecks {
         guard case .answer = try await ask(complete) else { preconditionFailure("Visible again") }
         precondition(!FileManager.default.fileExists(atPath: root.appending(path: "Recall").path))
 
+        try await siri(provider, key: key)
         let date = calendar.startOfDay(for: day)
         let a = RecordedRoute(startedAt: day)
         let b = RecordedRoute(startedAt: day.addingTimeInterval(3600))
@@ -155,6 +156,73 @@ enum MemoryQuestionChecks {
         precondition(grouped.count == 1)
         precondition(results.first?.snippet == "靠窗" && results.first?.source == .photoVoice)
         precondition(photos([next]).isEmpty && photos([]).isEmpty)
+    }
+
+    @MainActor private static func siri(_ provider: MemoryQuestionContextProvider, key: String) async throws {
+        let calendar = provider.calendar
+        let day = MemoryVisitFixture.date(8)
+        let store = provider.container
+        func question(_ text: String) -> MemoryQuestion {
+            MemoryQuestion(text: text, now: day, calendar: calendar, channel: .siri)
+        }
+        let lookup = question("我在哪说过靠窗")
+        var allowed = false
+        var choices = 0
+        var service = SiriMemoryQuery(provider: provider, current: { allowed }, catalog: { review in
+            precondition(allowed)
+            return review.places.map {
+                MemoryQuestionPlace(id: $0.id, name: $0.coordinate.longitude == 0 ? "青禾咖啡东湖店" : "青禾咖啡车站店")
+            }
+        })
+        let denied = try await service.answer(lookup) { _ in preconditionFailure() }
+        precondition(denied == SiriMemoryQuery.unavailable)
+        allowed = true
+        let located = try await service.answer(lookup) { _ in preconditionFailure() }
+        precondition(located == "最近一条匹配记录在2026年11月8日。")
+        let privateRequest = try await service.answer(question("读出靠窗那次的原话")) { _ in preconditionFailure() }
+        precondition(privateRequest == SiriMemoryQuery.foreground)
+        try SiriMemory.setHidden(true, key: key, in: store)
+        let hidden = try await service.answer(lookup) { _ in preconditionFailure() }
+        precondition(hidden == SiriMemoryQuery.noMatch)
+        try SiriMemory.setHidden(false, key: key, in: store)
+        service.budget = .zero
+        let timedOut = try await service.answer(lookup) { _ in preconditionFailure() }
+        precondition(timedOut == SiriMemoryQuery.foreground)
+        service.budget = .seconds(5)
+        for index in 0...1 {
+            let start = MemoryVisitFixture.date(9 + index)
+            let end = start.addingTimeInterval(3600)
+            _ = try RecordedVisit.receive(arrival: start, departure: end,
+                                          coordinate: .init(latitude: 0, longitude: Double(index) * 0.02),
+                                          accuracy: 10, receivedAt: end, sessionStart: day, in: store.mainContext)
+        }
+        try store.mainContext.save()
+        let exact = try await service.answer(question("青禾咖啡东湖店去过几次")) { _ in preconditionFailure() }
+        precondition(exact == "有1次到访记录。")
+        let ambiguous = question("青禾咖啡去过几次")
+        let both = try await service.answer(ambiguous) { count in
+            precondition(count == 2)
+            choices += 1
+            return .all
+        }
+        precondition(both == "有2次到访记录。" && choices == 1)
+        let recent = try await service.answer(ambiguous) { _ in .latestPlace }
+        precondition(recent == exact)
+        let withdrawn = try await service.answer(ambiguous) { _ in
+            allowed = false
+            return .all
+        }
+        precondition(withdrawn == SiriMemoryQuery.unavailable)
+        allowed = true
+        let changed = try await service.answer(ambiguous) { _ in
+            let start = MemoryVisitFixture.date(12)
+            let end = start.addingTimeInterval(3600)
+            _ = try RecordedVisit.receive(arrival: start, departure: end, coordinate: .init(latitude: 0, longitude: 0),
+                                          accuracy: 10, receivedAt: end, sessionStart: day, in: store.mainContext)
+            try store.mainContext.save()
+            return .all
+        }
+        precondition(changed == SiriMemoryQuery.foreground)
     }
 
     private static func parser(_ fixture: Fixture, calendar: Calendar, places: [String: RoutePlace]) {
