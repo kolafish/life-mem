@@ -661,12 +661,14 @@ struct RecordView: View {
                     .font(.subheadline.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !recorder.automaticEnabled {
+                    // Keep Pause and Resume at the trailing edge so Finish never takes their place.
+                    if !textSize.isAccessibilitySize { pausedActions }
                     Button(action: primaryAction) {
                         Label(primaryTitle, systemImage: primarySymbol)
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     }
                     .disabled(recorder.state == .requestingPermission || (recorder.isDeletingRoute && recorder.state != .recording))
-                    pausedActions
+                    if textSize.isAccessibilitySize { pausedActions }
                 }
             }
             if recorder.locationUnavailable || recorder.state == .paused || recorder.state == .recording {
