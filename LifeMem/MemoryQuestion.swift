@@ -24,7 +24,7 @@ struct MemoryQuestion {
 }
 
 struct MemoryQuestionPlan: Equatable {
-    enum Metric: Hashable { case count, days, duration, latest }
+    enum Metric: Hashable { case count, days, duration, latest, latestDuration }
 
     struct Lookup: Equatable {
         var term = ""
@@ -52,6 +52,8 @@ struct MemoryQuestionPlan: Equatable {
 struct MemoryQuestionPlace: Identifiable, Equatable {
     let id: RouteVisit.ID
     let name: String
+    var aliases: [String] = []
+    var labels: [String] { [name] + aliases }
 }
 
 enum MemoryQuestionResolution {
