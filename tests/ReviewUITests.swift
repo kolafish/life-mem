@@ -2085,7 +2085,7 @@ final class ReviewUITests: XCTestCase {
         let consent = app.switches["siri-memory-questions"]
         XCTAssertTrue(consent.waitForExistence(timeout: 5))
         XCTAssertEqual(consent.value as? String, "0")
-        consent.tap()
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(consent.value as? String, "1")
         app.buttons["Siri 留言"].tap()
         XCTAssertTrue(app.staticTexts["「嘿 Siri，生活记忆留句话」"].waitForExistence(timeout: 5))

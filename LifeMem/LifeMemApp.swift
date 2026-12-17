@@ -153,15 +153,14 @@ struct LifeMemApp: App {
                     precondition(disabled == SiriMemoryQuery.disabled)
                     let save = SaveMemoryIntent()
                     save.words = "河边的花开了"
-                    _ = try await save.perform()
+                    let _: Void = try await save(donate: false)
                     isolated.set(true, forKey: SiriMemoryQuery.setting)
                     let date = try await reader.answer(intent.question) { _ in preconditionFailure() }
                     precondition(date.contains("最近一条匹配记录在") && !date.contains("河边"))
-                    let result = try await intent.perform()
-                    precondition(result.dialog != nil)
+                    let _: Void = try await intent(donate: false)
                     isolated.set(false, forKey: SiriMemoryQuery.setting)
                     save.words = "合成问答已完成"
-                    _ = try await save.perform()
+                    let _: Void = try await save(donate: false)
                 } catch { assertionFailure("Synthetic Siri question failed") }
             }
         }
