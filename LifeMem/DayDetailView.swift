@@ -87,7 +87,7 @@ struct RouteDayReviewView: View {
         let photoActions = DayPhotoActions(destinations: day.photoDestinations(at:), name: { entry in
             day.title(for: entry) { placeResolver.label(near: $0, names: placeNames) }
         }, showMap: { request in
-            selection.focus(request.entryID)
+            selection.focus(request.target(in: displayed))
             photoRequest = request
             playback.stop()
             expandedMap = true

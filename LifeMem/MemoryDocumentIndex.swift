@@ -40,7 +40,7 @@ struct MemoryDocumentSeed: Equatable, Sendable {
             if let name = note.gapPlaceName { pairs.formUnion(tokens(name)) }
             if note.voiceDuration != nil, let words = note.voiceTranscript { pairs.formUnion(tokens(words)) }
             var seed = Self(key: note.key, tokens: pairs)
-            if note.isSiri, let time = note.anchorEnd { seed.dates.insert(calendar.startOfDay(for: time)) }
+            if note.isQuickNote, let time = note.anchorEnd { seed.dates.insert(calendar.startOfDay(for: time)) }
             result[note.key] = seed
         }
         for photo in try context.fetch(images) {

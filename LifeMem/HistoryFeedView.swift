@@ -298,7 +298,7 @@ private struct HistoryFeedView: View {
 
     private func notePreview(_ date: Date) -> String? {
         guard let first = siriTimeline?.days[date]?.first else { return nil }
-        return first.text.isEmpty ? "Siri 留言" : first.text
+        return first.text.isEmpty ? first.source.title : first.text
     }
 
     @ViewBuilder
@@ -432,9 +432,9 @@ private struct HistoryFeedView: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             } else {
-                let hasNote = notePreview(date) != nil
-                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (hasNote ? "Siri 留言" : workouts ?? "体能训练"),
-                      systemImage: hasNote ? "text.bubble" : "figure.run")
+                let noteTitle = siriTimeline?.days[date]?.first?.source.title
+                Label(date.formatted(.dateTime.month().day().weekday(.wide)) + " · " + (noteTitle ?? workouts ?? "体能训练"),
+                      systemImage: noteTitle != nil ? "text.bubble" : "figure.run")
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -450,6 +450,7 @@ private struct MonthHeatmapCard: View {
     let days: [Date: RouteReviewDay]
     let recordedDates: Set<Date>
     let noteDates: Set<Date>
+    @Environment(\.siriTimeline) private var timeline
     let select: (Date) -> Void
 
     @Environment(\.calendar) private var calendar
@@ -567,6 +568,7 @@ private struct MonthHeatmapCard: View {
         let recorded = recordedDates.contains(date)
         let gap = !recorded && days[date]?.needsGapAccount == true
         let hasNote = !recorded && noteDates.contains(date)
+        let noteLabel = timeline?.days[date]?.allSatisfy { $0.source == .siri } == true ? "有 Siri 留言" : "有随记"
         let available = recorded || gap || hasNote
         let meters = days[date]?.movingDistanceMeters ?? 0
         let intensity = recorded ? min(1.0, 0.22 + meters / 25_000) : 0
@@ -613,7 +615,7 @@ private struct MonthHeatmapCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(date.formatted(.dateTime.month().day().weekday()))
-        .accessibilityValue(hasNote ? (gap ? "有 Siri 留言，轨迹空档可补记" : "有 Siri 留言") :
+        .accessibilityValue(hasNote ? (gap ? noteLabel + "，轨迹空档可补记" : noteLabel) :
                             gap ? "仅有空档，可补记" : (recorded ? "有记录" : "没有记录"))
     }
 

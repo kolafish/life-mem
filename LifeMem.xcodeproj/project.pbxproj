@@ -76,6 +76,9 @@
 		AA0000000000000000000410 /* LocationPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000310 /* LocationPoint.swift */; };
 		AA0000000000000000000411 /* RouteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000311 /* RouteModels.swift */; };
 		AA0000000000000000000465 /* DayMemories.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000365 /* DayMemories.swift */; };
+		AA0000000000000000000692 /* QuickNoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000592 /* QuickNoteView.swift */; };
+		AA0000000000000000000691 /* MomentHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000591 /* MomentHome.swift */; };
+		AA0000000000000000000690 /* MemoryMoment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000590 /* MemoryMoment.swift */; };
 		AA0000000000000000000466 /* MemorySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000366 /* MemorySearch.swift */; };
 		BA0000000000000000000409 /* MemorySearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000309 /* MemorySearchService.swift */; };
 		BA0000000000000000000408 /* MemoryScopeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000308 /* MemoryScopeView.swift */; };
@@ -188,6 +191,9 @@
 		AA0000000000000000000310 /* LocationPoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPoint.swift; sourceTree = "<group>"; };
 		AA0000000000000000000311 /* RouteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteModels.swift; sourceTree = "<group>"; };
 		AA0000000000000000000365 /* DayMemories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayMemories.swift; sourceTree = "<group>"; };
+		AA0000000000000000000592 /* QuickNoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickNoteView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000591 /* MomentHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MomentHome.swift; sourceTree = "<group>"; };
+		AA0000000000000000000590 /* MemoryMoment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryMoment.swift; sourceTree = "<group>"; };
 		AA0000000000000000000366 /* MemorySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySearch.swift; sourceTree = "<group>"; };
 		BA0000000000000000000309 /* MemorySearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySearchService.swift; sourceTree = "<group>"; };
 		BA0000000000000000000308 /* MemoryScopeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryScopeView.swift; sourceTree = "<group>"; };
@@ -282,6 +288,9 @@
 				AA0000000000000000000312 /* SegmentBuilder.swift */,
 				AA0000000000000000000311 /* RouteModels.swift */,
 				AA0000000000000000000365 /* DayMemories.swift */,
+				AA0000000000000000000592 /* QuickNoteView.swift */,
+				AA0000000000000000000591 /* MomentHome.swift */,
+				AA0000000000000000000590 /* MemoryMoment.swift */,
 				AA0000000000000000000366 /* MemorySearch.swift */,
 				BA0000000000000000000309 /* MemorySearchService.swift */,
 				BA0000000000000000000308 /* MemoryScopeView.swift */,
@@ -450,6 +459,9 @@
 				AA0000000000000000000412 /* SegmentBuilder.swift in Sources */,
 				AA0000000000000000000411 /* RouteModels.swift in Sources */,
 				AA0000000000000000000465 /* DayMemories.swift in Sources */,
+				AA0000000000000000000692 /* QuickNoteView.swift in Sources */,
+				AA0000000000000000000691 /* MomentHome.swift in Sources */,
+				AA0000000000000000000690 /* MemoryMoment.swift in Sources */,
 				AA0000000000000000000466 /* MemorySearch.swift in Sources */,
 				BA0000000000000000000409 /* MemorySearchService.swift in Sources */,
 				BA0000000000000000000408 /* MemoryScopeView.swift in Sources */,

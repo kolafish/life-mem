@@ -6,6 +6,7 @@ import SwiftData
 struct SiriTimeline: Sendable {
     struct Note: Identifiable, Sendable {
         let id: String
+        let source: QuickNoteSource
         let time: Date
         let site: StoredCoordinate?
         let owner: UUID?
@@ -13,9 +14,10 @@ struct SiriTimeline: Sendable {
         let draft: String?
 
         init?(_ memory: RouteMemory) {
-            guard memory.isSiri, let time = memory.anchorEnd,
+            guard let source = QuickNoteSource(key: memory.key), let time = memory.anchorEnd,
                   !memory.text.isEmpty || memory.draft != nil else { return nil }
             id = memory.key
+            self.source = source
             self.time = time
             site = memory.anchor?.coordinate
             owner = memory.owner?.id ?? memory.systemVisit?.id
@@ -29,7 +31,7 @@ struct SiriTimeline: Sendable {
 
     init(records: [RouteMemory], calendar: Calendar) {
         hiddenDates = Set(records.compactMap { memory in
-            guard memory.isSiri, memory.siriHiddenAt != nil, let time = memory.anchorEnd else { return nil }
+            guard memory.isQuickNote, memory.siriHiddenAt != nil, let time = memory.anchorEnd else { return nil }
             return calendar.startOfDay(for: time)
         })
         let notes = records.lazy.filter { $0.siriHiddenAt == nil }.compactMap(Note.init).sorted {
@@ -78,11 +80,11 @@ struct SiriTimeline: Sendable {
 
     func place(on date: Date, cards: [Card]) -> Placement {
         guard let notes = days[date] else { return Placement() }
-        var linked: [String: [(card: Int, entry: RouteReviewEntry)]] = [:]
+        var linked: [String: [TimelineSourceLink]] = [:]
         for (index, card) in cards.enumerated() {
             for entry in card.entries {
-                for key in entry.memoryKeys where key.isSiri {
-                    linked[key.value, default: []].append((index, entry))
+                for key in entry.memoryKeys where key.isQuickNote {
+                    linked[key.value, default: []].append(.init(card: index, entry: entry))
                 }
             }
         }
@@ -90,15 +92,7 @@ struct SiriTimeline: Sendable {
         for note in notes {
             let index: Int?
             if let sources = linked[note.id] {
-                // Training windows can repeat the same key on several slices of a trip.
-                // At a shared boundary prefer the slice starting at that instant.
-                if sources.count == 1 {
-                    index = sources[0].card
-                } else {
-                    index = sources.filter { source in
-                        source.entry.segments.contains { $0.movementStartedAt <= note.time && note.time <= $0.endedAt }
-                    }.max { $0.entry.startedAt < $1.entry.startedAt }?.card
-                }
+                index = TimelineSourceLink.owner(in: sources, at: note.time)?.card
             } else {
                 let matches = cards.indices.filter { cards[$0].covers(note) }
                 index = matches.count == 1 ? matches[0] : nil
@@ -141,7 +135,8 @@ enum SiriMemory {
     enum Failure: Error { case empty, pendingChanges }
 
     @MainActor @discardableResult
-    static func save(_ words: String, at now: Date, source: Source, in container: ModelContainer) throws -> String {
+    static func save(_ words: String, at now: Date, source: Source, origin: QuickNoteSource = .siri,
+                     in container: ModelContainer) throws -> String {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure.empty }
 
@@ -151,7 +146,7 @@ enum SiriMemory {
         guard !writer.hasChanges else { throw Failure.pendingChanges }
         var committed = false
         defer { if !committed { writer.rollback() } }
-        let memory = RouteMemory(key: RouteMemory.siriPrefix + UUID().uuidString, owner: nil, previous: nil)
+        let memory = RouteMemory(key: origin.rawValue + UUID().uuidString, owner: nil, previous: nil)
         writer.insert(memory)
         memory.text = text
         memory.anchor = MemoryAnchor(start: now, end: now, kind: .trip)
@@ -179,9 +174,12 @@ enum SiriMemory {
     }
 
     static var list: FetchDescriptor<RouteMemory> {
-        let prefix = RouteMemory.siriPrefix
-        return FetchDescriptor(predicate: #Predicate { $0.key.starts(with: prefix) },
-                               sortBy: [SortDescriptor(\.anchorEnd, order: .reverse)])
+        let siri = QuickNoteSource.siri.rawValue
+        let dictation = QuickNoteSource.dictation.rawValue
+        let keyboard = QuickNoteSource.keyboard.rawValue
+        return FetchDescriptor(predicate: #Predicate {
+            $0.key.starts(with: siri) || $0.key.starts(with: dictation) || $0.key.starts(with: keyboard)
+        }, sortBy: [SortDescriptor(\.anchorEnd, order: .reverse)])
     }
 
     @MainActor static func setHidden(_ hidden: Bool, key: String, in container: ModelContainer) throws {
@@ -199,7 +197,7 @@ enum SiriMemory {
         let writer = ModelContext(container)
         writer.autosaveEnabled = false
         guard let note = try writer.fetch(FetchDescriptor<RouteMemory>(predicate: #Predicate { $0.key == key })).first,
-              note.isSiri else { throw VisitCorrection.Failure.sourceUnavailable }
+              note.isQuickNote else { throw VisitCorrection.Failure.sourceUnavailable }
         edit(note)
         if !note.isAnnotated {
             note.owner?.visitRevision = UUID()

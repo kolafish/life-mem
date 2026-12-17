@@ -245,7 +245,7 @@ struct MemoryQuestionView: View {
                                 Text(result.day.title(for: entry) { resolver.label(near: $0, names: names) })
                                     .font(.headline)
                             } else {
-                                Text(result.spokenAt == nil ? "轨迹空档补记" : "Siri 留言")
+                                Text(QuickNoteSource(key: result.storageKey)?.title ?? "轨迹空档补记")
                             }
                             Text(result.snippet).lineLimit(4)
                         }

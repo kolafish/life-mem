@@ -118,8 +118,8 @@ final class RecordedRoute {
             return StayDecision(anchor: anchor, value: confirmedTime ? "confirmedTime" : value,
                                 name: record.customName, previous: record.previous?.id)
         }
-        let annotations = records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" && (!$0.isSiri || $0.isAnnotated) }
-        return (Set(records.filter { !$0.isSiri && $0.isAnnotated }.map(\.key)), gaps, annotations.compactMap(\.anchoredKey), decisions)
+        let annotations = records.filter { $0.stayDecision == nil && $0.anchorKind != "gap" && (!$0.isQuickNote || $0.isAnnotated) }
+        return (Set(records.filter { !$0.isQuickNote && $0.isAnnotated }.map(\.key)), gaps, annotations.compactMap(\.anchoredKey), decisions)
     }
 
 }
@@ -312,6 +312,26 @@ struct RouteMemoryChange: Sendable {
     }
 }
 
+/// Stable key namespaces keep the existing Siri records intact without a schema migration.
+enum QuickNoteSource: String, CaseIterable, Sendable {
+    case siri = "siri/"
+    case dictation = "dictation/"
+    case keyboard = "keyboard/"
+
+    init?(key: String) {
+        guard let source = Self.allCases.first(where: { key.hasPrefix($0.rawValue) }) else { return nil }
+        self = source
+    }
+
+    var title: String {
+        switch self {
+        case .siri: "Siri 留言"
+        case .dictation: "口述随记"
+        case .keyboard: "文字随记"
+        }
+    }
+}
+
 /// Identifies the original observation, even when midnight splits its presentation.
 struct RouteMemoryKey: Hashable, Sendable {
     let owner: UUID
@@ -319,7 +339,8 @@ struct RouteMemoryKey: Hashable, Sendable {
     var previous: UUID?
     var anchor: MemoryAnchor?
 
-    var isSiri: Bool { value.hasPrefix(RouteMemory.siriPrefix) }
+    var isSiri: Bool { QuickNoteSource(key: value) == .siri }
+    var isQuickNote: Bool { QuickNoteSource(key: value) != nil }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value }
     func hash(into hasher: inout Hasher) { hasher.combine(value) }
@@ -404,7 +425,7 @@ struct RouteMemoryKey: Hashable, Sendable {
 
 @Model
 final class RouteMemory {
-    static let siriPrefix = "siri/"
+    static let siriPrefix = QuickNoteSource.siri.rawValue
     @Attribute(.unique) var key: String
     var text: String
     var draft: String?
@@ -452,7 +473,7 @@ final class RouteMemory {
     var owner: RecordedRoute?
     var previous: RecordedRoute?
 
-    var isSiri: Bool { key.hasPrefix(Self.siriPrefix) }
+    var isQuickNote: Bool { QuickNoteSource(key: key) != nil }
 
     var isAnnotated: Bool {
         !text.isEmpty || gapPlaceName != nil || draft != nil || voiceDuration != nil || photos?.contains { !$0.hidden && $0.memory?.key == key } == true

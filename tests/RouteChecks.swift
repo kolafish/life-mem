@@ -24,12 +24,12 @@ struct RouteChecks {
         }
         let moving = SiriMemory.Source(routeID: route.id, fix: location(longitude: 0.001, at: at(60)))
         let first = try SiriMemory.save("  桥边的花开了  ", at: at(62), source: moving, in: store)
-        let second = try SiriMemory.save("看到了白鹭", at: at(64), source: moving, in: store)
+        let second = try SiriMemory.save("看到了白鹭", at: at(64), source: moving, origin: .dictation, in: store)
         precondition(SiriMemory.Source(fix: location(longitude: 0, at: at(70))).recentFix(at: at(65)) == nil)
         precondition(SiriMemory.Source(fix: location(longitude: 0, at: at(60), accuracy: 100)).recentFix(at: at(65)) == nil)
         precondition(SiriMemory.Source(fix: moving.fix, session: at(61)).recentFix(at: at(65)) == nil)
         let stale = try SiriMemory.save("离线", at: at(151), source: moving, in: store)
-        let paused = try SiriMemory.save("暂停时", at: at(160), source: .init(), in: store)
+        let paused = try SiriMemory.save("暂停时", at: at(160), source: .init(), origin: .keyboard, in: store)
         do {
             try SiriMemory.save("  \n", at: at(161), source: moving, in: store)
             preconditionFailure("Empty dictation should be rejected")
@@ -39,6 +39,12 @@ struct RouteChecks {
         let handwritten = try original.existingMemory(in: reader)
         precondition(handwritten?.owner?.id == route.id)
         precondition(notes.map(\.key) == [paused, stale, second, first])
+        precondition(notes.compactMap { QuickNoteSource(key: $0.key) } == [.keyboard, .siri, .dictation, .siri])
+        precondition(notes.allSatisfy { $0.voiceDuration == nil && $0.voiceAudio == nil })
+        let seeds = try MemoryDocumentSeed.load(in: ModelContext(store), keys: [paused, second], calendar: calendar)
+        let date = calendar.startOfDay(for: start)
+        precondition(seeds[second]?.dates == [date] && seeds[paused]?.dates == [date])
+        precondition(seeds[second]?.tokens.contains("白鹭") == true && seeds[paused]?.tokens.contains("暂停") == true)
         precondition(notes.prefix(2).allSatisfy { $0.anchor?.coordinate == nil && $0.owner == nil })
         precondition(notes.last?.anchorEnd == at(62) && notes.last?.anchorLongitude == 0.001 && notes.last?.owner?.id == route.id)
         let day = RouteReview(routes: [route], calendar: calendar).days[0]
@@ -83,6 +89,8 @@ struct RouteChecks {
         try SiriMemory.update(second, in: store) { $0.draft = "白鹭草稿" }
         try SiriMemory.setHidden(true, key: second, in: store)
         try SiriMemory.setHidden(true, key: paused, in: store)
+        let hiddenSeeds = try MemoryDocumentSeed.load(in: ModelContext(store), keys: [paused, second], calendar: calendar)
+        precondition(hiddenSeeds.isEmpty)
         let hiddenRows = try ModelContext(store).fetch(SiriMemory.list)
         let hidden = SiriTimeline(records: hiddenRows, calendar: calendar)
         precondition(hidden.hiddenDates == [day.date] && hidden.days[day.date]?.map(\.id) == [first, stale])
@@ -113,7 +121,7 @@ struct RouteChecks {
         auto.isAutomatic = true
         auto.automaticSessionStart = start
         do {
-            try SiriMemory.save("有待保存的轨迹", at: at(1861), source: .init(), in: store)
+            try SiriMemory.save("有待保存的轨迹", at: at(1861), source: .init(), origin: .keyboard, in: store)
             preconditionFailure("Dictation must not commit the recorder's pending changes")
         } catch SiriMemory.Failure.pendingChanges {}
         precondition(context.hasChanges && auto.pointCount == 3)
@@ -1515,6 +1523,18 @@ struct RouteChecks {
         }
         let training = projected(partial, annotated)[0]
         let cards = [SiriTimeline.Card(entries: training.entries)] + training.outside.map { .init(entries: [$0]) }
+        let links = cards.enumerated().flatMap { index, card in
+            card.entries.map { TimelineSourceLink(card: index, entry: $0) }
+        }
+        precondition(TimelineSourceLink.owner(in: links, at: moment(0.05))?.card == 1)
+        precondition(TimelineSourceLink.owner(in: links, at: partial.start)?.card == 0)
+        precondition(TimelineSourceLink.owner(in: links, at: moment(0.95))?.card == 2)
+        precondition(TimelineSourceLink.owner(in: links, at: nil)?.card == links.first?.card)
+        for (time, expected) in [(moment(0.05), 0), (partial.start, 1), (moment(0.95), 2)] {
+            let target = TimelineSourceLink.photoTarget(original: mixed.id, taken: time, displayed: slices)
+            precondition(target == slices[expected].id)
+        }
+        precondition(TimelineSourceLink.photoTarget(original: mixed.id, taken: nil, displayed: []) == nil)
         let notes = SiriTimeline(records: spoken, calendar: .current).place(on: day.start, cards: cards)
         precondition(notes.separate.isEmpty && notes.attached[0]?.map(\.id) == [spoken[1].key, spoken[2].key])
         precondition(notes.attached[1]?.map(\.id) == [spoken[0].key] && notes.attached[2]?.map(\.id) == [spoken[3].key])

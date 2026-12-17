@@ -201,7 +201,7 @@ struct LifeMemApp: App {
 
 private struct RootView: View {
     private enum Tab {
-        case record, review, places, insights
+        case record, review, compose, places, insights
     }
 
     private struct Request: Equatable {
@@ -226,6 +226,20 @@ private struct RootView: View {
     let recorder: RouteRecorder
     @Query(sort: \RecordedVisit.receivedAt) private var systemVisits: [RecordedVisit]
     @State private var selection = Tab.record
+    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
+    @State private var quickNote: QuickNoteInput?
+    @State private var todayRoot = UUID()
+
+    private var tabSelection: Binding<Tab> {
+        Binding(get: { selection }, set: { tab in
+            if tab == .compose {
+                quickNote = .speech
+            } else {
+                selection = tab
+            }
+        })
+    }
+
     @State private var today = Date.now
     @Environment(\.modelContext) private var modelContext
     @State private var historyReader = ArchiveSummaryReader()
@@ -275,7 +289,7 @@ private struct RootView: View {
         let prefetchRoutes = recentFinishedRoutesForPrefetch
         let prefetch = prefetchRoutes.isEmpty ? nil : RouteReviewRevision(calendar: calendar, routes: prefetchRoutes)
         let manualRetry: () -> Void = { summaryAttempt += 1 }
-        TabView(selection: $selection) {
+        let tabs = TabView(selection: tabSelection) {
             NavigationStack {
                 RecordView(date: midnight, recorder: recorder, day: currentDay,
                            showsUserLocation: selection == .record && scenePhase == .active && recorder.hasLocationAccess,
@@ -284,6 +298,7 @@ private struct RootView: View {
                            loading: complete == nil && todayReview == nil && !routes.isEmpty,
                            stays: currentStays, preparingArchive: preparingArchive)
             }
+            .id(todayRoot)
             .tabItem { Label("今天", systemImage: "sun.max") }
             .tag(Tab.record)
 
@@ -293,6 +308,15 @@ private struct RootView: View {
             }
             .tabItem { Label("回顾", systemImage: "calendar") }
             .tag(Tab.review)
+
+            if momentHomeEnabled {
+                Color.clear
+                    .tabItem {
+                        Label("随记", systemImage: "mic.circle.fill")
+                            .accessibilityLabel("说一句，存为文字")
+                    }
+                    .tag(Tab.compose)
+            }
 
             NavigationStack {
                 PlacesTabView(review: displayedReview, archiveFailed: automatic && archiveLoader.failed, retry: retry)
@@ -308,8 +332,17 @@ private struct RootView: View {
             .tabItem { Label("洞察", systemImage: "chart.bar") }
             .tag(Tab.insights)
         }
-        .modifier(MemoryIndexCoordinatorView(review: displayedReview,
-                                             active: selection == .review && !recorder.isDeletingRoute))
+        .environment(\.quickNoteInput, $quickNote)
+        .sheet(item: $quickNote) { input in
+            QuickNoteView(recorder: recorder, input: input) {
+                today = .now
+                todayRoot = UUID()
+                selection = .record
+            }
+        }
+
+        tabs.modifier(MemoryIndexCoordinatorView(review: displayedReview,
+                                                  active: selection == .review && !recorder.isDeletingRoute))
         .environment(\.archiveRequest, archiveRequest)
         .environment(\.questionReviewID, readyForQuestions ? displayedReview?.id : nil)
         .environment(\.archiveSummary, displayedSummary)
@@ -338,6 +371,9 @@ private struct RootView: View {
         }
         .onChange(of: archiveRequest, initial: true) { _, visible in
             guard let visible else { archiveLoader.suspend(); return }
+            #if DEBUG && targetEnvironment(simulator)
+            if ReviewTestFixture.scenario == "moment-preview" { return }
+            #endif
             archiveLoader.submit(automatic ? visible : nil, in: modelContext.container)
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -606,9 +642,67 @@ enum ReviewTestFixture {
         return try Data(contentsOf: url)
     }
 
+    // Fixed local time keeps the route, note, photo and Watch sample on the same day.
+    static let momentStart = Calendar.current.startOfDay(for: .now).addingTimeInterval(18 * 3600)
+
+    @MainActor
+    private static func seedRun(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
+        let route = RecordedRoute(startedAt: momentStart)
+        route.isFinished = true
+        context.insert(route)
+        for i in 0...30 {
+            let fix = CLLocation(coordinate: .init(latitude: 0, longitude: Double(i) * 0.0008),
+                                 altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                 timestamp: momentStart.addingTimeInterval(Double(i * 30)))
+            context.insert(RoutePoint(location: fix, mode: .walking, startsNewSegment: i == 0, route: route))
+            route.pointCount += 1
+        }
+        try context.save()
+        guard scenario == "health-moment-run" else { return }
+        let day = RouteReview(routes: [route], calendar: .current).days.first
+        guard let key = day?.entries.first(where: { $0.kind == .trip })?.memoryKey else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let memory = try key.memory(in: context)
+        memory.text = "今天开始学画画，画了石桥。"
+        let photo = MemoryPhoto(memory: memory, assetID: nil)
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 300)).jpegData(withCompressionQuality: 0.9) { frame in
+            UIColor(red: 1, green: 0.85, blue: 0.64, alpha: 1).setFill()
+            frame.fill(CGRect(x: 0, y: 0, width: 480, height: 300))
+            UIColor.systemOrange.setFill()
+            frame.cgContext.fillEllipse(in: CGRect(x: 320, y: 38, width: 74, height: 74))
+            UIColor(red: 0.18, green: 0.38, blue: 0.37, alpha: 1).setFill()
+            frame.fill(CGRect(x: 0, y: 186, width: 480, height: 114))
+            UIColor.darkGray.setStroke()
+            frame.cgContext.setLineWidth(18)
+            frame.cgContext.move(to: CGPoint(x: -20, y: 198))
+            frame.cgContext.addQuadCurve(to: CGPoint(x: 500, y: 198), control: CGPoint(x: 240, y: 20))
+            frame.cgContext.strokePath()
+        }
+        photo.image = sample
+        photo.thumbnail = sample
+        let bridge = CLLocationCoordinate2D(latitude: 0, longitude: 0.0104)
+        try names.save("南湖石桥", for: bridge)
+        photo.latitude = bridge.latitude
+        photo.longitude = bridge.longitude
+        photo.taken = momentStart.addingTimeInterval(390)
+        photo.setVoice(audio: try sampleRecording(in: directory), duration: 4, transcript: "桥边的水声")
+        context.insert(photo)
+        try context.save()
+        try SiriMemory.save("晚跑时又看见了那座桥。", at: momentStart.addingTimeInterval(420),
+                            source: .init(), in: context.container)
+    }
+
     @MainActor
     static func seed(context: ModelContext, names: RoutePlaceNames, directory: URL) throws {
         if scenario == "damaged-visit-key" { return }
+        if ["health-moment-run", "moment-route"].contains(scenario) {
+            return try seedRun(context: context, names: names, directory: directory)
+        }
+        if scenario == "moment-note" {
+            try SiriMemory.save("想学画画", at: .now, source: .init(), in: context.container)
+            return
+        }
         if scenario == "memory-pages" {
             let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(-43_200)
             for i in 1...21 {
@@ -633,9 +727,11 @@ enum ReviewTestFixture {
             try context.save()
             return
         }
-        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live", "siri-home"].contains(scenario) {
+        if ["fragmented-open-arrival", "continuous-home", "continuous-home-live", "siri-home", "moment-home", "moment-preview"].contains(scenario) {
             let live = scenario == "continuous-home-live"
-            let start = live ? Date.now.addingTimeInterval(-5_460) : Calendar.current.startOfDay(for: .now).addingTimeInterval(-12 * 3_600)
+            let today = ["moment-home", "moment-preview"].contains(scenario)
+            let noon = Calendar.current.startOfDay(for: .now).addingTimeInterval(today ? 43_200 : -43_200)
+            let start = live ? Date.now.addingTimeInterval(-5_460) : noon
             let session = live ? staySession : start
             let site = CLLocationCoordinate2D(latitude: 0, longitude: 0)
             let route = RecordedRoute(startedAt: start)
@@ -660,10 +756,14 @@ enum ReviewTestFixture {
             }
             try RecordedVisit.receive(arrival: start, departure: .distantFuture, coordinate: site,
                                       accuracy: 130, receivedAt: start, sessionStart: session, in: context)
-            if scenario == "siri-home" {
+            if scenario == "siri-home" || today {
                 try context.save()
                 try SiriMemory.save("午后读书", at: start.addingTimeInterval(5_000), source: .init(), in: context.container)
                 try SiriMemory.save("阳台浇花", at: start.addingTimeInterval(1_500), source: .init(), in: context.container)
+                if today {
+                    try SiriMemory.save("泡了一杯茶", at: start.addingTimeInterval(3_000), source: .init(),
+                                        origin: .dictation, in: context.container)
+                }
             }
             return
         }

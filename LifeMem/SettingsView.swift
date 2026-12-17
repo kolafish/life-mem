@@ -4,6 +4,7 @@ struct SettingsView: View {
     let recorder: RouteRecorder
     @Environment(PlaceResolver.self) private var placeResolver
     @Environment(\.openURL) private var openURL
+    @AppStorage("momentHomeEnabled") private var momentHomeEnabled = false
     @AppStorage("memoryIndexEnabled") private var memoryIndexEnabled = false
     @AppStorage(SiriMemoryQuery.setting) private var siriMemoryQuestions = false
     @State private var showsHealth = false
@@ -42,9 +43,9 @@ struct SettingsView: View {
                 Button {
                     showsSiriMemories = true
                 } label: {
-                    settingsRowLabel("Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
+                    settingsRowLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言", symbol: "text.bubble", tint: DesignSystem.Colors.brandFill)
                 }
-                .accessibilityLabel("Siri 留言")
+                .accessibilityLabel(momentHomeEnabled ? "随记与 Siri 留言" : "Siri 留言")
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
@@ -145,6 +146,14 @@ struct SettingsView: View {
             } footer: {
                 Text("路线保存在这台 iPhone，不参与 iCloud 备份。")
                     .foregroundStyle(DesignSystem.Colors.inkSecondary)
+            }
+            .listRowBackground(DesignSystem.Colors.surface)
+
+            Section {
+                Toggle("今天的片段（试用）", isOn: $momentHomeEnabled)
+                    .accessibilityIdentifier("moment-home-toggle")
+            } footer: {
+                Text("在今天一起看留言、照片、原声和训练，点底部话筒随记。关闭后回到地图首页，已保存的随记仍可查看。")
             }
             .listRowBackground(DesignSystem.Colors.surface)
         }
