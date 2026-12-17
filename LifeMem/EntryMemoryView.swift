@@ -457,7 +457,7 @@ private struct EntryNoteEditor: View {
                 Spacer(minLength: 0)
             }
             .padding()
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(DesignSystem.Colors.canvas)
             .navigationTitle("留一句话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

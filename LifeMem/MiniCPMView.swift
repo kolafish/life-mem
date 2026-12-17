@@ -39,7 +39,7 @@ struct MiniCPMView: View {
                         .foregroundStyle(.secondary)
                 } else if ready {
                     Label("模型已就绪", systemImage: "checkmark.circle")
-                        .foregroundStyle(DesignSystem.Colors.brandFill)
+                        .foregroundStyle(DesignSystem.Colors.brand)
                 } else if operation == nil {
                     Button("从文件导入 GGUF 模型") { choosingFile = true }
                 }
