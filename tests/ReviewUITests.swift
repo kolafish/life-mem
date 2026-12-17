@@ -2263,20 +2263,22 @@ final class ReviewUITests: XCTestCase {
     #endif
 
     #if targetEnvironment(simulator)
-    func testMemoryIndexDiagnostics() {
-        let app = launch(fixture: "empty")
+    func testMemorySearchWithoutIndex() {
+        let app = launch(fixture: "photo-day", indexed: false)
         openSettings(app)
-        let link = app.buttons["记忆检索实验室"]
-        scrollTo(link, in: app)
-        link.tap()
-        XCTAssertTrue(app.staticTexts["累计停留、181 分钟"].waitForExistence(timeout: 5))
-        let example = app.buttons["11 月 8 日 · 青禾咖啡东湖店"]
-        XCTAssertTrue(example.waitForExistence(timeout: 5))
-        example.tap()
-        XCTAssertTrue(app.staticTexts["很安静，靠窗把书看完了。"].waitForExistence(timeout: 5))
-        app.navigationBars["11 月 8 日"].buttons.firstMatch.tap()
-        app.switches["仅下半月"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["累计停留、85 分钟"].waitForExistence(timeout: 5))
+        let toggle = app.switches["memory-index-enabled"]
+        scrollTo(toggle, in: app)
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars.buttons["今天"].tap()
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("风停了")
+        let result = app.buttons.matching(identifier: "memory-search-result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertTrue(result.label.contains("转过街角"))
+        XCTAssertEqual(app.staticTexts["memory-search-method"].label, "记忆搜索 · 原始检索")
     }
 
     func testMiniCPMIsAnIsolatedDeviceOnlySetting() {

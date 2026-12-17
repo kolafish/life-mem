@@ -89,13 +89,6 @@ struct SettingsView: View {
             }
             .listRowBackground(DesignSystem.Colors.surface)
 
-            #if DEBUG
-            Section("开发测试") {
-                NavigationLink("记忆检索实验室") { MemoryIndexDiagnosticsView() }
-            }
-            .listRowBackground(DesignSystem.Colors.surface)
-            #endif
-
             Section("本机模型") {
                 NavigationLink {
                     MiniCPMView()

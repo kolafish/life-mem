@@ -86,7 +86,6 @@
 		BA0000000000000000000407 /* MemoryIndexCoordinatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */; };
 		BA0000000000000000000406 /* MemoryIndexSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000306 /* MemoryIndexSync.swift */; };
 		BA0000000000000000000405 /* MemoryDocumentIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000305 /* MemoryDocumentIndex.swift */; };
-		BA0000000000000000000404 /* MemoryIndexDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000304 /* MemoryIndexDiagnosticsView.swift */; };
 		BA0000000000000000000403 /* MemoryVisitReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000303 /* MemoryVisitReader.swift */; };
 		BA0000000000000000000402 /* MemoryIndexStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000302 /* MemoryIndexStore.swift */; };
 		CB0000000000000000000401 /* MemoryQuestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB0000000000000000000301 /* MemoryQuestion.swift */; };
@@ -202,7 +201,6 @@
 		BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexCoordinatorView.swift; sourceTree = "<group>"; };
 		BA0000000000000000000306 /* MemoryIndexSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexSync.swift; sourceTree = "<group>"; };
 		BA0000000000000000000305 /* MemoryDocumentIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDocumentIndex.swift; sourceTree = "<group>"; };
-		BA0000000000000000000304 /* MemoryIndexDiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexDiagnosticsView.swift; sourceTree = "<group>"; };
 		BA0000000000000000000303 /* MemoryVisitReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryVisitReader.swift; sourceTree = "<group>"; };
 		BA0000000000000000000302 /* MemoryIndexStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndexStore.swift; sourceTree = "<group>"; };
 		CB0000000000000000000301 /* MemoryQuestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryQuestion.swift; sourceTree = "<group>"; };
@@ -300,7 +298,6 @@
 				BA0000000000000000000307 /* MemoryIndexCoordinatorView.swift */,
 				BA0000000000000000000306 /* MemoryIndexSync.swift */,
 				BA0000000000000000000305 /* MemoryDocumentIndex.swift */,
-				BA0000000000000000000304 /* MemoryIndexDiagnosticsView.swift */,
 				BA0000000000000000000303 /* MemoryVisitReader.swift */,
 				BA0000000000000000000302 /* MemoryIndexStore.swift */,
 				CB0000000000000000000301 /* MemoryQuestion.swift */,
@@ -471,7 +468,6 @@
 				BA0000000000000000000407 /* MemoryIndexCoordinatorView.swift in Sources */,
 				BA0000000000000000000406 /* MemoryIndexSync.swift in Sources */,
 				BA0000000000000000000405 /* MemoryDocumentIndex.swift in Sources */,
-				BA0000000000000000000404 /* MemoryIndexDiagnosticsView.swift in Sources */,
 				BA0000000000000000000403 /* MemoryVisitReader.swift in Sources */,
 				BA0000000000000000000402 /* MemoryIndexStore.swift in Sources */,
 				CB0000000000000000000401 /* MemoryQuestion.swift in Sources */,

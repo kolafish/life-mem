@@ -186,29 +186,3 @@ extension MemoryIndexStore {
         return values.filter { query.includes(place: $0.visit.place) }
     }
 }
-
-#if DEBUG
-enum MemoryVisitFixture {
-    static var calendar: Calendar {
-        var result = Calendar(identifier: .gregorian)
-        result.timeZone = TimeZone(secondsFromGMT: 0)!
-        return result
-    }
-
-    static func date(_ day: Int) -> Date {
-        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: 12))!
-    }
-
-    static var places: [MemoryPlaceSeed] {
-        func seed(_ name: String, _ x: Double, _ visits: [(Int, Int)]) -> MemoryPlaceSeed {
-            let names = name.hasPrefix("青禾咖啡") ? [name, "青禾咖啡"] : [name]
-            return MemoryPlaceSeed(names: names, latitude: 0, longitude: x, stops: visits.map { day, minutes in
-                let start = date(day)
-                return .init(member: "stop-\(day)", arrival: start, departure: start.addingTimeInterval(Double(minutes * 60)))
-            })
-        }
-        return [seed("青禾咖啡东湖店", 0, [(8, 96), (22, 85)]), seed("青禾咖啡车站店", 0.02, [(18, 12), (28, 9)]),
-                seed("青禾咖啡东湖路店", 0.01, [(14, 54)]), seed("青禾书屋东湖店", 0.0001, [(10, 63)])]
-    }
-}
-#endif
