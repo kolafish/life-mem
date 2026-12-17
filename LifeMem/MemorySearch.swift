@@ -13,6 +13,7 @@ struct MemorySearchResult: Identifiable, Hashable {
         let entry: RouteReviewEntry.ID?
         let storageKey: String
         let legacy: Bool
+        var attachment: UUID?
     }
 
     let day: RouteReviewDay
@@ -23,8 +24,11 @@ struct MemorySearchResult: Identifiable, Hashable {
     let fullPhotoDay: RouteReviewDay?
     let storageKey: String
     let snippet: String
+    var attachmentID: UUID?
+    enum Source { case text, voice, photo, photoVoice }
+    var source: Source = .text
 
-    var id: ID { ID(day: day.date, entry: entry?.id, storageKey: storageKey, legacy: fullPhotoDay != nil) }
+    var id: ID { ID(day: day.date, entry: entry?.id, storageKey: storageKey, legacy: fullPhotoDay != nil, attachment: attachmentID) }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -42,6 +46,7 @@ struct MemorySearchContent: Sendable {
         let transcript: String
         let hasVoice: Bool
         let requiresLibraryAsset: Bool
+        var id: UUID?
     }
 
     let notes: [String: String]
@@ -146,7 +151,7 @@ enum MemorySearch {
             guard photo.memory?.siriHiddenAt == nil, let key = photo.memory?.key else { return nil }
             return .init(key: key, assetID: photo.assetID, taken: photo.taken,
                          transcript: photo.voiceTranscript ?? "", hasVoice: photo.voiceDuration != nil,
-                         requiresLibraryAsset: references.contains(photo.id))
+                         requiresLibraryAsset: references.contains(photo.id), id: photo.id)
         }
         return MemorySearchContent(notes: noteText, photos: photos, recordings: recordingMatches, spokenTimes: spokenTimes)
     }
@@ -158,7 +163,8 @@ enum MemorySearch {
     }
 
     static func results(term: String, filter: MemorySearchFilter, content: MemorySearchContent,
-                        days: [RouteReviewDay], calendar: Calendar, libraryAssets: [String: MemorySearchContent.LibraryAsset] = [:]) -> [MemorySearchResult] {
+                        days: [RouteReviewDay], calendar: Calendar, libraryAssets: [String: MemorySearchContent.LibraryAsset] = [:],
+                        individualPhotos: Bool = false) -> [MemorySearchResult] {
         let noteText = content.notes
         let assets = Dictionary(grouping: content.photos, by: \.key)
         let keys = Set(noteText.keys).union(assets.keys).union(content.recordings.keys)
@@ -184,6 +190,7 @@ enum MemorySearch {
             let photoRecording = filter == .photos ? recording : nil
             let dates = Set(rows.map { $0.day.date }).sorted()
             var snippets: [Int: String] = [:]
+            var selectedPhotos: [Int: MemorySearchContent.Photo] = [:]
             if filter == .all { snippets[0] = note ?? recording }
             if filter == .voice, let recording { snippets[0] = note ?? recording }
             for photo in assets[key, default: []] {
@@ -197,14 +204,31 @@ enum MemorySearch {
                 let timed = taken.flatMap { time in sameDay.first {
                     rows[$0].row.startedAt <= time && time <= rows[$0].row.endedAt
                 } }
-                guard let index = timed ?? sameDay.first, snippets[index] == nil else { continue }
+                guard let index = timed ?? sameDay.first else { continue }
+                if individualPhotos {
+                    let destination = rows[index]
+                    let caption = words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words
+                    results.append(MemorySearchResult(day: destination.day, entry: destination.row,
+                                                      fullPhotoDay: destination.fullPhotoDay, storageKey: key,
+                                                      snippet: excerpt(caption, term: term), attachmentID: photo.id,
+                                                      source: photo.hasVoice ? .photoVoice : .photo))
+                    continue
+                }
+                guard snippets[index] == nil else { continue }
+                selectedPhotos[index] = photo
                 snippets[index] = note ?? photoRecording ?? (words.isEmpty ? (photo.hasVoice ? "照片语音留言" : "已保存照片") : words)
             }
             for (index, snippet) in snippets {
                 let destination = rows[index]
+                let photo = selectedPhotos[index]
+                let source: MemorySearchResult.Source
+                if note != nil { source = .text }
+                else if photo == nil || photoRecording != nil { source = .voice }
+                else { source = photo?.hasVoice == true ? .photoVoice : .photo }
                 results.append(MemorySearchResult(day: destination.day, entry: destination.row,
                                                   spokenAt: content.spokenTimes[key],
-                                                  fullPhotoDay: destination.fullPhotoDay, storageKey: key, snippet: excerpt(snippet, term: term)))
+                                                  fullPhotoDay: destination.fullPhotoDay, storageKey: key,
+                                                  snippet: excerpt(snippet, term: term), attachmentID: photo?.id, source: source))
             }
         }
         if filter == .all {

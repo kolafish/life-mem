@@ -59,23 +59,13 @@ struct MemoryResults: View {
             do {
                 try await Task.sleep(for: .milliseconds(180))
                 let page = try await reader.read(term: term, filter: filter, snapshot: usable, container: context.container)
-                let content = page.content
                 try Task.checkCancellation()
-                let ids = Set(content.photos.compactMap { $0.requiresLibraryAsset || $0.taken == nil ? $0.assetID : nil })
-                let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-                let canRead = !ids.isEmpty && (access == .authorized || access == .limited)
-                library.observe(canRead && scenePhase == .active)
-                let assets = canRead ? await Self.libraryAssets(for: ids) : [:]
+                let lookup = MemoryQuestionPlan.Lookup(term: term, filter: filter)
+                let assets = await Self.libraryAssets(for: page.assetIDs(for: lookup), observing: library)
                 try Task.checkCancellation()
-                let matchedDays = page.dates.map { dates in dates.compactMap { daysByDate[$0] } } ?? days
-                let results = MemorySearch.results(term: term, filter: filter, content: content, days: matchedDays,
-                                                   calendar: calendar, libraryAssets: assets)
-                let filtered = results.filter { result in
-                    if let window = scope.window, result.day.date < window.start || result.day.date >= window.end { return false }
-                    if scope.places.isEmpty { return true }
-                    guard let stay = result.entry?.stay else { return false }
-                    return visitIDs.contains(stay.visitID)
-                }
+                let filtered = page.matches(lookup, days: days, daysByDate: daysByDate,
+                                            window: scope.window, visits: scope.places.isEmpty ? nil : visitIDs,
+                                            calendar: calendar, assets: assets)
                 try Task.checkCancellation()
                 response = Response(request: request, results: filtered, indexed: page.dates != nil)
             } catch {
@@ -95,7 +85,11 @@ struct MemoryResults: View {
         .onDisappear { library.observe(false) }
     }
 
-    private static func libraryAssets(for ids: Set<String>) async -> [String: MemorySearchContent.LibraryAsset] {
+    static func libraryAssets(for ids: Set<String>, observing library: DayPhotoLibrary) async -> [String: MemorySearchContent.LibraryAsset] {
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let canRead = !ids.isEmpty && (access == .authorized || access == .limited)
+        library.observe(canRead)
+        guard canRead else { return [:] }
         return await Task.detached {
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(ids), options: nil)
             var visible = [String: MemorySearchContent.LibraryAsset]()
