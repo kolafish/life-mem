@@ -29,6 +29,7 @@ struct MemoryQuestionPlan: Equatable {
     struct Lookup: Equatable {
         var term = ""
         var filter: MemorySearchFilter = .all
+        var notesOnly = false
         var photoVoiceOnly = false
         var lastVisitOnly = false
     }

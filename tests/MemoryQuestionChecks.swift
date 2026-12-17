@@ -34,6 +34,7 @@ enum MemoryQuestionChecks {
     }
 
     @MainActor static func run() async throws {
+        try await reader()
         let url = URL(fileURLWithPath: "tests/MemoryQuestions.json")
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
         var calendar = Calendar(identifier: .gregorian)
@@ -78,5 +79,65 @@ enum MemoryQuestionChecks {
         precondition(!MemoryQuestionPlan(scope: .init(), metrics: [.count]).accepts([]))
         precondition(!MemoryQuestionPlan(scope: .init(), lookup: .init(lastVisitOnly: true)).accepts([]))
         precondition(MemoryQuestionPlan(scope: .init(), lookup: .init(term: "靠窗")).accepts([]))
+    }
+
+    @MainActor private static func reader() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RouteStore.open(directory: root)
+        let calendar = MemoryVisitFixture.calendar
+        let provider = MemoryQuestionContextProvider(container: store, calendar: calendar, names: RoutePlaceNames(file: root.appending(path: "names.json")).snapshot)
+        let day = MemoryVisitFixture.date(8)
+        let key = try SiriMemory.save("靠窗把书看完了", at: day, source: .init(), in: store)
+        let review = try await provider.load(provider.revision())
+        let complete = MemoryQuestionContext(review: review, coverage: .complete, container: store)
+        let partial = MemoryQuestionContext(review: review, coverage: .partial(DateInterval(start: day, duration: 60)), container: store)
+        let question = MemoryQuestion(text: "我说过靠窗吗", now: day, calendar: calendar)
+        let plan = MemoryQuestionPlan(scope: .init(), lookup: .init(term: "靠窗"))
+        let service = MemoryQuestionService()
+        func ask(_ context: MemoryQuestionContext, current: () -> Bool = { true }) async throws -> MemoryQuestionOutcome {
+            try await service.answer(question, plan: plan, in: context,
+                                     assets: { _ in preconditionFailure("no photo access") }, current: current)
+        }
+        guard case .needsForeground = try await ask(partial),
+              case .answer(let answer) = try await ask(complete) else { preconditionFailure() }
+        precondition(answer.records.map(\.storageKey) == [key])
+        precondition(answer.records.first?.entry == nil && answer.records.first?.spokenAt == day)
+        precondition(answer.requestID == question.id && answer.reviewID == review.id)
+        var checks = 0
+        guard case .blocked = try await ask(complete, current: { checks += 1; return checks == 1 }) else {
+            preconditionFailure("Do not release a late result")
+        }
+        try SiriMemory.setHidden(true, key: key, in: store)
+        guard case .noMatch = try await ask(complete) else { preconditionFailure("Hidden note") }
+        try SiriMemory.setHidden(false, key: key, in: store)
+        guard case .answer = try await ask(complete) else { preconditionFailure("Visible again") }
+        precondition(!FileManager.default.fileExists(atPath: root.appending(path: "Recall").path))
+
+        let date = calendar.startOfDay(for: day)
+        let a = RecordedRoute(startedAt: day)
+        let b = RecordedRoute(startedAt: day.addingTimeInterval(3600))
+        let first = a.persistentModelID
+        let next = b.persistentModelID
+        let stay = StayEvent(id: first, visitID: first, coordinate: .init(latitude: 0, longitude: 0),
+                             startedAt: day, endedAt: day.addingTimeInterval(600))
+        let memory = RouteMemoryKey(owner: a.id, start: day)
+        let row = RouteReviewEntry(journalKey: "test", memoryKey: memory, kind: .visit, followsGap: false, segments: [], stay: stay)
+        let projected = RouteReviewDay(date: date, entries: [row])
+        let photo = UUID()
+        let content = MemorySearchContent(notes: [memory.value: "手写"], photos: [
+            .init(key: memory.value, assetID: nil, taken: day, transcript: "靠窗", hasVoice: true,
+                  requiresLibraryAsset: false, id: photo)
+        ])
+        let page = MemorySearchService.Page(content: content, dates: [date])
+        let lookup = MemoryQuestionPlan.Lookup(filter: .voice, photoVoiceOnly: true)
+        func photos(_ visits: Set<RouteVisit.ID>) -> [MemorySearchResult] {
+            page.matches(lookup, days: [projected], daysByDate: [date: projected], window: nil,
+                         visits: visits, calendar: calendar, assets: [:])
+        }
+        let results = photos([first])
+        precondition(results.count == 1 && results.first?.attachmentID == photo)
+        precondition(results.first?.snippet == "靠窗" && results.first?.source == .photoVoice)
+        precondition(photos([next]).isEmpty && photos([]).isEmpty)
     }
 }
