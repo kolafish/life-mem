@@ -212,6 +212,7 @@ private struct RootView: View {
     @State private var review: RouteReview?
     @State private var reviewCache = RouteReviewCache()
     @State private var summary: RouteSummary?
+    @State private var manualReviewRevision: RouteReviewRevision?
     @State private var summaryRevision: RouteReviewRevision?
     @State private var summaryFailed = false
     @State private var summaryAttempt = 0
@@ -240,6 +241,8 @@ private struct RootView: View {
         let complete = automatic ? archiveLoader.snapshot : nil
         let preparingArchive = automatic && complete == nil
         let displayedReview = automatic ? complete?.review : review
+        let currentArchive = automatic ? complete?.request == archiveRequest : manualReviewRevision == request?.revision
+        let readyForQuestions = selection == .review && !recorder.isDeletingRoute && request != nil && currentArchive
         let displayedSummary = automatic ? complete?.summary : summary
         let currentDay = (automatic ? (complete?.review ?? todayReview) : todayReview)?.days.first { $0.date == midnight }
 
@@ -282,6 +285,7 @@ private struct RootView: View {
         .modifier(MemoryIndexCoordinatorView(review: displayedReview,
                                              active: selection == .review && !recorder.isDeletingRoute))
         .environment(\.archiveRequest, archiveRequest)
+        .environment(\.questionReviewID, readyForQuestions ? displayedReview?.id : nil)
         .environment(\.archiveSummary, displayedSummary)
         .environment(\.retryFailedArchive, automatic ? (archiveLoader.failed ? retry : nil) : (summaryFailed ? manualRetry : nil))
         .environment(\.journalArchive, automatic ? (preparingArchive ? .loading : .ready(complete?.review)) : .ready(nil))
@@ -328,7 +332,10 @@ private struct RootView: View {
                 guard !Task.isCancelled else { return }
                 todayReview = todayCache.day(routes: routes, containing: today, calendar: calendar)
                 todayStays = []
-                if request.tab != .record { review = reviewCache.review(routes: routes, calendar: calendar) }
+                if request.tab != .record {
+                    review = reviewCache.review(routes: routes, calendar: calendar)
+                    manualReviewRevision = request.revision
+                }
                 if summary == nil || summaryFailed || summaryRevision != request.revision {
                     let value = try? await historyReader.load(request.revision, container: modelContext.container, index: index)
                     guard !Task.isCancelled else { return }

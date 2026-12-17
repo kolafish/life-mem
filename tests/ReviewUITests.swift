@@ -2408,6 +2408,54 @@ final class ReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "entry-note").firstMatch.waitForExistence(timeout: 8))
     }
 
+    func testAskMemoryAndOpenSource() {
+        let app = launch(fixture: "photo-day", indexed: true)
+        app.tabBars.buttons["回顾"].tap()
+        let ask = app.buttons["memory-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 8))
+        ask.tap()
+        let field = app.descendants(matching: .any).matching(identifier: "memory-question-field").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("我在哪里说过风停了")
+        let submit = app.buttons["memory-question-submit"]
+        XCTAssertFalse(app.staticTexts["memory-question-answer"].exists)
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["memory-question-answer"].waitForExistence(timeout: 8))
+        let result = app.buttons.matching(identifier: "memory-question-record").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 4))
+        XCTAssertTrue(result.label.contains("转过街角"))
+        result.tap()
+        let selected = app.buttons.matching(identifier: "timeline-entry").matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+    }
+
+    func testAskMemoryInSearchScope() {
+        let app = launch(fixture: "photo-day")
+        app.tabBars.buttons["回顾"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        app.buttons["memory-scope-places"].tap()
+        let place = app.buttons.matching(identifier: "memory-scope-place").firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        place.tap()
+        app.buttons["完成"].firstMatch.tap()
+        app.buttons["memory-ask-search"].tap()
+        let field = app.descendants(matching: .any).matching(identifier: "memory-question-field").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("去了几次")
+        app.buttons["memory-question-submit"].tap()
+        let answer = app.staticTexts["memory-question-answer"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 6))
+        XCTAssertTrue(answer.label.contains("次到访记录"))
+        app.buttons["memory-question-clear"].tap()
+        XCTAssertFalse(answer.exists)
+        app.buttons["memory-question-submit"].tap()
+        XCTAssertTrue(app.staticTexts["memory-question-status"].waitForExistence(timeout: 4))
+    }
+
     func testIndexedMemoryAndPlaceScope() {
         let app = launch(fixture: "photo-day", indexed: true)
         app.tabBars.buttons["回顾"].tap()

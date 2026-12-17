@@ -189,6 +189,7 @@ struct GalleryPhoto: Identifiable {
 }
 
 struct EntryPhotosView: View {
+    @Environment(\.matchedAttachment) private var matchedAttachment
     let day: RouteReviewDay
     @Environment(\.calendar) private var calendar
     @Environment(\.dayPhotoActions) private var actions
@@ -204,13 +205,19 @@ struct EntryPhotosView: View {
                              on: day, calendar: calendar)
     }
 
+    private func prioritizingMatch(in shown: [GalleryPhoto], visible: [GalleryPhoto]) -> [GalleryPhoto] {
+        guard let matchedAttachment,
+              let match = visible.first(where: { $0.saved?.id == matchedAttachment }) else { return shown }
+        return [match] + shown.filter { $0.id != match.id }
+    }
+
     var body: some View {
         let visible = photos
         if !visible.isEmpty {
             CuratedPhotos(items: visible, photo: { $0 }) { shown in
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0, maximum: 84), spacing: 5,
                                                             alignment: .top), count: 3), alignment: .leading, spacing: 5) {
-                    ForEach(shown) { photo in
+                    ForEach(prioritizingMatch(in: shown, visible: visible)) { photo in
                         VStack(spacing: 2) {
                             Button {
                                 playback?.stop()
@@ -220,6 +227,11 @@ struct EntryPhotosView: View {
                                     .frame(maxWidth: 84)
                                     .overlay { photo.image(full: false) }
                                     .photoFrame(radius: 6)
+                                    .overlay {
+                                        if let matchedAttachment, photo.saved?.id == matchedAttachment {
+                                            RoundedRectangle(cornerRadius: 6).strokeBorder(RouteStyle.accent, lineWidth: 3)
+                                        }
+                                    }
                                     .overlay(alignment: .topLeading) {
                                         if photo.saved?.voiceDuration != nil {
                                             Image(systemName: "waveform")
